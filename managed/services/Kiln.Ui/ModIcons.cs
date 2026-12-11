@@ -294,7 +294,12 @@ public static class ModIcons
     /// <summary>The image of <paramref name="icon"/> for Kiln's own pages and <see cref="Image"/> (render thread): made once
     /// per picture and kept by Kiln, never freed by a mod (<see cref="UiImage.KilnOwned"/>). A picture the overlay cannot
     /// decode falls back to its engine's emblem. Null without an overlay.</summary>
-    internal static UiImage? Texture(ModIcon icon)
+    internal static UiImage? Texture(ModIcon icon) =>
+        OwnTexture(icon) ?? (icon.IsDefault || !UiNative.HasGameUi ? null : OwnTexture(Defaults[icon.Emblem]));
+
+    /// <summary><see cref="Texture"/> without the emblem in its place: null when the overlay cannot decode the picture (a
+    /// window's title row then keeps Kiln's mark, UiTitleMark.OwnerIcon).</summary>
+    internal static UiImage? OwnTexture(ModIcon icon)
     {
         if (!UiNative.HasGameUi) return null;
         lock (Textures)
@@ -316,7 +321,7 @@ public static class ModIcons
                 if (t is not null) t.KilnOwned = true;  // a mod's Dispose of the shared image does nothing
                 Textures[icon] = t;
             }
-            return t ?? (icon.IsDefault ? null : Texture(Defaults[icon.Emblem]));
+            return t;
         }
     }
 

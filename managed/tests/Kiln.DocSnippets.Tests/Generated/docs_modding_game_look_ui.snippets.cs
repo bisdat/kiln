@@ -13,7 +13,7 @@ namespace DocSnippets.docs_modding_game_look_ui_1
     {
         public async Task Run()
         {
-#line 65 "docs/kiln/modding/game-look-ui.md"
+#line 67 "docs/kiln/modding/game-look-ui.md"
 var tools = Ui.Window("Lantern tools", Draw, new UiWindowOptions
 {
     Width = 520, Height = 380,
@@ -29,17 +29,18 @@ namespace DocSnippets.docs_modding_game_look_ui_2
     using static DocSnippets.docs_modding_game_look_ui_2.Stubs;
     internal static class Stubs
     {
-        public static UiDraw ui => default!;
+        public static void Draw(UiDraw ui) { }
+        public static void DrawTools(UiDraw ui) { }
+        public static void DrawLog(UiDraw ui) { }
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-#line 102 "docs/kiln/modding/game-look-ui.md"
-var s = UiGameLook.Scale.Scale;                               // pixels per UI unit
-var pad = UiGameLook.Tokens.Metric(UiMetric.PanelPadding) * s; // 32 units in pixels
-var (x, y) = (ui.Cursor.ScreenX, ui.Cursor.ScreenY);            // drawing calls take screen pixels
-ui.DrawRect(UiLayer.Window, x, y, x + 300 * s, y + 49 * s, UiGameLook.Tokens[UiToken.Panel]);
+#line 95 "docs/kiln/modding/game-look-ui.md"
+var weather = Ui.Window("Weather", Draw, new UiWindowOptions());                              // your mod's icon
+var tools = Ui.Window("Tools", DrawTools, new UiWindowOptions { TitleMark = UiTitleMark.KilnMark });  // Kiln's mark
+var log = Ui.Window("Log", DrawLog, new UiWindowOptions { TitleMark = Ui.LoadImage("log-mark.png") }); // a picture of yours
 #line default
         }
     }
@@ -56,19 +57,11 @@ namespace DocSnippets.docs_modding_game_look_ui_3
     {
         public async Task Run()
         {
-            bool _plain = false;
-#line 146 "docs/kiln/modding/game-look-ui.md"
-var frost = new UiTokenOverride()
-    .SetColor(UiToken.Gold, Color.FromRgba(0x93cddbff))   // a frost-blue focus outline
-    .SetMetric(UiMetric.ButtonHeight, 40);
-using (ui.TokenOverride(frost))
-{
-    ui.Text("Frost tools");
-}
-using (ui.TokenLook())
-{
-    ui.Checkbox("Plain ImGui, game look", ref _plain);
-}
+#line 133 "docs/kiln/modding/game-look-ui.md"
+var s = UiGameLook.Scale.Scale;                               // pixels per UI unit
+var pad = UiGameLook.Tokens.Metric(UiMetric.PanelPadding) * s; // 32 units in pixels
+var (x, y) = (ui.Cursor.ScreenX, ui.Cursor.ScreenY);            // drawing calls take screen pixels
+ui.DrawRect(UiLayer.Window, x, y, x + 300 * s, y + 49 * s, UiGameLook.Tokens[UiToken.Panel]);
 #line default
         }
     }
@@ -85,7 +78,36 @@ namespace DocSnippets.docs_modding_game_look_ui_4
     {
         public async Task Run()
         {
-#line 187 "docs/kiln/modding/game-look-ui.md"
+            bool _plain = false;
+#line 177 "docs/kiln/modding/game-look-ui.md"
+var frost = new UiTokenOverride()
+    .SetColor(UiToken.Gold, Color.FromRgba(0x93cddbff))   // a frost-blue focus outline
+    .SetMetric(UiMetric.ButtonHeight, 40);
+using (ui.TokenOverride(frost))
+{
+    ui.Text("Frost tools");
+}
+using (ui.TokenLook())
+{
+    ui.Checkbox("Plain ImGui, game look", ref _plain);
+}
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_modding_game_look_ui_5
+{
+    using static DocSnippets.docs_modding_game_look_ui_5.Stubs;
+    internal static class Stubs
+    {
+        public static UiDraw ui => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 218 "docs/kiln/modding/game-look-ui.md"
 var c = ui.Cursor;
 ui.StyledText(c.ScreenX, c.ScreenY, "LANTERNS", GameTextStyle.UiCaption);
 var (w, h) = ui.MeasureStyledText("LANTERNS", GameTextStyle.UiCaption);
@@ -95,9 +117,9 @@ ui.StyledText(c.ScreenX, c.ScreenY + h + 4 * ui.Scale, "Moon white", GameTextSty
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_5
+namespace DocSnippets.docs_modding_game_look_ui_6
 {
-    using static DocSnippets.docs_modding_game_look_ui_5.Stubs;
+    using static DocSnippets.docs_modding_game_look_ui_6.Stubs;
     internal static class Stubs
     {
         public static UiDraw ui => default!;
@@ -110,35 +132,12 @@ namespace DocSnippets.docs_modding_game_look_ui_5
     {
         public async Task Run()
         {
-#line 215 "docs/kiln/modding/game-look-ui.md"
+#line 246 "docs/kiln/modding/game-look-ui.md"
 var frame = UiGameLook.Art(UiArt.FrameFull);
 var t = UiGameLook.Tokens;
 ui.DrawRect(UiLayer.Window, x0, y0, x1, y1, t[UiToken.Panel]);                    // the surface, always
 if (frame is null || !ui.NineSlice(frame, x0, y0, x1, y1, t[UiToken.Trim]))
     ui.DrawRect(UiLayer.Window, x0, y0, x1, y1, t[UiToken.Edge], 0, 2 * ui.Scale);  // the flat fallback: an outline
-#line default
-        }
-    }
-}
-
-namespace DocSnippets.docs_modding_game_look_ui_6
-{
-    using static DocSnippets.docs_modding_game_look_ui_6.Stubs;
-    internal static class Stubs
-    {
-        public static UiDraw ui => default!;
-        public static bool _changed => default!;
-        public static void Relight() { }
-        public static void Restore() { }
-    }
-    public sealed partial class Snippet : Mod
-    {
-        public async Task Run()
-        {
-#line 277 "docs/kiln/modding/game-look-ui.md"
-if (ui.ActionButton("Apply to lanterns")) Relight();
-ui.SameLine();
-if (ui.ActionButton("Restore", UiButtonKind.Secondary, new() { Disabled = !_changed })) Restore();
 #line default
         }
     }
@@ -150,16 +149,18 @@ namespace DocSnippets.docs_modding_game_look_ui_7
     internal static class Stubs
     {
         public static UiDraw ui => default!;
-        public static void Save() { }
+        public static bool _changed => default!;
+        public static void Relight() { }
+        public static void Restore() { }
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-            bool _atDusk = true, _mineOnly = false;
-#line 288 "docs/kiln/modding/game-look-ui.md"
-if (ui.Toggle("Light the lanterns at dusk", ref _atDusk)) Save();
-if (ui.CheckOption("Only my lanterns", ref _mineOnly)) Save();
+#line 308 "docs/kiln/modding/game-look-ui.md"
+if (ui.ActionButton("Apply to lanterns")) Relight();
+ui.SameLine();
+if (ui.ActionButton("Restore", UiButtonKind.Secondary, new() { Disabled = !_changed })) Restore();
 #line default
         }
     }
@@ -171,17 +172,16 @@ namespace DocSnippets.docs_modding_game_look_ui_8
     internal static class Stubs
     {
         public static UiDraw ui => default!;
-        public static void Preview(float radius) { }
         public static void Save() { }
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-            float _radius = 24;
-#line 308 "docs/kiln/modding/game-look-ui.md"
-if (ui.ValueSlider("Radius", ref _radius, 4, 64, 1, "%.0f m")) Preview(_radius);
-if (ui.LastWidget.GestureEnd) Save();   // the drag ended: one save, one Undo step
+            bool _atDusk = true, _mineOnly = false;
+#line 319 "docs/kiln/modding/game-look-ui.md"
+if (ui.Toggle("Light the lanterns at dusk", ref _atDusk)) Save();
+if (ui.CheckOption("Only my lanterns", ref _mineOnly)) Save();
 #line default
         }
     }
@@ -193,6 +193,28 @@ namespace DocSnippets.docs_modding_game_look_ui_9
     internal static class Stubs
     {
         public static UiDraw ui => default!;
+        public static void Preview(float radius) { }
+        public static void Save() { }
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+            float _radius = 24;
+#line 339 "docs/kiln/modding/game-look-ui.md"
+if (ui.ValueSlider("Radius", ref _radius, 4, 64, 1, "%.0f m")) Preview(_radius);
+if (ui.LastWidget.GestureEnd) Save();   // the drag ended: one save, one Undo step
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_modding_game_look_ui_10
+{
+    using static DocSnippets.docs_modding_game_look_ui_10.Stubs;
+    internal static class Stubs
+    {
+        public static UiDraw ui => default!;
     }
     public sealed record SetWorkers(int Count);
     public static class Server { public static void Send(object message) { } }
@@ -201,30 +223,9 @@ namespace DocSnippets.docs_modding_game_look_ui_9
         public async Task Run()
         {
             float _workers = 0;
-#line 318 "docs/kiln/modding/game-look-ui.md"
+#line 349 "docs/kiln/modding/game-look-ui.md"
 ui.ValueSlider("Workers", ref _workers, 0, 20, 1);
 if (ui.LastWidget.Committed) Server.Send(new SetWorkers((int)_workers));   // once, when the player is done
-#line default
-        }
-    }
-}
-
-namespace DocSnippets.docs_modding_game_look_ui_11
-{
-    using static DocSnippets.docs_modding_game_look_ui_11.Stubs;
-    internal static class Stubs
-    {
-        public static UiDraw ui => default!;
-        public static string[] Lights => default!;
-        public static void Save() { }
-    }
-    public sealed partial class Snippet : Mod
-    {
-        public async Task Run()
-        {
-            int _light = 0;
-#line 343 "docs/kiln/modding/game-look-ui.md"
-if (ui.Dropdown("Light", ref _light, Lights)) Save();
 #line default
         }
     }
@@ -236,17 +237,16 @@ namespace DocSnippets.docs_modding_game_look_ui_12
     internal static class Stubs
     {
         public static UiDraw ui => default!;
-        public static UiScrollList _list => default!;
+        public static string[] Lights => default!;
         public static void Save() { }
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-            string _greeting = "", _term = "";
-#line 358 "docs/kiln/modding/game-look-ui.md"
-if (ui.TextBox("Greeting", ref _greeting, "Welcome, Flameborn", 80)) Save();
-if (ui.SearchField("##find", ref _term, "Search lanterns")) _list.ScrollToTop();
+            int _light = 0;
+#line 374 "docs/kiln/modding/game-look-ui.md"
+if (ui.Dropdown("Light", ref _light, Lights)) Save();
 #line default
         }
     }
@@ -259,15 +259,16 @@ namespace DocSnippets.docs_modding_game_look_ui_13
     {
         public static UiDraw ui => default!;
         public static UiScrollList _list => default!;
-        public static string[] Tabs => default!;
+        public static void Save() { }
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-            int _tab = 0;
-#line 368 "docs/kiln/modding/game-look-ui.md"
-if (ui.TabStrip("lantern-tabs", Tabs, ref _tab)) _list.ScrollToTop();
+            string _greeting = "", _term = "";
+#line 389 "docs/kiln/modding/game-look-ui.md"
+if (ui.TextBox("Greeting", ref _greeting, "Welcome, Flameborn", 80)) Save();
+if (ui.SearchField("##find", ref _term, "Search lanterns")) _list.ScrollToTop();
 #line default
         }
     }
@@ -279,15 +280,16 @@ namespace DocSnippets.docs_modding_game_look_ui_14
     internal static class Stubs
     {
         public static UiDraw ui => default!;
+        public static UiScrollList _list => default!;
+        public static string[] Tabs => default!;
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-#line 379 "docs/kiln/modding/game-look-ui.md"
-ui.SectionDivider("Installation", "3 lanterns");
-_ = ui.ValueRow("Placed", "12 November");
-_ = ui.StateBadge("Needs restart", UiTone.Warn);
+            int _tab = 0;
+#line 399 "docs/kiln/modding/game-look-ui.md"
+if (ui.TabStrip("lantern-tabs", Tabs, ref _tab)) _list.ScrollToTop();
 #line default
         }
     }
@@ -304,10 +306,10 @@ namespace DocSnippets.docs_modding_game_look_ui_15
     {
         public async Task Run()
         {
-#line 390 "docs/kiln/modding/game-look-ui.md"
-ui.ActionButton("Relight", UiButtonKind.Secondary);
-_ = ui.InfoTip("Lights every lantern near you again with your chosen light.");
-_ = ui.InfoLine("Changes apply as you make them.");
+#line 410 "docs/kiln/modding/game-look-ui.md"
+ui.SectionDivider("Installation", "3 lanterns");
+_ = ui.ValueRow("Placed", "12 November");
+_ = ui.StateBadge("Needs restart", UiTone.Warn);
 #line default
         }
     }
@@ -319,17 +321,15 @@ namespace DocSnippets.docs_modding_game_look_ui_16
     internal static class Stubs
     {
         public static UiDraw ui => default!;
-        public static void Save() { }
     }
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-            float _radius = 24;
-#line 402 "docs/kiln/modding/game-look-ui.md"
-ui.ValueSlider("Radius", ref _radius, 4, 64, 1, "%.0f m");
-_ = ui.InfoTip("How far the lanterns reach.");
-if (ui.LastWidget.Committed) Save();        // still the slider's
+#line 421 "docs/kiln/modding/game-look-ui.md"
+ui.ActionButton("Relight", UiButtonKind.Secondary);
+_ = ui.InfoTip("Lights every lantern near you again with your chosen light.");
+_ = ui.InfoLine("Changes apply as you make them.");
 #line default
         }
     }
@@ -340,11 +340,33 @@ namespace DocSnippets.docs_modding_game_look_ui_17
     using static DocSnippets.docs_modding_game_look_ui_17.Stubs;
     internal static class Stubs
     {
+        public static UiDraw ui => default!;
+        public static void Save() { }
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+            float _radius = 24;
+#line 433 "docs/kiln/modding/game-look-ui.md"
+ui.ValueSlider("Radius", ref _radius, 4, 64, 1, "%.0f m");
+_ = ui.InfoTip("How far the lanterns reach.");
+if (ui.LastWidget.Committed) Save();        // still the slider's
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_modding_game_look_ui_18
+{
+    using static DocSnippets.docs_modding_game_look_ui_18.Stubs;
+    internal static class Stubs
+    {
         public static UiWindow? _window => default!;
     }
     public sealed partial class Snippet : Mod
     {
-#line 424 "docs/kiln/modding/game-look-ui.md"
+#line 455 "docs/kiln/modding/game-look-ui.md"
 private static readonly UiHint[] Foot =
 [
     new(UiHintAction.Confirm, "Select"),
@@ -360,9 +382,9 @@ private void DrawFoot(UiDraw ui)
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_18
+namespace DocSnippets.docs_modding_game_look_ui_19
 {
-    using static DocSnippets.docs_modding_game_look_ui_18.Stubs;
+    using static DocSnippets.docs_modding_game_look_ui_19.Stubs;
     internal static class Stubs
     {
         public static UiDraw ui => default!;
@@ -372,7 +394,7 @@ namespace DocSnippets.docs_modding_game_look_ui_18
     {
         public async Task Run()
         {
-#line 443 "docs/kiln/modding/game-look-ui.md"
+#line 474 "docs/kiln/modding/game-look-ui.md"
 var (x, y) = (ui.Cursor.ScreenX, ui.Cursor.ScreenY);
 ui.PlaceNextWidget(x, y, x + 220 * ui.Scale, y + 49 * ui.Scale);
 if (ui.ActionButton("Light all")) LightAll();
@@ -382,9 +404,9 @@ if (ui.LastWidget.Focused) ui.FocusRing(x - 4, y - 4, x + 224 * ui.Scale, y + 53
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_19
+namespace DocSnippets.docs_modding_game_look_ui_20
 {
-    using static DocSnippets.docs_modding_game_look_ui_19.Stubs;
+    using static DocSnippets.docs_modding_game_look_ui_20.Stubs;
     internal static class Stubs
     {
         public static UiDraw ui => default!;
@@ -393,7 +415,7 @@ namespace DocSnippets.docs_modding_game_look_ui_19
     {
         public async Task Run()
         {
-#line 459 "docs/kiln/modding/game-look-ui.md"
+#line 490 "docs/kiln/modding/game-look-ui.md"
 if (ui.BeginGamePanel("details", UiPanelStyle.Framed, 520, 0))
 {
     ui.SectionDivider("Lantern");
@@ -405,12 +427,12 @@ if (ui.BeginGamePanel("details", UiPanelStyle.Framed, 520, 0))
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_20
+namespace DocSnippets.docs_modding_game_look_ui_21
 {
     public sealed record Lantern(string Name, string Place, string Light, bool Lit);
     public sealed partial class Snippet : Mod
     {
-#line 485 "docs/kiln/modding/game-look-ui.md"
+#line 516 "docs/kiln/modding/game-look-ui.md"
 private readonly UiScrollList _list = new();
 
 private void DrawList(UiDraw ui, IReadOnlyList<Lantern> lanterns)
@@ -429,9 +451,9 @@ private void DrawList(UiDraw ui, IReadOnlyList<Lantern> lanterns)
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_21
+namespace DocSnippets.docs_modding_game_look_ui_22
 {
-    using static DocSnippets.docs_modding_game_look_ui_21.Stubs;
+    using static DocSnippets.docs_modding_game_look_ui_22.Stubs;
     internal static class Stubs
     {
         public static UiDraw ui => default!;
@@ -443,7 +465,7 @@ namespace DocSnippets.docs_modding_game_look_ui_21
     {
         public async Task Run()
         {
-#line 510 "docs/kiln/modding/game-look-ui.md"
+#line 541 "docs/kiln/modding/game-look-ui.md"
 _list.SetCaptions(rows.Select((r, i) => (r, i)).Where(x => x.r.Group is not null).Select(x => x.i));
 if (_list.Begin(ui, "stock", rows.Count, 60))
 {
@@ -457,9 +479,9 @@ if (_list.Begin(ui, "stock", rows.Count, 60))
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_22
+namespace DocSnippets.docs_modding_game_look_ui_23
 {
-    using static DocSnippets.docs_modding_game_look_ui_22.Stubs;
+    using static DocSnippets.docs_modding_game_look_ui_23.Stubs;
     internal static class Stubs
     {
         public static UiDraw ui => default!;
@@ -471,7 +493,7 @@ namespace DocSnippets.docs_modding_game_look_ui_22
     {
         public async Task Run()
         {
-#line 529 "docs/kiln/modding/game-look-ui.md"
+#line 560 "docs/kiln/modding/game-look-ui.md"
 if (ui.Card("world", new UiCardContent { Caption = "World", Title = "Springlands", Subtitle = "4 players" })) Open();
 if (ui.ItemSlotTile("fuel", Ui.ItemImage(_fuel), Color.FromRgba(0x78a1dbff))) PickFuel();
 _ = ui.Meter("lit", 0.5f, "3 / 6");
@@ -480,9 +502,9 @@ _ = ui.Meter("lit", 0.5f, "3 / 6");
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_23
+namespace DocSnippets.docs_modding_game_look_ui_24
 {
-#line 537 "docs/kiln/modding/game-look-ui.md"
+#line 568 "docs/kiln/modding/game-look-ui.md"
 public sealed class LanternKeeperMod : Mod
 {
     private static readonly string[] Lights = ["Moon white", "Ember", "Frost"];
@@ -526,9 +548,9 @@ public sealed class LanternKeeperMod : Mod
 #line default
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_25
+namespace DocSnippets.docs_modding_game_look_ui_26
 {
-    using static DocSnippets.docs_modding_game_look_ui_25.Stubs;
+    using static DocSnippets.docs_modding_game_look_ui_26.Stubs;
     internal static class Stubs
     {
         public static bool _changed => default!;
@@ -541,7 +563,7 @@ namespace DocSnippets.docs_modding_game_look_ui_25
         public async Task Run()
         {
             IDisposable? _actions;
-#line 723 "docs/kiln/modding/game-look-ui.md"
+#line 754 "docs/kiln/modding/game-look-ui.md"
 _actions = Ui.AddSettingsActions("lantern-keeper", new UiSettingsActions
 {
     Description = "Relight the nearby lanterns with your chosen light.",
@@ -557,10 +579,10 @@ _actions = Ui.AddSettingsActions("lantern-keeper", new UiSettingsActions
     }
 }
 
-namespace DocSnippets.docs_modding_game_look_ui_26
+namespace DocSnippets.docs_modding_game_look_ui_27
 {
     using Kiln;
-#line 781 "docs/kiln/modding/game-look-ui.md"
+#line 812 "docs/kiln/modding/game-look-ui.md"
 
 
 public sealed class LanternKeeper : Mod

@@ -1,1 +1,16 @@
 #nullable enable
+[KILNX033]Kiln.UiScreenOptions.TitleMark.get -> Kiln.UiTitleMark?
+[KILNX033]Kiln.UiScreenOptions.TitleMark.init -> void
+[KILNX033]Kiln.UiTitleMark
+[KILNX033]Kiln.UiTitleMark.Icon.get -> Kiln.ModIcon?
+[KILNX033]Kiln.UiTitleMark.Image.get -> Kiln.UiImage?
+[KILNX033]Kiln.UiTitleMark.IsKilnMark.get -> bool
+[KILNX033]Kiln.UiTitleMark.IsOwnerIcon.get -> bool
+[KILNX033]Kiln.UiWindowOptions.TitleMark.get -> Kiln.UiTitleMark?
+[KILNX033]Kiln.UiWindowOptions.TitleMark.init -> void
+[KILNX033]override Kiln.UiTitleMark.ToString() -> string!
+[KILNX033]static Kiln.UiTitleMark.KilnMark.get -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.Of(Kiln.ModIcon! icon) -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.Of(Kiln.UiImage? image) -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.OwnerIcon.get -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.implicit operator Kiln.UiTitleMark!(Kiln.UiImage? image) -> Kiln.UiTitleMark!

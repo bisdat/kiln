@@ -65,7 +65,11 @@ A manifest that already has an icon field is read first, and `mod-icon.png` is t
 or too large to be read).
 
 To draw your icon in your own window, use `ModIcons.Image(icon)` or `UiKit.ModPicture`
-([ui-kit.md](ui-kit.md#the-games-art-your-icon), since 0.2.0-dev.32.9).
+([ui-kit.md](ui-kit.md#the-games-art-your-icon), since 0.2.0-dev.32.9). Since 0.2.0-dev.32.37 your windows and screens in
+the game's look also show your icon in their title row on their own (`UiWindowOptions.TitleMark`, default
+`UiTitleMark.OwnerIcon`; `UiTitleMark.KilnMark` keeps Kiln's mark:
+[game-look-ui.md](game-look-ui.md#the-title-rows-mark-since-020-dev3237)). A mod without an icon keeps Kiln's mark there,
+not its engine's emblem.
 
 For tools: `kiln_manage::mod_icons` (Rust) and Kiln.Ui's `ModIcons` (C#, experimental KILNX033) apply these rules;
 `schema/fixtures/mod-icons/cases.json` holds the cases both are tested on. The emblems are in

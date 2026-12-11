@@ -35,8 +35,9 @@ A `Ui.Window` or `Ui.Screen` of a mod built for mod API 0.2.35 or later, in the 
 game's look unless the player picked another), is drawn in the game's look:
 
 - a solid reading surface (see-through only when the player chose the translucent look, or the window sets
-  `BackgroundAlpha`), the game's ornamented gold frame around it, and a title row with Kiln's mark, the window's title in
-  capitals and a close button;
+  `BackgroundAlpha`), the game's ornamented gold frame around it, and a title row with your mod's icon (Kiln's mark when
+  the mod has none, [The title row's mark](#the-title-rows-mark-since-020-dev3237)), the window's title in capitals and a
+  close button;
 - the plain ImGui drawn inside it (`ui.Button`, `ui.Checkbox`, tables) takes the game look's colours, paddings and the
   game's font: you don't have to change your drawing code;
 - `ui.Scale` inside it follows the game's own UI scale ([Sizes](#sizes-ui-units-and-the-scale));
@@ -58,6 +59,7 @@ lines](#toasts-server-notices-and-hud-lines). "Made for" is the mod API the mod 
 |---|---|
 | The world behind stays sharp (a utility kept open while playing, a window that is part of your HUD) | `Backdrop = false` (`UiWindowOptions`); a window with `Interactive = false` never blurs anything |
 | No title row (the frame stays) | `TitleBar = false` |
+| Kiln's mark, or a picture of yours, in the title row instead of your mod's icon | `TitleMark` ([The title row's mark](#the-title-rows-mark-since-020-dev3237)) |
 | Your own look instead of the frame | a theme of your own (`Theme`, [ui.md](../ui.md#mod-themes)) or `Style = UiStyle.Kiln`: such windows are drawn as before, without the frame |
 | A screen without the blur | `DimBackground = false` (`UiScreenOptions`) |
 
@@ -71,6 +73,35 @@ var tools = Ui.Window("Lantern tools", Draw, new UiWindowOptions
 
 There is no switch back to the 0.2.0-dev.32.1 look for a mod built for 0.2.35: pick a theme of your own if the frame does
 not suit your window.
+
+### The title row's mark (since 0.2.0-dev.32.37)
+
+The picture at the start of the title row is `UiWindowOptions.TitleMark` / `UiScreenOptions.TitleMark` (KILNX033, a
+`UiTitleMark`; GitHub issue 256):
+
+**The default changed in 0.2.0-dev.32.37:** a mod whose windows wear the frame and that ships an icon now shows its icon
+in their title rows, with no rebuild and no code change (before, every title row showed Kiln's mark). Set `TitleMark =
+UiTitleMark.KilnMark` to keep Kiln's mark. Kiln reads your icon once per load of your mod, off the render thread, when
+your first window or screen is made; until it is read (the first frame or two at most) the row shows Kiln's mark.
+
+| `TitleMark` | The title row shows |
+|---|---|
+| `UiTitleMark.OwnerIcon` (the default) | your mod's own icon (the manifest's `icon`, else `mod-icon.png` in the mod folder: [mod-icons.md](mod-icons.md)), the same picture the Mods page and the launcher show. A mod without an icon Kiln can read and draw keeps Kiln's mark (never the engine's default emblem) |
+| `UiTitleMark.KilnMark` (or `null`) | Kiln's mark, as before 0.2.0-dev.32.37 |
+| `UiTitleMark.Of(image)`, or a `UiImage` itself | any image: `Ui.LoadImage`, `Ui.ItemImage`, `UiGameArt.Image`, another mod's picture. A null image is Kiln's mark |
+| `UiTitleMark.Of(modIcon)` | a `ModIcon` (`ModIcons.Of`, `ModIcons.For`, `ModIcons.Default`): its image looked up each frame, so prefer it to `ModIcons.Image(icon)` for a window that lives long |
+
+```csharp
+var weather = Ui.Window("Weather", Draw, new UiWindowOptions());                              // your mod's icon
+var tools = Ui.Window("Tools", DrawTools, new UiWindowOptions { TitleMark = UiTitleMark.KilnMark });  // Kiln's mark
+var log = Ui.Window("Log", DrawLog, new UiWindowOptions { TitleMark = Ui.LoadImage("log-mark.png") }); // a picture of yours
+```
+
+Kiln keeps a reference to your image, it does not own it: the mark shows while the image lives, and the title row falls
+back to Kiln's mark once you dispose the image (or your mod unloads). Kiln's own images (`ModIcons.Image`, `Ui.ItemImage`,
+`UiGameArt.Image`) are never freed by your Dispose. The mark only shows where the window wears the frame with a title row:
+not with `TitleBar = false`, a theme of your own, `UiStyle.Kiln`, `ClassicLook`, a full-screen screen, or for a mod made
+for an older mod API.
 
 ## Sizes: UI units and the scale
 

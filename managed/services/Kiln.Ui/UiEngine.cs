@@ -762,7 +762,7 @@ internal static unsafe partial class UiEngine
         if (chrome)
         {
             shown = UiWindowChrome.Begin(w.Key, UiWindowChrome.Caption(w.Title), flags, o.TitleBar, (flags & ImGuiFlags.NoMouseInputs) == 0,
-                UiWindowChrome.PanelAlpha(o.BackgroundAlpha, o.Style), out var closed);
+                UiWindowChrome.PanelAlpha(o.BackgroundAlpha, o.Style), out var closed, UiWindowChrome.MarkOf(w));
             if (closed) open = false;
         }
         else shown = ui.BeginWindow(w.Key, ref open, flags);
@@ -848,7 +848,7 @@ internal static unsafe partial class UiEngine
             if (chrome)
             {
                 visible = UiWindowChrome.Begin($"{s.Title}{s.Id}", UiWindowChrome.Caption(s.Title.ToString()), flags, o.TitleBar, o.CloseButton,
-                    UiWindowChrome.PanelAlpha(null, o.Style), out var closed);
+                    UiWindowChrome.PanelAlpha(null, o.Style), out var closed, UiWindowChrome.MarkOf(s));
                 if (closed) keep = false;
             }
             else visible = o.CloseButton && !o.FullScreen ? ui.BeginWindow($"{s.Title}{s.Id}", ref keep, flags) : ui.BeginWindowNoClose($"{s.Title}{s.Id}", flags);

@@ -27,6 +27,8 @@ public sealed unsafe class WindowChromeTests : IDisposable
     private static readonly List<(uint Anchor, string Text, uint Color)> HudLines = [];
     private static readonly List<(ulong Icon, string Value)> HudParts = [];
     private static readonly List<(string Name, string Caption, uint Flags, uint WindowFlags, float Alpha)> Begun = [];
+    private static readonly List<ulong> Marks = [];
+    private static ulong _nextImage = 700;
     private static uint _beginResult;
     private static int _ends;
     private static readonly List<uint> Classic = [];
@@ -70,6 +72,7 @@ public sealed unsafe class WindowChromeTests : IDisposable
     private static uint Begin(NativeStr name, ChromeNative.Window* w)
     {
         Begun.Add((name.ToString(), w->Caption.ToString(), w->Flags, w->WindowFlags, w->PanelAlpha));
+        Marks.Add(w->Mark);
         return _beginResult;
     }
 
@@ -130,6 +133,8 @@ public sealed unsafe class WindowChromeTests : IDisposable
         HudLines.Clear();
         HudParts.Clear();
         Begun.Clear();
+        Marks.Clear();
+        ModIcons.ResetForTests();
         Classic.Clear();
         Styles.Clear();
         FontSizes.Clear();
@@ -141,6 +146,7 @@ public sealed unsafe class WindowChromeTests : IDisposable
 
     public void Dispose()
     {
+        ModIcons.ResetForTests();
         Backend.Current = _previous;
         UiWindowChrome.ResetForTests();
         UiNative.ResetForTests();
@@ -691,6 +697,335 @@ public sealed unsafe class WindowChromeTests : IDisposable
         {
             line.Dispose();
             other.Dispose();
+        }
+    }
+
+    // ---- the title row's mark (UiTitleMark, GitHub issue 256) ----
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static ulong ImageLoad(ulong owner, void* data, nuint len) => ++_nextImage;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte ImageSize(ulong h, uint* w, uint* hh)
+    {
+        *w = 256;
+        *hh = 256;
+        return 1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ImageFree(ulong h) { }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static ulong ImageLoadNothing(ulong owner, void* data, nuint len) => 0;
+
+    /// <summary>kiln.ui's image slots: every PNG decodes to a new handle (or none).</summary>
+    private static void FakeImages(bool decode = true)
+    {
+        ref var t = ref FakeUiTable.Table->Base.Base.Base;
+        t.ImageLoad = decode ? &ImageLoad : &ImageLoadNothing;
+        t.ImageSize = &ImageSize;
+        t.ImageFree = &ImageFree;
+    }
+
+    /// <summary>A mod made for the redesign whose folder has <paramref name="icon"/> as its mod-icon.png (null: no icon).</summary>
+    private static ModContext ModWithIcon(string id, byte[]? icon)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "kiln-mark-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        if (icon is not null) File.WriteAllBytes(Path.Combine(dir, ModIcons.Convention), icon);
+        var m = HostAccess.CreateContext(new ModInfo(id, id, "1.0.0", dir), 0, dir);
+        m.BuiltForApi = new Version(0, 2, 56);
+        return m;
+    }
+
+    private static ulong MarkOfWindow(UiWindowOptions options, ModContext? owner)
+    {
+        UiEngine.DrawContext.Frame = new UiNative.Frame { DpiScale = 1, Number = 31 };
+        var w = UiEngine.AddWindow(new UiWindow("Weather", _ => { }, options, owner));
+        // the window started its owner's icon read when it was made (off the render thread): wait for it, as a game frame
+        // that comes a little later would find it read
+        if (owner is not null && options.TitleMark is { IsOwnerIcon: true }) Assert.True(UiTitleMark.ReadOwnerIcon(owner).Wait(10_000));
+        try
+        {
+            Marks.Clear();
+            UiEngine.DrawWindow(UiEngine.DrawContext, w);
+            return Assert.Single(Marks);
+        }
+        finally
+        {
+            w.Dispose();
+            UiEngine.DrawContext.RestoreLooks(0);
+        }
+    }
+
+    [Fact]
+    public void Begin_hands_the_title_marks_image_to_kiln_ui()
+    {
+        Assert.True(UiWindowChrome.Begin("Weather###kiln.w9", "Weather", 0, titleRow: true, closeButton: true, 1, out _, mark: 4242));
+        Assert.Equal(4242ul, Assert.Single(Marks));
+        UiWindowChrome.End();
+        Assert.True(UiWindowChrome.Begin("Weather###kiln.w9", "Weather", 0, titleRow: true, closeButton: true, 1, out _));
+        Assert.Equal(0ul, Marks[^1]);  // no mark given: Kiln's own (kiln_ui_chrome.h: 0)
+        UiWindowChrome.End();
+    }
+
+    [Fact]
+    public void A_mods_window_shows_its_own_icon_in_the_title_row_by_default()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var mod = ModWithIcon("time-and-weather", Kiln.ModIconsTests.ModIconsTests.Png(256, 256));
+        try
+        {
+            Assert.True(new UiWindowOptions().TitleMark!.IsOwnerIcon);
+            Assert.True(new UiScreenOptions().TitleMark!.IsOwnerIcon);
+            var icon = ModIcons.For("kiln", mod.Info.Directory);
+            Assert.False(icon.IsDefault);
+            var mark = MarkOfWindow(new UiWindowOptions(), mod);
+            Assert.NotEqual(0ul, mark);
+            Assert.Equal(ModIcons.Image(icon)!.Handle, mark);  // the same image Kiln's Mods page draws
+            // the same for a screen
+            var read = UiTitleMark.ReadOwnerIcon(mod);
+            var screen = UiEngine.AddScreen(new UiScreen("Weather screen", _ => { }, new UiScreenOptions { DimBackground = false }, mod));
+            Assert.Same(read, UiTitleMark.ReadOwnerIcon(mod));  // one read per loaded mod, shared by its windows and screens
+            try
+            {
+                Marks.Clear();
+                UiEngine.DrawContext.Frame = new UiNative.Frame { DpiScale = 1, Number = 32 };
+                screen.Open();
+                UiEngine.DrawScreens(UiEngine.DrawContext);
+                Assert.Equal(mark, Assert.Single(Marks));
+            }
+            finally
+            {
+                screen.Close();
+                screen.Dispose();
+                UiEngine.DrawContext.RestoreLooks(0);
+            }
+        }
+        finally
+        {
+            Directory.Delete(mod.Info.Directory, true);
+        }
+    }
+
+    [Fact]
+    public void A_window_opts_back_into_kilns_mark()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var mod = ModWithIcon("time-and-weather", Kiln.ModIconsTests.ModIconsTests.Png(256, 256));
+        try
+        {
+            Assert.Equal(0ul, MarkOfWindow(new UiWindowOptions { TitleMark = UiTitleMark.KilnMark }, mod));
+            Assert.Equal(0ul, MarkOfWindow(new UiWindowOptions { TitleMark = null }, mod));  // null: Kiln's mark too
+            UiImage? none = null;
+            UiTitleMark fromNull = none;  // a null image (ModIcons.Image on a server) converts to Kiln's mark
+            Assert.Same(UiTitleMark.KilnMark, fromNull);
+            Assert.True(UiTitleMark.KilnMark.IsKilnMark);
+            Assert.Equal("Kiln's mark", UiTitleMark.KilnMark.ToString());
+        }
+        finally
+        {
+            Directory.Delete(mod.Info.Directory, true);
+        }
+    }
+
+    [Fact]
+    public void A_mod_without_a_usable_icon_and_kilns_own_windows_keep_kilns_mark()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var bare = ModWithIcon("no-icon", null);
+        var broken = ModWithIcon("broken-icon", [1, 2, 3, 4]);  // not a PNG: the emblem would show, never in the title row
+        var undecodable = ModWithIcon("undecodable", Kiln.ModIconsTests.ModIconsTests.Png(256, 256));
+        try
+        {
+            Assert.Equal(0ul, MarkOfWindow(new UiWindowOptions(), bare));
+            Assert.Equal(0ul, MarkOfWindow(new UiWindowOptions(), broken));
+            Assert.Equal(0ul, MarkOfWindow(new UiWindowOptions(), null));  // Kiln's own window
+            FakeImages(decode: false);  // a PNG the overlay cannot decode: Kiln's mark, not the engine's emblem
+            Assert.Equal(0ul, MarkOfWindow(new UiWindowOptions(), undecodable));
+        }
+        finally
+        {
+            Directory.Delete(bare.Info.Directory, true);
+            Directory.Delete(broken.Info.Directory, true);
+            Directory.Delete(undecodable.Info.Directory, true);
+        }
+    }
+
+    [Fact]
+    public void A_window_shows_any_image_as_its_mark_while_the_image_lives()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var mod = ModWithIcon("time-and-weather", null);
+        try
+        {
+            var picture = new UiImage { Handle = 555, Width = 64, Height = 64 };
+            Assert.Equal(555ul, MarkOfWindow(new UiWindowOptions { TitleMark = picture }, mod));  // a UiImage converts
+            var mark = UiTitleMark.Of(picture);
+            Assert.Same(picture, mark.Image);
+            Assert.Equal(555ul, MarkOfWindow(new UiWindowOptions { TitleMark = mark }, mod));
+            // another mod's picture, looked up each frame
+            var emblem = ModIcons.Default("xhl");
+            Assert.Equal(ModIcons.Image(emblem)!.Handle, MarkOfWindow(new UiWindowOptions { TitleMark = UiTitleMark.Of(emblem) }, mod));
+            Assert.Throws<ArgumentNullException>(() => UiTitleMark.Of((ModIcon)null!));
+            // disposed (its handle gone): Kiln's mark, never a freed handle
+            picture.Dispose();
+            Assert.Equal(0ul, picture.Handle);
+            Assert.Equal(0ul, MarkOfWindow(new UiWindowOptions { TitleMark = mark }, mod));
+            // the mark only reaches a framed window: the classic look has no title row of Kiln's
+            Marks.Clear();
+            var classic = UiEngine.AddWindow(new UiWindow("Fixed", _ => { }, new UiWindowOptions { ClassicLook = true, TitleMark = UiTitleMark.Of(new UiImage { Handle = 9 }) }, mod));
+            try
+            {
+                UiEngine.DrawWindow(UiEngine.DrawContext, classic);
+                Assert.Empty(Marks);
+            }
+            finally
+            {
+                classic.Dispose();
+                UiEngine.DrawContext.RestoreLooks(0);
+            }
+        }
+        finally
+        {
+            Directory.Delete(mod.Info.Directory, true);
+        }
+    }
+
+    [Fact]
+    public void The_owners_icon_is_read_off_the_render_thread_once_per_loaded_mod()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var png = Kiln.ModIconsTests.ModIconsTests.Png(256, 256);
+        var mod = ModWithIcon("time-and-weather", png);
+        var other = ModWithIcon("other", png);
+        try
+        {
+            // a window that keeps Kiln's mark reads nothing; one with the default starts the read when it is made
+            var plain = new UiWindow("Plain", _ => { }, new UiWindowOptions { TitleMark = UiTitleMark.KilnMark }, other);
+            Assert.False(UiTitleMark.OwnerIconStarted(other));
+            var w = new UiWindow("Weather", _ => { }, new UiWindowOptions(), mod);
+            Assert.True(UiTitleMark.OwnerIconStarted(mod));
+            var read = UiTitleMark.ReadOwnerIcon(mod);
+            var second = new UiScreen("Weather screen", _ => { }, new UiScreenOptions(), mod);
+            Assert.Same(read, UiTitleMark.ReadOwnerIcon(mod));
+            Assert.True(read.Wait(10_000));
+            var first = MarkOfWindow(new UiWindowOptions(), mod);
+            Assert.NotEqual(0ul, first);
+            // a hot reload is a new ModContext: a changed icon is read again and shows
+            var reloaded = HostAccess.CreateContext(new ModInfo("time-and-weather", "time-and-weather", "1.0.1", mod.Info.Directory), 0, mod.Info.Directory);
+            reloaded.BuiltForApi = mod.BuiltForApi;
+            File.WriteAllBytes(Path.Combine(mod.Info.Directory, ModIcons.Convention), Kiln.ModIconsTests.ModIconsTests.Png(128, 128));
+            var again = MarkOfWindow(new UiWindowOptions(), reloaded);
+            Assert.NotEqual(0ul, again);
+            Assert.NotEqual(first, again);
+            Assert.NotSame(read, UiTitleMark.ReadOwnerIcon(reloaded));
+            Assert.Equal((128, 128), ModIcons.PngSize(UiTitleMark.ReadOwnerIcon(reloaded).Result!.Png.Span));
+            plain.Dispose();
+            w.Dispose();
+            second.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(mod.Info.Directory, true);
+            Directory.Delete(other.Info.Directory, true);
+        }
+    }
+
+    [Fact]
+    public void The_mark_follows_kilns_icon_cache_when_it_lets_a_picture_go()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var mod = ModWithIcon("time-and-weather", Kiln.ModIconsTests.ModIconsTests.Png(256, 256));
+        try
+        {
+            var before = MarkOfWindow(new UiWindowOptions(), mod);
+            var icon = ModIcons.Default("eml");
+            var emblem = MarkOfWindow(new UiWindowOptions { TitleMark = UiTitleMark.Of(icon) }, mod);
+            ModIcons.ResetForTests();  // as the 256-picture cache drops the mods' pictures: the next frame makes them again
+            var after = MarkOfWindow(new UiWindowOptions(), mod);
+            Assert.NotEqual(0ul, after);
+            Assert.NotEqual(before, after);
+            Assert.Equal(ModIcons.Image(ModIcons.For("kiln", mod.Info.Directory))!.Handle, after);
+            Assert.NotEqual(emblem, MarkOfWindow(new UiWindowOptions { TitleMark = UiTitleMark.Of(icon) }, mod));
+        }
+        finally
+        {
+            Directory.Delete(mod.Info.Directory, true);
+        }
+    }
+
+    [Fact]
+    public void Another_mods_image_as_the_mark_falls_back_to_kilns_when_that_mod_unloads()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var mod = ModWithIcon("time-and-weather", null);
+        var lender = ModWithIcon("lender", null);
+        try
+        {
+            // what Ui.LoadImage makes for a mod: an image it owns, tracked so its unload frees it
+            UiImage? picture = new UiImage { Handle = 777, Owner = lender, Width = 64, Height = 64 };
+            UiEngine.TrackImage(picture);
+            var options = new UiWindowOptions { TitleMark = picture };
+            var shown = MarkOfWindow(options, mod);
+            Assert.NotEqual(0ul, shown);
+            Assert.Equal(picture!.Handle, shown);
+            lender.Retire();  // its images are freed with it
+            Assert.Equal(0ul, picture.Handle);
+            Assert.Equal(0ul, MarkOfWindow(options, mod));
+        }
+        finally
+        {
+            Directory.Delete(mod.Info.Directory, true);
+            Directory.Delete(lender.Info.Directory, true);
+        }
+    }
+
+    [Fact]
+    public void An_item_image_as_the_mark_draws_the_items_icon_from_kilns_cache()
+    {
+        UiWindowChrome.LookOverride = UiLook.Game;
+        FakeImages();
+        var logs = Guid.Parse("3f4093ae-75ed-4e5d-bd0b-784ba83b88f5");
+        var item = new ItemId(NewContent.IdOf(logs));
+        ulong uploads = 900;
+        ItemIcons.ResetForTests();
+        ItemIcons.Synchronous = true;
+        ItemIcons.Session = () => 1;
+        ItemIcons.GameItem = id => id.Value == item.Value ? logs : null;
+        ItemIcons.Defined = _ => null;
+        ItemIcons.IconState = _ => 0;
+        ItemIcons.Decode = (g, bucket) => (new byte[bucket * bucket * 4], bucket, bucket);
+        ItemIcons.Upload = (px, w, h) => ++uploads;
+        ItemIcons.Free = _ => { };
+        ItemIcons.ImageState = _ => 2;  // KILN_UI_IMAGE_READY
+        var mod = ModWithIcon("time-and-weather", null);
+        try
+        {
+            var image = ItemIcons.View(item);  // Ui.ItemImage
+            Assert.NotNull(image);
+            Assert.Equal(0ul, image!.Handle);  // an item image has no handle of its own
+            var options = new UiWindowOptions { TitleMark = image };
+            var first = MarkOfWindow(options, mod);
+            Assert.Equal(ItemIcons.Placeholder(), first);  // the first frame: the placeholder while it loads
+            Assert.NotEqual(0ul, first);
+            var loaded = MarkOfWindow(options, mod);
+            Assert.NotEqual(0ul, loaded);
+            Assert.NotEqual(first, loaded);
+            Assert.Equal(ItemIcons.Handle(item, UiTitleMark.ItemPixels, out _, out _), loaded);
+        }
+        finally
+        {
+            ItemIcons.ResetForTests();
+            Directory.Delete(mod.Info.Directory, true);
         }
     }
 }

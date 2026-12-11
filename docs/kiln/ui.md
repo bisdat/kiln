@@ -1001,8 +1001,8 @@ w.Toggle();   // Show / Hide / Open = true; the X button closes it too
   ([Placing screens and windows](#placing-screens-and-windows-since-020-dev3111-mod-api-0220)).
 - A window belongs to its mod and goes away when the mod unloads. A draw that throws 5 times closes the window.
 - **The game's look** (since 0.2.0-dev.32.2): a window or screen of a mod built for mod API 0.2.35 or later, in the
-  player's look, is drawn in the game's own frame (a solid surface, the ornamented gold frame, a title row with Kiln's mark
-  and a close button), its plain ImGui takes the game look's colours and font, `ui.Scale` follows the game's UI scale, and
+  player's look, is drawn in the game's own frame (a solid surface, the ornamented gold frame, a title row with the mod's
+  icon, or Kiln's mark (`UiWindowOptions.TitleMark`, since 0.2.0-dev.32.37), and a close button), its plain ImGui takes the game look's colours and font, `ui.Scale` follows the game's UI scale, and
   the world behind is blurred while it takes input (`UiWindowOptions.Backdrop` opts out). Windows of mods built for an
   older mod API keep their 0.2.0-dev.32.1 look. The guide, with the widget set: [modding/game-look-ui.md](modding/game-look-ui.md).
 
@@ -1236,6 +1236,10 @@ draw it, without the frame.
   `Ui.Screen` that does not say `ClassicLook` in such a build.
 - `UiWindowOptions.Backdrop = false` (KILNX033) keeps the world sharp behind a window that takes input (The world behind,
   below).
+- `UiWindowOptions.TitleMark` / `UiScreenOptions.TitleMark` (KILNX033, since 0.2.0-dev.32.37): the picture at the start of
+  the frame's title row. Default `UiTitleMark.OwnerIcon`, the mod's own icon (Kiln's mark when it has none);
+  `UiTitleMark.KilnMark` keeps Kiln's mark; `UiTitleMark.Of(image)` or a `UiImage` shows any image while it lives
+  ([game-look-ui.md](modding/game-look-ui.md#the-title-rows-mark-since-020-dev3237)).
 - **Keeping the classic look:** `UiWindowOptions.ClassicLook = true` / `UiScreenOptions.ClassicLook = true` (KILNX033) draws
   the window or screen exactly as an older mod's: the classic game look at the DPI scale, ImGui's own title bar, no frame,
   `ui.Scale` the DPI scale, and `ui.Look(...)` inside classic too. Use it for a window laid out in fixed pixels times

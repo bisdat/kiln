@@ -135,7 +135,10 @@ load it instead of failing at the first call. Pages: `docs/kiln/modding/game-loo
 `docs/kiln/modding/mod-icons.md`; `docs/kiln/kiln-menu.md` shows players the menu. Not yet seen in a real game with a mod's own page.
 - **The window.** A `Ui.Window` or `Ui.Screen` of a mod built for 0.2.35 or later gets the game's frame, a title row with a close
   button, a solid reading surface, the world dimmed and blurred behind it (`UiWindowOptions.Backdrop = false` keeps it sharp,
-  `TitleBar = false` drops the title row) and the player's UI scale. Plain ImGui drawn inside takes the look's colours and font:
+  `TitleBar = false` drops the title row) and the player's UI scale. dev.32.37+: the title row shows the mod's own icon
+  (`UiWindowOptions.TitleMark` / `UiScreenOptions.TitleMark`, KILNX033, default `UiTitleMark.OwnerIcon`; Kiln's mark when the
+  mod has no icon; a default change, no rebuild needed); `TitleMark = UiTitleMark.KilnMark` keeps Kiln's mark, `UiTitleMark.Of(image)` or a `UiImage` shows any
+  image while it lives (Kiln does not own it), `UiTitleMark.Of(ModIcons.Of(id))` another mod's picture. Plain ImGui drawn inside takes the look's colours and font:
   `ui.TokenLook()`. Leave `Style` at `UiStyle.Player` and define no theme: a custom `UiThemeSpec` takes the frame away. A screen's
   width and height are capped at the display since 0.2.37, so a 1560 x 860 page still fits at the largest Kiln size.
 - **The pieces.** Sizes are UI units (pixels at 1920 x 1080, times `ui.Scale`). `UiGameLook` gives the tokens (`UiToken`, `UiMetric`),
