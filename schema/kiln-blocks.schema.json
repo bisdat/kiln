@@ -756,6 +756,8 @@
         "onImpact": { "$ref": "#/$defs/effects", "description": "At the place it stops, which has no target of its own: use an area." },
         "onHit": { "$ref": "#/$defs/effects", "description": "On the creature it strikes, if it struck one." },
         "pierce": { "type": "integer", "minimum": 0, "maximum": 8, "description": "How many creatures it flies through, each struck once (onHit on each), before the next one stops it. Needs onHit. Anything that is not a creature stops it at once." },
+        "count": { "type": "integer", "minimum": 1, "maximum": 255, "description": "How many fly at each shot, fanned out by spread: a staff spell's, a wand attack's or an arrow's (default 1). Extra ones are free. Since 0.2.0-dev.32.37." },
+        "spread": { "type": "number", "description": "Degrees between the extra ones: +spread, -spread, +2 x spread, ... (default 5). Since 0.2.0-dev.32.37." },
         "homing": {
           "type": "object",
           "description": "It turns toward what it was aimed at, as the game's homing projectiles do.",

@@ -212,7 +212,7 @@ How a spell, a wand's attack or an ability gets there. A spell's staff and a wan
 
 | Delivery | Reaches | JSON `type` |
 |---|---|---|
-| `ProjectileBlock` | `Speed`, `Gravity`, `Range`, `Look`, `OnImpact` where it stops, `OnHit` on what it strikes, `Homing`, `Pierce` (it flies through that many creatures, 0..8, `OnHit` on each once, and stops at the next or at anything that is not a creature) | `projectile` |
+| `ProjectileBlock` | `Speed`, `Gravity`, `Range`, `Look`, `OnImpact` where it stops, `OnHit` on what it strikes, `Homing`, `Pierce` (it flies through that many creatures, 0..8, `OnHit` on each once, and stops at the next or at anything that is not a creature), `Count` and `Spread` ([Multishot](#multishot)) | `projectile` |
 | `SelfBlock` | The caster | `self` |
 | `AroundBlock` | Everyone within `Radius` of the caster | `around` |
 | `ConeBlock` | Everyone within `Range`, inside the whole aperture `Angle` (0 < angle ≤ 360 degrees); 360 reaches all around, and with `Affects` friends the caster too, as `around` does (below 360 the caster is never in its own cone) | `cone` |
@@ -260,6 +260,15 @@ allies after the caster or an ally.
   `Vfx` (a VFX it carries in place of the template's own, with its `parameters`, `tint` and `size` as on every VFX route;
   the template must have a VFX component) and `Tweak` (any other
   field of the copy: `ModelResource.model` for another model). The template itself is unchanged.
+
+### Multishot
+Since 0.2.0-dev.32.37 a projectile's `Count` (1..255) is how many fly at each shot, `Spread` the degrees between the extra
+ones (the first turns by +Spread, the second by -Spread, the third by +2 x Spread; default 5): a fan of five fire bolts is
+`new ProjectileBlock { Count = 5, Spread = 12, ... }` (JSON `"count": 5, "spread": 12`). It is the game's own shot: Kiln's
+`Combat.OnRelease` sets the count of the staff spell's, the wand attack's or the arrow's spawn event, so every client sees
+them and the extra ones take no more charges or arrows. The Multi Shot skills' own extra arrows stay the game's. An
+ability's or a creature attack's projectile is spawned by Kiln, not fired by the game: a count there is an error by name.
+Projectiles one after another (a volley) are not there yet.
 
 ## Abilities
 Cast on a key, a chat command, an item, or from code with `Abilities.Cast(caster, "<mod>:<name>")`:

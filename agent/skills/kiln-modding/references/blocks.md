@@ -153,3 +153,8 @@ a Kiln.CreatureControl hold on a creature, root on a player (no player input loc
 Stats: `modifies` acts on NPC holders too (where their kind has the attribute group); `healing` is healing done;
 negative `resist-*` = more damage taken; fall damage = C# `EntityFallEvent.Damage`. Docs: `docs/kiln/modding/blocks.md`
 "Statuses".
+
+## Multishot (0.2.0-dev.32.37)
+
+`ProjectileBlock.Count` (1..255) + `Spread` (degrees between extras, default 5) on a staff spell, a wand attack or an arrow:
+the game's own shot through `Combat.OnRelease`, extras free. Abilities and creature attacks: error (Kiln spawns those).

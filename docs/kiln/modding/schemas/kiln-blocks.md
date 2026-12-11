@@ -1321,6 +1321,7 @@ It flies. What it strikes gets onHit, and where it stops onImpact happens.
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `count` | integer |  | How many fly at each shot, fanned out by spread: a staff spell's, a wand attack's or an arrow's (default 1). Extra ones are free. Since 0.2.0-dev.32.37. min 1 max 255 |
 | `gravity` | number |  | 0 flies straight, 1 falls like a thrown stone (default 0.1). |
 | `homing` | object |  | It turns toward what it was aimed at, as the game's homing projectiles do. |
 | `look` | `"ice-bolt"` \| `"fireball"` |  |  |
@@ -1329,6 +1330,7 @@ It flies. What it strikes gets onHit, and where it stops onImpact happens.
 | `pierce` | integer |  | How many creatures it flies through, each struck once (onHit on each), before the next one stops it. Needs onHit. Anything that is not a creature stops it at once. min 0 max 8 |
 | `range` | number |  | Metres before it fizzles (default 150). |
 | `speed` | number |  | Metres per second (default 30). |
+| `spread` | number |  | Degrees between the extra ones: +spread, -spread, +2 x spread, ... (default 5). Since 0.2.0-dev.32.37. |
 | `tweak` | [tweak](#tweak) |  |  |
 | `type` | `"projectile"` | yes |  |
 | `vfx` | [vfx](#vfx) |  |  |
