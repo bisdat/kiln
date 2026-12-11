@@ -13,6 +13,8 @@
 //  - shelter: a Combat.Shelter hold (no one's target);
 //  - breakOnAction: the status's buff is taken off when its holder attacks, casts or uses an item (PlayerActionEvent) or deals a hit (EntityDamagedEvent),
 //    from the second step after it started (the action that applied it does not count).
+// A shield's pool is shown on its holder's health bars (Kiln.Ui's ShieldBarsRuntime, one source per status: it goes to every Kiln client) as it starts,
+// as hits take from it, and until it ends or its holder goes.
 namespace Kiln;
 
 internal static class StatusControls
@@ -24,8 +26,11 @@ internal static class StatusControls
     /// <param name="Types">The damage it absorbs; null: every type.</param>
     /// <param name="OnAbsorb">The program that runs OnAbsorb on whoever dealt the hit (its target variable is the configs' <see cref="EffectEmitter.CfgTarget"/>).</param>
     /// <param name="Stun">A creature that has it is held still.</param>
-    internal sealed record Spec(string Mod, string Status, int? Absorb, DamageType[]? Types, Guid? OnAbsorb, bool Stun)
+    /// <param name="ShieldColor">The shield's colour on health bars, 0xRRGGBBAA (<see cref="AbsorbBlock.Color"/>); null: <see cref="Ui.ShieldBars.DefaultColor"/>.</param>
+    internal sealed record Spec(string Mod, string Status, int? Absorb, DamageType[]? Types, Guid? OnAbsorb, bool Stun, uint? ShieldColor = null)
     {
+        /// <summary>The colour its pool shows in on health bars.</summary>
+        public uint BarColor => ShieldColor ?? Ui.ShieldBars.DefaultColor.Rgba;
         /// <summary>A player who has it is invisible (<see cref="StatusBlock.Invisible"/>).</summary>
         public bool Invisible { get; init; }
         /// <summary>A player who has it is sheltered (<see cref="StatusBlock.Shelter"/>).</summary>
@@ -136,6 +141,7 @@ internal static class StatusControls
                 ends.Add((k.Entity, k.Tag, gone[k.Tag]));
             }
             release = Unwanted(entities);
+            foreach (var t in gone) ShieldBarsRuntime.RemoveSource(ShieldBarsRuntime.StatusSource(t));
         }
         foreach (var l in release) Release(l);
         EndExtras(ends);
@@ -223,6 +229,7 @@ internal static class StatusControls
             {
                 Holders.Remove(k);
                 if (Specs.TryGetValue(k.Tag, out var spec)) ends.Add((k.Entity, k.Tag, spec));
+                ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(k.Tag), null, entity.Value, 0, 0);
             }
             if (Holds.Remove(entity.Value, out var l)) release = l;
         }
@@ -273,6 +280,7 @@ internal static class StatusControls
                 Holders.Remove((holder.Value, tag));
                 // one stun of several ending leaves the hold to the others
                 release = Unwanted([holder.Value]);
+                if (spec.Absorb != null) ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, holder.Value, 0, 0);
             }
             else
             {
@@ -282,6 +290,8 @@ internal static class StatusControls
                 held.Pool = spec.Absorb ?? 0;
                 held.Since = ServiceTick.Step;
                 held.Breaking = false;
+                if (spec.Absorb != null)
+                    ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, holder.Value, held.Pool, spec.BarColor);
             }
         }
         if (release != null) foreach (var l in release) Release(l);
@@ -485,6 +495,8 @@ internal static class StatusControls
                 held.Pool -= absorbed;
                 e.Amount -= absorbed;
                 (done ??= []).Add((spec, absorbed));
+                // the bar shows what is left (0: the shield is used up and leaves the bar; the status may run on)
+                ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(key.Tag), null, target, held.Pool, spec.BarColor);
                 if (e.Amount <= 0) break;
             }
         }

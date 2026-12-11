@@ -261,4 +261,142 @@ private:
     std::atomic<uint32_t> frames_left_{0};
 };
 
+// ---- Shields (absorbs) on health bars ----
+
+// Everything from sigdb ui-shield-bars.json (-1 = not resolved). Own: the resource bar's fields the widget's rising segment
+// is drawn from. Over-head: the cached health widget's entity and max, and the trail colour's slot in the colour block the
+// over-head fill helper takes.
+struct ShieldLayout {
+    int64_t bar_scale = -1;    // float: the bar's full width in fill units (max / range)
+    int64_t bar_fill = -1;     // float: the drawn (animated) fill, fill units
+    int64_t bar_trail = -1;    // float: the trail's end, fill units
+    int64_t bar_falling = -1;  // u8: the trail is a falling one (drawn before the fill, the style's falling colour)
+    int64_t bar_rising = -1;   // u8: the bar draws a rising segment (after the fill, the style's rising colour)
+    int64_t style_rising = -1; // {ABGR u32, strength f32}: the style's rising segment colour
+};
+
+inline bool shield_layout_fits(const ShieldLayout& l) {
+    auto in = [](int64_t v, int64_t lo, int64_t hi) { return v >= lo && v <= hi; };
+    if (!in(l.bar_scale, 0, 0x400) || !in(l.bar_fill, 0, 0x400) || !in(l.bar_trail, 0, 0x400) ||
+        !in(l.bar_falling, 0, 0x400) || !in(l.bar_rising, 0, 0x400) || !in(l.style_rising, 0, 0x1000)) {
+        return false;
+    }
+    // four distinct fields of the bar, the floats 4 bytes apart at least
+    const int64_t f[3] = {l.bar_scale, l.bar_fill, l.bar_trail};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < i; ++j)
+            if (f[i] < f[j] + 4 && f[j] < f[i] + 4) return false;
+    return l.bar_falling != l.bar_rising;
+}
+
+struct OverheadLayout {
+    int64_t w_entity = -1;      // u32: the widget's entity id
+    int64_t w_max_health = -1;  // u32: the widget's max health
+    int64_t trail_colour = -1;  // the trail colour's slot in the fill helper's colour block
+};
+constexpr uint32_t kOverheadColoursMax = 0x40;  // the colour block Kiln copies (the game's is 0x30)
+
+inline bool overhead_layout_fits(const OverheadLayout& l) {
+    return l.w_entity >= 0 && l.w_entity <= 0x400 && l.w_max_health >= 0 && l.w_max_health <= 0x400 &&
+           l.trail_colour >= 0 && l.trail_colour + 8 <= static_cast<int64_t>(kOverheadColoursMax) &&
+           (l.trail_colour % 4) == 0;
+}
+
+// Kiln's 0xRRGGBBAA as the game's packed ABGR (keen::UiColor).
+inline uint32_t abgr_of_rgba(uint32_t rgba) {
+    return (rgba >> 24) | ((rgba >> 8) & 0xff00u) | ((rgba << 8) & 0xff0000u) | (rgba << 24);
+}
+
+// Where a shield sits on a bar, as fractions of the bar's full width: the fill drawn and the segment [fill, end].
+// It follows the health; a shield that does not fit before the bar's end sits at the end and covers the last of the
+// health (fill shown shorter by the overflow), so the segment is always the shield's own length (at most the whole bar).
+struct Segment {
+    bool ok = false;
+    float fill = 0.0f;
+    float end = 0.0f;
+};
+
+inline Segment shield_segment(float fill, int32_t shield, int32_t max) {
+    Segment s{};
+    if (shield <= 0 || max <= 0 || !std::isfinite(fill)) return s;
+    const float f = (std::min)((std::max)(fill, 0.0f), 1.0f);
+    const float len = (std::min)(static_cast<float>(shield) / static_cast<float>(max), 1.0f);
+    if (!(len > 0.0f) || !std::isfinite(len)) return s;
+    s.ok = true;
+    if (f + len <= 1.0f) {
+        s.fill = f;
+        s.end = f + len;
+    } else {
+        s.fill = 1.0f - len;
+        s.end = 1.0f;
+    }
+    return s;
+}
+
+// The entities with a shield (over-head bars) and the local player's own (its HUD health bar). Set from any thread
+// (managed, on its tick); read on the UI thread per bar drawn: a short lock, a linear walk of a fixed array.
+class ShieldTable {
+public:
+    struct Entry {
+        uint32_t entity;
+        int32_t amount;
+        uint32_t rgba;
+    };
+    // amount <= 0 removes. False when full (a new entity and KILN_UI_PLAYERBARS_MAX_SHIELDS others have one).
+    bool set(uint32_t entity, int32_t amount, uint32_t rgba) {
+        std::lock_guard lk(mu_);
+        for (uint32_t i = 0; i < n_; ++i) {
+            if (rows_[i].entity != entity) continue;
+            if (amount <= 0) {
+                rows_[i] = rows_[--n_];
+            } else {
+                rows_[i].amount = amount;
+                rows_[i].rgba = rgba;
+            }
+            count_.store(n_, std::memory_order_release);
+            return true;
+        }
+        if (amount <= 0) return true;
+        if (n_ >= rows_.size()) return false;
+        rows_[n_++] = Entry{entity, amount, rgba};
+        count_.store(n_, std::memory_order_release);
+        return true;
+    }
+    bool get(uint32_t entity, Entry* out) const {
+        if (count_.load(std::memory_order_acquire) == 0) return false;  // the common case: no lock at all
+        std::lock_guard lk(mu_);
+        for (uint32_t i = 0; i < n_; ++i) {
+            if (rows_[i].entity != entity) continue;
+            if (out) *out = rows_[i];
+            return true;
+        }
+        return false;
+    }
+    void set_own(int32_t amount, uint32_t rgba) {
+        own_.store(amount > 0 ? (uint64_t{rgba} << 32) | static_cast<uint32_t>(amount) : 0, std::memory_order_release);
+    }
+    bool own(int32_t* amount, uint32_t* rgba) const {
+        const uint64_t v = own_.load(std::memory_order_acquire);
+        const auto a = static_cast<int32_t>(static_cast<uint32_t>(v));
+        if (a <= 0) return false;
+        if (amount) *amount = a;
+        if (rgba) *rgba = static_cast<uint32_t>(v >> 32);
+        return true;
+    }
+    uint32_t count() const { return count_.load(std::memory_order_acquire); }
+    void clear() {
+        std::lock_guard lk(mu_);
+        n_ = 0;
+        count_.store(0, std::memory_order_release);
+        own_.store(0, std::memory_order_release);
+    }
+
+private:
+    mutable std::mutex mu_;
+    std::array<Entry, KILN_UI_PLAYERBARS_MAX_SHIELDS> rows_{};
+    uint32_t n_ = 0;
+    std::atomic<uint32_t> count_{0};
+    std::atomic<uint64_t> own_{0};
+};
+
 }  // namespace kiln::ui::playerbars

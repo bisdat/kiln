@@ -385,7 +385,7 @@ public sealed record StatusBlock : IBlock, ITweakable
 }
 
 /// <summary>An absorb shield (temporary health) on a status: <c>Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }</c>, in JSON
-/// <c>"absorbs": { "amount": 50, "types": ["fire"], "onAbsorb": [ { "damage": { "fire": 5 } } ] }</c>. Kiln keeps the pool on the server, per holder and status,
+/// <c>"absorbs": { "amount": 50, "types": ["fire"], "onAbsorb": [ { "damage": { "fire": 5 } } ], "color": "#9fd8ff" }</c>. Kiln keeps the pool on the server, per holder and status,
 /// and takes each hit's damage from it first (Kiln.Combat's <c>EntityHurtEvent</c>: the damage after armour and resistances). Since 0.2.0-dev.32.37.</summary>
 public sealed record AbsorbBlock
 {
@@ -397,6 +397,11 @@ public sealed record AbsorbBlock
 
     /// <summary>Runs on whoever dealt a hit the shield absorbed part of: a thorns, a hit back. The holder is its caster.</summary>
     public IReadOnlyList<EffectRef>? OnAbsorb { get; init; }
+
+    /// <summary>The colour of what is left of the pool on its holder's health bars (its own HUD bar and the over-head bars
+    /// others see): <c>#rrggbb</c>, <c>#rrggbbaa</c> or a name (white, black, gray, red, green, yellow, orange, cyan). Null:
+    /// <see cref="Ui.ShieldBars.DefaultColor"/>, a pale ice blue. Since 0.2.0-dev.32.37.</summary>
+    public string? Color { get; init; }
 }
 
 /// <summary>What a status stops its holder doing (<see cref="StatusBlock.Controls"/>). Since 0.2.0-dev.32.37.</summary>

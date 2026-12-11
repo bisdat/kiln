@@ -4,6 +4,8 @@ Kiln.AbsorbBlock.<Clone>$() -> Kiln.AbsorbBlock!
 Kiln.AbsorbBlock.AbsorbBlock() -> void
 Kiln.AbsorbBlock.Amount.get -> int
 Kiln.AbsorbBlock.Amount.init -> void
+Kiln.AbsorbBlock.Color.get -> string?
+Kiln.AbsorbBlock.Color.init -> void
 Kiln.AbsorbBlock.Equals(Kiln.AbsorbBlock? other) -> bool
 Kiln.AbsorbBlock.OnAbsorb.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
 Kiln.AbsorbBlock.OnAbsorb.init -> void

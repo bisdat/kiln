@@ -118,6 +118,18 @@
 - `static Current { get; } -> GameScreen` — The screen kiln.ui reads from the game's UI (any thread).
 - `static UiTick -> Action<GameScreen>?` — Every game UI frame on the game's UI thread (menus included).
 
+## Ui.ShieldBars `upcoming` — Shields (absorbs, temporary health) drawn on health bars: a segment of the shield's own colour right after the current health, the shield's health points long.
+- `static Available { get; } -> bool` — True on a game client that draws shields on the local player's own HUD health bar (the bar's fields are measured on...
+- `static Clear(EntityId entity) -> void` — Takes your mod's shield off `entity` (others' stay).
+- `static ClearAll() -> void` — Takes every shield your mod set off.
+- `static readonly DefaultColor -> Color` — The shield colour when none is given: a pale ice blue (#AADCFF).
+- `static Get(EntityId entity) -> int` — The shield `entity` shows on this side, in health points (every mod's and status's, and on a joined client its...
+- `const MaxEntities = 4096 -> int` — Entities with a shield a server sends and a joined client keeps at most.
+- `static OverheadAvailable { get; } -> bool` — True on a game client that draws shields on over-head health bars (other players, creatures).
+- `static Set(EntityId entity, int amount, Color? color = null) -> void` — Shows a shield of `amount` health points on `entity`'s health bars, in `color` (null: `ShieldBars.DefaultColor`); 0...
+- `static TryGet(EntityId entity, out int amount, out Color color) -> bool` — The shield `entity` shows on this side and its colour; false for none.
+- `static UnavailableReason { get; } -> string` — Plain-word reason why `ShieldBars.Available` is false; empty when it is true.
+
 ## Ui.Themes `0.2.8` — Themes for mods' own windows, and the ones mods offer the player (docs/kiln/ui.md "Looks and themes").
 - `static Define(string name, UiThemeSpec spec) -> UiTheme` — Defines (or, for a name this mod defined before, changes in place) a theme: the base look's palette with the spec's...
 - `static Offered { get; } -> IReadOnlyList<UiTheme>` — The themes mods offer to the player now (Kiln's Look setting lists them).

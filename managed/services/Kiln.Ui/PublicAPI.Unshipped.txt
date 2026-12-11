@@ -93,6 +93,8 @@ Kiln.PlayerBarAnchor.TickSpacingSet.get -> bool
 Kiln.PlayerBarAnchor.TickSpacingSet.init -> void
 Kiln.PlayerBarAnchor.Frame.get -> ulong
 Kiln.PlayerBarAnchor.Frame.init -> void
+Kiln.PlayerBarAnchor.Shield.get -> int
+Kiln.PlayerBarAnchor.Shield.init -> void
 Kiln.Ui.PlayerBars
 const Kiln.Ui.PlayerBars.Capability = "ui.player_bars" -> string!
 const Kiln.Ui.PlayerBars.CueCapability = "ui.focus_full_cue" -> string!
@@ -105,3 +107,14 @@ static Kiln.Ui.PlayerBars.SetTickSpacing(Kiln.PlayerBar bar, float spacing) -> v
 static Kiln.Ui.PlayerBars.ClearTickSpacing(Kiln.PlayerBar bar) -> void
 static Kiln.Ui.PlayerBars.GetTickSpacing(Kiln.PlayerBar bar) -> float?
 static Kiln.Ui.PlayerBars.PlayFocusFullCue() -> void
+Kiln.Ui.ShieldBars
+const Kiln.Ui.ShieldBars.MaxEntities = 4096 -> int
+static readonly Kiln.Ui.ShieldBars.DefaultColor -> Kiln.Color
+static Kiln.Ui.ShieldBars.Available.get -> bool
+static Kiln.Ui.ShieldBars.OverheadAvailable.get -> bool
+static Kiln.Ui.ShieldBars.UnavailableReason.get -> string!
+static Kiln.Ui.ShieldBars.Set(Kiln.EntityId entity, int amount, Kiln.Color? color = null) -> void
+static Kiln.Ui.ShieldBars.Clear(Kiln.EntityId entity) -> void
+static Kiln.Ui.ShieldBars.ClearAll() -> void
+static Kiln.Ui.ShieldBars.Get(Kiln.EntityId entity) -> int
+static Kiln.Ui.ShieldBars.TryGet(Kiln.EntityId entity, out int amount, out Kiln.Color color) -> bool

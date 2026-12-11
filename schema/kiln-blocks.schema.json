@@ -722,7 +722,8 @@
           "properties": {
             "amount": { "type": "integer", "minimum": 1, "description": "The health points it absorbs in all." },
             "types": { "type": "array", "minItems": 1, "items": { "enum": ["cut", "pierce", "blunt", "fire", "ice", "fog", "lightning", "healing", "poison", "wood", "stone", "metal", "explosion"] }, "description": "Only these damage types (fog is the shroud). Default: every type." },
-            "onAbsorb": { "$ref": "#/$defs/effects", "description": "Runs on whoever dealt a hit it absorbed part of; the holder is the caster." }
+            "onAbsorb": { "$ref": "#/$defs/effects", "description": "Runs on whoever dealt a hit it absorbed part of; the holder is the caster." },
+            "color": { "type": "string", "description": "The colour of what is left of the pool on its holder's health bars: #rrggbb, #rrggbbaa or a name (white, black, gray, red, green, yellow, orange, cyan). Default a pale ice blue, #aadcff (since 0.2.0-dev.32.37)." }
           }
         },
         "controls": { "enum": ["none", "root", "stun"], "description": "Since 0.2.0-dev.32.37: root (no moving: move-speed -1) or stun (a creature stands and does nothing; a player is rooted)." },

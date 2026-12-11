@@ -77,6 +77,10 @@ public readonly struct PlayerBarAnchor
     /// <summary>The UI frame the rectangle is from (0 = never drawn); compare with <see cref="Ui.PlayerBars.Frame"/>.</summary>
     public ulong Frame { get; init; }
 
+    /// <summary>The shield (absorb) drawn on this bar in that frame, in health points; 0 for none. Only the health bar
+    /// draws one (<see cref="Ui.ShieldBars"/>).</summary>
+    public int Shield { get; init; }
+
     internal static PlayerBarAnchor FromNative(in PlayerBarsNative.NativeSnapshot s)
     {
         var f = s.Flags;
@@ -96,6 +100,7 @@ public readonly struct PlayerBarAnchor
             TickSpacing = s.TickSpacing,
             GameTickSpacing = s.GameTickSpacing,
             Frame = s.Frame,
+            Shield = (f & PlayerBarsNative.SnapShield) != 0 ? s.Shield : 0,
         };
     }
 }
@@ -183,6 +188,10 @@ internal static unsafe class PlayerBarsNative
     internal const uint SnapSeen = 1u << 1;
     internal const uint SnapScreen = 1u << 2;
     internal const uint SnapTicksSet = 1u << 3;
+    internal const uint SnapShield = 1u << 4;
+
+    internal const uint ShieldOwn = 1u << 0;       // KILN_UI_PLAYERBARS_SHIELD_OWN
+    internal const uint ShieldOverhead = 1u << 1;  // KILN_UI_PLAYERBARS_SHIELD_OVERHEAD
 
     internal const int Ok = 0;
     internal const int Unavailable = 3;  // KILN_ERR_UNAVAILABLE
@@ -202,6 +211,8 @@ internal static unsafe class PlayerBarsNative
         public float ScreenX, ScreenY, ScreenW, ScreenH;
         public float TickSpacing, GameTickSpacing;
         public ulong Frame;
+        public int Shield;
+        public uint Reserved1;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -210,6 +221,7 @@ internal static unsafe class PlayerBarsNative
         public uint Size, Ready, Overrides, CueReady;
         public ulong Frame;
         public fixed byte Reason[ReasonMax];
+        public uint Shields, Reserved0;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -222,6 +234,9 @@ internal static unsafe class PlayerBarsNative
         public delegate* unmanaged[Cdecl]<ulong, uint, int> ClearTickSpacing;
         public delegate* unmanaged[Cdecl]<uint, float*, uint*, int> GetTickSpacing;
         public delegate* unmanaged[Cdecl]<ulong, int> FocusFullCue;
+        public delegate* unmanaged[Cdecl]<int, uint, int> SetOwnShield;
+        public delegate* unmanaged[Cdecl]<uint, int, uint, int> SetShield;
+        public delegate* unmanaged[Cdecl]<int> ClearShields;
     }
 
     internal static Table* T
@@ -231,7 +246,7 @@ internal static unsafe class PlayerBarsNative
             var t = Services.Get<Table>(Service, 1);
             return t != null && t->Header.Size >= (uint)sizeof(Table) && t->Prepare != null && t->Copy != null &&
                    t->SetTickSpacing != null && t->ClearTickSpacing != null && t->GetTickSpacing != null &&
-                   t->FocusFullCue != null
+                   t->FocusFullCue != null && t->SetOwnShield != null && t->SetShield != null && t->ClearShields != null
                 ? t
                 : null;
         }
@@ -270,6 +285,7 @@ internal static unsafe class PlayerBarsRuntime
     private static int _preparedEpoch;
     private static bool _preparedOk;
     private static bool _cueReady;
+    private static uint _shields;  // PlayerBarsNative.Shield*: which bars draw shields (from the last prepare)
 
     internal static bool Available(out string why)
     {
@@ -301,6 +317,7 @@ internal static unsafe class PlayerBarsRuntime
             if (t->Prepare(&st) == PlayerBarsNative.Ok && st.Ready != 0)
             {
                 Volatile.Write(ref _cueReady, st.CueReady != 0);
+                Volatile.Write(ref _shields, st.Shields);
                 Volatile.Write(ref _preparedTable, (nint)t);
                 Volatile.Write(ref _preparedEpoch, epoch);
                 Volatile.Write(ref _preparedOk, true);
@@ -320,6 +337,13 @@ internal static unsafe class PlayerBarsRuntime
         var t = PlayerBarsNative.T;
         return t != null && Capabilities.Is(Ui.PlayerBars.Capability) && (Ready(t) || EnsurePrepared(t, out _)) ? t : null;
     }
+
+    /// <summary>Which bars draw shields on this client (<see cref="PlayerBarsNative.ShieldOwn"/>,
+    /// <see cref="PlayerBarsNative.ShieldOverhead"/>); 0 when the service is not ready.</summary>
+    internal static uint Shields() => ReadyTable() != null ? Volatile.Read(ref _shields) : 0;
+
+    /// <summary>The table for the shield calls (prepared, so the hooks are in); null when unavailable.</summary>
+    internal static PlayerBarsNative.Table* ShieldTable() => ReadyTable();
 
     internal static ulong Frame()
     {

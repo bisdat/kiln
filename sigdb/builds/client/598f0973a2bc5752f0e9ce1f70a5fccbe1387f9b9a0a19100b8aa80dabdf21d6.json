@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2125,
-    "constants": 2237,
-    "features": 461
+    "symbols": 2132,
+    "constants": 2244,
+    "features": 463
   },
   "features": {
     "abilities.attributes": true,
@@ -444,6 +444,8 @@
     "ui.screen_rows.FlameAltar": true,
     "ui.screens": true,
     "ui.self_invisible": true,
+    "ui.shield_bars": true,
+    "ui.shield_overhead": true,
     "ui.slots.click": true,
     "ui.slots.inspect": true,
     "ui.slots.tint": true,
@@ -1717,6 +1719,7 @@
     "ui/NativeTextLineChildRet": "0xb24449",
     "ui/NativeTextLineSetupRet": "0xb2459a",
     "ui/NativeTextSetup": "0xd79c70",
+    "ui/OverheadBarFill": "0xb5ace0",
     "ui/PlayStateUi": "0xc70df0",
     "ui/PlayerUiPlayCapture": "0x2bbc0b",
     "ui/PlayerUiUpdate": "0x2bb410",
@@ -3804,14 +3807,21 @@
     "ui/node.owner": "0x50",
     "ui/node.rect": "0x114",
     "ui/node.ui": "0x50",
+    "ui/ohb.trail_colour": "0x20",
     "ui/owner.ctx": "0x18",
     "ui/params.tail": "0xf4",
+    "ui/pb.bar_falling": "0x50",
+    "ui/pb.bar_fill": "0x34",
+    "ui/pb.bar_rising": "0xd5",
+    "ui/pb.bar_scale": "0x4",
     "ui/pb.bar_tick": "0x54",
+    "ui/pb.bar_trail": "0x7c",
     "ui/pb.bar_values": "0x18",
     "ui/pb.bundle": "0xc8",
     "ui/pb.style_focus": "0xe258",
     "ui/pb.style_health": "0xe1c8",
     "ui/pb.style_mana": "0xe228",
+    "ui/pb.style_rising": "0x28",
     "ui/pb.style_stamina": "0xe1f8",
     "ui/play.balancing": "0x469de8",
     "ui/play.health": "0x580",
@@ -9946,6 +9956,33 @@
       "features": {
         "ui.screen_rows.AltarUpgrade": "static",
         "ui.screen_rows.FlameAltar": "static"
+      }
+    },
+    "ui-shield-bars": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@ui/OhbHealthCall": "static",
+        "@ui/OhbTrailColour": "static",
+        "@ui/PbShieldFill": "static",
+        "@ui/PbShieldRising": "static",
+        "@ui/PbShieldScale": "static",
+        "@ui/PbShieldTrail": "static",
+        "ui/OverheadBarFill": "static"
+      },
+      "constants": {
+        "ui/ohb.trail_colour": "static",
+        "ui/pb.bar_falling": "static",
+        "ui/pb.bar_fill": "static",
+        "ui/pb.bar_rising": "static",
+        "ui/pb.bar_scale": "static",
+        "ui/pb.bar_trail": "static",
+        "ui/pb.style_rising": "static"
+      },
+      "features": {
+        "ui.shield_bars": "static",
+        "ui.shield_overhead": "static"
       }
     },
     "ui-text-layout": {

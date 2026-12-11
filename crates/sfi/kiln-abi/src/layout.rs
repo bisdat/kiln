@@ -9211,7 +9211,7 @@ const _: () = {
     assert!(core::mem::align_of::<crate::services::kiln_ui_item_detail::KilnUiItemDetailApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_item_detail::KilnUiItemDetailApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_item_detail::KilnUiItemDetailApi, copy) == 8);
-    assert!(core::mem::size_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot>() == 72);
+    assert!(core::mem::size_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot>() == 80);
     assert!(core::mem::align_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot, size) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot, bar) == 4);
@@ -9230,7 +9230,9 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot, tick_spacing) == 56);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot, game_tick_spacing) == 60);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot, frame) == 64);
-    assert!(core::mem::size_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus>() == 184);
+    assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot, shield) == 72);
+    assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarSnapshot, reserved1) == 76);
+    assert!(core::mem::size_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus>() == 192);
     assert!(core::mem::align_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus, size) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus, ready) == 4);
@@ -9238,7 +9240,9 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus, cue_ready) == 12);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus, frame) == 16);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus, reason) == 24);
-    assert!(core::mem::size_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi>() == 56);
+    assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus, shields) == 184);
+    assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsStatus, reserved0) == 188);
+    assert!(core::mem::size_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi>() == 80);
     assert!(core::mem::align_of::<crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, prepare) == 8);
@@ -9247,6 +9251,9 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, clear_tick_spacing) == 32);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, get_tick_spacing) == 40);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, focus_full_cue) == 48);
+    assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, set_own_shield) == 56);
+    assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, set_shield) == 64);
+    assert!(core::mem::offset_of!(crate::services::kiln_ui_playerbars::KilnUiPlayerBarsApi, clear_shields) == 72);
     assert!(core::mem::size_of::<crate::services::kiln_ui_screenrows::KilnUiScreenRowsScreen>() == 240);
     assert!(core::mem::align_of::<crate::services::kiln_ui_screenrows::KilnUiScreenRowsScreen>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_ui_screenrows::KilnUiScreenRowsScreen, name) == 0);

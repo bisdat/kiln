@@ -1,0 +1,134 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "Shields (absorbs) drawn on health bars (kiln.ui.playerbars, since the shield-bars lane of 0.2.0-dev.32.37; docs/re/game-ui.md 'Shields on health bars'). The local player's HUD health bar (feature ui.shield_bars): the resource bar widget (ui/ResourceBar) divides the bar's drawn fill (+ui/pb.bar_fill) and its trail end (+ui/pb.bar_trail) by the bar's full width in fill units (+ui/pb.bar_scale, max / range); with the bar not falling (+ui/pb.bar_falling 0) and its rising byte (+ui/pb.bar_rising) set it draws, after the fill, a segment between the fill's end and the trail's end in the style's rising colour (+ui/pb.style_rising, {ABGR, strength}). Over-head bars (feature ui.shield_overhead): DrawCachedHealthWidget draws an entity's health bar through ui/OverheadBarFill(size, colours, fill, trailWidth, flag), which draws the fill and then a trail segment of trailWidth after it in the colour block's +ui/ohb.trail_colour colour; its health call passes flag 0 (the secondary bar 1). Measured on clients 26430625, 27054636, 27063612, 27093864 and 27234833 by static analysis; not yet seen in a running game.",
+  "symbols": {
+    "@ui/PbShieldScale": {
+      "comment": "ResourceBar takes the bar's width-in-fill-units pointer early (lea rsi, [rdi + scale]) right after reading the style's width (movss xmm0, [rdi + 0x6c]).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ResourceBar",
+            "size": 512
+          },
+          "pattern": "F3 0F 10 47 ?? 48 8D 77 {ui/pb.bar_scale:d8} 48 89 75 ?? E8"
+        }
+      ]
+    },
+    "@ui/PbShieldFill": {
+      "comment": "The drawn fraction: [rdi + fill] / [rsi] (movss xmm1, [rsi]; comiss xmm1, xmm6; jbe; movss xmm0, [rdi + fill]; divss xmm0, xmm1).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ResourceBar",
+            "size": 1024
+          },
+          "pattern": "F3 0F 10 0E 0F 2F CE 76 ?? F3 0F 10 47 {ui/pb.bar_fill:d8} F3 0F 5E C1"
+        }
+      ]
+    },
+    "@ui/PbShieldTrail": {
+      "comment": "The trail's end: [rdi + trail] / [rsi] (movss xmm4, [rsi]; comiss xmm4, xmm6; jbe; movss xmm0, [rdi + trail]; divss xmm0, xmm4); the segment is drawn between min and max of the fill's end and the trail's end.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ResourceBar",
+            "size": 1024
+          },
+          "pattern": "F3 0F 10 26 0F 2F E6 76 ?? F3 0F 10 47 {ui/pb.bar_trail:d8} F3 0F 5E C4"
+        }
+      ]
+    },
+    "@ui/PbShieldRising": {
+      "comment": "After the fill: when the bar is not falling (cmp [rdi + falling], r13b; jne) and its rising byte is set (cmp [rdi + rising], r13b; je), the segment is drawn in the style's rising colour (mov rbx, [r14 + rising colour]).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ResourceBar",
+            "size": 8192
+          },
+          "pattern": "44 38 6F {ui/pb.bar_falling:d8} 0F 85 ?? ?? ?? ?? 44 38 AF {ui/pb.bar_rising:d32} 0F 84 ?? ?? ?? ?? 49 8B 5E {ui/pb.style_rising:d8} 48 8D 55"
+        }
+      ]
+    },
+    "@ui/OhbHealthCall": {
+      "comment": "DrawCachedHealthWidget's health bar: lea rdx, colours; mov rcx, size; movss xmm3, trail width; movaps xmm2, fill; ...; mov byte [rsp + 0x20], dil (flag 0); call OverheadBarFill.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/DrawCachedHealthWidget",
+            "size": 12288
+          },
+          "pattern": "48 8D 55 ?? 48 8B 4D ?? F3 0F 10 9D ?? ?? ?? ?? 41 0F 28 D2 0F 29 45 ?? 0F 10 45 ?? 40 88 7C 24 20 44 0F 29 4D ?? 0F 29 85 ?? ?? ?? ?? E8 {ui/OverheadBarFill:rel32}"
+        }
+      ]
+    },
+    "@ui/OhbTrailColour": {
+      "comment": "OverheadBarFill's last draw, the trail segment, takes its colour from the colour block (mov rax, [r15 + trail colour]; mov [rbp + ..], rax).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/OverheadBarFill",
+            "size": 1024
+          },
+          "pattern": "49 8B 47 {ui/ohb.trail_colour:d8} 48 89 45 ?? 48 8B 05 ?? ?? ?? ?? 48 8B 98 ?? ?? ?? ?? E8"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "ui/pb.bar_scale": {
+      "min_votes": 1
+    },
+    "ui/pb.bar_fill": {
+      "min_votes": 1
+    },
+    "ui/pb.bar_trail": {
+      "min_votes": 1
+    },
+    "ui/pb.bar_falling": {
+      "min_votes": 1
+    },
+    "ui/pb.bar_rising": {
+      "min_votes": 1
+    },
+    "ui/pb.style_rising": {
+      "min_votes": 1
+    },
+    "ui/ohb.trail_colour": {
+      "min_votes": 1
+    }
+  },
+  "features": {
+    "ui.shield_bars": {
+      "symbols": [
+        "ui/ResourceBar",
+        "@ui/PbShieldScale",
+        "@ui/PbShieldFill",
+        "@ui/PbShieldTrail",
+        "@ui/PbShieldRising"
+      ],
+      "constants": [
+        "ui/pb.bar_scale",
+        "ui/pb.bar_fill",
+        "ui/pb.bar_trail",
+        "ui/pb.bar_falling",
+        "ui/pb.bar_rising",
+        "ui/pb.style_rising"
+      ]
+    },
+    "ui.shield_overhead": {
+      "symbols": [
+        "ui/DrawCachedHealthWidget",
+        "ui/OverheadBarFill",
+        "@ui/OhbHealthCall",
+        "@ui/OhbTrailColour"
+      ],
+      "constants": [
+        "ui/eb.w_entity",
+        "ui/eb.w_max_health",
+        "ui/ohb.trail_colour"
+      ]
+    }
+  }
+}

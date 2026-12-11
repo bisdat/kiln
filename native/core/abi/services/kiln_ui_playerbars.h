@@ -20,6 +20,17 @@
  * consumes it in the next UI frame and plays its own focus-full sound. Presentation only: no game value changes. A
  * queued cue the HUD does not take within KILN_UI_PLAYERBARS_CUE_FRAMES UI frames (no HUD) is dropped.
  *
+ * Shields (absorbs, since the shield-bars lane of 0.2.0-dev.32.37): a shield is drawn as a segment of its own colour on a
+ * health bar, health points long (the amount over the bar's max), right after the current health; when it does not fit
+ * before the bar's end it sits at the end and covers the last of the health (the bar then reads "full, this much of it
+ * shield"). set_own_shield is the local player's HUD health bar: the widget's own "rising" segment (bar +0x50 / +0xd5,
+ * its end +0x7c, the style's colour +0x28; the fill +0x34 only when the shield overflows) is written just before the
+ * widget draws the health bar and every value is put back right after (also when the draw unwinds). set_shield is an
+ * entity's over-head bar (players, creatures): the game's over-head bar fill helper is called with Kiln's fill and trail
+ * width and a copy of its colour block with the shield colour in the trail's slot; nothing of the game's is written.
+ * Both are display only and need their own sigdb feature (ui.shield_bars, ui.shield_overhead); unknown builds draw none.
+ * Colours are Kiln's 0xRRGGBBAA. At most KILN_UI_PLAYERBARS_MAX_SHIELDS entities have a shield at once.
+ *
  * Thread safety: API functions are safe from any thread; snapshots update on the game's UI thread.
  */
 #ifndef KILN_UI_PLAYERBARS_H
@@ -35,6 +46,7 @@ extern "C" {
 #define KILN_UI_PLAYERBARS_REASON_MAX 160
 #define KILN_UI_PLAYERBARS_CUE_FRAMES 120u
 #define KILN_UI_PLAYERBARS_MAX_TICKS 512u /* the most ticks a mod's spacing draws across one bar */
+#define KILN_UI_PLAYERBARS_MAX_SHIELDS 512u /* entities with an over-head shield at once */
 
 /* The bars (KilnUiPlayerBarSnapshot.bar, set_tick_spacing's bar). */
 #define KILN_UI_PLAYERBAR_HEALTH 0u
@@ -48,6 +60,11 @@ extern "C" {
 #define KILN_UI_PLAYERBAR_SNAP_SEEN (1u << 1)      /* drawn at least once since the client world started */
 #define KILN_UI_PLAYERBAR_SNAP_SCREEN (1u << 2)    /* screen_* hold pixels (the frame's viewport was readable) */
 #define KILN_UI_PLAYERBAR_SNAP_TICKS_SET (1u << 3) /* a mod's set_tick_spacing applies to this bar */
+#define KILN_UI_PLAYERBAR_SNAP_SHIELD (1u << 4)    /* a shield segment was drawn on this bar (health only) */
+
+/* KilnUiPlayerBarsStatus.shields */
+#define KILN_UI_PLAYERBARS_SHIELD_OWN (1u << 0)      /* the local player's HUD health bar draws shields (ui.shield_bars) */
+#define KILN_UI_PLAYERBARS_SHIELD_OVERHEAD (1u << 1) /* over-head bars draw shields (ui.shield_overhead) */
 
 typedef struct KilnUiPlayerBarSnapshot {
     uint32_t size;
@@ -67,6 +84,8 @@ typedef struct KilnUiPlayerBarSnapshot {
     float tick_spacing;      /* the spacing drawn, in value units (0 = no ticks) */
     float game_tick_spacing; /* the game's own spacing for this bar this frame, in value units (0 = no ticks) */
     uint64_t frame;          /* the UI frame the rectangle is from (0 = never drawn) */
+    int32_t shield;          /* the shield drawn on this bar, health points (0 = none; health only) */
+    uint32_t reserved1;
 } KilnUiPlayerBarSnapshot;
 
 typedef struct KilnUiPlayerBarsStatus {
@@ -76,6 +95,8 @@ typedef struct KilnUiPlayerBarsStatus {
     uint32_t cue_ready; /* focus_full_cue can post (sigdb feature ui.focus_full_cue) */
     uint64_t frame;     /* the latest completed UI frame the service saw */
     char reason[KILN_UI_PLAYERBARS_REASON_MAX];
+    uint32_t shields;   /* KILN_UI_PLAYERBARS_SHIELD_*: which bars draw shields */
+    uint32_t reserved0;
 } KilnUiPlayerBarsStatus;
 
 typedef struct KilnUiPlayerBarsApi {
@@ -93,18 +114,28 @@ typedef struct KilnUiPlayerBarsApi {
     KilnResult(KILN_CALL* get_tick_spacing)(uint32_t bar, float* out_spacing, uint32_t* out_set);
     /* Queues the HUD's own focus-full event for the next UI frame. KILN_ERR_UNAVAILABLE without ui.focus_full_cue. */
     KilnResult(KILN_CALL* focus_full_cue)(KilnOwner owner);
+    /* The shield on the local player's own HUD health bar, health points (0 or less = none), colour 0xRRGGBBAA.
+     * KILN_ERR_UNAVAILABLE when not prepared or ui.shield_bars is off (the value is kept either way). */
+    KilnResult(KILN_CALL* set_own_shield)(int32_t amount, uint32_t rgba);
+    /* The shield on an entity's over-head bar, health points (0 or less = none), colour 0xRRGGBBAA. KILN_ERR_BUFFER_TOO_SMALL
+     * when KILN_UI_PLAYERBARS_MAX_SHIELDS other entities have one; KILN_ERR_INVALID_ARGUMENT for entity 0. */
+    KilnResult(KILN_CALL* set_shield)(uint32_t entity, int32_t amount, uint32_t rgba);
+    /* Drops every over-head shield and the own bar's (a world change). */
+    KilnResult(KILN_CALL* clear_shields)(void);
 } KilnUiPlayerBarsApi;
 
 #ifdef __cplusplus
 }
 
-static_assert(sizeof(KilnUiPlayerBarSnapshot) == 72, "KilnUiPlayerBarSnapshot size");
+static_assert(sizeof(KilnUiPlayerBarSnapshot) == 80, "KilnUiPlayerBarSnapshot size");
+static_assert(offsetof(KilnUiPlayerBarSnapshot, shield) == 72, "KilnUiPlayerBarSnapshot.shield");
 static_assert(offsetof(KilnUiPlayerBarSnapshot, canvas_x) == 24, "KilnUiPlayerBarSnapshot.canvas_x");
 static_assert(offsetof(KilnUiPlayerBarSnapshot, screen_x) == 40, "KilnUiPlayerBarSnapshot.screen_x");
 static_assert(offsetof(KilnUiPlayerBarSnapshot, tick_spacing) == 56, "KilnUiPlayerBarSnapshot.tick_spacing");
 static_assert(offsetof(KilnUiPlayerBarSnapshot, frame) == 64, "KilnUiPlayerBarSnapshot.frame");
-static_assert(sizeof(KilnUiPlayerBarsStatus) == 24 + KILN_UI_PLAYERBARS_REASON_MAX, "KilnUiPlayerBarsStatus size");
+static_assert(sizeof(KilnUiPlayerBarsStatus) == 32 + KILN_UI_PLAYERBARS_REASON_MAX, "KilnUiPlayerBarsStatus size");
+static_assert(offsetof(KilnUiPlayerBarsStatus, shields) == 24 + KILN_UI_PLAYERBARS_REASON_MAX, "KilnUiPlayerBarsStatus.shields");
 static_assert(offsetof(KilnUiPlayerBarsStatus, frame) == 16, "KilnUiPlayerBarsStatus.frame");
-static_assert(sizeof(KilnUiPlayerBarsApi) == sizeof(KilnServiceHeader) + 6 * sizeof(void*), "KilnUiPlayerBarsApi layout");
+static_assert(sizeof(KilnUiPlayerBarsApi) == sizeof(KilnServiceHeader) + 9 * sizeof(void*), "KilnUiPlayerBarsApi layout");
 #endif
 #endif
