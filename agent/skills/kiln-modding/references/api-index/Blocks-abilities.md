@@ -111,6 +111,7 @@ enum: Enemy, Ally, AllyOrSelf, Self, Any
 - `AimRange { get; init; } -> float` `upcoming` — With `SummonBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
 - `At { get; init; } -> PlaceAt` `upcoming` — Where they are put: in front of the caster (`PlaceAt.Here`, `SummonBlock.Ahead`), or at the point the caster aims at...
 - `Count { get; init; } -> int` — 1 to 16, side by side.
+- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — With `At = PlaceAt.Aim`: effects that run on the caster when there is no aim (the caster is no player, looked at the...
 - `Seconds { get; init; } -> double?` — When they are taken away.
 - `Side { get; init; } -> Faction?` `upcoming` — Whose side they are on: a faction of the game's.
 - `Style { get; init; } -> SummonStyle?` `upcoming` — A look of its own: the summon is a copy of `SummonBlock.Template` with these changes, the template itself unchanged.
@@ -181,6 +182,7 @@ enum: Enemy, Ally, AllyOrSelf, Self, Any
 - `Inner { get; init; } -> float` `upcoming` — A ring's inside, in metres from its middle: who stands closer than this is not in it.
 - `Length { get; init; } -> float` `upcoming` — A line's length in metres, from where it is put along where it faces (a wall of fire ahead of the caster).
 - `Moves { get; init; } -> ZoneMotion?` `upcoming` — It moves while it lasts: on along where it faces, or after the nearest enemy.
+- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — With `At = PlaceAt.Aim`: effects that run on the caster when there is no aim (the caster is no player, looked at the...
 - `OnStart { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — What each one in it gets when it starts, at its first hit, before that hit's `ZoneBlock.Effects`: a storm's first...
 - `Radius { get; init; } -> float` — Metres: a circle's or a ring's.
 - `Seconds { get; init; } -> double` — How long the place keeps hitting, in seconds.

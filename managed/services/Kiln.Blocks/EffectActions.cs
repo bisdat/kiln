@@ -4,9 +4,13 @@
 //  - At = Aim: the program asks kiln.AimPoint (Kiln.Abilities/AimNative.cs) for the caster's aim point and puts the effect's place there.
 //  - Leech: compiled as the game's own Perk_Leech_OnDamage_Dealt_Percentage_* program does it: the hit event's healthChange times a share,
 //    subtracted from the caster's attribute (healthChange of a damaging hit is below 0). Only where a hit event is read (a wielder's OnHit/OnKill).
-//  - Teleport, Dig: the program says kiln.Signal(where or who, tag), and the server does it in the next Pre with Teleport.To and Terrain
+//  - Teleport, Dig: the program says kiln.Signal(where or who, tag), and the server does it in the next Pre with Blink.To and Terrain
 //    damage (Explosions.Damage), which a program cannot call. Their tags are 0xB111xxxx.
+//  - OnFail (since the teleport-blink lane): what the server refuses (a teleport's checks, a dig's sight) and an aim the program finds
+//    none of run the effect's OnFail effects as a program on the server (EffectEmitter.TargetProgram), and post EffectFailedEvent.
 using System.Buffers.Binary;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Kiln;
 
@@ -57,11 +61,81 @@ public sealed record TeleportBlock
     /// <summary>Where to: the caster's aim (the default) or the effect's place.</summary>
     public TeleportTo To { get; init; } = TeleportTo.Aim;
 
-    /// <summary>True (the default): the way there has to be open. A voxel line of sight (<c>Queries.VoxelLineOfSightBetween</c>)
-    /// from the target's chest to the destination;
-    /// when a wall or the ground is in the way, the move stops 0.6 m short of it, as a blink stops at a wall. False: it goes
-    /// straight there, through what is between.</summary>
-    public bool Sight { get; init; } = true;
+    /// <summary>What counts as in the way from the target's chest to the destination (<c>Queries.LineOfSightBetween</c>):
+    /// <see cref="LineOfSight.Voxels"/> (the default; JSON <c>"voxels"</c> or <c>true</c>), walls, floors and the ground;
+    /// <see cref="LineOfSight.Doors"/> (JSON <c>"doors"</c>, since the teleport-blink lane of 0.2.0-dev.32.37), closed doors,
+    /// gates and hatches too, and nothing else (props, furniture, chests and creatures never stop it: Kiln has no ray against
+    /// them); null (JSON <c>"off"</c> or <c>false</c>), no check: straight there, through what is between. A way that
+    /// cannot be read now (not loaded, the step's ray budget spent) is refused, never taken unchecked.</summary>
+    [JsonConverter(typeof(SightJson))]
+    public LineOfSight? Sight { get; init; } = LineOfSight.Voxels;
+
+    /// <summary>True (the default): with something in the way, the move stops 0.6 m short of it (refused only when that
+    /// leaves less than 0.5 m to move). False: anything in the way refuses the teleport, and <see cref="EffectBlock.OnFail"/>
+    /// runs. Since 0.2.0-dev.32.37 (teleport-blink).</summary>
+    public bool StopShort { get; init; } = true;
+
+    /// <summary>How it finds its footing (since 0.2.0-dev.32.37, teleport-blink): <see cref="GroundSearch.Below"/> (the default;
+    /// JSON <c>"below"</c> or <c>true</c>), straight down from the (stopped) destination at most <see cref="MaxGroundOffset"/>
+    /// through the sight check, refused when there is none, so it never lands in the air or off the checked way; for a teleport
+    /// to the aim where the view met no surface, from the view's end in the air (aiming over a cliff or at the sky is refused,
+    /// not a drop to the ground far below). <see cref="GroundSearch.Game"/> (<c>"game"</c>): the game's own search, the nearest
+    /// walkable spot within about 10 m, never refused, in the air with none (before this option, the only one).
+    /// <see cref="GroundSearch.Off"/> (<c>"off"</c> or <c>false</c>): exactly at the (stopped) destination.</summary>
+    [JsonConverter(typeof(GroundJson))]
+    public GroundSearch FindGround { get; init; } = GroundSearch.Below;
+
+    /// <summary>Metres, 0 to 100 (default 10): how far below <see cref="GroundSearch.Below"/> looks. Since 0.2.0-dev.32.37
+    /// (teleport-blink).</summary>
+    public float MaxGroundOffset { get; init; } = (float)BlinkOptions.DefaultGroundOffset;
+
+    /// <summary>The checks as <see cref="Blink"/> takes them.</summary>
+    internal BlinkOptions Options => new() { Sight = Sight, StopShort = StopShort, FindGround = FindGround, MaxGroundOffset = MaxGroundOffset };
+}
+
+/// <summary>JSON of a ground search: <c>"below"</c>, <c>"game"</c>, <c>"off"</c>, or <c>true</c> (below) and <c>false</c> (off).</summary>
+internal sealed class GroundJson : JsonConverter<GroundSearch>
+{
+    public override GroundSearch Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+    {
+        JsonTokenType.True => GroundSearch.Below,
+        JsonTokenType.False => GroundSearch.Off,
+        JsonTokenType.String => reader.GetString() switch
+        {
+            "below" => GroundSearch.Below,
+            "game" => GroundSearch.Game,
+            "off" => GroundSearch.Off,
+            var other => throw new JsonException($"\"{other}\" is no ground search: \"below\", \"game\" or \"off\""),
+        },
+        _ => throw new JsonException("a ground search is \"below\", \"game\", \"off\", true or false"),
+    };
+
+    public override void Write(Utf8JsonWriter writer, GroundSearch value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value switch { GroundSearch.Game => "game", GroundSearch.Off => "off", _ => "below" });
+}
+
+/// <summary>JSON of a sight option: <c>"voxels"</c>, <c>"doors"</c> (voxels and closed doors), <c>"off"</c>, or <c>true</c> (voxels) and
+/// <c>false</c> (off).</summary>
+internal sealed class SightJson : JsonConverter<LineOfSight?>
+{
+    public override bool HandleNull => true;
+
+    public override LineOfSight? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+    {
+        JsonTokenType.True => LineOfSight.Voxels,
+        JsonTokenType.False or JsonTokenType.Null => null,
+        JsonTokenType.String => reader.GetString() switch
+        {
+            "voxels" => LineOfSight.Voxels,
+            "doors" => LineOfSight.Doors,
+            "off" => null,
+            var other => throw new JsonException($"\"{other}\" is no sight: \"voxels\", \"doors\" or \"off\""),
+        },
+        _ => throw new JsonException("a sight is \"voxels\", \"doors\", \"off\", true or false"),
+    };
+
+    public override void Write(Utf8JsonWriter writer, LineOfSight? value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value switch { LineOfSight.Voxels => "voxels", LineOfSight.Doors => "doors", _ => "off" });
 }
 
 /// <summary>Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back
@@ -108,31 +182,124 @@ public sealed record DigBlock
     public float Radius { get; init; } = 2.5f;
     /// <summary>How hard it digs.</summary>
     public DigStrength Strength { get; init; } = DigStrength.Meteor;
-    /// <summary>True: along the line from the caster's chest to the place, a blast every <see cref="Radius"/> metres (at most
-    /// 16), a tunnel. False (the default): one blast at the place.</summary>
+    /// <summary>True: a bore into the surface: from the place on, along the line from the caster's chest through it, blasts
+    /// at most <see cref="Radius"/> metres apart down to <see cref="Depth"/> metres past the place, at most
+    /// <see cref="MaxBlasts"/> of them (a mod starts 8 blasts a server step, more wait their turn), so a bore of a small radius
+    /// ends short of a deep <see cref="Depth"/> (7 radii past the place). False (the default): one blast at
+    /// the place. Since the teleport-blink lane of 0.2.0-dev.32.37 it digs from where a projectile stopped on into what it hit;
+    /// before, it dug the flown path from the caster, which is air.</summary>
     public bool Along { get; init; }
+    /// <summary>With <see cref="Along"/>: how far past the place the bore reaches, in metres (0 to 32, default 4; at most 7
+    /// <see cref="Radius"/> past it, as far as <see cref="MaxBlasts"/> blasts reach). Since
+    /// 0.2.0-dev.32.37 (teleport-blink).</summary>
+    public float Depth { get; init; } = 4;
+    /// <summary>True: natural ground only, as the shipped world has it. A blast whose sphere holds a voxel a player placed or one
+    /// whose origin Kiln cannot tell (not loaded) is not dug at all, since the game's terraforming spares no single cells; a
+    /// bore (<see cref="Along"/>) stops at the first such blast, and with none dug <see cref="EffectBlock.OnFail"/> runs.
+    /// Whether a voxel is a player's is <c>Build.BlockAt</c>'s provenance, a comparison of each cell with the shipped world, not
+    /// a record of who placed it: a building block of another material than the shipped cell's, or terrain where the shipped
+    /// cell had none (a raised mound, a wall of earth), is a player's; the game's own ruins and buildings, and terrain a player
+    /// dug, refilled or repainted where the shipped world had terrain (farm soil laid into the ground), count as natural and are
+    /// dug as far as <see cref="Strength"/> breaks them. Every cell's origin is read: <see cref="Radius"/> at most
+    /// <see cref="MaxNaturalRadius"/>. False (the default): everything the strength breaks, as before. Since 0.2.0-dev.32.37
+    /// (teleport-blink).</summary>
+    public bool Natural { get; init; }
     /// <summary>True (the default): the crater stays after a restart outside a base, as a player's digging does.</summary>
     public bool Keep { get; init; } = true;
+
+    /// <summary>Null (the default, JSON <c>"off"</c>): no check. <see cref="LineOfSight.Voxels"/> or <see cref="LineOfSight.Doors"/>:
+    /// the line from the caster's chest to the place (with <see cref="Along"/>, to the first blast) has to be clear of it, up
+    /// to 0.5 m short of the place, so a modified client's camera can't dig behind a wall; otherwise nothing is dug and
+    /// <see cref="EffectBlock.OnFail"/> runs. Since 0.2.0-dev.32.37 (teleport-blink).</summary>
+    [JsonConverter(typeof(SightJson))]
+    public LineOfSight? Sight { get; init; }
+
+    /// <summary>The most blasts one <see cref="Along"/> dig makes (a mod starts 8 a server step).</summary>
+    public const int MaxBlasts = 8;
+    /// <summary>The largest <see cref="Radius"/> with <see cref="Natural"/> (its per-cell provenance read).</summary>
+    public const float MaxNaturalRadius = 4;
+}
+
+/// <summary>Why an effect did not happen (<see cref="EffectFailedEvent"/>, <see cref="EffectBlock.OnFail"/>). Since 0.2.0-dev.32.37.</summary>
+public enum EffectFailure
+{
+    /// <summary>The effect is at the caster's aim (<see cref="PlaceAt.Aim"/>, a teleport to the aim) and there was none: the caster
+    /// is no player, looked at the sky, or nothing on the ground was within reach.</summary>
+    NoAim = 0,
+    /// <summary>Something is in the way (<see cref="TeleportBlock.Sight"/>, <see cref="DigBlock.Sight"/>).</summary>
+    Blocked = 1,
+    /// <summary>No ground within <see cref="TeleportBlock.MaxGroundOffset"/>.</summary>
+    NoGround = 2,
+    /// <summary>The way or the landing is outside the world's voxel grid.</summary>
+    OutOfBounds = 3,
+    /// <summary>The way, the ground or the respawn point could not be read now.</summary>
+    NotKnown = 4,
+    /// <summary>The checks passed and the game's teleport did not move the target.</summary>
+    NotMoved = 5,
+}
+
+/// <summary>An effect of a mod's blocks did not happen (since 0.2.0-dev.32.37): a <see cref="TeleportBlock"/> or a sighted
+/// <see cref="DigBlock"/> was refused, or an effect at the caster's aim that has <see cref="EffectBlock.OnFail"/> found no aim.
+/// Posted on the server, on the tick thread, a step or a few after the effect (a teleport's when its checks or the game's teleport
+/// end), as the effect's <see cref="EffectBlock.OnFail"/> starts. Observe only: give back what the cast cost, tell the player, count.</summary>
+[ServerOnly]
+public sealed class EffectFailedEvent : KilnEvent
+{
+    internal EffectFailedEvent(string mod, string block, EntityId caster, EntityId target, EffectFailure failure, string reason, BlinkResult? blink)
+    {
+        Mod = mod;
+        Block = block;
+        Caster = caster;
+        Target = target;
+        Failure = failure;
+        Reason = reason;
+        Blink = blink;
+    }
+
+    /// <summary>The mod whose block it is.</summary>
+    public string Mod { get; }
+    /// <summary>The block the effect is in, as "kind name" (<c>"spell blink"</c>).</summary>
+    public string Block { get; }
+    /// <summary>Who cast it (the effect's caster); <see cref="EntityId.None"/> when the server did not learn it.</summary>
+    public EntityId Caster { get; }
+    /// <summary>What it was for: the teleported target, or for a dig and an aim with no target, the caster.</summary>
+    public EntityId Target { get; }
+    /// <summary>Why it did not happen.</summary>
+    public EffectFailure Failure { get; }
+    /// <summary>Why, in words.</summary>
+    public string Reason { get; }
+    /// <summary>A teleport's checks and the game's teleport (<see cref="BlinkResult"/>); null for the rest.</summary>
+    public BlinkResult? Blink { get; }
+
+    /// <summary>One line for a log.</summary>
+    public override string ToString() => $"{Mod} {Block}: {Failure} for {Target}: {Reason}";
 }
 
 /// <summary>What the server does when an effect's program signals a teleport or a dig.</summary>
 internal static class EffectActions
 {
     internal const uint TagBit = SignalTags.EffectAction;
-    internal enum Kind : byte { DigBy, TeleportPlace, TeleportWho, Dig, TeleportRespawn, Give }
-    internal sealed record Spec(string Mod, Kind Kind, float AimRange, TeleportBlock? Teleport, DigBlock? Dig, string? Item = null, int Count = 0);
+    // By: the caster, signalled first in the same step (a signal carries no root); Fail: an aim the program found none of
+    internal enum Kind : byte { By, TeleportPlace, TeleportWho, Dig, TeleportRespawn, Give, Fail }
+    internal sealed record Spec(string Mod, Kind Kind, float AimRange, TeleportBlock? Teleport, DigBlock? Dig, string? Item = null, int Count = 0)
+    {
+        /// <summary>The block, for <see cref="EffectFailedEvent.Block"/>.</summary>
+        public string Block { get; init; } = "";
+        /// <summary>The program of the effect's OnFail (<see cref="EffectEmitter.TargetProgram"/>); empty: none.</summary>
+        public Guid FailProgram { get; init; }
+    }
 
     private static readonly object Gate = new();
     private static readonly Dictionary<uint, Spec> Specs = new();
     private static readonly Dictionary<uint, (ulong Step, WorldPosition At)> Places = new();  // by impact id: a TeleportPlace's place
-    private static readonly Dictionary<uint, (ulong Step, EntityId Who)> Diggers = new();      // by impact id: a DigBy's caster
+    private static readonly Dictionary<uint, (ulong Step, EntityId Who)> Casters = new();      // by impact id: a By's caster
     private static IDisposable? _signals;
     private static readonly HashSet<string> Warned = new();
 
     /// <summary>The tag a program signals for <paramref name="spec"/>.</summary>
     internal static uint Tag(Spec spec)
     {
-        var key = $"{spec.Mod}|{spec.Kind}|{spec.AimRange}|{spec.Teleport}|{spec.Dig}|{spec.Item}|{spec.Count}";
+        var key = $"{spec.Mod}|{spec.Kind}|{spec.AimRange}|{spec.Teleport}|{spec.Dig}|{spec.Item}|{spec.Count}|{spec.Block}|{spec.FailProgram}";
         var low = BlockIds.Fnv(key) & 0xFFFF;
         lock (Gate)
             for (;; low = (low + 1) & 0xFFFF)
@@ -172,8 +339,8 @@ internal static class EffectActions
         {
             switch (spec.Kind)
             {
-                case Kind.DigBy:  // who digs: the caster, before the dig's place (a signal carries no root)
-                    lock (Gate) Diggers[e.Impact.ImpactId] = (e.Step, e.AsEntity);
+                case Kind.By:  // who casts: before a dig's place, a teleport's or a failure (a signal carries no root)
+                    lock (Gate) Casters[e.Impact.ImpactId] = (e.Step, e.AsEntity);
                     return;
                 case Kind.TeleportPlace:
                     if (PositionOf(e.Value) is { } at)
@@ -184,22 +351,20 @@ internal static class EffectActions
                     (ulong Step, WorldPosition At) place;
                     lock (Gate)
                         if (!Places.Remove(e.Impact.ImpactId, out place) || place.Step != e.Step) return;
-                    if (e.AsEntity is { IsNone: false } who) Move(spec, who, place.At);
+                    if (e.AsEntity is { IsNone: false } who) Move(spec, CasterOf(e), who, place.At);
                     return;
                 }
                 case Kind.Dig:
                 {
                     // the caster's signal comes first in the same step; without it (a signal the core dropped: its queue was
                     // full) the dig does not run, rather than run with no owner and so without the player's build rights
-                    (ulong Step, EntityId Who) by;
-                    bool known;
-                    lock (Gate) known = Diggers.Remove(e.Impact.ImpactId, out by) && by.Step == e.Step;
-                    if (!known)
+                    var by = CasterOf(e);
+                    if (by.IsNone)
                     {
                         Note(spec, "dig: its caster's signal did not arrive in its step (the signal queue was full?): not dug");
                         return;
                     }
-                    if (PositionOf(e.Value) is { } where) Dig(spec, by.Who, where);
+                    if (PositionOf(e.Value) is { } where) Dig(spec, by, where);
                     return;
                 }
                 case Kind.TeleportRespawn:
@@ -209,9 +374,10 @@ internal static class EffectActions
                     if (Players.RespawnPointOf(who) is not { } home)
                     {
                         Note(spec, $"teleport: the respawn point of {who} is not known now");
+                        Fail(spec, CasterOf(e), who, EffectFailure.NotKnown, "the respawn point is not known now", null);
                         return;
                     }
-                    _ = Kiln.Teleport.ToSpawnPoint(who, home.SpawnPoint);
+                    Run(spec, "teleport", () => _ = Home(spec, CasterOf(e), who, Kiln.Teleport.ToSpawnPoint(who, home.SpawnPoint)));
                     return;
                 }
                 case Kind.Give:
@@ -223,9 +389,16 @@ internal static class EffectActions
                         Note(spec, $"gives: no item {spec.Item} in the game's items");
                         return;
                     }
-                    _ = Items.GiveOrDrop(who, item.Id, spec.Count);
+                    // as the block's mod, on its scheduler: GiveOrDrop awaits the give and then drops the rest, which must come back to the
+                    // tick thread (lab 12-11: from here, with no scheduler, the drop of a full bag threw "Spawn.Inspect must be called on the
+                    // tick thread" in a pool continuation and nothing dropped)
+                    Run(spec, "gives", () => _ = Items.GiveOrDrop(who, item.Id, spec.Count));
                     return;
                 }
+                case Kind.Fail:  // the program found no aim: its target (the caster where it has none)
+                    if (e.AsEntity is { IsNone: false } failed)
+                        Fail(spec, CasterOf(e), failed, EffectFailure.NoAim, "no aim point: the caster is no player, looked at the sky or had nothing on the ground within reach", null);
+                    return;
             }
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KilnUnavailableException or NotSupportedException)
@@ -238,32 +411,133 @@ internal static class EffectActions
             {
                 if (Places.Count > 64)
                     foreach (var k in Places.Where(kv => kv.Value.Step + 4 < e.Step).Select(kv => kv.Key).ToList()) Places.Remove(k);
-                if (Diggers.Count > 64)
-                    foreach (var k in Diggers.Where(kv => kv.Value.Step + 4 < e.Step).Select(kv => kv.Key).ToList()) Diggers.Remove(k);
+                if (Casters.Count > 64)
+                    foreach (var k in Casters.Where(kv => kv.Value.Step + 4 < e.Step).Select(kv => kv.Key).ToList()) Casters.Remove(k);
             }
         }
     }
 
-    private static void Move(Spec spec, EntityId who, WorldPosition to)
+    /// <summary>The caster this impact signalled in this step (<see cref="Kind.By"/>), or none.</summary>
+    private static EntityId CasterOf(ImpactSignalEvent e)
     {
-        if (spec.Teleport?.Sight != false && World.Position(who) is { } start)
-            to = Stop(start with { Y = start.Y + 1.5 }, to with { Y = to.Y + 1 }, r => Queries.VoxelLineOfSightBetween(r.From, r.To)) is { } stop
-                ? stop with { Y = stop.Y - 1 } : to;
-        _ = Kiln.Teleport.To(who, to, new TeleportOptions { FindGround = true });
+        lock (Gate) return Casters.TryGetValue(e.Impact.ImpactId, out var by) && by.Step == e.Step ? by.Who : EntityId.None;
     }
 
-    /// <summary>Where a move from <paramref name="from"/> to <paramref name="to"/> stops: 0.6 m short of the first voxel on the way,
-    /// or null when the way is clear (or not known). Pure but for <paramref name="ray"/>.</summary>
-    internal static WorldPosition? Stop(WorldPosition from, WorldPosition to, Func<(WorldPosition From, WorldPosition To), VoxelSightResult> sight)
+    /// <summary>Tests: Blink.To's stand-in.</summary>
+    internal static Func<EntityId, WorldPosition, BlinkOptions, Task<BlinkResult>>? BlinkOverride;
+
+    /// <summary>Tests: AimCache.GroundAimEnd's stand-in (caster, range).</summary>
+    internal static Func<EntityId, float, WorldPosition?>? AimEndOverride;
+
+    private static void Move(Spec spec, EntityId caster, EntityId who, WorldPosition to)
     {
-        double dx = to.X - from.X, dy = to.Y - from.Y, dz = to.Z - from.Z;
-        var length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        if (length < 0.05 || length > Queries.MaxRayLength) return null;
-        var r = sight((from, to));
-        if (!r.Ok || r.Obstruction is not { } hit) return null;
-        var back = Math.Max(0, hit.Distance - 0.6) / length;
-        return new WorldPosition(from.X + dx * back, from.Y + dy * back, from.Z + dz * back);
+        var tp = spec.Teleport ?? new TeleportBlock();
+        var options = tp.Options;
+        // a teleport to the aim whose view met no surface: its footing is looked for from the view's end, in the air, not from the
+        // ground far below it (aiming over a cliff or at the sky fails closed); the game's search keeps the ground point, as before
+        if (tp.To == TeleportTo.Aim && tp.FindGround == GroundSearch.Below && !caster.IsNone &&
+            (AimEndOverride is { } f0 ? f0(caster, spec.AimRange) : AimCache.GroundAimEnd(caster.Value, spec.AimRange)) is { } end)
+            to = end;
+        Run(spec, "teleport", () => _ = Moved(spec, caster, who, BlinkOverride is { } f ? f(who, to, options) : Blink.To(who, to, options)));
     }
+
+    // as the block's mod, on its scheduler: the teleport's task completes on the tick thread and the awaits come back there
+    private static void Run(Spec spec, string what, Action action)
+    {
+        var mod = Kiln.Mods.Get(spec.Mod)?.Info is { } info ? ModContext.FindLive(info) : null;
+        if (mod is null)
+        {
+            if (BlinkOverride is not null) action();  // tests: no mod is loaded
+            else Note(spec, $"{what}: the mod is not loaded now");
+            return;
+        }
+        ModInvoke.Run(mod, action, $"blocks {what} of {spec.Mod}");
+    }
+
+    private static async Task Moved(Spec spec, EntityId caster, EntityId who, Task<BlinkResult> blink)
+    {
+        try
+        {
+            var r = await blink;
+            if (r.Ok) return;
+            var failure = r.Refusal switch
+            {
+                BlinkRefusal.Blocked => EffectFailure.Blocked,
+                BlinkRefusal.NoGround => EffectFailure.NoGround,
+                BlinkRefusal.OutOfBounds => EffectFailure.OutOfBounds,
+                BlinkRefusal.NotMoved => EffectFailure.NotMoved,
+                _ => EffectFailure.NotKnown,
+            };
+            Fail(spec, caster, who, failure, r.Reason ?? r.Refusal.ToString(), r);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException or OperationCanceledException)
+        {
+            Note(spec, $"teleport of {who}: {e.Message}");
+        }
+    }
+
+    private static async Task Home(Spec spec, EntityId caster, EntityId who, Task<TeleportResult> home)
+    {
+        try
+        {
+            var r = await home;
+            if (!r.Moved) Fail(spec, caster, who, EffectFailure.NotMoved, $"the game's teleport did not move it: {r.Reason}", null);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException or OperationCanceledException)
+        {
+            Note(spec, $"teleport home of {who}: {e.Message}");
+        }
+    }
+
+    /// <summary>Tests: where EffectFailedEvent goes.</summary>
+    internal static Action<EffectFailedEvent>? PostOverride;
+
+    /// <summary>Tests: how OnFail programs are started (program, caster, target).</summary>
+    internal static Action<Guid, EntityId, EntityId>? FailRunOverride;
+
+    /// <summary>The effect did not happen: <see cref="EffectFailedEvent"/>, and its OnFail on <paramref name="target"/> with
+    /// <paramref name="caster"/> as the caster (the target itself when the caster is not known).</summary>
+    internal static void Fail(Spec spec, EntityId caster, EntityId target, EffectFailure failure, string reason, BlinkResult? blink)
+    {
+        var ev = new EffectFailedEvent(spec.Mod, spec.Block, caster, target, failure, reason, blink);
+        if (PostOverride is { } post) post(ev);
+        else Events.Post(ev);
+        if (spec.FailProgram == Guid.Empty) return;
+        var root = caster.IsNone ? target : caster;
+        if (FailRunOverride is { } f)
+        {
+            f(spec.FailProgram, root, target);
+            return;
+        }
+        if (!World.Exists(target) || World.Position(target) is not { } at) return;
+        var started = Abilities.RunProgram(spec.FailProgram, at, new ImpactOptions
+        {
+            Root = root, Tag = "blocks-onfail",
+            Configs = new ImpactConfigs { [$"0x{EffectEmitter.CfgTarget:x8}"] = target },
+        });
+        // RunProgram refuses at once (faulted) or a step later: either way kiln.log says why, once
+        _ = started.ContinueWith(t => Note(spec, $"onFail did not start: {t.Exception?.GetBaseException().Message}"),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>Whether a dig's way is clear (<see cref="DigBlock.Sight"/>): null when it is, else why not. Pure but for
+    /// <paramref name="sight"/>.</summary>
+    internal static (EffectFailure Failure, string Reason)? DigWay(WorldPosition chest, WorldPosition place, LineOfSight kind,
+        Func<WorldPosition, WorldPosition, LineOfSight, VoxelSightResult> sight)
+    {
+        var length = Blink.Distance(chest, place);
+        if (length < 0.05) return null;
+        if (length > Queries.MaxRayLength) return (EffectFailure.NotKnown, $"{length:0.#} m is further than the way can be checked");
+        var way = sight(chest, place, kind);
+        if (!way.Ok) return (way.Reason == "OutOfGrid" ? EffectFailure.OutOfBounds : EffectFailure.NotKnown, $"the way there is not known now: {way.Reason}");
+        if (way.Visible) return null;
+        var at = way.BlockedAt ?? way.Obstruction?.Distance ?? 0;
+        if (way.Door is null && at >= length - DigReach) return null;  // the surface the place is on
+        return (EffectFailure.Blocked, $"{(way.Door is { } d ? $"a closed door ({d.DisplayName})" : "a wall or the ground")} is in the way, {at:0.0} m out");
+    }
+
+    /// <summary>Metres short of a dig's place that what is in the way still counts as the place's own surface.</summary>
+    internal const double DigReach = 0.5;
 
     internal static TerrainStrength StrengthOf(DigStrength s) => s switch
     {
@@ -276,40 +550,155 @@ internal static class EffectActions
         _ => TerrainStrength.Meteor,
     };
 
-    /// <summary>The centres of a dig: the place, or with <see cref="DigBlock.Along"/> a blast every radius metres from the
-    /// caster's chest to the place (the first one radius out, at most 16, the place last). Pure.</summary>
+    /// <summary>The centres of a dig: the place, or with <see cref="DigBlock.Along"/> a bore from the place on, along the line from
+    /// the caster's chest through it: blasts at most a radius apart (so they make one tunnel), down to the depth or as far as
+    /// <see cref="DigBlock.MaxBlasts"/> reach, the place first. Pure.</summary>
     internal static List<WorldPosition> Centres(DigBlock d, WorldPosition? chest, WorldPosition place)
     {
         if (!d.Along || chest is not { } start) return [place];
         double dx = place.X - start.X, dy = place.Y - start.Y, dz = place.Z - start.Z;
         var length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        var n = (int)Math.Clamp(Math.Ceiling(length / Math.Max(0.25, d.Radius)), 1, 16);
+        if (length < 1e-6) return [place];
+        (dx, dy, dz) = (dx / length, dy / length, dz / length);
+        // from the place (the surface hit) on into it: at most a radius apart, the last at the depth; past MaxBlasts the bore is
+        // shorter than the depth rather than a row of separate pockets (review 12-11: radius 0.25, depth 32 put them 4.6 m apart)
+        var depth = Math.Max(0, d.Depth);
+        var radius = Math.Max(0.25, d.Radius);
+        var n = (int)Math.Clamp(Math.Ceiling(depth / radius) + 1, 1, DigBlock.MaxBlasts);
+        var step = n > 1 ? Math.Min(depth / (n - 1), radius) : 0;
         var list = new List<WorldPosition>(n);
-        for (var i = 1; i <= n; i++)
+        for (var i = 0; i < n; i++) list.Add(new WorldPosition(place.X + dx * step * i, place.Y + dy * step * i, place.Z + dz * step * i));
+        return list;
+    }
+
+    /// <summary>Whether a blast at <paramref name="at"/> of <paramref name="radius"/> reaches only natural ground
+    /// (<see cref="DigBlock.Natural"/>): null when it does, else why not. Pure but for <paramref name="cells"/> (the occupied
+    /// cells' centres within the sphere, or null when they cannot be read) and <paramref name="provenance"/>.</summary>
+    internal static string? NaturalOnly(WorldPosition at, double radius, Func<WorldPosition, double, IReadOnlyList<WorldPosition>?> cells,
+        Func<WorldPosition, BlockProvenance?> provenance)
+    {
+        if (cells(at, radius) is not { } list) return "the ground there is not loaded";
+        foreach (var c in list)
+            switch (provenance(c))
+            {
+                case BlockProvenance.Natural: continue;
+                case BlockProvenance.PlayerPlaced: return $"a player-placed voxel at {c}";
+                default: return $"a voxel whose origin is not known at {c}";
+            }
+        return null;
+    }
+
+    /// <summary>The blasts of a <see cref="DigBlock.Natural"/> dig: <paramref name="centres"/> up to the first that would reach a
+    /// player-placed voxel or one of unknown origin (a bore stops there rather than tunnel on past a player's building), and
+    /// in <paramref name="why"/> why it stopped (null: none did). A cell's origin is read once per dig, since a bore's blasts
+    /// overlap. Pure but for <paramref name="cells"/> and <paramref name="provenance"/>.</summary>
+    internal static List<WorldPosition> NaturalBlasts(IReadOnlyList<WorldPosition> centres, double radius,
+        Func<WorldPosition, double, IReadOnlyList<WorldPosition>?> cells, Func<WorldPosition, BlockProvenance?> provenance, out string? why)
+    {
+        why = null;
+        var known = new Dictionary<WorldPosition, BlockProvenance?>();
+        BlockProvenance? Once(WorldPosition c) => known.TryGetValue(c, out var p) ? p : known[c] = provenance(c);
+        var natural = new List<WorldPosition>(centres.Count);
+        foreach (var c in centres)
         {
-            var t = (double)i / n;
-            list.Add(new WorldPosition(start.X + dx * t, start.Y + dy * t, start.Z + dz * t));
+            try
+            {
+                why = NaturalOnly(c, radius, cells, Once);
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException or BuildException)
+            {
+                why = e.Message;
+            }
+            if (why is not null) break;
+            natural.Add(c);
+        }
+        return natural;
+    }
+
+    /// <summary>Tests: the occupied cells within a sphere, and a cell's provenance.</summary>
+    internal static Func<WorldPosition, double, IReadOnlyList<WorldPosition>?>? CellsOverride;
+    internal static Func<WorldPosition, BlockProvenance?>? ProvenanceOverride;
+
+    private static IReadOnlyList<WorldPosition>? OccupiedCells(WorldPosition at, double radius)
+    {
+        var box = Build.BoxAround(at, radius, radius, radius);
+        if (!Build.TryRead(box, out var cells)) return null;
+        var list = new List<WorldPosition>();
+        var i = 0;
+        for (var z = 0; z < box.SizeZ; z++)
+        for (var y = 0; y < box.SizeY; y++)
+        for (var x = 0; x < box.SizeX; x++, i++)
+        {
+            var v = cells[i];
+            if (v.Material == 0 || (v.Material < 128 && v.Fill == 0)) continue;  // air: no material, or terrain with no fill
+            var c = Build.CenterOf(new CellPos(box.X + x, box.Y + y, box.Z + z));
+            if (c.DistanceTo(at) <= radius) list.Add(c);
         }
         return list;
     }
 
+    // A cell's origin (Build.BlockAt), null when it cannot be read (fail closed). An air cell (a terrain or building material the game
+    // leaves on an empty cell beside a surface) holds nothing to spare: Natural, else a dig near a ruin would read "not known".
+    private static BlockProvenance? ProvenanceAt(WorldPosition c)
+    {
+        var q = Build.BlockAt(c);
+        return q.Info is { Kind: BuildBlockKind.Air } ? BlockProvenance.Natural : q.Info?.Provenance;
+    }
+
+    /// <summary>Tests: where a dig blasts (after the mod check).</summary>
+    internal static Action<List<WorldPosition>>? DigOverride;
+
+    /// <summary>Tests: the line of sight a dig checks with.</summary>
+    internal static Func<WorldPosition, WorldPosition, LineOfSight, VoxelSightResult>? SightOverride;
+
     private static void Dig(Spec spec, EntityId caster, WorldPosition place)
     {
         var d = spec.Dig!;
+        if (d.Sight is { } kind)
+        {
+            if (World.Position(caster) is not { } feet)
+            {
+                Fail(spec, caster, caster, EffectFailure.NotKnown, "the caster has no position", null);
+                return;
+            }
+            var eye = feet with { Y = feet.Y + 1.5 };
+            var first = Centres(d, eye, place)[0];
+            if (DigWay(eye, first, kind, SightOverride ?? ((f, t, s) => Queries.LineOfSightBetween(f, t, s))) is { } no)
+            {
+                Fail(spec, caster, caster, no.Failure, no.Reason, null);
+                return;
+            }
+        }
+        WorldPosition? chest = null;  // the bore's direction (Along only)
+        if (d.Along && !caster.IsNone && World.Position(caster) is { } stands) chest = stands with { Y = stands.Y + 1.5 };
+        var options = new TerrainDamageOptions { Owner = caster, Keep = d.Keep };
+        var strength = StrengthOf(d.Strength);
+        var centres = Centres(d, chest, place);
+        if (d.Natural)
+        {
+            centres = NaturalBlasts(centres, d.Radius, CellsOverride ?? OccupiedCells, ProvenanceOverride ?? ProvenanceAt, out var why);
+            if (centres.Count == 0)
+            {
+                Fail(spec, caster, caster, why?.StartsWith("the ground", StringComparison.Ordinal) == true ? EffectFailure.NotKnown : EffectFailure.Blocked,
+                    $"natural ground only: {why}", null);
+                return;
+            }
+        }
+        if (DigOverride is { } f)
+        {
+            f(centres);
+            return;
+        }
         var mod = Kiln.Mods.Get(spec.Mod)?.Info is { } info ? ModContext.FindLive(info) : null;
         if (mod is null)
         {
             Note(spec, "dig: the mod is not loaded now");
             return;
         }
-        WorldPosition? chest = null;  // the tunnel's start (Along only)
-        if (d.Along && !caster.IsNone && World.Position(caster) is { } stands) chest = stands with { Y = stands.Y + 1.5 };
-        var options = new TerrainDamageOptions { Owner = caster, Keep = d.Keep };
-        var strength = StrengthOf(d.Strength);
         // as the block's mod (its budget of blasts) and on its scheduler: the blast's awaits come back to the tick thread
         ModInvoke.Run(mod, () =>
         {
-            foreach (var at in Centres(d, chest, place)) _ = Report(spec, at, Explosions.Damage(at, d.Radius, strength, options));
+            foreach (var at in centres) _ = Report(spec, at, Explosions.Damage(at, d.Radius, strength, options));
         }, $"blocks dig of {spec.Mod}");
     }
 
@@ -350,8 +739,10 @@ internal sealed partial class EffectEmitter
     internal static readonly uint AimPointNative = RunNatives.Fnv("kiln.AimPoint");
 
     /// <summary>The caster's aim point, written into a place made of what is here first: a transform and its position. The native writes
-    /// nothing when there is no aim (not a player, nothing on the ground within reach), so the place stays where it happens.</summary>
-    private (int Transform, int Position) AimPlace(EffectBlock e, int? target, int? origin, int id, string path)
+    /// nothing when there is no aim (not a player, nothing on the ground within reach), so the place stays where it happens; with
+    /// <see cref="EffectBlock.OnFail"/>, a <see cref="EffectBlock.Dig"/> or a <see cref="EffectBlock.Teleport"/> to the place, the effect fails instead
+    /// (to <paramref name="end"/>, its OnFail on the server).</summary>
+    private (int Transform, int Position) AimPlace(EffectBlock e, int? target, int? origin, int id, string path, ProgramBuilder.Label end, int? failOn)
     {
         if (!(e.AimReach > 0 && e.AimReach <= Players.MaxAimRange))
             throw new BlockError(_ctx.Block, $"{path}.aimRange", $"{e.AimReach} must be more than 0 and at most {Players.MaxAimRange}");
@@ -363,8 +754,54 @@ internal sealed partial class EffectEmitter
         _b.Call("getTransform", null, t, p, here);
         _b.Pop();
         AimCall(_b, Caster, _b.VFloat($"aimRange{id}", e.AimReach), t, p, $"aim{id}");
-        _b.Pop();
+        // no aim: where it happens, as before; but an effect with onFail, and a dig or a teleport to the place at the aim, fail instead
+        // (More Spells review: a dig at the aim must never dig at the caster's feet). A teleport to the aim asks for its own aim (and
+        // fails without one); one home needs no aim.
+        if (e.OnFail is null && e.Dig is null && e.Teleport is not { To: TeleportTo.Place }) _b.Pop();
+        else
+        {
+            var aimed = _b.NewLabel();
+            _b.IfTrue(aimed);
+            NoAim(e.OnFail, e.AimReach, failOn ?? Caster, $"{id}", path);
+            _b.Goto(end);
+            _b.Mark(aimed);
+        }
         return (t, p);
+    }
+
+    private readonly Dictionary<string, Guid> _failPrograms = new();
+
+    /// <summary>The program of an <c>onFail</c> list (compiled once per place it is used: its path), or empty.</summary>
+    private Guid FailProgram(IReadOnlyList<EffectRef>? effects, string path)
+    {
+        if (effects is null) return Guid.Empty;
+        if (_failPrograms.TryGetValue(path, out var known)) return known;
+        if (effects.Count == 0) return _failPrograms[path] = Guid.Empty;
+        var low = _ctx.Low ?? throw new BlockError(_ctx.Block, $"{path}.onFail", "onFail is made where a block is lowered (Blocks.Define, blocks/*.json)");
+        var key = $"{_ctx.Block.Replace(' ', '.')}.{path}.onFail";
+        var (g, blob, listing) = TargetProgram(_ctx, key, effects, $"{path}.onFail");
+        low.Program(g, key, blob, listing);
+        return _failPrograms[path] = g;
+    }
+
+    /// <summary>A spec of an action: its block and its onFail's program.</summary>
+    private EffectActions.Spec ActionSpec(IReadOnlyList<EffectRef>? onFail, float aimReach, string path, EffectActions.Kind kind, TeleportBlock? tp = null, DigBlock? dig = null) =>
+        new(_ctx.Mod.Id, kind, aimReach, tp, dig) { Block = _ctx.Block, FailProgram = FailProgram(onFail, path) };
+
+    private EffectActions.Spec ActionSpec(EffectBlock e, string path, EffectActions.Kind kind, TeleportBlock? tp = null, DigBlock? dig = null) =>
+        ActionSpec(e.OnFail, e.AimReach, path, kind, tp, dig);
+
+    /// <summary>Who casts, for the server: signalled before an action that may fail.</summary>
+    private void SignalBy(IReadOnlyList<EffectRef>? onFail, float aimReach, string path, string id, string site) =>
+        Signal(EffectActions.Tag(ActionSpec(onFail, aimReach, path, EffectActions.Kind.By)), Caster, $"{site}By{id}");
+
+    private void SignalBy(EffectBlock e, string path, int id, string site) => SignalBy(e.OnFail, e.AimReach, path, $"{id}", site);
+
+    /// <summary>No aim: the server runs onFail on <paramref name="on"/> and posts EffectFailedEvent.</summary>
+    internal void NoAim(IReadOnlyList<EffectRef>? onFail, float aimReach, int on, string id, string path)
+    {
+        SignalBy(onFail, aimReach, path, id, "noAim");
+        Signal(EffectActions.Tag(ActionSpec(onFail, aimReach, path, EffectActions.Kind.Fail)), on, $"noAim{id}");
     }
 
     /// <summary>ECALL kiln.AimPoint(entity, range, out transform, out position).</summary>
@@ -383,20 +820,34 @@ internal sealed partial class EffectEmitter
             AimCache.Want(e.AimReach);
             var aimed = _b.V($"teleportAim{id}", ImpactType.Transform);
             var none = _b.NewLabel();
+            var done = _b.NewLabel();
             AimCall(_b, Caster, _b.VFloat($"teleportRange{id}", e.AimReach), aimed, null, $"teleportAim{id}");
             _b.IfFalse(none);
-            Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportPlace, e.AimReach, tp, null)), aimed, $"teleportTo{id}");
-            Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportWho, e.AimReach, tp, null)), who, $"teleportWho{id}");
+            TeleportSignals(e, tp, aimed, who, id, path);
+            _b.Goto(done);
             _b.Mark(none);
+            NoAim(e.OnFail, e.AimReach, who, $"{id}", path);
+            _b.Mark(done);
             return;
         }
         if (tp.To == TeleportTo.Respawn)
         {
-            Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportRespawn, e.AimReach, tp, null)), who, $"teleportHome{id}");
+            SignalBy(e, path, id, "teleport");
+            Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.TeleportRespawn, tp)), who, $"teleportHome{id}");
             return;
         }
-        Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportPlace, e.AimReach, tp, null)), place, $"teleportTo{id}");
-        Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportWho, e.AimReach, tp, null)), who, $"teleportWho{id}");
+        TeleportSignals(e, tp, place, who, id, path);
+    }
+
+    private void TeleportSignals(EffectBlock e, TeleportBlock tp, int place, int who, int id, string path)
+    {
+        if (tp.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.teleport.sight", $"{(int)sight} is no sight: voxels, doors or off");
+        if (!Enum.IsDefined(tp.FindGround)) throw new BlockError(_ctx.Block, $"{path}.teleport.findGround", $"{(int)tp.FindGround} is no ground search: below, game or off");
+        if (!(tp.MaxGroundOffset >= 0 && tp.MaxGroundOffset <= Blink.MaxGroundOffsetLimit))
+            throw new BlockError(_ctx.Block, $"{path}.teleport.maxGroundOffset", $"{tp.MaxGroundOffset} must be 0 to {Blink.MaxGroundOffsetLimit} metres");
+        SignalBy(e, path, id, "teleport");
+        Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.TeleportPlace, tp)), place, $"teleportTo{id}");
+        Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.TeleportWho, tp)), who, $"teleportWho{id}");
     }
 
     private void Give(GiveBlock g, int? target, int id, string path)
@@ -414,8 +865,12 @@ internal sealed partial class EffectEmitter
     {
         if (!(d.Radius >= 0.25f && d.Radius <= 8f)) throw new BlockError(_ctx.Block, $"{path}.dig.radius", $"{d.Radius} must be 0.25 to 8 metres");
         if (!Enum.IsDefined(d.Strength)) throw new BlockError(_ctx.Block, $"{path}.dig.strength", $"{(int)d.Strength} is not a strength");
-        Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.DigBy, 0, null, null)), Caster, $"digBy{id}");
-        Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.Dig, e.AimReach, null, d)), place, $"dig{id}");
+        if (d.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.dig.sight", $"{(int)sight} is no sight: voxels, doors or off");
+        if (!(d.Depth >= 0 && d.Depth <= 32)) throw new BlockError(_ctx.Block, $"{path}.dig.depth", $"{d.Depth} must be 0 to 32 metres");
+        if (d.Natural && d.Radius > DigBlock.MaxNaturalRadius)
+            throw new BlockError(_ctx.Block, $"{path}.dig.radius", $"{d.Radius} m: natural reads every cell's origin, so its radius is at most {DigBlock.MaxNaturalRadius} m");
+        SignalBy(e, path, id, "dig");
+        Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.Dig, dig: d)), place, $"dig{id}");
     }
 
     private void Leech(LeechBlock l, int id, string path)

@@ -111,7 +111,8 @@ kiln vfx info Explosion_Player_Spell_Fireball_1  # how long it runs, what it tak
 - **In C#,** `<KilnGameIds>Vfx</KilnGameIds>` adds `GameVfx.*` constants: GUIDs, named after what uses them. Without a catalog they don't exist, so a project others build should use strings.
 
 **Parameters.** Some game VFX take named values. Since 0.2.0-dev.32.37 every route but an item's look sets them (a cast, a status, an effect, an area,
-a delivery, a projectile, a prop), with `"tint"` and `"size"` as short forms:
+a delivery, a summon's style, a projectile, a prop), with `"tint"` and `"size"` as short forms, on every VFX but one that takes a model, a mesh or
+a joint collection (Kiln writes no block for those on any route: lint KL321 names the parameter):
 ```jsonc
 "orange_flash": { "vfx": { "name": "game:VFX_Dummy_Impact", "parameters": { "radius": 2 }, "tint": "#ff9040" } }
 ```

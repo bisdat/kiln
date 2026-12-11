@@ -1,2 +1,69 @@
 #nullable enable
 static Kiln.Queries.VoxelLineOfSightBetween(Kiln.WorldPosition from, Kiln.WorldPosition to, Kiln.VoxelSightOptions? options = null) -> Kiln.VoxelSightResult!
+Kiln.Blink
+Kiln.BlinkOptions
+Kiln.BlinkOptions.<Clone>$() -> Kiln.BlinkOptions!
+Kiln.BlinkOptions.BlinkOptions() -> void
+Kiln.BlinkOptions.Equals(Kiln.BlinkOptions? other) -> bool
+Kiln.BlinkOptions.FindGround.init -> void
+Kiln.BlinkOptions.MaxGroundOffset.init -> void
+Kiln.BlinkOptions.Realm.get -> byte
+Kiln.BlinkOptions.Realm.init -> void
+Kiln.BlinkOptions.Sight.get -> Kiln.LineOfSight?
+Kiln.BlinkOptions.Sight.init -> void
+Kiln.BlinkOptions.StopShort.get -> bool
+Kiln.BlinkOptions.StopShort.init -> void
+Kiln.BlinkRefusal
+Kiln.BlinkRefusal.Blocked = 1 -> Kiln.BlinkRefusal
+Kiln.BlinkRefusal.NoGround = 2 -> Kiln.BlinkRefusal
+Kiln.BlinkRefusal.None = 0 -> Kiln.BlinkRefusal
+Kiln.BlinkRefusal.NotKnown = 4 -> Kiln.BlinkRefusal
+Kiln.BlinkRefusal.NotMoved = 5 -> Kiln.BlinkRefusal
+Kiln.BlinkRefusal.OutOfBounds = 3 -> Kiln.BlinkRefusal
+Kiln.BlinkResult
+Kiln.BlinkResult.<Clone>$() -> Kiln.BlinkResult!
+Kiln.BlinkResult.Asked.get -> Kiln.WorldPosition
+Kiln.BlinkResult.Asked.init -> void
+Kiln.BlinkResult.BlinkResult(Kiln.BlinkRefusal Refusal, Kiln.EntityId Entity, Kiln.WorldPosition Asked, Kiln.WorldPosition? Landing, string? Reason) -> void
+Kiln.BlinkResult.Deconstruct(out Kiln.BlinkRefusal Refusal, out Kiln.EntityId Entity, out Kiln.WorldPosition Asked, out Kiln.WorldPosition? Landing, out string? Reason) -> void
+Kiln.BlinkResult.Entity.get -> Kiln.EntityId
+Kiln.BlinkResult.Entity.init -> void
+Kiln.BlinkResult.Equals(Kiln.BlinkResult? other) -> bool
+Kiln.BlinkResult.Landing.get -> Kiln.WorldPosition?
+Kiln.BlinkResult.Landing.init -> void
+Kiln.BlinkResult.Ok.get -> bool
+Kiln.BlinkResult.Reason.get -> string?
+Kiln.BlinkResult.Reason.init -> void
+Kiln.BlinkResult.Refusal.get -> Kiln.BlinkRefusal
+Kiln.BlinkResult.Refusal.init -> void
+Kiln.BlinkResult.Teleport.get -> Kiln.TeleportResult?
+Kiln.BlinkResult.Teleport.init -> void
+Kiln.LineOfSight
+Kiln.LineOfSight.Doors = 1 -> Kiln.LineOfSight
+Kiln.LineOfSight.Voxels = 0 -> Kiln.LineOfSight
+Kiln.VoxelSightResult.BlockedAt.get -> double?
+Kiln.VoxelSightResult.BlockedAt.init -> void
+const Kiln.Blink.MaxGroundOffsetLimit = 100 -> double
+const Kiln.Blink.MinMoveMetres = 0.5 -> double
+const Kiln.Blink.StopShortMetres = 0.6 -> double
+override Kiln.BlinkOptions.Equals(object? obj) -> bool
+override Kiln.BlinkOptions.GetHashCode() -> int
+override Kiln.BlinkOptions.ToString() -> string!
+override Kiln.BlinkResult.Equals(object? obj) -> bool
+override Kiln.BlinkResult.GetHashCode() -> int
+override Kiln.BlinkResult.ToString() -> string!
+static Kiln.Blink.Check(Kiln.EntityId entity, Kiln.WorldPosition to, Kiln.BlinkOptions? options = null) -> Kiln.BlinkResult!
+static Kiln.Blink.To(Kiln.EntityId entity, Kiln.WorldPosition to, Kiln.BlinkOptions? options = null) -> System.Threading.Tasks.Task<Kiln.BlinkResult!>!
+static Kiln.BlinkOptions.operator !=(Kiln.BlinkOptions? left, Kiln.BlinkOptions? right) -> bool
+static Kiln.BlinkOptions.operator ==(Kiln.BlinkOptions? left, Kiln.BlinkOptions? right) -> bool
+static Kiln.BlinkResult.operator !=(Kiln.BlinkResult? left, Kiln.BlinkResult? right) -> bool
+static Kiln.BlinkResult.operator ==(Kiln.BlinkResult? left, Kiln.BlinkResult? right) -> bool
+static Kiln.Queries.LineOfSightBetween(Kiln.WorldPosition from, Kiln.WorldPosition to, Kiln.LineOfSight sight = Kiln.LineOfSight.Voxels, byte realm = 0) -> Kiln.VoxelSightResult!
+static readonly Kiln.BlinkOptions.Default -> Kiln.BlinkOptions!
+Kiln.BlinkOptions.FindGround.get -> Kiln.GroundSearch
+Kiln.BlinkOptions.MaxGroundOffset.get -> double
+Kiln.GroundSearch
+Kiln.GroundSearch.Below = 0 -> Kiln.GroundSearch
+Kiln.GroundSearch.Game = 1 -> Kiln.GroundSearch
+Kiln.GroundSearch.Off = 2 -> Kiln.GroundSearch
+const Kiln.BlinkOptions.DefaultGroundOffset = 10 -> double

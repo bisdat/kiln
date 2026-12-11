@@ -99,6 +99,8 @@ Kiln.ExplosionSpec.Debuff.get -> System.Guid?
 Kiln.ExplosionSpec.Debuff.init -> void
 Kiln.ExplosionSpec.DebuffDuration.get -> System.TimeSpan
 Kiln.ExplosionSpec.DebuffDuration.init -> void
+Kiln.ExplosionSpec.DebuffId.get -> Kiln.BuffId?
+Kiln.ExplosionSpec.DebuffId.init -> void
 Kiln.ExplosionSpec.Equals(Kiln.ExplosionSpec? other) -> bool
 Kiln.ExplosionSpec.ExactRadius.get -> bool
 Kiln.ExplosionSpec.ExactRadius.init -> void
@@ -390,8 +392,11 @@ Kiln.SpellImpactEvent.Damage.get -> Kiln.DamageSetup
 Kiln.SpellImpactEvent.Delivery.get -> Kiln.EntityId
 Kiln.SpellImpactEvent.IsCanceled.get -> bool
 Kiln.SpellImpactEvent.IsNpc.get -> bool
+Kiln.SpellImpactEvent.IsRepeat.get -> bool
+Kiln.SpellImpactEvent.IsWeakSpot.get -> bool
 Kiln.SpellImpactEvent.Kind.get -> Kiln.SpellImpactKind
 Kiln.SpellImpactEvent.Normal.get -> System.Numerics.Vector3
+Kiln.SpellImpactEvent.Part.get -> Kiln.EntityId
 Kiln.SpellImpactEvent.Position.get -> Kiln.WorldPosition
 Kiln.SpellImpactEvent.ProgramId.get -> uint
 Kiln.SpellImpactEvent.Spell.get -> Kiln.ItemId
@@ -603,6 +608,7 @@ static Kiln.SpellEvents.IsSpell(Kiln.ItemId item) -> bool
 static Kiln.SpellEvents.OnCast(Kiln.SpellCastHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.SpellEvents.OnCastReady(Kiln.SpellCastReadyHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.SpellEvents.OnCastStart(Kiln.SpellCastStartHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.OnImpact(Kiln.SpellImpactHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.SpellEvents.OnImpact(Kiln.SpellImpactHandler! handler, int priority = 0, bool eachPart = false) -> System.IDisposable!
 static Kiln.SpellEvents.Status.get -> Kiln.SpellEventsStatus!
 static Kiln.SpellEventsStatus.operator !=(Kiln.SpellEventsStatus? left, Kiln.SpellEventsStatus? right) -> bool
@@ -644,6 +650,3 @@ virtual Kiln.SpellImpactHandler.Invoke(ref Kiln.SpellImpactEvent impact) -> void
 ~override Kiln.SpellImpactOutcome.ToString() -> string
 ~override Kiln.TerrainStrength.Equals(object obj) -> bool
 ~override Kiln.TerrainStrength.ToString() -> string
-Kiln.SpellImpactEvent.IsRepeat.get -> bool
-Kiln.SpellImpactEvent.IsWeakSpot.get -> bool
-Kiln.SpellImpactEvent.Part.get -> Kiln.EntityId

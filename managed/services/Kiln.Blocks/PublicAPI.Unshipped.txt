@@ -334,8 +334,6 @@ Kiln.SummonStyle.Vfx.init -> void
 Kiln.TeleportBlock
 Kiln.TeleportBlock.<Clone>$() -> Kiln.TeleportBlock!
 Kiln.TeleportBlock.Equals(Kiln.TeleportBlock? other) -> bool
-Kiln.TeleportBlock.Sight.get -> bool
-Kiln.TeleportBlock.Sight.init -> void
 Kiln.TeleportBlock.TeleportBlock() -> void
 Kiln.TeleportBlock.To.get -> Kiln.TeleportTo
 Kiln.TeleportBlock.To.init -> void
@@ -672,3 +670,41 @@ static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
 static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
 static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan
 static readonly Kiln.WandMoves.Spread -> Kiln.WandMoves!
+Kiln.DigBlock.Sight.get -> Kiln.LineOfSight?
+Kiln.DigBlock.Sight.init -> void
+Kiln.EffectBlock.OnFail.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.EffectBlock.OnFail.init -> void
+Kiln.EffectFailedEvent
+Kiln.EffectFailedEvent.Blink.get -> Kiln.BlinkResult?
+Kiln.EffectFailedEvent.Block.get -> string!
+Kiln.EffectFailedEvent.Caster.get -> Kiln.EntityId
+Kiln.EffectFailedEvent.Failure.get -> Kiln.EffectFailure
+Kiln.EffectFailedEvent.Mod.get -> string!
+Kiln.EffectFailedEvent.Reason.get -> string!
+Kiln.EffectFailedEvent.Target.get -> Kiln.EntityId
+Kiln.EffectFailure
+Kiln.EffectFailure.Blocked = 1 -> Kiln.EffectFailure
+Kiln.EffectFailure.NoAim = 0 -> Kiln.EffectFailure
+Kiln.EffectFailure.NoGround = 2 -> Kiln.EffectFailure
+Kiln.EffectFailure.NotKnown = 4 -> Kiln.EffectFailure
+Kiln.EffectFailure.NotMoved = 5 -> Kiln.EffectFailure
+Kiln.EffectFailure.OutOfBounds = 3 -> Kiln.EffectFailure
+Kiln.SummonBlock.OnFail.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.SummonBlock.OnFail.init -> void
+Kiln.TeleportBlock.FindGround.get -> Kiln.GroundSearch
+Kiln.TeleportBlock.FindGround.init -> void
+Kiln.TeleportBlock.MaxGroundOffset.get -> float
+Kiln.TeleportBlock.MaxGroundOffset.init -> void
+Kiln.TeleportBlock.Sight.get -> Kiln.LineOfSight?
+Kiln.TeleportBlock.Sight.init -> void
+Kiln.TeleportBlock.StopShort.get -> bool
+Kiln.TeleportBlock.StopShort.init -> void
+Kiln.ZoneBlock.OnFail.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.ZoneBlock.OnFail.init -> void
+override Kiln.EffectFailedEvent.ToString() -> string!
+Kiln.DigBlock.Depth.get -> float
+Kiln.DigBlock.Depth.init -> void
+Kiln.DigBlock.Natural.get -> bool
+Kiln.DigBlock.Natural.init -> void
+const Kiln.DigBlock.MaxBlasts = 8 -> int
+const Kiln.DigBlock.MaxNaturalRadius = 4 -> float

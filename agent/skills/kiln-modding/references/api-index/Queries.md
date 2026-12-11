@@ -1,5 +1,34 @@
 # Queries (Kiln.Queries)
 
+## Blink `upcoming` — A teleport that checks first (since 0.2.0-dev.32.37): the way from the entity's chest to the destination (`BlinkOptions.Sight`), stopping short of what is in the way...
+- `static Check(EntityId entity, WorldPosition to, BlinkOptions? options = null) -> BlinkResult` — Where `entity` would land if it blinked to `to` now, or why it would not: the checks of `Blink.To` without the move.
+- `const MaxGroundOffsetLimit = 100 -> double` — The largest `BlinkOptions.MaxGroundOffset`.
+- `const MinMoveMetres = 0.5 -> double` — A stopped move shorter than this many metres is refused (`BlinkRefusal.Blocked`).
+- `const StopShortMetres = 0.6 -> double` — Metres a stopped move keeps from what is in its way.
+- `static To(EntityId entity, WorldPosition to, BlinkOptions? options = null) -> Task<BlinkResult>` — Blinks `entity` to `to`: `Blink.Check`, then the game's teleport (two or three steps later; the task completes on...
+
+## BlinkOptions `upcoming` — How a `Blink` checks its way and its landing.
+- `static readonly Default -> BlinkOptions` — The defaults.
+- `const DefaultGroundOffset = 10 -> double` — The default `BlinkOptions.MaxGroundOffset`, in metres.
+- `FindGround { get; init; } -> GroundSearch` — How it finds its footing: `GroundSearch.Below` (the default; Kiln's, straight down at most...
+- `MaxGroundOffset { get; init; } -> double` — Metres, 0 to 100 (default 10, about the game's own search): how far below the (stopped) destination...
+- `Realm { get; init; } -> byte` — The realm the rays are cast in.
+- `Sight { get; init; } -> LineOfSight?` — What counts as in the way on the line from the entity's chest (1.5 m above its position) to 1 m above the...
+- `StopShort { get; init; } -> bool` — True (the default): when something is in the way the move stops 0.6 m short of it, and is refused only when that...
+
+## BlinkRefusal `upcoming` — Why a `Blink` did not move its entity.
+enum: None, Blocked, NoGround, OutOfBounds, NotKnown, NotMoved
+
+## BlinkResult `upcoming` — What a `Blink` did, or would do.
+- `BlinkResult(BlinkRefusal Refusal, EntityId Entity, WorldPosition Asked, WorldPosition? Landing, string? Reason)`
+- `Asked { get; init; } -> WorldPosition` — The destination asked for.
+- `Entity { get; init; } -> EntityId` — The entity.
+- `Landing { get; init; } -> WorldPosition?` — Where Kiln sends it after the checks (before the game's ground search with `GroundSearch.Game`); null when refused...
+- `Ok { get; } -> bool` — Not refused: `Blink.Check` would move it, `Blink.To` moved it.
+- `Reason { get; init; } -> string?` — Why it was refused, in words; null when not.
+- `Refusal { get; init; } -> BlinkRefusal` — Why it was refused; `BlinkRefusal.None` when it was not.
+- `Teleport { get; init; } -> TeleportResult?` — The game's teleport, when `Blink.To` got that far: where the entity ended.
+
 ## CropPart `0.2.50` — What an entity is to a planted crop (`Crops.Of`).
 enum: Unknown, None, Stage, Crop
 
@@ -73,6 +102,12 @@ enum: Origin
 - `Total { get; init; } -> int` — How many entities matched in all.
 - `Truncated { get; init; } -> bool` — True when more matched than `Entities` holds.
 
+## GroundSearch `upcoming` — How a `Blink` finds its footing (`BlinkOptions.FindGround`).
+enum: Below, Game, Off
+
+## LineOfSight `upcoming` — What stands in the way of a line of sight (`Queries.LineOfSightBetween`).
+enum: Voxels, Doors
+
 ## PathQueryChangedEvent `0.2.3` — A path request of this mod moved on: queued, searching, or ended (`PathQueryChangedEvent.TerminalStatus`).
 - `PathQueryChangedEvent(ulong request, uint generation, EntityId anchor, QueryPathState before, QueryPathState after, QueryPathStatus? terminalStatus, string? reason)`
 - `After { get; } -> QueryPathState` — The state the request entered.
@@ -90,6 +125,7 @@ enum: Origin
 - `static EntitiesInSphere(WorldPosition center, double radius, EntityId exclude = default(EntityId), int max = 4096) -> EntityQueryResult` — The entities whose origin is at most `radius` metres from `center`, nearest first.
 - `static FindPath(QueryPathRequest request, CancellationToken cancellationToken = default(CancellationToken)) -> Task<QueryPathResult>` — `Queries.RequestPath` as a task.
 - `static GroundBelow(WorldPosition from, double maxDown = 100, byte realm = 0) -> VoxelRayResult` — The first voxel surface below `from`, at most `maxDown` metres down: a roof or a floor above the terrain is that...
+- `static LineOfSightBetween(WorldPosition from, WorldPosition to, LineOfSight sight = LineOfSight.Voxels, byte realm = 0) -> VoxelSightResult` `upcoming` — Whether anything of `sight` stands between two points, and how far along (since 0.2.0-dev.32.37).
 - `const MaxEntities = 4096 -> int` — The most entities an overlap returns.
 - `const MaxPathDistance = 200 -> double` — The farthest apart `From` and `To` of a path request may be, in metres.
 - `const MaxRayLength = 256 -> double` — The longest ray, in metres.
@@ -184,6 +220,7 @@ enum: Pending, Found, Partial, NoPath, NoStartNode, NoTargetNode, IterationLimit
 
 ## VoxelSightResult `0.2.3` — Whether voxels stand between two entities.
 - `VoxelSightResult(bool Ok, string? Reason, bool Visible, VoxelRayHit? Obstruction)`
+- `BlockedAt { get; init; } -> double?` `upcoming` — Metres from the line's start to what is in the way: the first voxel surface (`VoxelSightResult.Obstruction`'s...
 - `Door { get; init; } -> DoorStateResult?` `0.2.40` — With `VoxelSightOptions.SeeDoors`: the door that decided the answer.
 - `Obstruction { get; init; } -> VoxelRayHit?` — The first voxel surface in the way; null when `Visible`, when a closed door decided the answer, and when not...
 - `Ok { get; init; } -> bool` — True when the line was read: `Visible` is the answer.

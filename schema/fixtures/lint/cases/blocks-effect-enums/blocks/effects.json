@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "effects": {
+    "refund": { "on": "caster", "restores": { "mana": 20 } },
+    "every_enum": {
+      "on": "caster", "at": "aim", "aimRange": 25, "knockback": "small", "flinch": "medium", "cleanses": ["fire"],
+      "area": { "radius": 2, "affects": "friends", "effects": [] },
+      "teleport": { "to": "place", "sight": "doors", "stopShort": false, "findGround": true, "maxGroundOffset": 1 },
+      "dig": { "radius": 2, "strength": "soft", "sight": "voxels", "along": true },
+      "onFail": ["refund", { "on": "caster", "restores": { "stamina": 5 } }]
+    },
+    "dig_every_strength": { "then": [
+      { "dig": { "strength": "meteor" } }, { "dig": { "strength": "tnt" } }, { "dig": { "strength": "tntT3" } }, { "dig": { "strength": "tntT4" } },
+      { "dig": { "strength": "mine" } }, { "dig": { "strength": "barrel" } } ] },
+    "sight_as_bool": { "on": "caster", "teleport": { "sight": false }, "then": [ { "dig": { "sight": true } }, { "dig": { "sight": "off" } } ] },
+    "fail_names_a_missing_effect": { "on": "caster", "at": "aim", "onFail": ["no-such-effect"] },
+    "bad_sight": { "on": "caster", "teleport": { "sight": "walls" } }
+  },
+  "statuses": {
+    "signature": { "name": "Signature", "seconds": 5, "modifies": { "more-spells:support-signature": 3, "more-spells:support-signature:base": 1, "kiln:healing-received": 0.25, "max-health": 10, "CritChance_Adder_Melee:points": 1, "8d2c0a51-1e33-4f6a-9b8e-2b1c7e0f4a10": 0.1 } },
+    "malformed": { "name": "Malformed", "seconds": 5, "modifies": { "more-spells:": 1, "max-helth": 2, "Mod:Name": 3, "a:b:sideways": 4 } }
+  },
+  "spells": {
+    "golems": { "name": "Golems", "cast": { "manaCost": 5 }, "delivery": { "type": "summon", "template": "Summon_Fixture_Golem",
+      "style": { "vfx": { "name": "game:Summon_Fixture_Golem_Aura", "tint": "#ff0000" } } } },
+    "frosty": { "name": "Frosty", "cast": { "manaCost": 5 }, "delivery": { "type": "summon", "template": "Summon_Fixture_Golem",
+      "style": { "vfx": { "name": "game:Explosion_Fixture_Frost", "tint": "#ff0000" } } } }
+  }
+}

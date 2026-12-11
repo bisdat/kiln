@@ -82,6 +82,13 @@ public sealed record BeamBlock : PlacedDelivery
 /// <summary>A place that keeps hitting whoever is in it: a circle (the default), a line or a ring, where it was put, moving on its own, or going with the caster.</summary>
 public sealed record ZoneBlock : PlacedDelivery
 {
+    /// <summary>With <c>At = PlaceAt.Aim</c>: effects that run on the caster when there is no aim (the caster is no player, looked
+    /// at the sky, nothing on the ground within reach). Then the zone does not happen at all (without it, it happens in front of
+    /// the caster, as before); <c>[]</c> just refuses. They run on the server a step later; C# sees an <see cref="EffectFailedEvent"/>.
+    /// Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<EffectRef>? OnFail { get; init; }
+
     /// <summary>Metres: a circle's or a ring's. A line has <see cref="Length"/> and <see cref="Width"/> instead.</summary>
     public float Radius { get; init; }
     /// <summary>Its shape. Since 0.2.0-dev.32.37.</summary>
@@ -111,7 +118,8 @@ public sealed record ZoneBlock : PlacedDelivery
     /// <summary>Metres in front of the caster. 0: at the caster.</summary>
     public float Ahead { get; init; }
     /// <summary>Where it is put: in front of the caster (<see cref="PlaceAt.Here"/>, <see cref="Ahead"/>), or at the point the caster aims at
-    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground). Since 0.2.0-dev.32.37.</summary>
+    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground, or
+    /// with <c>OnFail</c> not at all). Since 0.2.0-dev.32.37.</summary>
     public PlaceAt At { get; init; } = PlaceAt.Here;
     /// <summary>With <see cref="At"/> = aim: how far the caster's view reaches, in metres (more than 0, at most 200). Since 0.2.0-dev.32.37.</summary>
     public float AimRange { get; init; } = 50;
@@ -197,6 +205,13 @@ public enum DeliveryTargets
 /// (or the <see cref="Side"/> it is given).</summary>
 public sealed record SummonBlock : PlacedDelivery
 {
+    /// <summary>With <c>At = PlaceAt.Aim</c>: effects that run on the caster when there is no aim (the caster is no player, looked
+    /// at the sky, nothing on the ground within reach). Then the summon does not happen at all (without it, it happens in front of
+    /// the caster, as before); <c>[]</c> just refuses. They run on the server a step later; C# sees an <see cref="EffectFailedEvent"/>.
+    /// Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<EffectRef>? OnFail { get; init; }
+
     /// <summary>What is spawned: a <c>GameTemplates</c> constant or a template's GUID.</summary>
     public required TemplateRef Template { get; init; }
     /// <summary>1 to 16, side by side.</summary>
@@ -204,7 +219,8 @@ public sealed record SummonBlock : PlacedDelivery
     /// <summary>Metres in front of the caster.</summary>
     public float Ahead { get; init; } = 2;
     /// <summary>Where they are put: in front of the caster (<see cref="PlaceAt.Here"/>, <see cref="Ahead"/>), or at the point the caster aims at
-    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground). Since 0.2.0-dev.32.37.</summary>
+    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground, or
+    /// with <c>OnFail</c> not at all). Since 0.2.0-dev.32.37.</summary>
     public PlaceAt At { get; init; } = PlaceAt.Here;
     /// <summary>With <see cref="At"/> = aim: how far the caster's view reaches, in metres (more than 0, at most 200). Since 0.2.0-dev.32.37.</summary>
     public float AimRange { get; init; } = 50;

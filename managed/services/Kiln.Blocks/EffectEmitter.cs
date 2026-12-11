@@ -200,7 +200,7 @@ internal sealed partial class EffectEmitter
         var outerPosition = _originPosition;
         if (e.At == PlaceAt.Aim)
         {
-            var (aimAt, aimPos) = AimPlace(e, hereTarget, hereOrigin, id, path);
+            var (aimAt, aimPos) = AimPlace(e, hereTarget, hereOrigin, id, path, end, target);
             placeTarget = hereTarget = null;
             placeOrigin = hereOrigin = aimAt;
             _originPosition = aimPos;

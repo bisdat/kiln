@@ -7,11 +7,14 @@
 // What is refreshed, and when (the step's 64 rays are shared by every mod):
 //  - nothing until something asks: a block that places at the aim (AimCache.Want) or a first call of the native;
 //  - a player whose aim a program asked for in the last 2 s: every step (hot), in turn from where the last step stopped when
-//    the budget does not reach them all (more than two hot players with four ranges);
-//  - every other player in game: two a step, in turn (cold), so a first call finds an answer a few steps old;
+//    the budget does not reach them all (two hot players a step with six ranges each, one while cold players wait);
+//  - every other player in game: in turn (cold), two a step when the budget has room and always one while hot players fill
+//    it, so a first call finds an answer a few steps old;
 //  - an answer of a player who has since moved more than MaxDriftMetres (a teleport, a respawn) is dropped, not served;
-//  - one view ray per player at the longest range asked for, and a ground ray below the end of each shorter range the view
-//    ray passes (or every range when it met nothing); at most RaysPerStep rays a step for all of it;
+//  - one view ray per player at the longest of its ranges, and a ground ray below the end of each shorter range the view
+//    ray passes (or every range when it met nothing); at most RaysPerStep rays a step for all of it.
+//  - a player's ranges (teleport-blink lane, More Spells review: four ranges for ALL mods were too few): the ones its own calls
+//    asked for last, then the ones blocks want (most recent first), at most MaxPlayerRanges; the wanted set keeps MaxRanges.
 //  - with the ground ring of a ground-aimed spell in hand (GroundCursor, Kiln.Players), its point too: an answer within the
 //    range is the ring's, not the ray's (since 0.2.0-dev.32.37, ground-reticle).
 using System.Buffers.Binary;
@@ -24,7 +27,13 @@ namespace Kiln;
 /// and the ground below the end of each range asked for that the ray did not reach a surface within; and the ground ring's
 /// point, when a ground-aimed spell in hand shows one (<see cref="Ring"/>).</summary>
 internal sealed record AimEntry(long Ticks, ulong Step, WorldPosition Chest, float CameraYaw, double MaxRange,
-    WorldPosition? Surface, double SurfaceDistance, IReadOnlyDictionary<float, WorldPosition?> GroundAt, WorldPosition? Ring = null);
+    WorldPosition? Surface, double SurfaceDistance, IReadOnlyDictionary<float, WorldPosition?> GroundAt, WorldPosition? Ring = null)
+{
+    /// <summary>Where the view ray starts (where it passes the chest), when the cache cast it.</summary>
+    public WorldPosition? RayStart { get; init; }
+    /// <summary>The view ray's direction (unit).</summary>
+    public Vector3 Direction { get; init; }
+}
 
 internal static class AimCache
 {
@@ -37,15 +46,19 @@ internal static class AimCache
     /// <summary>Cold players refreshed per step, in turn.</summary>
     internal const int ColdPerStep = 2;
     /// <summary>The most rays the cache casts in one step.</summary>
-    internal const int RaysPerStep = 12;
-    /// <summary>The most ranges kept: the ones asked for last.</summary>
-    internal const int MaxRanges = 4;
+    internal const int RaysPerStep = 16;
+    /// <summary>The most ranges kept for all mods: the ones asked for last.</summary>
+    internal const int MaxRanges = 12;
+    /// <summary>The most ranges one player's aim is cast at: its own calls' last ones first.</summary>
+    internal const int MaxPlayerRanges = 6;
     /// <summary>An entry of a player who now stands further than this from where it was cast is dropped (a teleport, a
     /// respawn): its point was found from another place. A sprint covers about 6 m in the entry's second.</summary>
     internal const double MaxDriftMetres = 8;
 
     private static readonly ConcurrentDictionary<uint, long> Hot = new();
     private static readonly ConcurrentDictionary<float, long> Ranges = new();
+    private static readonly ConcurrentDictionary<uint, ConcurrentDictionary<float, long>> PlayerRanges = new();
+    private static readonly ConcurrentDictionary<float, long> BlockRanges = new();  // what blocks want (Want), not calls
     private static volatile IReadOnlyDictionary<uint, AimEntry> _entries = new Dictionary<uint, AimEntry>();
     private static int _cold, _hot;
     private static volatile bool _demand, _off;
@@ -71,6 +84,8 @@ internal static class AimCache
     internal static void Want(float range)
     {
         Ranges[Key(range)] = Now;
+        BlockRanges[Key(range)] = Now;
+        while (BlockRanges.Count > MaxRanges) BlockRanges.TryRemove(BlockRanges.OrderBy(kv => kv.Value).First().Key, out _);
         Trim();
         _demand = true;
         Start();
@@ -92,7 +107,41 @@ internal static class AimCache
         // a range a program computes (a charge, a level) must not grow the set: past MaxRanges a player's view and ground
         // rays no longer fit the step's budget and no aim is cast at all
         if (!known) Trim();
+        var mine = PlayerRanges.GetOrAdd(player, _ => new ConcurrentDictionary<float, long>());
+        var had = mine.ContainsKey(key);
+        mine[key] = now;
+        if (!had)
+            while (mine.Count > MaxPlayerRanges)
+                mine.TryRemove(mine.OrderBy(kv => kv.Value).First().Key, out _);
         _demand = true;
+    }
+
+    /// <summary>The ranges <paramref name="player"/>'s aim is cast at, shortest first: the ones its own calls asked for last, then the
+    /// ones blocks want, most recent first (so a first call of another spell finds its range cast), then other calls' ones, at most
+    /// <see cref="MaxPlayerRanges"/>.</summary>
+    internal static float[] RangesFor(uint player)
+    {
+        var picked = new List<float>(MaxPlayerRanges);
+        if (PlayerRanges.TryGetValue(player, out var mine))
+            foreach (var kv in mine.OrderByDescending(kv => kv.Value))
+                if (picked.Count < MaxPlayerRanges) picked.Add(kv.Key);
+        foreach (var set in new[] { BlockRanges, Ranges })
+            foreach (var kv in set.OrderByDescending(kv => kv.Value))
+                if (picked.Count < MaxPlayerRanges && !picked.Contains(kv.Key)) picked.Add(kv.Key);
+        picked.Sort();
+        return picked.ToArray();
+    }
+
+    /// <summary>The end of <paramref name="player"/>'s view ray at <paramref name="range"/> when the aim there is the ground below
+    /// it (the ray met no surface within the range): the point in the air the aim stops at. Null when the aim is on a surface,
+    /// not known, or older than <see cref="MaxAgeMs"/>. A teleport to the aim looks for its footing from here.</summary>
+    internal static WorldPosition? GroundAimEnd(uint player, float range)
+    {
+        if (EntryOf(player) is not { RayStart: { } start } e || Now - e.Ticks > MaxAgeMs) return null;
+        var key = Key(range);
+        if (e.Surface is not null && e.SurfaceDistance <= key) return null;
+        if (!e.GroundAt.TryGetValue(key, out var g) || g is null) return null;
+        return AimMath.Along(start, e.Direction, key);
     }
 
     private static void Trim()
@@ -122,6 +171,16 @@ internal static class AimCache
     }
 
     internal static AimEntry? EntryOf(uint player) => _entries.GetValueOrDefault(player);
+
+    /// <summary>How many hot players a step's <paramref name="budget"/> of rays casts (each up to 1 + <see cref="MaxPlayerRanges"/>
+    /// rays): all it fits, but one fewer while <paramref name="cold"/> players wait and more than one fits, so a player who
+    /// has not asked lately still gets a turn and finds an aim at their first cast (before the teleport-blink review, two hot
+    /// players took the whole budget and the rest had none until they asked: a first cast with no aim fails). Pure.</summary>
+    internal static int HotRoom(int budget, int cold)
+    {
+        var room = Math.Max(0, budget) / (1 + MaxPlayerRanges);
+        return cold > 0 && room > 1 ? room - 1 : room;
+    }
 
     /// <summary>Which of <paramref name="count"/> hot players are cast this step: at most <paramref name="room"/> of them, in
     /// turn from <paramref name="start"/>, and where the next step starts (0 once all were reached). Pure.</summary>
@@ -255,8 +314,7 @@ internal static class AimCache
             return;
         }
         var now = Now;
-        var ranges = Ranges.Keys.OrderBy(r => r).ToArray();
-        if (ranges.Length == 0) return;
+        if (Ranges.IsEmpty && PlayerRanges.IsEmpty) return;
         var next = new Dictionary<uint, AimEntry>(_entries);
         var live = new HashSet<uint>();
         var cast = new HashSet<uint>();
@@ -270,21 +328,22 @@ internal static class AimCache
             (Hot.TryGetValue(p.Entity.Value, out var touched) && now - touched <= HotMs ? hot : cold).Add(p.Entity);
         }
         // hot players in turn from where the last step's budget ran out, so the same ones are not left out every step
-        var (turn, after) = Turn(hot.Count, _hot, (RaysPerStep - rays) / (1 + ranges.Length));
+        var (turn, after) = Turn(hot.Count, _hot, HotRoom(RaysPerStep - rays, cold.Count));
         foreach (var i in turn)
         {
-            rays += Cast(hot[i], ranges, now, step, next);
+            rays += Cast(hot[i], RangesFor(hot[i].Value), now, step, next);
             cast.Add(hot[i].Value);
         }
         _hot = after;
-        for (var i = 0; i < ColdPerStep && cold.Count > 0 && rays + 1 + ranges.Length <= RaysPerStep; i++)
+        for (var i = 0; i < ColdPerStep && cold.Count > 0 && rays + 1 + MaxPlayerRanges <= RaysPerStep; i++)
         {
             var who = cold[_cold++ % cold.Count];
-            rays += Cast(who, ranges, now, step, next);
+            rays += Cast(who, RangesFor(who.Value), now, step, next);
             cast.Add(who.Value);
             if (cold.Count == 1) break;
         }
         foreach (var gone in next.Keys.Where(k => !live.Contains(k)).ToList()) next.Remove(gone);
+        foreach (var gone in PlayerRanges.Keys.Where(k => !live.Contains(k)).ToList()) PlayerRanges.TryRemove(gone, out _);
         // a player who moved far since their entry was cast (a teleport, a respawn): their old point is no answer
         foreach (var kv in next.Where(kv => !cast.Contains(kv.Key)).ToList())
             if (Players.PositionOf(new EntityId(kv.Key)) is { } at && Drifted(kv.Value, at)) next.Remove(kv.Key);
@@ -296,7 +355,7 @@ internal static class AimCache
     // One player's entry: the view ray at the longest range, then the ground below the ends the ray passes. Rays cast.
     private static int Cast(EntityId who, float[] ranges, long now, ulong step, Dictionary<uint, AimEntry> into)
     {
-        if (PlayerStates.AimOf(who) is not { } aim || Players.PositionOf(who) is not { } at) return 0;
+        if (ranges.Length == 0 || PlayerStates.AimOf(who) is not { } aim || Players.PositionOf(who) is not { } at) return 0;
         var chest = at with { Y = at.Y + Players.ChestHeight };
         var ring = GroundCursor.PointOf(who);
         var start = AimMath.RayStart(aim, chest);
@@ -317,7 +376,10 @@ internal static class AimCache
             rays++;
             if (below.Ok) ground[r] = below.Hit?.Position;
         }
-        into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, view.Hit?.Position, view.Hit?.Distance ?? double.PositiveInfinity, ground, ring);
+        into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, view.Hit?.Position, view.Hit?.Distance ?? double.PositiveInfinity, ground, ring)
+        {
+            RayStart = start, Direction = aim.Direction,
+        };
         return rays;
     }
 
@@ -326,6 +388,8 @@ internal static class AimCache
     {
         Hot.Clear();
         Ranges.Clear();
+        PlayerRanges.Clear();
+        BlockRanges.Clear();
         _entries = new Dictionary<uint, AimEntry>();
         _demand = false;
         _off = false;

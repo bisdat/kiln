@@ -151,6 +151,17 @@ public sealed record EffectBlock : IBlock
     /// What does not fit drops at their feet. Since 0.2.0-dev.32.37.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public GiveBlock? Gives { get; init; }
+
+    /// <summary>Effects that run when this effect could not happen (since 0.2.0-dev.32.37): its <see cref="Teleport"/> was
+    /// refused (in the way, no ground, outside the world, not known now) or did not move the target, its sighted
+    /// <see cref="Dig"/> was blocked, or with <see cref="At"/> = <see cref="PlaceAt.Aim"/> (or a teleport to the aim) the caster
+    /// had no aim. They run on the server a step or a few later, on the teleport's target (for a dig and a missing aim with no
+    /// target, the caster), with the same caster: <c>OnFail = [new EffectBlock { On = EffectOn.Caster, Restores = Restore.Mana(20) }]</c>
+    /// gives a blink's mana back. With OnFail set, an effect at the aim that finds none does not happen where it is (without
+    /// it, it does, as before, except a <see cref="Dig"/> or a <see cref="Teleport"/> to the place, which never happen at the caster for want of an aim);
+    /// <c>[]</c> just refuses. C# sees each failure as an <see cref="EffectFailedEvent"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<EffectRef>? OnFail { get; init; }
 }
 
 /// <summary>An area: who is in it is found when it happens.</summary>
@@ -252,7 +263,8 @@ public sealed record DamageBlock
     public float Poison { get; init; }
     /// <summary>Damage to wood, the game's own <c>woodDamage</c> in the hit's damage distribution. Whole numbers; <see cref="Total"/> leaves it out.</summary>
     public int Wood { get; init; }
-    /// <summary>Damage to stone, the game's own <c>stoneDamage</c> in the hit's damage distribution. Whole numbers; <see cref="Total"/> leaves it out.</summary>
+    /// <summary>Damage to stone, the game's own <c>stoneDamage</c> in the hit's damage distribution: it hurts terrain, rocks and structures,
+    /// not creatures or players (an earth spell that should hurt them deals <see cref="Blunt"/>). Whole numbers; <see cref="Total"/> leaves it out.</summary>
     public int Stone { get; init; }
     /// <summary>Damage to metal, the game's own <c>metalDamage</c> in the hit's damage distribution. Whole numbers; <see cref="Total"/> leaves it out.</summary>
     public int Metal { get; init; }

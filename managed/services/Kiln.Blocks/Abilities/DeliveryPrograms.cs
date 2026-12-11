@@ -310,7 +310,7 @@ internal sealed partial class EffectEmitter
             _b.Pop();
             Add(at, _originPosition, AheadOf(origin, z.Ahead, "Zone"));
             // at the caster's aim when there is one (the native writes nothing otherwise): since 0.2.0-dev.32.37
-            if (z.At == PlaceAt.Aim) AimInto(place, z.AimRange, $"{path}.aimRange", at);
+            if (z.At == PlaceAt.Aim) AimInto(place, z.AimRange, $"{path}.aimRange", at, onFail: z.OnFail, failPath: path);
             _b.Call("SetTransform", null, place);
             _b.Pop();
         }
@@ -727,7 +727,7 @@ internal sealed partial class EffectEmitter
             from = _b.V("summonFrom", ImpactType.Transform);
             _b.Call("applyOffset", null, from, origin, _b.V("summonAhead", ImpactType.Float3, Float3(0, 0, s.Ahead)), null, null);
             _b.Pop();
-            AimInto(from, s.AimRange, $"{path}.aimRange");
+            AimInto(from, s.AimRange, $"{path}.aimRange", onFail: s.OnFail, failPath: path);
             ahead = 0;
         }
         for (var i = 0; i < s.Count; i++)
@@ -753,14 +753,25 @@ internal sealed partial class EffectEmitter
         }
     }
 
-    // kiln.AimPoint(caster, range, place): the caster's aim point into `place`, which keeps its value when there is none
-    private void AimInto(int place, float range, string path, int? position = null, string site = "aimPlace")
+    // kiln.AimPoint(caster, range, place): the caster's aim point into `place`, which keeps its value when there is none; with an
+    // onFail (since the teleport-blink lane of 0.2.0-dev.32.37), no aim ends the delivery and runs onFail on the caster (server)
+    private void AimInto(int place, float range, string path, int? position = null, string site = "aimPlace", IReadOnlyList<EffectRef>? onFail = null, string? failPath = null)
     {
         if (!(range > 0 && range <= Players.MaxAimRange))
             throw new BlockError(_ctx.Block, path, $"{range} must be more than 0 and at most {Players.MaxAimRange}");
         AimCache.Want(range);
         AimCall(_b, Caster, _b.VFloat(site == "aimPlace" ? "aimRange" : $"aimRange{site}", range), place, position, site);
-        _b.Pop();
+        if (onFail is null)
+        {
+            _b.Pop();
+            return;
+        }
+        var aimed = _b.NewLabel();
+        _b.IfTrue(aimed);
+        NoAim(onFail, range, Caster, site, failPath ?? path);
+        _b.DestroySelf();
+        _b.Halt();
+        _b.Mark(aimed);
     }
 
     private static byte[] Float3(float x, float y, float z)

@@ -711,7 +711,7 @@ Damage per kind. On a spell the first one is its main hit: the tooltip's number,
 | `pierce` | number |  | min 0 |
 | `poison` | number |  | min 0 |
 | `shroud` | number |  | min 0 |
-| `stone` | integer |  | min 0 |
+| `stone` | integer |  | Damage to terrain, rocks and structures only: no health from creatures or players (deal blunt for an earth spell that hurts them). min 0 |
 | `wood` | integer |  | min 0 |
 
 ## delivery
@@ -816,13 +816,14 @@ What happens. Parts run in this order: chance decides, area, spawns, vfx, sound,
 | `knockback` | [knockback](#knockback) |  |  |
 | `leech` | object |  | Shares of the damage the triggering hit actually dealt that the caster gets back (0.25: a quarter), as the game's leech perks: in an onHit or onKill of a weapon, armour, perk or talent (in a spell: kiln lint KL341; for a spell's own hits, the C# recipe "Leech from code" in docs/kiln/modding/blocks.md). Since 0.2.0-dev.32.37. |
 | `on` | `"target"` \| `"caster"` |  | Who it is for: what the trigger gives it (default), or the caster, whoever wields the weapon or cast the spell. |
+| `onFail` | [effects](#effects) |  | Effects that run when this one could not happen: its teleport was refused or did not move the target, its sighted dig was blocked, or at: aim (or a teleport to the aim) found no aim. On the server a step or a few later, on the teleport's target (else the caster), same caster: [{ "on": "caster", "restores": { "mana": 20 } }] gives the cost back. With onFail an effect at the aim that finds none does not happen where it is (a dig or a teleport to the place at the aim never does); [] just refuses. Since 0.2.0-dev.32.37. |
 | `removes` | array of [statusRef](#statusref) |  | Statuses taken off the target: blocks by name, or the game's by their 0x id. |
 | `restores` | object |  | Given back to the target. Less than 0 takes it away. A target without that attribute gets nothing. |
 | `run` | string |  | A mod's [ImpactNative] method, "<modid>.<Name>", called first when the effect happens, with its parameters bound by name (self, target, attacker, caster, position, attackMod, damage); when it returns false the rest of the effect, then included, does not happen. Its parameters come from that mod's impact/natives.json (kiln lint KL340). max length 90 Pattern `^[a-z0-9][a-z0-9._-]*\.[A-Za-z0-9_]+$`. |
 | `screen` | [screenRef](#screenref) |  | A full-screen effect for the target, when it is a player, or for the players near the place. It needs seconds. |
 | `sound` | string |  | A sound at the target or the place: a cue of this mod (needs clients: mod), "other-mod:name", or a cue's GUID. min length 1 |
 | `spawns` | string |  | Spawned at the target or the place: a game template's name, or a template's GUID. min length 1 |
-| `teleport` | object |  | The target (with on: caster, the caster) is moved by the game's own teleport with its ground search, two or three steps later. Since 0.2.0-dev.32.37. |
+| `teleport` | object |  | The target (with on: caster, the caster) is moved by the game's own teleport after Kiln's checks (Blink), two or three steps later; what fails (in the way, no footing, not known now, the game's teleport gave up) runs the effect's onFail. Since 0.2.0-dev.32.37. |
 | `then` | [effects](#effects) |  | More effects, on the same target. |
 | `vfx` | [vfx](#vfx) |  |  |
 
@@ -1808,6 +1809,12 @@ A seat: the game's sitting. Starts from the game's wooden chair; visual.like nam
 | `visual` | [visualRef](#visualref) |  | Its look: like (a game item that places something: model, collision and how it places), or model (item:<name>, or the GUID of a model your assets/assets.json serves). |
 | `was` | [name](#name) |  |  |
 
+## sight
+
+What counts as in the way of a line of sight (Queries.LineOfSightBetween): voxels (true), terrain and building voxels; doors, closed doors, gates and hatches too, nothing else (no props, furniture or creatures); off (false), no check. Since 0.2.0-dev.32.37.
+
+Type: `"voxels"` \| `"doors"` \| `"off"` or boolean
+
 ## sound
 
 A sound of the mod's own: one or more clips (each play picks one), how loud and how far it carries.
@@ -1923,7 +1930,7 @@ A buff or debuff, shown in the game's buff bar. It lasts its seconds, or while a
 | `icon` | string |  | The icon, when it is not the look's: a game status by its id, whose icon it takes, or a PNG in the mod's folder (square, 256x256 as the game's; then clients "mod"). |
 | `kind` | `"debuff"` \| `"buff"` |  |  |
 | `look` | `"frost"` \| `"poison"` \| `"fire"` |  | Its icon and body effect. Default: a timer's icon for a debuff, a blessing's for a buff, and no body effect. |
-| `modifies` | object |  | Stats changed for as long as it runs. Whole-number stats take whole numbers; the rest are shares, 0.1 being 10%. A premade's key, any of the game's attributes by its GameAttributes name ("CritChance_Adder_Melee"; ":points", ":share" or ":resist" picks the kind) or id ("0xaca624c1"), or a GUID (as a share). |
+| `modifies` | object |  | Stats changed for as long as it runs. Whole-number stats take whole numbers; the rest are shares, 0.1 being 10%. A premade's key, any of the game's attributes by its GameAttributes name ("CritChance_Adder_Melee"; ":points", ":share" or ":resist" picks the kind) or id ("0xaca624c1"), a mod attribute by its key ("mymod:spell-echo", "mymod:spell-echo:base", ":multiplier" or ":adder"), or a GUID (as a share). |
 | `name` | string | yes | min length 1 |
 | `onApply` | [effects](#effects) |  |  |
 | `onExpire` | [effects](#effects) |  |  |
