@@ -414,6 +414,7 @@ internal static class BlocksStartup
         BlockRuntime.WriteReports();
         BlockRuntime.SubscribeSignals();
         AbilityRuntime.Subscribe();
+        EffectActions.Subscribe();
         PlayerTriggers.Subscribe();
         RoutineRuntime.Start(fromTick: true);
         RoutineSaves.Tick();

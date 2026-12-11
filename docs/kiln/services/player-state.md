@@ -89,7 +89,9 @@ if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Ca
   and `YawDegrees` is the heading from the player to the point.
 - **Null** means not known now. Either the entity is no player in game, its client sent no camera yet, or the ray
   was refused (`NotLoaded`, or the step's ray budget is spent). Ask again next step.
-- **Limits.** Voxel rays see no creatures, props or players: a player who aims at a wolf gets the ground behind it. The
+- **Limits.** Voxel rays see no creatures, props or players: a player who aims at a wolf gets the ground behind it.
+  The rays are the overworld's (realm 0): in a place apart from it, such as the Cinder Vault a new character starts in,
+  they answer `NotLoaded` and the point is null (lab, 0.2.0-dev.32.37). The
   call casts one ray, and a second when the first meets nothing. Both come from the step's shared budget of 64
   ([queries.md](queries.md#the-budget)).
 - Server, tick thread. Capabilities `players.aim`, `players.positions`, `queries.voxel_ray` and `queries.ground`;
@@ -116,8 +118,11 @@ Blocks have `teleport: { to: "respawn" }` ([blocks.md](../modding/blocks.md)).
 - **Cost.** One pass over the world's spawn points every 5 s at most. Spawn points seen once are remembered by scene
   id, so a far altar whose entity went away is still found.
 - Server, tick thread.
-- **Lab** (`mods/tests/aim-effects-test`, a new lab bot, so its respawn point is the start location): see the lab notes
-  in the 0.2.0-dev.32.37 release. A real Flame Altar respawn point needs a played character: client check.
+- **Lab** (`mods/tests/aim-effects-test`, server 27235125, a new lab bot): the record's respawn point is 0, so the
+  answer is the start location (the world's one `StartLocation` among 417 spawn points: 415 save points, 1 no-respawn).
+  A recall (`teleport: { to: "respawn" }`) from 40 m away landed on it. A record with a Flame Altar or a save point
+  (a played character) is not lab-checked yet; the game's `PlayerSpawnInfoChangeEvent` that sets one could not be
+  posted from C# (its `CharacterId` field is a GUID, which `GameEvents.Post` does not write).
 
 ## Changing the jump type
 
