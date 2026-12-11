@@ -4,5 +4,6 @@
   "version": "0.1.0",
   "apiVersion": "0.1",
   "entryAssembly": "NativePoolTest.dll",
-  "side": "server"
+  "side": "server",
+  "advanced": true
 }
