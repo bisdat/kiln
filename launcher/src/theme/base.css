@@ -478,7 +478,13 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
 .k-rented-panes { grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); min-height: 320px; }
 .k-rented-panes .k-srv-lib { max-height: 520px; }
 .k-check-gap { width: 17px; flex: none; }
-@media (max-width: 1100px) { .k-srv-panes { grid-template-columns: minmax(0, 1fr); } .k-srv-lib { max-height: 420px; } }
+/* stacked (0.2.0-dev.32.37): each pane keeps its content's minimum (its list's 140 px included) and the two scroll as one;
+   squeezed into a short page (1024x640) the Library lay over the server's list and its own list ended below the fold */
+@media (max-width: 1100px) {
+  .k-srv-panes { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
+  .k-srv-pane { min-height: auto; }
+  .k-srv-lib { max-height: 420px; }
+}
 
 /* ---------------------------------------------------------------- the sheet */
 .k-sheet { position: absolute; left: 24px; right: 24px; top: calc(76px + var(--k-notice-h)); bottom: 0; z-index: 3; display: flex; overflow: hidden;
