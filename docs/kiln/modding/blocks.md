@@ -227,8 +227,10 @@ status's `OnHitDealt`. The same goes for a Kiln weapon's or ammunition's own del
 
 What a trigger does is not a hit that triggers: the hits of an `OnHit`, `OnKill` or `OnHitTaken` effect, of a status (its ticks,
 `OnApply`, `OnHitDealt`, a shield's `OnAbsorb`) and of an ability's delivery (what an effect's `Casts` starts, an NPC's moves)
-carry the attack kind `Other` (`AttackCategories.Other`), which every trigger skips. So a perk whose `OnHit` deals damage, applies
-a burning status or casts an ability never runs itself again, whatever its `Chance`. Only a perk that `Spawns` a spell's own
+carry the attack kind `Other` (`AttackCategories.Other`), which every trigger skips: that mark is the guard. So a perk whose `OnHit`
+deals damage, applies a burning status or casts an ability never runs itself again, whatever its `Chance`. It holds for `OnKill`
+alike: a kill by a spell's zone tick runs a perk's `OnKill`, a kill by an ability's zone (or by a status's tick) does not, since an
+ability is also what an effect's `Casts` starts. Only a perk that `Spawns` a spell's own
 template (its projectile) by name makes hits that count again: bound it with `Chance`. A creature's summoned helpers hit as
 themselves, not as their caster. `Combat.Damage` from C# is true damage with no attack kind; whether a trigger sees it is the
 game's hit stream's business (combat.md, "Attack kinds": [combat.md](../services/combat.md)).
