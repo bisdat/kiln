@@ -290,6 +290,13 @@ struct Fields {
 Fields L;
 std::vector<std::string> g_equip_names;
 
+// keen::ecs::NetworkPlayerAttributes' leaf fields (attributes_field, since 0.2.0-dev.32.37), read once in resolve_all.
+struct AttrField {
+    std::string name;
+    uint32_t offset = 0, width = 0, kind = 0;
+};
+std::vector<AttrField> g_attr_fields;
+
 struct ClientAction {
     std::string name;
     int64_t offset = -1, version = -1, consumed = -1;  // in PlayerInput, PlayerInput, ServerConsumedPlayerInput
@@ -381,6 +388,32 @@ void collect_client_actions(const char* group) {
     }
 }
 
+// The leaf fields of a struct, nested structs walked with dotted names (bounded: reflection is data).
+void collect_attr_fields(uintptr_t type, int64_t base, const std::string& prefix, int depth) {
+    Rec r;
+    if (depth > 4 || !resolve(type, &r) || r.kind != K_STRUCT || g_attr_fields.size() >= 512) return;
+    if (r.inner && depth == 0) collect_attr_fields(r.inner, base, prefix, depth + 1);  // a base class's fields first
+    for (uint32_t i = 0; i < r.count; ++i) {
+        const uintptr_t f = r.fields + static_cast<uintptr_t>(i) * static_cast<uintptr_t>(T.field_stride);
+        uintptr_t np = 0, tp = 0;
+        uint64_t nl = 0, off = 0;
+        if (!rd(f, np) || !rd(f + 8, nl) || !rd(f + T.field_type, tp) || !rd(f + T.field_offset, off)) continue;
+        const std::string name = text(np, nl);
+        Rec fr;
+        if (name.empty() || !resolve(tp, &fr)) continue;
+        if (fr.kind == K_STRUCT && fr.count > 0) {
+            collect_attr_fields(tp, base + static_cast<int64_t>(off), prefix + name + ".", depth + 1);
+            continue;
+        }
+        AttrField a;
+        a.name = prefix + name;
+        a.offset = static_cast<uint32_t>(base + static_cast<int64_t>(off));
+        a.width = fr.size;
+        a.kind = fr.kind;
+        if (a.name.size() < 64) g_attr_fields.push_back(std::move(a));
+    }
+}
+
 void resolve_all() {
     for (uint32_t i = 0; i < C_COUNT; ++i) g_comp_hash[i] = fnv1a(kCompNames[i]);
     if (!F.type_by_hash || !F.get_component) {
@@ -450,6 +483,7 @@ void resolve_all() {
     L.v_oxygen_max = at("oxygenMax");
     L.v_level = at("level");
     L.v_comfort = at("comfortLevel");
+    collect_attr_fields(type_named("keen::ecs::NetworkPlayerAttributes"), 0, "", 0);
     const auto sl = [](const char* p) { return field_of("keen::ecs::SlotSelection", p); };
     L.slot_equipment = sl("equipment");
     L.slot_held_slot = sl("actionItem.slotId");
@@ -1358,7 +1392,42 @@ KilnResult KILN_CALL t_aim(KilnEntity e, KilnPlayerAim* out) {
     return KILN_OK;
 }
 
+KilnResult KILN_CALL t_attributes_field(uint32_t index, KilnPlayerAttributeField* out) {
+    if (!out || out->size < sizeof *out) return KILN_ERR_INVALID_ARGUMENT;
+    ensure();
+    if (!g_reflection && g_attr_fields.empty()) return KILN_ERR_UNAVAILABLE;
+    if (index >= g_attr_fields.size()) return KILN_ERR_NOT_FOUND;
+    const AttrField& a = g_attr_fields[index];
+    const uint32_t size = out->size;
+    std::memset(out, 0, sizeof *out);
+    out->size = size;
+    out->offset = a.offset;
+    out->width = a.width;
+    out->kind = a.kind;
+    std::snprintf(out->name, sizeof out->name, "%s", a.name.c_str());
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_attributes_bytes(KilnEntity e, void* out, uint32_t capacity, uint32_t* bytes, uint32_t* which) {
+    if (bytes) *bytes = 0;
+    if (which) *which = 0;
+    if (!out && capacity) return KILN_ERR_INVALID_ARGUMENT;
+    ensure();
+    if (!g_reflection) return KILN_ERR_UNAVAILABLE;
+    const Worlds w = worlds_here();
+    const uintptr_t world = w.server ? w.server : w.client;
+    if (!world) return w.any() ? KILN_ERR_NOT_FOUND : KILN_ERR_WRONG_THREAD;
+    uint64_t size = 0;
+    const uint8_t* p = comp_of(world, C_ATTR, e, &size);
+    if (!p || size == 0 || size > (1u << 16)) return KILN_ERR_NOT_FOUND;
+    if (bytes) *bytes = static_cast<uint32_t>(size);
+    if (which) *which = w.server ? KILN_PLAYERSTATE_SERVER : KILN_PLAYERSTATE_REPLICATED;
+    if (size > capacity) return KILN_ERR_BUFFER_TOO_SMALL;
+    return seh_copy(p, out, static_cast<size_t>(size)) ? KILN_OK : KILN_ERR_INTERNAL;
+}
+
 static_assert(sizeof(KilnPlayerAim) == 64);
+static_assert(sizeof(KilnPlayerAttributeField) == 80);
 static_assert(sizeof(KilnPlayerSnapshot) == 544 && sizeof(KilnPlayerClientAction) == 64 && sizeof(KilnPlayerItemInfo) == 288 && sizeof(KilnPlayerEquipment) == 408 &&
               sizeof(KilnPlayerBuff) == 40 && sizeof(KilnPlayerStateStatus) == 200 && sizeof(KilnPlayerSourceInfo) == 216 &&
               sizeof(KilnPlayerHeldAction) == 184);
@@ -1386,6 +1455,8 @@ const KilnPlayerStateApi kTable = {
     &t_client_action_decide,
     &t_aim,                     // since 0.2.0-dev.27
     &t_client_action_interest,  // since 0.2.0-dev.29
+    &t_attributes_field,        // since 0.2.0-dev.32.37
+    &t_attributes_bytes,
 };
 
 void constant(const char* name, int64_t* out) {

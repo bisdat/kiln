@@ -18,6 +18,10 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
   <ItemGroup>
+    <!-- PlayerAttributeSheetTests: a captured keen::ecs::NetworkPlayerAttributes layout -->
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../../services/Kiln.Players/Kiln.Players.csproj" />
     <ProjectReference Include="../../services/Kiln.Skills/Kiln.Skills.csproj" />
     <ProjectReference Include="../../services/Kiln.Quests/Kiln.Quests.csproj" />

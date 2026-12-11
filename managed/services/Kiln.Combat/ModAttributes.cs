@@ -400,12 +400,14 @@ internal static unsafe class ModAttributeRegistry
     /// <summary>(entity, id) -> the value the server sent (joined client).</summary>
     internal static readonly ConcurrentDictionary<ulong, float> Remote = new();
 
-    /// <summary>The game's attributes for formulas: (entity, id) -> value, null when the entity does not carry it. The
-    /// pools through kiln.combat until attr-core's reader is wired (INTEGRATION: kiln.attributes' read).</summary>
+    /// <summary>The game's attributes for formulas: (entity, id) -> value, null when the entity does not carry it: any of
+    /// the game's attributes through kiln.attributes (<see cref="AttributeValues.Read"/>), the pools through kiln.combat
+    /// where kiln.attributes is not ready.</summary>
     internal static Func<EntityId, uint, double?> GameReader = static (e, id) =>
     {
         try
         {
+            if (AttributeValues.Available) return AttributeValues.Read(e, new AttributeId(id))?.Value;
             return Attributes.Get(e, id) is { } r ? r.Current : null;
         }
         catch (Exception)
@@ -507,8 +509,8 @@ internal static unsafe class ModAttributeRegistry
         if (OnTickThread()) DefinePending();
     }
 
-    /// <summary>One of the game's attribute ids (the catalog, when attr-core's is there; INTEGRATION: GameAttributes).</summary>
-    internal static Func<uint, bool> KnownGameId = static _ => false;
+    /// <summary>One of the game's attribute ids (<see cref="GameAttributes"/>, the catalog): a mod attribute never takes one.</summary>
+    internal static Func<uint, bool> KnownGameId = static id => GameAttributes.Find(new AttributeId(id)) is not null;
 
     private static bool OnTickThread()
     {

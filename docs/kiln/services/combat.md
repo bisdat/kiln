@@ -13,6 +13,7 @@ killing blow, hit reaction, damage number on clients, kill credit / XP for the a
 | Managed | `managed/services/Kiln.Combat/` → `kiln/host/Kiln.Combat.dll` (`Kiln.Combat` with `Combat.OnDamageCalculated`, `Kiln.Attributes`, `ActionSpeed` with `WeaponCategory`, the event classes) |
 | Test mod | `mods/tests/combat-test/` (player-free) |
 | Evidence | `docs/re/combat.md` |
+| Any attribute (since 0.2.0-dev.32.37) | `kiln.attributes` (`kiln_attributes.h`) in `kiln-combat.dll`, from the same attribute resource: every one of the game's 307 attributes of any entity, by id; managed `Player.Attribute` / `AttributeValues` (Kiln.Players) ([attributes.md](attributes.md)) |
 | Action speed | `kiln.combat.speed` (`kiln_action_speed.h`), `native/services/combat/action_speed.cpp`, `sigdb/symbols/{server,client}.d/combat-speed.json`, `Kiln.ActionSpeed`; evidence `docs/re/action-speed.md` ([below](#action-speed)) |
 | Damage calculation | `kiln.combat.damage` (`kiln_combat_damage.h`), `native/services/combat/damage.cpp` / `damage_core.h`, `sigdb/symbols/server.d/combat-damage.json` (shared with the client), `Combat.OnDamageCalculated`; evidence `docs/re/combat.md` "Damage computation" ([below](#damage-calculation)) |
 | Releases (projectile count and spread) | `kiln.combat.release` (`kiln_combat_release.h`), `native/services/combat/release.cpp` / `release_core.h`, `sigdb/symbols/server.d/combat-release.json` (shared with the client), `Combat.OnRelease`; evidence `docs/re/abilities.md` (actor_spawn_entity) and the fragment's comments ([below](#releases-projectile-count-and-spread)) |
@@ -120,6 +121,8 @@ Combat.SetInvulnerable(player, false);
 ### Attributes: stamina, mana, body heat, oxygen (and health)
 
 `Attributes` reads and writes the five attribute pairs of any entity that carries them: creatures and players alike.
+To read any other of the game's attributes (crit chance, damage against the Hollow, a regeneration delay...), use
+`Player.Attribute(GameAttributes.CritChance)` or `AttributeValues.Read(entity, id)` ([attributes.md](attributes.md)).
 The game's attribute ids are not built in: Kiln reads them from the game's attribute resource when the first server
 world starts (`Attributes.Ids(...)`).
 

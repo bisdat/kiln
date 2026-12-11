@@ -56,6 +56,7 @@
 #include "game_functions/world.g.h"
 #include "kiln_api.h"
 #include "services/kiln_assets.h"
+#include "services/kiln_attributes.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_combat.h"
 #include "services/kiln_component_changes.h"
@@ -1923,6 +1924,19 @@ struct AttrPair {
     uint32_t comp_size = 0;
 };
 std::vector<AttrPair> g_attr_pairs;  // written once on the tick thread (state 1), then read-only
+// kiln.attributes (since 0.2.0-dev.32.37): every group of the resource, for reads of any attribute by id. Written with
+// g_attr_pairs (before state 1), then read-only.
+struct AttrGroupInfo {
+    uint32_t root = 0;       // the group's root id (the component's rootId)
+    uint32_t comp_hash = 0;  // FNV-1a of keen::ecs::<root name>
+    uint8_t type = 0xFF;     // KILN_ATTRIBUTE_*
+    uint16_t count = 0;      // attributes in the group
+};
+std::vector<AttrGroupInfo> g_attr_groups;
+// id -> (g_attr_groups index, slot), sorted by id: a read's lookup without a call into the game (written with g_attr_groups,
+// then read-only). Only the entries the game's AttrFind agreed with at resolve; an id not in it falls back to AttrFind.
+std::vector<attr::IndexEntry> g_attr_index;
+std::atomic<uint32_t> g_attr_group_count{0}, g_attr_count{0};
 std::atomic<int> g_attr_state{0};     // 0 not resolved yet, 1 ready, 2 failed (logged)
 int g_attr_tries = 0;
 uint64_t g_attr_next_step = 0;
@@ -2041,6 +2055,7 @@ bool resolve_attributes(std::string* why) {
     if (g_assets_api->resource_list(container_type, keys, 8, &nkeys) != KILN_OK || nkeys == 0)
         return *why = "no keen::AttributeContainerResource resource", false;
     std::vector<AttrPair> pairs;
+    std::vector<attr::Group> all;  // the resource with the most groups: every attribute (kiln.attributes)
     std::string last_why = "the resource holds no attribute groups";
     for (size_t k = 0; k < std::min<size_t>(nkeys, 8) && pairs.size() < std::size(attr::kKinds); ++k) {
         size_t need = 0;
@@ -2050,6 +2065,7 @@ bool resolve_attributes(std::string* why) {
         if (g_assets_api->resource_read(&keys[k], bytes.data(), bytes.size(), &need) != KILN_OK || need != bytes.size()) continue;
         std::vector<attr::Group> groups;
         if (!attr::parse_container(bytes.data(), bytes.size(), L, &groups, &last_why)) continue;
+        if (groups.size() > all.size()) all = groups;
         for (const attr::KindSpec& spec : attr::kKinds) {
             if (std::any_of(pairs.begin(), pairs.end(), [&](const AttrPair& a) { return a.p.kind == spec.kind; })) continue;
             AttrPair ap;
@@ -2083,6 +2099,38 @@ bool resolve_attributes(std::string* why) {
     }
     resolve_max_health(pairs, L);
     g_attr_pairs = std::move(pairs);
+    // kiln.attributes: every group, by root; the component is keen::ecs::<root> (the game names each after its first attribute)
+    std::vector<AttrGroupInfo> infos;
+    std::vector<attr::Group> placed;  // the groups of `infos`, in its order (the index's group numbers)
+    uint32_t count = 0;
+    for (const attr::Group& g : all) {
+        if (g.attrs.empty()) continue;
+        placed.push_back(g);
+        AttrGroupInfo gi;
+        gi.root = g.root();
+        gi.comp_hash = attr::fnv1a("keen::ecs::" + g.root_name());
+        gi.type = attr::value_type(g.type);
+        gi.count = static_cast<uint16_t>(g.attrs.size());
+        if (gi.type == 0xFF) LOGW("attributes: group %s has a value type Kiln does not know (0x%08X): read as signed integers", g.root_name().c_str(), g.type);
+        count += gi.count;
+        infos.push_back(gi);
+    }
+    // the index, checked once against the game's registry (AttrFind): what a read then uses without calling the game
+    std::vector<attr::IndexEntry> index;
+    uint32_t disagree = 0;
+    for (const attr::IndexEntry& e : attr::build_index(placed)) {
+        uint32_t root = 0;
+        uint16_t slot = 0;
+        if (!attr_lookup(registry(), e.id, &root, &slot)) continue;  // AttrFind does not know it: reads answer INVALID_ARGUMENT
+        if (root == infos[e.group].root && slot == e.slot) index.push_back(e);
+        else ++disagree;  // the registry places it elsewhere: reads ask AttrFind each time (and log nothing per read)
+    }
+    if (disagree) LOGW("attributes: the game's registry places %u attributes elsewhere than its resource: those read through AttrFind", disagree);
+    g_attr_groups = std::move(infos);
+    g_attr_index = std::move(index);
+    g_attr_group_count.store(static_cast<uint32_t>(g_attr_groups.size()), std::memory_order_relaxed);
+    g_attr_count.store(count, std::memory_order_relaxed);
+    LOGI("attributes: kiln.attributes reads %u attributes in %zu groups by id (%zu indexed)", count, g_attr_groups.size(), g_attr_index.size());
     return true;
 }
 
@@ -3020,6 +3068,119 @@ KilnResult KILN_CALL vg_status(KilnVillagerGuardStatus* out) {
     std::snprintf(out->detail, sizeof out->detail, "%s", detail.c_str());
     return KILN_OK;
 }
+// ---- kiln.attributes (since 0.2.0-dev.32.37): any attribute of any entity by id -----------------------------------
+// The index (checked against the game's registry at resolve) maps the id to its group and slot; an id it lacks asks the game's
+// registry (AttrFind). The group gives the component and value type. The entity's component is looked up now, by id: a
+// despawned entity has none (NOT_FOUND); an id the game has given to a new entity reads that one, as every entity-id read does.
+// Cost: a binary search over ~307 ids, then one getComponent call; read_many keeps each group's component for the call.
+struct AttrComp {  // one group's component of the entity, kept for one read_many call
+    uint32_t root = 0;
+    KilnResult rc = KILN_OK;
+    int32_t* values = nullptr;
+    uint8_t n = 0;
+};
+constexpr size_t kAttrCompCache = 8;
+
+KilnResult attrs_read_one(KilnEntity e, uint32_t id, KilnAttributeRead* out, AttrComp* cache = nullptr) {
+    const uint32_t size = out->size;
+    *out = KilnAttributeRead{};
+    out->size = size;
+    out->id = id;
+    uint32_t root = 0;
+    uint16_t slot = 0;
+    const AttrGroupInfo* g = nullptr;
+    if (const attr::IndexEntry* ie = attr::find_in_index(g_attr_index, id)) {
+        g = &g_attr_groups[ie->group];
+        root = g->root, slot = ie->slot;
+    } else {
+        if (!attr_lookup(registry(), id, &root, &slot)) return KILN_ERR_INVALID_ARGUMENT;
+        for (const AttrGroupInfo& x : g_attr_groups)
+            if (x.root == root) {
+                g = &x;
+                break;
+            }
+    }
+    if (!g || slot >= g->count) return KILN_ERR_INVALID_ARGUMENT;  // a root the resource did not list: not an attribute Kiln can place
+    AttrComp c;
+    AttrComp* hit = nullptr;
+    if (cache)
+        for (size_t i = 0; i < kAttrCompCache && !hit; ++i)
+            if (cache[i].root == root) hit = &cache[i];
+    if (hit) {
+        c = *hit;
+    } else {
+        c.root = root;
+        uint64_t csize = 0;
+        auto* comp = static_cast<uint8_t*>(component(world(), g->comp_hash, e, &csize));
+        c.rc = comp && attr_values(comp, csize, root, &c.values, &c.n) ? KILN_OK : KILN_ERR_NOT_FOUND;
+        if (cache) {  // the first free place, else the place root % 8 (an older group's component makes way)
+            size_t at = root % kAttrCompCache;
+            for (size_t i = 0; i < kAttrCompCache; ++i)
+                if (cache[i].root == 0) {
+                    at = i;
+                    break;
+                }
+            cache[at] = c;
+        }
+    }
+    if (c.rc != KILN_OK || slot >= c.n) return KILN_ERR_NOT_FOUND;
+    int32_t raw = 0;
+    if (!read_i32(c.values + slot, &raw)) return KILN_ERR_INTERNAL;
+    out->root = root;
+    out->slot = slot;
+    out->type = g->type;
+    out->component = g->comp_hash;
+    std::memcpy(&out->bits, &raw, sizeof raw);
+    out->value = attr::value_of(out->bits, g->type);
+    return KILN_OK;
+}
+
+KilnResult attrs_enter() {
+    if (!g_health_ok || !world() || !registry()) return KILN_ERR_UNAVAILABLE;
+    if (!on_tick()) return KILN_ERR_WRONG_THREAD;
+    if (g_attr_state.load(std::memory_order_acquire) != 1) return KILN_ERR_UNAVAILABLE;
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL attrs_status(KilnAttributesStatus* out) {
+    if (!out || out->size < sizeof(KilnAttributesStatus)) return KILN_ERR_INVALID_ARGUMENT;
+    const uint32_t size = out->size;
+    *out = KilnAttributesStatus{};
+    out->size = size;
+    const int state = g_attr_state.load(std::memory_order_acquire);
+    out->ready = state == 1 && g_health_ok;
+    out->groups = state == 1 ? g_attr_group_count.load(std::memory_order_relaxed) : 0;
+    out->attributes = state == 1 ? g_attr_count.load(std::memory_order_relaxed) : 0;
+    const char* why = !g_health_ok ? "the game's attribute registry did not resolve on this build (combat.health)"
+                      : state == 0 ? "not read yet: the attribute groups are read when the first server world runs (none on a joined client)"
+                      : state == 2 ? "the game's attribute resource could not be read on this build (kiln.log: \"attributes: off\")"
+                                   : "";
+    std::snprintf(out->detail, sizeof out->detail, "%s", why);
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL attrs_read(KilnEntity e, uint32_t id, KilnAttributeRead* out) {
+    if (!out || out->size < sizeof(KilnAttributeRead)) return KILN_ERR_INVALID_ARGUMENT;
+    if (KilnResult rc = attrs_enter(); rc != KILN_OK) return rc;
+    return attrs_read_one(e, id, out);
+}
+
+KilnResult KILN_CALL attrs_read_many(KilnEntity e, const uint32_t* ids, uint32_t count, KilnAttributeRead* out, uint32_t* found) {
+    if (found) *found = 0;
+    if (count && (!ids || !out)) return KILN_ERR_INVALID_ARGUMENT;
+    for (uint32_t i = 0; i < count; ++i)
+        if (out[i].size < sizeof(KilnAttributeRead)) return KILN_ERR_INVALID_ARGUMENT;
+    if (KilnResult rc = attrs_enter(); rc != KILN_OK) return rc;
+    AttrComp cache[kAttrCompCache];  // each group's component once per call
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; ++i)
+        if (attrs_read_one(e, ids[i], &out[i], cache) == KILN_OK) ++n;
+    if (found) *found = n;
+    return KILN_OK;
+}
+
+const KilnAttributesApi kAttributesTable = {{sizeof(KilnAttributesApi), KILN_ATTRIBUTES_VERSION}, &attrs_status, &attrs_read, &attrs_read_many};
+
 const KilnVillagerGuardApi kGuardTable = {{sizeof(KilnVillagerGuardApi), KILN_VILLAGER_GUARD_VERSION}, &vg_set_mode, &vg_mode, &vg_read_downed, &vg_status};
 
 KilnResult KILN_CALL t_hit_subscribe(KilnOwner owner,KilnInlineHitFn fn,void* user,KilnHandle* out) {
@@ -3447,6 +3608,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
                    (!g_health_ok ? "combat.health" : "combat.hits") + " did not resolve on this build";
     report_vg_row();  // again at on_ready when the build lacks a faction the guard compares (factions.h)
     api->register_service(owner, KilnStr{KILN_VILLAGER_GUARD_SERVICE, std::strlen(KILN_VILLAGER_GUARD_SERVICE)}, &kGuardTable);
+    // kiln.attributes (0.2.0-dev.32.37): any attribute by id; answers UNAVAILABLE until the first server world reads the groups
+    api->register_service(owner, KilnStr{KILN_ATTRIBUTES_SERVICE, std::strlen(KILN_ATTRIBUTES_SERVICE)}, &kAttributesTable);
     // the shelter (kiln.combat.shelter, row combat.shelter): the villager guard's civilian path for players, on the same hook
     kc::shelter::boot(api, owner, g_hits_ok);
     // kiln.combat.modattr (0.2.0-dev.32.37): mods' own attributes; attaches to the attribute natives once one is defined

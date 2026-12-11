@@ -15,7 +15,7 @@
       "col": 47,
       "file": "blocks/affixes.json",
       "line": 8,
-      "message": "\"strenght\" is not one of \"strength\", \"constitution\", \"dexterity\", \"endurance\", \"intelligence\", \"spirit\", \"max-health\", \"max-mana\", \"max-stamina\", \"health-regen\", \"mana-regen\", \"stamina-regen\", ... (39 values); did you mean \"strength\"?",
+      "message": "\"strenght\" is not one of \"strength\", \"constitution\", \"dexterity\", \"endurance\", \"intelligence\", \"spirit\", \"max-health\", \"max-mana\", \"max-stamina\", \"health-regen\", \"mana-regen\", \"stamina-regen\", ... (80 values); did you mean \"strength\"?",
       "severity": "error"
     },
     {

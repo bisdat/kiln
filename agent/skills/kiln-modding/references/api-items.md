@@ -155,7 +155,9 @@ var r = blades.Roll(Items.Held(player));             // later, on one item (Item
 ```
 - `Affixes.Roll(item, pool)`, `Add`, `Set`, `Remove`, `Clear`, `Of(item)`, `Active(wearer)`, `Find`, `FindPool`; on a
   client `Affixes.Synced(item)`. Ids are `"mod:name"`. `AffixesChangedEvent`, `AffixesAppliedEvent`. Capability
-  `blocks.affixes`. All 39 game stats.
+  `blocks.affixes`. Every `Stat` premade, and since dev.32.37 any of the game's 307 attributes:
+  `Stat = Stat.Of(GameAttributes.CritChance_Adder_Melee)` (JSON `"stat": "CritChance_Adder_Melee"`;
+  `docs/kiln/services/attributes.md`).
 - They act while the item is in hand or worn, never in the backpack. At most 8 rolls per item act; a value is at most
   1,000,000 either way. A pool that can never reach its `Min` is refused at definition. An affix or pool cannot share its
   name with another kind of block in its mod (`BlockError`).

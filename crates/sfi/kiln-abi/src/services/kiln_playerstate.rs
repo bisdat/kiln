@@ -179,6 +179,16 @@ pub struct KilnPlayerHeldAction {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnPlayerAttributeField {
+    pub size: u32,
+    pub offset: u32,
+    pub width: u32,
+    pub kind: u32,
+    pub name: [core::ffi::c_char; 64],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnPlayerStateStatus {
     pub size: u32,
     pub reflection: u8,
@@ -220,4 +230,6 @@ pub struct KilnPlayerStateApi {
     pub client_action_decide: Option<unsafe extern "C" fn(KilnEntity, u32, u32, u32) -> KilnResult>,
     pub aim: Option<unsafe extern "C" fn(KilnEntity, *mut KilnPlayerAim) -> KilnResult>,
     pub client_action_interest: Option<unsafe extern "C" fn(KilnOwner, *const KilnEntity, u32, *const u32, u32) -> KilnResult>,
+    pub attributes_field: Option<unsafe extern "C" fn(u32, *mut KilnPlayerAttributeField) -> KilnResult>,
+    pub attributes_bytes: Option<unsafe extern "C" fn(KilnEntity, *mut core::ffi::c_void, u32, *mut u32, *mut u32) -> KilnResult>,
 }
