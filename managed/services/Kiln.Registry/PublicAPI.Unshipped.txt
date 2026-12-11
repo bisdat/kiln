@@ -1,4 +1,6 @@
 #nullable enable
+[KILNX031]Kiln.Registry.ItemEntry.Ability.get -> Kiln.Registry.RegistryId?
+[KILNX031]Kiln.Registry.ItemEntry.Ability.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.ArrowSpeed.get -> double
 [KILNX031]Kiln.Registry.ItemEntry.ArrowSpeed.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.AttackSpeed.get -> double
@@ -8,6 +10,10 @@
 [KILNX031]Kiln.Registry.ItemEntry.ChargeTime.get -> double
 [KILNX031]Kiln.Registry.ItemEntry.ChargeTime.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.Configs.get -> Kiln.Registry.RegistryRawMap!
+[KILNX031]Kiln.Registry.ItemEntry.Debuff.get -> Kiln.Registry.RegistryId?
+[KILNX031]Kiln.Registry.ItemEntry.Debuff.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.DebuffDuration.get -> System.TimeSpan
+[KILNX031]Kiln.Registry.ItemEntry.DebuffDuration.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.DrawTime.get -> double
 [KILNX031]Kiln.Registry.ItemEntry.DrawTime.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.FireTime.get -> double
@@ -16,6 +22,7 @@
 [KILNX031]Kiln.Registry.ItemEntry.Overcharge.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.ParryPower.get -> double
 [KILNX031]Kiln.Registry.ItemEntry.ParryPower.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.PlacedTemplate.set -> void
 [KILNX031]Kiln.Registry.RegistryAbilityRelease.Chance.get -> double
 [KILNX031]Kiln.Registry.RegistryAbilityRelease.Chance.set -> void
 [KILNX031]Kiln.Registry.RegistryAbilityRelease.Consume.get -> bool

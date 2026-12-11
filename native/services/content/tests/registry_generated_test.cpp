@@ -123,7 +123,7 @@ int main() {
         // cstock-live step 2: storage 0.1.1 (craftingStock applies now through the crafting stock overlay); loot-registry:
         // storage 0.1.2 (loot.slots.min and .max: the random loot a chest or loot container gives, and the read-only
         // loot.slotsCap: the container's slot count); creatures 0.1.3 (the same read-only loot.slotsCap)
-        CHECK(r.version == (n == "items" ? "0.1.10" : n == "balance" ? "0.1.5" : n == "creatures" ? "0.1.3" : n == "buffs" || n == "skills" || n == "storage" ? "0.1.2"
+        CHECK(r.version == (n == "items" ? "0.1.11" : n == "balance" ? "0.1.5" : n == "creatures" ? "0.1.3" : n == "buffs" || n == "skills" || n == "storage" ? "0.1.2"
                             : n == "knowledge" ? "0.1.1" : n == "abilities" ? "0.1.4" : n == "impacts" || n == "difficulty" || n == "perks" ? "0.1.1" : "0.1.0") &&
               r.raw == (n != "knowledge" && n != "skills" && n != "stations" && n != "buffs" && n != "abilities" && n != "limits" && n != "storage" && n != "materials" &&
                         n != "terrainMaterials"));
@@ -438,7 +438,7 @@ int main() {
     meta.regmap = {"server", "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2", "regmap/server/f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2.json", true};
     meta.order = {{"newstuff", "1.0.0", ""}, {"tuner", "1.0.0", ""}, {"remover", "1.0.0", ""}};
     const json doc = report_json(s, r, meta);
-    CHECK(doc["schema"]["registrySchema"] == 1 && doc["schema"]["registries"]["items"] == "0.1.10" && doc["schema"]["registries"].size() == s.registries.size() &&
+    CHECK(doc["schema"]["registrySchema"] == 1 && doc["schema"]["registries"]["items"] == "0.1.11" && doc["schema"]["registries"].size() == s.registries.size() &&
           doc["schema"]["registries"]["creatures"] == "0.1.3" && doc["schema"]["registries"]["randomLoot"] == "0.1.0" &&  // creatures: TAME's fields, G11's sight
           doc["schema"]["registries"]["materials"] == "0.1.0" && doc["schema"]["registries"]["spawns"] == "0.1.0" &&      // round 3 (G11)
           doc["schema"]["registries"]["lootRules"] == "0.1.0");

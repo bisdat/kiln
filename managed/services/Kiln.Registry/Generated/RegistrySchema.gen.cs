@@ -82,7 +82,10 @@ public static partial class RegistrySchema
         new(0x0001003b, "items.restore.manaGain", RegistryFieldType.Float, null, RegistryApplies.Now, RegistryOps.Number, 0.0, 100000.0, 0, null, null, null, null, false, false, 0, null, 0, "0.1.4") { JoinedClient = "now" },
         new(0x0001003d, "items.category", RegistryFieldType.Enum, null, RegistryApplies.Now, RegistryOps.None, null, null, 0, new[] { "customization", "equipment", "weapons", "tools", "instrument", "fishingRod", "buildTools", "consumables", "ammunition", "materials", "blueprints", "currency", "collectibles", "animalFood", "petFood", "weaponGem", "colorPalette" }, null, null, null, true, false, 0, null, 0, "0.1.6") { JoinedClient = "serverOnly" },
         new(0x0001003e, "items.equipSlot", RegistryFieldType.Enum, null, RegistryApplies.Now, RegistryOps.None, null, null, 0, new[] { "none", "meleeWeapon", "tool", "buildTool", "midRangeWeapon", "rangeWeapon", "arrow", "spell", "fishingBait", "terrainMaterial", "wallMaterial", "roofMaterial", "overgrowthMaterial", "head", "chest", "hands", "legs", "feet", "shield", "bodyHead", "bodyHair", "bodyEyebrows", "bodyBeard", "bodyNeck", "bodyCollar", "bodyChest", "bodyWaist", "bodyCrotch", "bodyUpperArms", "bodyLowerArms", "bodyHands", "bodyUpperLegs", "bodyLowerLegs", "bodyFeet", "hookShot", "glider", "consumable", "ring", "backpack" }, null, null, null, true, false, 0, null, 0, "0.1.6") { JoinedClient = "serverOnly" },
-        new(0x0001003f, "items.placedTemplate", RegistryFieldType.Ref, null, RegistryApplies.Now, RegistryOps.None, null, null, 0, null, "templates", null, null, true, true, 0, null, 0, "0.1.6") { JoinedClient = "serverOnly" },
+        new(0x0001003f, "items.placedTemplate", RegistryFieldType.Ref, null, RegistryApplies.Now, RegistryOps.Set, null, null, 0, null, "templates", null, null, false, true, 0, null, 0, "0.1.6") { JoinedClient = "now" },
+        new(0x00010056, "items.ability", RegistryFieldType.Ref, null, RegistryApplies.Now, RegistryOps.Set, null, null, 0, null, "abilities", null, null, false, true, 0, null, 0, "0.1.11") { JoinedClient = "now" },
+        new(0x00010057, "items.debuff", RegistryFieldType.Ref, null, RegistryApplies.Now, RegistryOps.Set, null, null, 0, null, "buffs", null, null, false, true, 0, null, 0, "0.1.11") { JoinedClient = "now" },
+        new(0x00010058, "items.debuffDuration", RegistryFieldType.Time, null, RegistryApplies.Now, RegistryOps.Number, 0.0, 86400.0, 0, null, null, "s", null, false, false, 0, null, 0, "0.1.11") { JoinedClient = "now" },
         new(0x00010040, "items.visualTemplate", RegistryFieldType.Ref, null, RegistryApplies.Now, RegistryOps.None, null, null, 0, null, "templates", null, null, true, true, 0, null, 0, "0.1.6") { JoinedClient = "serverOnly" },
         new(0x00010042, "items.glider.acceleration", RegistryFieldType.Float, null, RegistryApplies.Now, RegistryOps.Number, -1000.0, 1000.0, 0, null, null, "m/s", null, false, false, 0, null, 0, "0.1.8") { JoinedClient = "now" },
         new(0x00010043, "items.glider.dragForward", RegistryFieldType.Float, null, RegistryApplies.Now, RegistryOps.Number, 0.0, 1000.0, 0, null, null, null, null, false, false, 0, null, 0, "0.1.8") { JoinedClient = "now" },
@@ -567,7 +570,7 @@ public static partial class RegistrySchema
 
     private static readonly global::System.Collections.Generic.Dictionary<string, string> s_versions = new()
     {
-        ["items"] = "0.1.10",
+        ["items"] = "0.1.11",
         ["recipes"] = "0.1.0",
         ["loot"] = "0.1.0",
         ["drops"] = "0.1.0",

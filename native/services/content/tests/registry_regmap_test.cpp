@@ -32,10 +32,29 @@ static const std::pair<const char*, const char*> kAttrGearRows[] = {
     {"abilities", "releases[].chance"}, {"abilities", "releases[].count.min"}, {"abilities", "releases[].count.max"},
     {"abilities", "releases[].consume"}, {"abilities", "releases[].skill"}, {"abilities", "releases[].forbiddenSkill"}};
 
+// spells-registry-builder (32.37): a spell item's links, writable (placedTemplate was a proven read-only row) or new; unproven
+// with the stamp's reason until a lab proves them on a build, then mapped there
+static const std::pair<const char*, const char*> kSpellsRows[] = {
+    {"items", "placedTemplate"}, {"items", "ability"}, {"items", "debuff"}, {"items", "debuffDuration"}};
+
 static bool attr_gear_row(const std::string& q) {
     for (const auto& [reg, field] : kAttrGearRows)
         if (q == std::string(reg) + "." + field) return true;
+    for (const auto& [reg, field] : kSpellsRows)
+        if (q == std::string(reg) + "." + field) return true;
     return false;
+}
+// the spell rows on one build: each mapped (a lab proof) or unproven with the stamp's reason; the unproven ones counted
+static int spells_rows_unproven(const map::RegMap& m, const char* what, bool* ok) {
+    int n = 0;
+    std::string why;
+    for (const auto& [reg, field] : kSpellsRows) {
+        const Mapping state = m.mapping(reg, field, &why);
+        const bool unproven = state == Mapping::Unproven && why.find("no lab round trip") != std::string::npos;
+        if (state != Mapping::Mapped && !unproven) std::printf("  %s: %s.%s: %s\n", what, reg, field, why.c_str()), *ok = false;
+        n += unproven;
+    }
+    return n;
 }
 
 // every row of `a` as on `b` but the attr-gear rows, which `a` (the current build's lab-proven record) has mapped
@@ -54,7 +73,9 @@ static bool same_but_attr_gear(const map::RegMap& a, const map::RegMap& b, const
         if (!ok) std::printf("  %s: %s.%s: %s\n", what, reg, field, why.c_str());
         mapped += ok;
     }
-    return differ == 0 && a.build.rows.size() == b.build.rows.size() && mapped == static_cast<int>(std::size(kAttrGearRows));
+    bool spells_ok = true;
+    spells_rows_unproven(a, what, &spells_ok);
+    return differ == 0 && spells_ok && a.build.rows.size() == b.build.rows.size() && mapped == static_cast<int>(std::size(kAttrGearRows));
 }
 
 static bool has(const std::vector<std::string>& v, const std::string& part) {
@@ -752,8 +773,11 @@ int main(int argc, char** argv) {
                 CHECK(ok);
                 attr_gear_unproven += ok;
             }
-            CHECK(mapped == static_cast<int>(std::size(gen::kFields)) - 12 - kCostsUnprovenByData - local_unproven - attr_gear_unproven - unavailable &&
-                  unproven == 12 + kCostsUnprovenByData + local_unproven + attr_gear_unproven);
+            bool spells_ok = true;
+            const int spells_unproven = spells_rows_unproven(one, side, &spells_ok);
+            CHECK(spells_ok);
+            CHECK(mapped == static_cast<int>(std::size(gen::kFields)) - 12 - kCostsUnprovenByData - local_unproven - attr_gear_unproven - spells_unproven - unavailable &&
+                  unproven == 12 + kCostsUnprovenByData + local_unproven + attr_gear_unproven + spells_unproven);
             if (std::string(side) == "client") {
                 // review3 N4: row for row only where the client's layout of the registry's root type is the server's (a
                 // later client layout may differ legitimately: those rows are unproven); never ok where the server is not

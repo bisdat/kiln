@@ -889,8 +889,42 @@
       ],
       "conv": "ref",
       "read": "now",
-      "backend": "none",
-      "evidence": "docs/re/abilities.md section 2 (What an empty SpawnEntityEvent spawns): the item's equipment.placedEntity is the template a cast or a placement spawns, read from the item at each use; read-only here (G11)"
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md section 2 (What an empty SpawnEntityEvent spawns): actor_spawn_entity 0x454f0 -> the command builder 0x3f6a0 (server svn 1287369) takes the used item's, then the ammunition's, equipment.placedEntity (+0x3c0) when the event's own template is empty, at every spawn; the build cursor reads the same member of the selected item (docs/re/building.md); spells-registry-builder (32.37): writable, read now"
+    },
+    "ability": {
+      "paths": [
+        "sequences[0].sequenceId",
+        "sequences[0].sequence"
+      ],
+      "conv": "ref",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md sections 2 and 6 and section 'The cost item of an item use': the item's use (0xb6243, server svn 1287369) starts the sequence of its sequences entry for the trigger at each use (TriggerSequence), through the entry's 32-bit sequenceId, the FNV-1a of its sequence reference (kiln.gamedata keeps the two in step: gamedata_packs.cpp); the client plays its own copy (actor_client_play); spells-registry-builder (32.37)"
+    },
+    "debuff": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0x5adb2644",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md sections 1 and 2: impact_initialize (server 0x197250) copies the template's configs and then the used items' impactValues (0x191c10, the item's replacing an id they share) into every impact a use spawns, the projectile's explosion included (ImpactItemConfig through spawnEntity's helper 0x18c260); the explosion program 80a2448f applies DebuffType 0x5adb2644 for DebuffDuration 0x130a0ef2; 8 items of client 27234833 carry it as a BuffImpactConfig (gems, the water pouch); read at each instance start; spells-registry-builder (32.37)"
+    },
+    "debuffDuration": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0x130a0ef2",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md sections 1, 2 and 16: the explosion program 80a2448f reads DebuffDuration 0x130a0ef2 (a TimeImpactConfig) with DebuffType 0x5adb2644, the used item's value over the template's (impact_initialize 0x191c10); 4 items of client 27234833 carry it; read at each instance start; spells-registry-builder (32.37)"
     },
     "visualTemplate": {
       "paths": [

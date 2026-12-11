@@ -1332,7 +1332,9 @@ namespace {
 using Ref = std::pair<std::string, std::string>;  // the place in the value ("inputs[0].item"), the id as written
 
 void refs_of(const Schema& schema, const FieldSpec& f, const Value& v, const std::string& path, std::vector<Ref>* out) {
-    auto known = [&](const std::string& reg) { return !reg.empty() && schema.registry(reg); };
+    // "templates" (items.placedTemplate, creatures.favoriteBait): Kiln's table of every template, no schema registry; a mod's own template
+    // is an entry of a template registry (kTemplateRegistries, why_gone)
+    auto known = [&](const std::string& reg) { return !reg.empty() && (schema.registry(reg) || reg == "templates"); };
     if (f.type == FieldType::Id) {
         if (v.kind == Value::Text && known(f.ref)) out->emplace_back(path, v.t);
         return;
@@ -1350,7 +1352,9 @@ void refs_of(const Schema& schema, const FieldSpec& f, const Value& v, const std
 }
 
 bool has_refs(const Schema& schema, const FieldSpec& f) {
-    auto known = [&](const std::string& reg) { return !reg.empty() && schema.registry(reg); };
+    // "templates" (items.placedTemplate, creatures.favoriteBait): Kiln's table of every template, no schema registry; a mod's own template
+    // is an entry of a template registry (kTemplateRegistries, why_gone)
+    auto known = [&](const std::string& reg) { return !reg.empty() && (schema.registry(reg) || reg == "templates"); };
     if (f.type == FieldType::Id || (f.type == FieldType::List && f.element == FieldType::Id)) return known(f.ref);
     if (f.type == FieldType::List && f.element == FieldType::Struct)
         for (const FieldSpec& leaf : f.element_fields)
@@ -1369,7 +1373,7 @@ std::string ref_registry(const FieldSpec& f, const std::string& path) {
 // "" when the entry is there (or cannot be judged here); else why not, as a reference to it says it. A game id this base
 // has not got is S5's to judge (its model holds the game's data; this one may be partial), so only a mod's id counts as
 // missing here.
-std::string why_gone(const Ctx& c, const State& s, const std::string& reg, const std::string& id) {
+std::string why_gone_in(const Ctx& c, const State& s, const std::string& reg, const std::string& id) {
     const std::string key = lower(id);
     const EntryState* e = s.entry(reg, key);
     const auto refused = c.refused_add.find({reg, key});
@@ -1379,6 +1383,18 @@ std::string why_gone(const Ctx& c, const State& s, const std::string& reg, const
     if (!e->removed_in.empty()) return "was removed by game build " + e->removed_in;
     if (refused != c.refused_add.end()) return "refused: " + refused->second;
     return "was removed by " + e->removed_by;
+}
+// A reference's target gone, or "" when it stands. A "templates" reference also names an entry of the registries whose entries are
+// templates (kTemplateRegistries): a mod's own template is an impacts, creatures or storage entry, never a templates one.
+std::string why_gone(const Ctx& c, const State& s, const std::string& reg, const std::string& id) {
+    const std::string why = why_gone_in(c, s, reg, id);
+    if (why.empty() || reg != "templates") return why;
+    const std::string key = lower(id);
+    for (const char* r : kTemplateRegistries) {
+        if (!s.entry(r, key) && !c.refused_add.count({r, key})) continue;
+        return why_gone_in(c, s, r, id);  // the template's own registry says whether it stands
+    }
+    return why;
 }
 
 // One chain row over value v (its field's spec f). false + *why: it no longer applies there.
@@ -1515,7 +1531,13 @@ void check_references(Ctx& c, State& s, bool fields_only = false) {
                 for (const FieldSpec* f : fields[reg]) {
                     std::vector<Ref> refs;
                     refs_of(c.schema, *f, s.current({reg, e.id, f->name}), f->name, &refs);
-                    for (const auto& [path, id] : refs) referrers[{ref_registry(*f, path), lower(id)}].push_back({reg, e.id});
+                    for (const auto& [path, id] : refs) {
+                        const std::string target = ref_registry(*f, path);
+                        referrers[{target, lower(id)}].push_back({reg, e.id});
+                        // a mod's own template is an entry of a template registry: its refusal reaches this reference too
+                        if (target == "templates")
+                            for (const char* r : kTemplateRegistries) referrers[{r, lower(id)}].push_back({reg, e.id});
+                    }
                     any = any || !refs.empty();
                 }
                 if (any && queued.insert({reg, e.id}).second) work.push_back({reg, e.id});

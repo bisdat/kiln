@@ -1012,7 +1012,7 @@ class Repository(unittest.TestCase):
         self.assertEqual({n: r.version for n, r in m.registries.items()
                           if n in ("balance", "drops", "items", "loot", "recipes", "skills", "stations", "buffs", "abilities", "world", "difficulty",
                                    "limits", "lootRules", "randomLoot")},
-                         {"balance": "0.1.5", "drops": "0.1.0", "items": "0.1.10", "loot": "0.1.0", "recipes": "0.1.0", "skills": "0.1.2",
+                         {"balance": "0.1.5", "drops": "0.1.0", "items": "0.1.11", "loot": "0.1.0", "recipes": "0.1.0", "skills": "0.1.2",
                           "stations": "0.1.0", "buffs": "0.1.2", "abilities": "0.1.4", "world": "0.1.0", "difficulty": "0.1.1", "limits": "0.1.0",
                           "lootRules": "0.1.0", "randomLoot": "0.1.0"})
 
@@ -1220,7 +1220,7 @@ class Repository(unittest.TestCase):
                 "bonus.fellDamage": "float"}  # TM2 (owner): the Fog Elixir's damage against the Fell, items 0.1.5
         self.assertEqual({k: items[k].kind for k in want}, want)
         self.assertTrue(all(items[k].applies == "now" and not items[k].read_only for k in want))
-        self.assertEqual(m.registries["items"].version, "0.1.10")
+        self.assertEqual(m.registries["items"].version, "0.1.11")
 
     def test_round3_g11_registries_and_fields(self):
         """Round 3 (the Gate, G11): the spawns registry; the materials registries (building and terrain materials: hardness, health, breaks and
@@ -1245,8 +1245,12 @@ class Repository(unittest.TestCase):
             self.assertEqual((rows[f"{reg}.health"].spec["min"], rows[f"{reg}.health"].spec["max"]), (1, 1000000))
         self.assertEqual((rows["balance.salvage.start"].applies, rows["balance.salvage.end"].kind), ("restart", "int"))
         self.assertTrue(rows["balance.unlockCost.item"].read_only)
-        for f in ("category", "equipSlot", "placedTemplate", "visualTemplate"):
+        for f in ("category", "equipSlot", "visualTemplate"):
             self.assertTrue(rows["items." + f].read_only, f)
+        # spells-registry-builder (items 0.1.11): a spell item's links are writable, a template, an ability and a buff by id
+        for f, reg in (("placedTemplate", "templates"), ("ability", "abilities"), ("debuff", "buffs")):
+            self.assertFalse(rows["items." + f].read_only, f)
+            self.assertEqual((rows["items." + f].spec["registry"], rows["items." + f].spec["ops"]), (reg, "set"), f)
         self.assertEqual(len(rows["items.category"].spec["values"]), 17)
         self.assertEqual(len(rows["items.equipSlot"].spec["values"]), 39)
         self.assertEqual(rows["items.placedTemplate"].spec["registry"], "templates")
@@ -1272,7 +1276,7 @@ class Repository(unittest.TestCase):
         items fields apply now; the balance ones go through the boot back-end (restart) with their read time traced."""
         m = rg.load(REPO)
         self.assertEqual(m.errors, [])
-        self.assertEqual((m.registries["items"].version, m.registries["balance"].version), ("0.1.10", "0.1.5"))  # balance 0.1.5: reward families
+        self.assertEqual((m.registries["items"].version, m.registries["balance"].version), ("0.1.11", "0.1.5"))  # balance 0.1.5: reward families
         rows = {f.qualified: f for r in m.registries.values() for f in r.rows}
         glider = ("acceleration", "dragForward", "dragSideways", "dragVertical", "yawSpeed", "pitchSpeed", "rollSpeed")
         for k in glider:
@@ -1306,7 +1310,7 @@ class Repository(unittest.TestCase):
         and the data section's schema and the registries' pages say so."""
         m = rg.load(REPO)
         self.assertEqual(m.errors, [])
-        self.assertEqual(m.registries["items"].version, "0.1.10")
+        self.assertEqual(m.registries["items"].version, "0.1.11")
         ammo = {f.path: f for f in m.registries["items"].rows}["ammunition"]
         self.assertEqual((ammo.kind, ammo.read_only, ammo.applies, ammo.spec["values"], ammo.spec["typeName"]),
                          ("enum", True, "now", ["none", "arrow", "spell", "fishingBait"], "RegistryAmmunition"))

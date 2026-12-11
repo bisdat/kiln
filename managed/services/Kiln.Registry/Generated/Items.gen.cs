@@ -150,9 +150,21 @@ public sealed partial class ItemEntry : IRegistryEntry
     [RegistryField("items.equipSlot", RegistryApplies.Now, JoinedClient = "serverOnly")]
     public RegistryEquipSlot EquipSlot => (RegistryEquipSlot)RegistryCells.Enum(_c, ItemFields.EquipSlot, _i, RegistryEquipSlotNames.All);
 
-    /// <summary>What the item places or launches: the template of a placed prop, a station, a projectile or a thrown bomb; absent for an item that places nothing.</summary>
-    [RegistryField("items.placedTemplate", RegistryApplies.Now, JoinedClient = "serverOnly")]
-    public RegistryId? PlacedTemplate => RegistryCells.OptionalId(_c, ItemFields.PlacedTemplate, _i);
+    /// <summary>What the item places or launches: the template of a placed prop, a station, a projectile or a thrown bomb; absent for an item that places nothing. Writable since items 0.1.11: a spell, an arrow or a thrown item then launches another template, a game one or a mod's own (an impacts or creatures entry the mod added, a template a block or kiln.gamedata made). Read at each use (a cast's or a shot's spawn, a placement): the next one takes it. A cast whose spawn names a template of its own ignores the item's (as for launch.speed). An id that is no template in this world is refused; null clears it (the item then places or launches nothing of its own).</summary>
+    [RegistryField("items.placedTemplate", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? PlacedTemplate { get => RegistryCells.OptionalId(_c, ItemFields.PlacedTemplate, _i); set => RegistryCells.SetOptional(_c, ItemFields.PlacedTemplate, _i, value); }
+
+    /// <summary>The ability the item plays when it is used: the timed sequence of its first use entry (a spell's cast, a weapon's first attack, a food's eating; a wand's first entry is its plain attack). Since items 0.1.11. Another ability, the game's or a mod's own (an abilities entry the mod added: a cast with other timing, releases or costs), makes the item play that one, so a spell item can cast a cloned sequence. Read at each use: the next one takes it. An id that is no ability in this world is refused. Null on an item that plays nothing; an edit of such an item is refused (it has no use entry to point elsewhere).</summary>
+    [RegistryField("items.ability", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? Ability { get => RegistryCells.OptionalId(_c, ItemFields.Ability, _i); set => RegistryCells.SetOptional(_c, ItemFields.Ability, _i, value); }
+
+    /// <summary>The status a hit made with the item applies, for programs that read it from the item: a spell's or a bomb's explosion, a gem's effect (the game's hit programs take the used item's value over their own). Since items 0.1.11. Items without one read null (no spell of the game carries one: its explosion's template holds it); an absolute value adds it to such an item. A Kiln block's program applies its own statuses and does not read it. An id that is no buff in this world is refused.</summary>
+    [RegistryField("items.debuff", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? Debuff { get => RegistryCells.OptionalId(_c, ItemFields.Debuff, _i); set => RegistryCells.SetOptional(_c, ItemFields.Debuff, _i, value); }
+
+    /// <summary>How long the status a hit made with the item applies lasts, in seconds, for programs that read it from the item (with debuff). Since items 0.1.11. Items without one read null; an absolute value adds it to such an item, a relative edit is refused there.</summary>
+    [RegistryField("items.debuffDuration", RegistryApplies.Now, JoinedClient = "now")]
+    public global::System.TimeSpan DebuffDuration { get => RegistryCells.Time(_c, ItemFields.DebuffDuration, _i); set => RegistryCells.Set(_c, ItemFields.DebuffDuration, _i, value); }
 
     /// <summary>The template the item is drawn with while equipped: the one a holster shows on the back or the belt; absent for an item without one.</summary>
     [RegistryField("items.visualTemplate", RegistryApplies.Now, JoinedClient = "serverOnly")]
@@ -733,6 +745,9 @@ internal static class ItemFields
     internal const int Category = 0x0001003d;
     internal const int EquipSlot = 0x0001003e;
     internal const int PlacedTemplate = 0x0001003f;
+    internal const int Ability = 0x00010056;
+    internal const int Debuff = 0x00010057;
+    internal const int DebuffDuration = 0x00010058;
     internal const int VisualTemplate = 0x00010040;
     internal const int GliderAcceleration = 0x00010042;
     internal const int GliderDragForward = 0x00010043;

@@ -141,7 +141,15 @@ uint32_t fnv1a(const void* data, size_t n) {
 // dev.32 J1c: it is a gem and a food too: a scaled whole-number damage (0x5e34f09b, its value a Sint32 at +0xa0, tooltip
 // +0xa4), a scaled time (0x3ff81f2b, the debuff's duration: nanoseconds at +0xa8, tooltip +0xb0) and a time (0xbee6d4a9, the
 // buff's duration: +0xb8, tooltip +0xc0), the forms kiln.gamedata gives a scaled config's value and a time config's
+// spells-registry-builder (32.37): a test's own item paths (registry_live_spells_test.cpp: an item's sequence entry, its debuff
+// config), asked first; false and not absent: not one of the test's, the paths below answer
+std::function<bool(const Entry&, const std::string&, GdValueSlot*, std::string*, bool*)> g_item_slot_hook;
 bool gd_item_config_slot(const Entry& e, const std::string& path, GdValueSlot* out, std::string* why) {
+    if (g_item_slot_hook) {
+        bool mine = false;
+        const bool ok = g_item_slot_hook(e, path, out, why, &mine);
+        if (mine) return ok;
+    }
     struct Cfg { const char* path; size_t at; uint32_t bytes; decltype(Field::vt) vt; int32_t field; };
     static const Cfg kJ1c[] = {{"impactValues.0x5e34f09b", 0xa0, 4, KILN_CV_INT, 9}, {"impactValues.0x3ff81f2b", 0xa8, 8, KILN_CV_TIME, 10},
                                {"impactValues.0xbee6d4a9", 0xb8, 8, KILN_CV_TIME, 11}};
@@ -190,6 +198,8 @@ const std::map<uint32_t, FakeExemplar> kFakeExemplars = {
     {0x41a7d373, {0xE5E2, false, KILN_CV_FLOAT, 2}},  // fire time
     {0x735fbce8, {0xE5E2, false, KILN_CV_FLOAT, 0}},  // parry power
     {0x1492386b, {0xE5E3, true, KILN_CV_FLOAT, 0}},   // Movement_Sprint: an exemplar in the scaled list
+    {0x5adb2644, {0xE5E4, false, KILN_CV_GUID, 0}},   // spells-registry-builder: DebuffType (a BuffImpactConfig: a reference)
+    {0x130a0ef2, {0xE5E5, false, KILN_CV_TIME, 2}},   // spells-registry-builder: DebuffDuration (a TimeImpactConfig)
 };
 std::map<std::pair<uintptr_t, uint32_t>, uintptr_t> g_fake_added;
 int g_config_adds = 0;
@@ -236,7 +246,8 @@ bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t, GdCon
     }
     ++g_config_adds;
     out->kind = 1000, out->id = e.id, out->header = header, out->header_field = 30, out->element = el, out->hash = ex->second.hash, out->size = 0x20;
-    out->value = Field{}, out->value.bytes = 4, out->value.vt = ex->second.vt, out->value.is_signed = true, out->value.writable = true;
+    out->value = Field{}, out->value.bytes = ex->second.vt == KILN_CV_GUID ? 16 : ex->second.vt == KILN_CV_TIME ? 8 : 4;
+    out->value.vt = ex->second.vt, out->value.is_signed = true, out->value.writable = true, out->value.ref = ex->second.vt == KILN_CV_GUID;
     out->value_addr = el + 0x10, out->value_field = 31, out->format = ex->second.format;
     return true;
 }
@@ -454,7 +465,7 @@ void world() {
     g_generations.clear();
     g_gd_slot_paths.clear();
     g_write_limits.clear(); g_before_write = {}; g_after_each_write = {}; g_fail_addrs.clear(); g_integer_impacts.clear();
-    g_fake_added.clear(), g_config_adds = 0;
+    g_fake_added.clear(), g_config_adds = 0, g_item_slot_hook = {};
     g.list_copies.clear(), g.row_cells.clear(), g.row_lists.clear();  // attr-gear R1: the made-up memory starts over below
     g_registry_type_size = [](const char* q) -> uint32_t { return std::string(q) == "keen::KnowledgeQueryData" ? 12u : 0u; };
     std::string e;

@@ -74,6 +74,9 @@ multishot is not an item field: a release hook will carry it; the `abilities` re
 
 `buffs` and `abilities` are kiln.gamedata's data under Kiln names: a data pack's `buffs` / `sequences` sections still work
 (game paths); a registry edit is the later layer and wins. A spell's costs are its item's (`items.manaCost`, `staminaCost`).
+A spell item's links (items 0.1.11): `placedTemplate` (writable: a `templates` id, a game template or a mod's `impacts`/`creatures`
+entry), `ability` (an `abilities` id: its first use entry's sequence) and `debuff`/`debuffDuration` (a `buffs` id the game's hit
+programs read from the item); unproven until a build's lab proof. Page: `docs/kiln/modding/spells.md`.
 Stations' recipes are the recipes that name them: select with `"where": {"station": "game:prop_production_t1_forge"}`.
 
 ## Edit from a data pack

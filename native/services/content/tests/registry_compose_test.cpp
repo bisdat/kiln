@@ -358,6 +358,39 @@ int main() {
         CHECK(same, "two runs give the same lines");
     }
 
+    // ---- spells-registry-builder (32.37): a "templates" reference names a mod's own template, an entry of a template registry ----
+    {
+        Schema ts = schema();
+        FieldSpec placed;
+        placed.name = "placedTemplate", placed.type = FieldType::Id, placed.ref = "templates", placed.optional = true, placed.applies = Applies::Now;
+        ts.registries["items"].fields[placed.name] = placed;
+        RegistrySpec impacts;
+        impacts.name = "impacts";
+        FieldSpec life;
+        life.name = "lifetime", life.type = FieldType::Float, life.min = 0, life.max = 3600, life.applies = Applies::Now;
+        impacts.fields[life.name] = life;
+        ts.registries["impacts"] = impacts;
+        BaseModel tb = base();
+        BaseModel::Entry proj;
+        proj.id = "game:projectile_a";
+        proj.fields["lifetime"] = Value::number(5);
+        tb.registries["impacts"] = {proj};
+        const std::string sword = "game:weapon_t1_sword";
+        const auto ok = compose(ts, tb, {}, {mod("m", {batch(ts, "m", "add", R"([{"registry": "impacts", "entry": "add", "id": "m:bolt", "like": "game:projectile_a", "fields": {"lifetime": 2}}])"),
+                                                       batch(ts, "m", "alter", R"([{"registry": "items", "select": {"id": "game:weapon_t1_sword"}, "field": "placedTemplate", "op": "m:bolt"}])")})});
+        CHECK(ok.refused.empty() && result(ok, "items", sword, "placedTemplate").t == "m:bolt", "a templates reference names an impacts entry a mod added");
+        const auto game = compose(ts, tb, {}, {mod("g", {batch(ts, "g", "alter", R"([{"registry": "items", "select": {"id": "game:weapon_t1_sword"}, "field": "placedTemplate", "op": "game:projectile_a"}])")})});
+        CHECK(game.refused.empty(), "a game template by its id");
+        const auto missing = compose(ts, tb, {}, {mod("n", {batch(ts, "n", "alter", R"([{"registry": "items", "select": {"id": "game:weapon_t1_sword"}, "field": "placedTemplate", "op": "n:nope"}])")})});
+        CHECK(missing.refused.size() == 1 && missing.refused[0].reason.find("does not exist") != std::string::npos, "a mod's template that no registry has is refused");
+        // the template's add refused (a like that is no entry): the reference to it is refused too, with the cause
+        const auto chain = compose(ts, tb, {}, {mod("c", {batch(ts, "c", "add", R"([{"registry": "impacts", "entry": "add", "id": "c:bolt", "like": "game:no_such_projectile"}])"),
+                                                          batch(ts, "c", "alter", R"([{"registry": "items", "select": {"id": "game:weapon_t1_sword"}, "field": "placedTemplate", "op": "c:bolt"}])")})});
+        bool item_refused = false;
+        for (const Refusal& x : chain.refused) item_refused = item_refused || (x.registry == "items" && x.reason.find("c:bolt") != std::string::npos);
+        CHECK(item_refused, "a reference to a refused template add is refused, naming it");
+    }
+
     std::printf("registry-compose-test: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
