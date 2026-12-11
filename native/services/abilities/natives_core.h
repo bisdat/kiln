@@ -42,6 +42,16 @@ inline bool valid_native_name(std::string_view n) {
     return n.size() <= 90;
 }
 
+// Since 0.2.0-dev.32.37: the natives Kiln itself registers under owner 0 (Kiln.Abilities: kiln.AimPoint). Their hashes
+// are Kiln's from the start, whoever registers first: a mod's name whose FNV-1a-32 equals one of them (a collision is
+// easy to make: "spoof.XxHpgN7" is kiln.AimPoint's) is refused, so no mod answers a program's call of a Kiln native.
+constexpr uint32_t kKilnOwnedNatives[] = {fnv1a("kiln.AimPoint")};
+constexpr bool kiln_owned_hash(uint32_t hash) {
+    for (const uint32_t h : kKilnOwnedNatives)
+        if (h == hash) return true;
+    return false;
+}
+
 // The game's native registry is a hash map of capacity 256 whose RegisterNative takes no new key once it holds half of
 // that (measured in the lab on server 26430253: the 129th key was refused; 107 keys are the game's own). Kiln refuses
 // first, with the reason, and never fills the map (its lookups stop at an empty entry). count/cap as the map says; cap 0

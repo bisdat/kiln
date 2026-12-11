@@ -24,6 +24,21 @@
     {"name": "value", "types": ["any"], "dir": "in", "raw": true, "doc": "a variable handle (its type hash and up to 64 bytes are copied) or a raw u32"},
     {"name": "tag", "types": ["uint32", "sint32"], "dir": "in", "raw": true, "doc": "a raw u32, or a handle to a uint32/sint32 variable"}
    ]
+  },
+  {
+   "name": "kiln.AimPoint",
+   "hash": "0x2c49225a",
+   "argc": 4,
+   "returns": "1: the point was written; 0: no answer, nothing written",
+   "suspends": false,
+   "sync": true,
+   "doc": "Since 0.2.0-dev.32.37. The point a player aims at (Players.AimPoint): the first voxel surface along the camera's view ray within the range, else the ground below the ray's end, from kiln.abilities' per-player cache cast in Pre. Registered by the core (owner 0); typed.",
+   "args": [
+    {"name": "entity", "types": ["ecs.EntityId"], "dir": "in", "doc": "whose aim (a player)"},
+    {"name": "range", "types": ["float32"], "dir": "in", "optional": true, "doc": "metres the view reaches, 0.5..200 (not connected: 50)"},
+    {"name": "point", "types": ["WorldTransform"], "dir": "out", "doc": "the point, facing away from the player, scale 1"},
+    {"name": "position", "types": ["float3"], "dir": "out", "optional": true, "doc": "the point's position"}
+   ]
   }
  ]
 }

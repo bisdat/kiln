@@ -764,6 +764,10 @@ public sealed class GemDamageAttributionTests : IDisposable
 
         // Delayed / async follow-up via BeginAttribution across await Task.Yield().
         Assert.NotNull(capturedCtx);
+        // CurrentMod is [ThreadStatic]: give this xUnit worker thread its own context back before the await moves the rest of the
+        // test (and Dispose, which retires the mod) to another thread; left set, the retired mod stayed on this thread and later
+        // tests that ran on it failed in Events.Add ("the mod is unloading": 8 to 63 Kiln.Blocks tests, order-dependent, on win1/hz1)
+        ModContext.CurrentMod = _savedMod;
         using (Gems.BeginAttribution(capturedCtx!))
         {
             await Task.Yield();

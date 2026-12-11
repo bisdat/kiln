@@ -467,6 +467,8 @@ public static unsafe partial class Abilities
         /// <summary>Registers a managed native "&lt;modid&gt;.<paramref name="name"/>" (hash = FNV-1a-32 of the full
         /// name; ECALL it from a program). The handler runs on the tick thread the step after the call; the program's
         /// ECALL waits one step and then pushes the returned value. Ends when the mod unloads. Tick thread.</summary>
+        /// <exception cref="ArgumentException">Since 0.2.0-dev.32.37: a "kiln.*" name, or a name whose hash is a Kiln
+        /// native's.</exception>
         [TickThreadOnly]
         [RequiresCapability(AbilitiesCaps.Service)]
         public static uint Register(string name, int argc, NativeHandler handler)
@@ -478,6 +480,7 @@ public static unsafe partial class Abilities
             AbilitiesDispatch.Ensure();
             var mod = ModContext.CurrentMod;
             var full = FullName(mod, name);
+            RefuseKilnOwned(full, nameof(name));
             var t = AbilitiesNative.Require("Abilities.Natives.Register");
             var bytes = Encoding.UTF8.GetBytes(full);
             uint hash;
@@ -510,7 +513,7 @@ public static unsafe partial class Abilities
         /// <param name="handler">The native.</param>
         /// <returns>Ok, or <c>Ok = false</c> when a game-state limit refused it (see <see cref="NativeResult"/>).</returns>
         /// <exception cref="ArgumentException">A bad name or argc, a full name with another mod's id, a null
-        /// handler.</exception>
+        /// handler, a "kiln.*" name or a name whose hash is a Kiln native's (since 0.2.0-dev.32.37).</exception>
         /// <exception cref="InvalidOperationException">Not called from a mod, or not on the tick thread.</exception>
         /// <exception cref="KilnUnavailableException">Capability <c>abilities.natives.sync</c> is off here.</exception>
         [ServerOnly]
@@ -527,6 +530,7 @@ public static unsafe partial class Abilities
             if (!full.StartsWith(mod.Info.Id + ".", StringComparison.Ordinal))
                 throw new ArgumentException($"native {full}: a mod registers natives under its own id ({mod.Info.Id}.<Name>)", nameof(name));
             if (!ValidName(full)) throw new ArgumentException($"native {full}: Name must be [A-Za-z0-9_], 90 bytes in all", nameof(name));
+            RefuseKilnOwned(full, nameof(name));
             AbilitiesCaps.Require(AbilitiesCaps.NativesSync);
             var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeRegisterSync));
             if (t == null) throw new KilnUnavailableException(AbilitiesCaps.NativesSync, "kiln.abilities is older than 0.2.0-dev.29");
@@ -558,6 +562,44 @@ public static unsafe partial class Abilities
             return new NativeResult(true, null, hash);
         }
 
+        /// <summary>Kiln's own synchronous native "kiln.&lt;Name&gt;" (since 0.2.0-dev.32.37: kiln.AimPoint), registered by
+        /// the core's owner 0, which alone may take the reserved prefix (abilities.cpp t_native_register_sync). Its typed
+        /// declaration first, so programs that pass another type are refused. No mod owns it: it stays for the process,
+        /// and a world's setup puts it into each new native registry. Tick thread, not inside a native call.</summary>
+        /// <returns>Ok, or why the core refused it (registry full, no slot, a name taken).</returns>
+        /// <exception cref="KilnUnavailableException"><c>abilities.natives.sync</c> is off here.</exception>
+        internal static NativeResult RegisterKiln(string full, NativeSyncHandler handler, params NativeArg[] args)
+        {
+            if (!full.StartsWith("kiln.", StringComparison.Ordinal) || !ValidName(full))
+                throw new ArgumentException($"native {full}: Kiln's own natives are kiln.<Name>", nameof(full));
+            Game.AssertTickThread();
+            AbilitiesCaps.Require(AbilitiesCaps.NativesSync);
+            var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeRegisterSync));
+            if (t == null) throw new KilnUnavailableException(AbilitiesCaps.NativesSync, "kiln.abilities is older than 0.2.0-dev.29");
+            DeclareTypedCore(full, args);
+            AbilitiesDispatch.Ensure();
+            var entry = AbilitiesDispatch.AddSync(full, handler, null);
+            var bytes = Encoding.UTF8.GetBytes(full);
+            uint hash = 0, refusal = 0;
+            int rc;
+            fixed (byte* p = bytes)
+                rc = t->NativeRegisterSync(0, new NativeStr { Ptr = p, Len = (nuint)bytes.Length }, (uint)args.Length,
+                    AbilitiesDispatch.SyncDispatcher, (void*)entry.Id, &hash, &refusal);
+            if (rc != AbilitiesNative.Ok)
+            {
+                AbilitiesDispatch.RemoveSync(entry);
+                var why = refusal != AbilitiesNative.RefusedNone ? AbilitiesNative.Refusal(refusal)
+                    : rc == AbilitiesNative.InvalidArgument ? "this kiln.abilities takes no Kiln-owned natives (older than 0.2.0-dev.32.37)"
+                    : AbilitiesNative.Describe(rc);
+                Backend.Current.Log(0, LogLevel.Warn, $"kiln.abilities: Kiln's native {full} was not registered: {why}");
+                return new NativeResult(false, why, hash != 0 ? hash : AbilitiesNative.Fnv(full));
+            }
+            entry.Hash = hash;
+            Names[hash] = full;
+            Backend.Current.Log(0, LogLevel.Info, $"kiln.abilities: Kiln's native {full} (0x{hash:x8}, argc {args.Length}) registered");
+            return new NativeResult(true, null, hash);
+        }
+
         /// <summary>Where the Kiln native <paramref name="hash"/> stands (any thread): one registered before the server
         /// world existed waits for its registry, and the world's setup can still refuse it for room
         /// (<see cref="NativeState.Refused"/>, and its mod gets a <see cref="NativeRegistrationRefusedEvent"/>).</summary>
@@ -582,6 +624,21 @@ public static unsafe partial class Abilities
         [System.Diagnostics.CodeAnalysis.Experimental("KILNX001")]
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         public static ulong? LabLockBypass => AbilitiesNative.Counters() is { } c ? c.LockBypass : null;
+
+        /// <summary>The natives Kiln registers itself (owner 0; natives_core.h kKilnOwnedNatives). Since 0.2.0-dev.32.37.</summary>
+        internal static readonly string[] KilnOwned = ["kiln.AimPoint"];
+
+        // Since 0.2.0-dev.32.37: a mod neither registers nor declares a "kiln.*" name, nor a name whose hash is a Kiln
+        // native's (an FNV-1a-32 collision, e.g. "spoof.XxHpgN7" for kiln.AimPoint): programs that call Kiln's natives get Kiln's.
+        internal static void RefuseKilnOwned(string full, string param)
+        {
+            if (full.StartsWith("kiln.", StringComparison.Ordinal))
+                throw new ArgumentException($"native {full}: \"kiln.*\" names are Kiln's own", param);
+            var hash = AbilitiesNative.Fnv(full);
+            foreach (var k in KilnOwned)
+                if (AbilitiesNative.Fnv(k) == hash)
+                    throw new ArgumentException($"native {full}: its hash 0x{hash:x8} is Kiln's native {k}'s; pick another name", param);
+        }
 
         // natives_core.h valid_native_name: "<modid>.<Name>", Name [A-Za-z0-9_], 90 bytes at most
         internal static bool ValidName(string full)
@@ -667,7 +724,8 @@ public static unsafe partial class Abilities
         /// <param name="fullName">"&lt;modid&gt;.&lt;Name&gt;".</param>
         /// <param name="args">The arguments, argument 0 first (the last value the program pushes); at most 31.</param>
         /// <exception cref="ArgumentException">A bad name, more than 31 arguments, an empty type, a size outside
-        /// 0..65535, or the hash of a vanilla native.</exception>
+        /// 0..65535, the hash of a vanilla native, or (since 0.2.0-dev.32.37) a "kiln.*" name or the hash of a Kiln
+        /// native: Kiln declares its own.</exception>
         /// <exception cref="KilnUnavailableException">Capability <c>abilities.natives.sync</c> is off here.</exception>
         [RequiresCapability(AbilitiesCaps.NativesSync)]
         public static void DeclareTyped(string fullName, params NativeArg[] args)
@@ -675,6 +733,13 @@ public static unsafe partial class Abilities
             ArgumentException.ThrowIfNullOrEmpty(fullName);
             ArgumentNullException.ThrowIfNull(args);
             if (!ValidName(fullName)) throw new ArgumentException($"native {fullName}: \"<modid>.<Name>\", Name [A-Za-z0-9_]", nameof(fullName));
+            RefuseKilnOwned(fullName, nameof(fullName));
+            DeclareTypedCore(fullName, args);
+        }
+
+        // DeclareTyped without the name rules for mods: Kiln's own natives (RegisterKiln) come through here.
+        private static void DeclareTypedCore(string fullName, NativeArg[] args)
+        {
             if (args.Length > 31) throw new ArgumentException($"native {fullName}: at most 31 arguments", nameof(args));
             var raw = new AbilitiesNative.NativeArgRaw[args.Length];
             for (var i = 0; i < args.Length; i++)
@@ -716,9 +781,13 @@ public static unsafe partial class Abilities
 
         /// <summary>Declares a native from a mod's impact/natives.json before it is registered, so programs that call
         /// it pass the verifier now. Any thread.</summary>
+        /// <exception cref="ArgumentException">Since 0.2.0-dev.32.37: a "kiln.*" name, or a name whose hash is a Kiln
+        /// native's (Kiln declares its own).</exception>
         [RequiresCapability(AbilitiesCaps.Service)]
         public static void Declare(string fullName, int argc)
         {
+            ArgumentException.ThrowIfNullOrEmpty(fullName);
+            RefuseKilnOwned(fullName, nameof(fullName));
             var t = AbilitiesNative.Require("Abilities.Natives.Declare");
             t->NativeDeclare(AbilitiesNative.Fnv(fullName), (uint)argc);
         }

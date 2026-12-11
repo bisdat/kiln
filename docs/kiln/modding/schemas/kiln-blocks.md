@@ -789,14 +789,19 @@ What happens. Parts run in this order: chance decides, area, spawns, vfx, sound,
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `aimRange` | number |  | How far the caster's view reaches for at: aim and teleport to: aim, in metres (default 50). Since 0.2.0-dev.32.37. max 200 |
 | `applies` | [applies](#applies) |  |  |
 | `area` | [area](#area) |  |  |
+| `at` | `"here"` \| `"aim"` |  | Where the effect's place is: where it happens (default), or the point the caster aims at (the camera's view to the first surface within aimRange, else the ground below; where it happens when there is none). It moves area, spawns, vfx, sound, dig and a teleport to: place. Since 0.2.0-dev.32.37. |
 | `casts` | [ref](#ref) |  | An ability the target casts, as from code: its costs and cooldown apply. With on: caster, whoever wields, wears or cast. |
 | `chance` | number |  | The whole effect happens this often. min 0 max 1 |
 | `damage` | [damage](#damage) |  |  |
+| `dig` | object |  | The ground at the effect's place is blasted out once, as a bomb's crater, owned by the caster (Kiln's zones and the game's terraform and base rights apply). Since 0.2.0-dev.32.37. |
 | `flinch` | [flinch](#flinch) |  |  |
+| `gives` | object |  | Items given to the target (with on: caster, the caster); what does not fit drops at their feet. Since 0.2.0-dev.32.37. |
 | `heal` | integer |  | Health given to the target. min 1 |
 | `knockback` | [knockback](#knockback) |  |  |
+| `leech` | object |  | Shares of the damage the triggering hit actually dealt that the caster gets back (0.25: a quarter), as the game's leech perks: in an onHit or onKill of a weapon, armour, perk or talent (in a spell: kiln lint KL341; for a spell's own hits, the C# recipe "Leech from code" in docs/kiln/modding/blocks.md). Since 0.2.0-dev.32.37. |
 | `on` | `"target"` \| `"caster"` |  | Who it is for: what the trigger gives it (default), or the caster, whoever wields the weapon or cast the spell. |
 | `removes` | array of [statusRef](#statusref) |  | Statuses taken off the target: blocks by name, or the game's by their 0x id. |
 | `restores` | object |  | Given back to the target. Less than 0 takes it away. A target without that attribute gets nothing. |
@@ -804,6 +809,7 @@ What happens. Parts run in this order: chance decides, area, spawns, vfx, sound,
 | `screen` | [screenRef](#screenref) |  | A full-screen effect for the target, when it is a player, or for the players near the place. It needs seconds. |
 | `sound` | string |  | A sound at the target or the place: a cue of this mod (needs clients: mod), "other-mod:name", or a cue's GUID. min length 1 |
 | `spawns` | string |  | Spawned at the target or the place: a game template's name, or a template's GUID. min length 1 |
+| `teleport` | object |  | The target (with on: caster, the caster) is moved by the game's own teleport with its ground search, two or three steps later. Since 0.2.0-dev.32.37. |
 | `then` | [effects](#effects) |  | More effects, on the same target. |
 | `vfx` | [vfx](#vfx) |  |  |
 

@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: MIT
+using System.Buffers.Binary;
+using System.Numerics;
+using Xunit;
+
+namespace Kiln.AbilitiesTests;
+
+/// <summary>kiln.AimPoint's cache without a game (0.2.0-dev.32.37): which answer a call gets from what Pre cast, how old an
+/// answer may be, the ranges kept, and the WorldTransform the native writes. The rays and the native in a program are the
+/// lab's (mods/tests/aim-effects-test).</summary>
+[Collection("aim cache")]
+public sealed class AimCacheTests : IDisposable
+{
+    private long _now = 100_000;
+
+    public AimCacheTests()
+    {
+        AimCache.Reset();
+        AimCache.Clock = () => _now;
+    }
+
+    public void Dispose()
+    {
+        AimCache.Clock = null;
+        AimCache.Reset();
+    }
+
+    private static readonly WorldPosition Chest = new(0, 11.5, 0);
+
+    private AimEntry Entry(WorldPosition? surface, double distance, params (float Range, WorldPosition? Ground)[] ground) =>
+        new(_now, 7, Chest, 30f, 50, surface, distance, ground.ToDictionary(g => g.Range, g => g.Ground));
+
+    [Fact]
+    public void A_surface_within_the_range_is_the_answer_and_faces_from_the_chest()
+    {
+        var e = Entry(new WorldPosition(10, 10, 0), 12);
+        var a = AimCache.Answer(e, 20, _now);
+        Assert.NotNull(a);
+        Assert.Equal(new WorldPosition(10, 10, 0), a!.Value.Point);
+        Assert.Equal(MathF.PI / 2, a.Value.Yaw, 4);  // +X
+    }
+
+    [Fact]
+    public void Beyond_the_surface_a_shorter_range_takes_its_ground()
+    {
+        var e = Entry(new WorldPosition(0, 0, 40), 40, (20f, new WorldPosition(0, 2, 20)));
+        Assert.Equal(new WorldPosition(0, 2, 20), AimCache.Answer(e, 20, _now)!.Value.Point);
+        Assert.Equal(new WorldPosition(0, 0, 40), AimCache.Answer(e, 50, _now)!.Value.Point);
+        // a range Pre did not cast: no answer yet
+        Assert.Null(AimCache.Answer(e, 30, _now));
+        // ground none (air): no answer
+        Assert.Null(AimCache.Answer(Entry(null, double.PositiveInfinity, (50f, null)), 50, _now));
+    }
+
+    [Fact]
+    public void An_old_entry_is_no_answer()
+    {
+        var e = Entry(new WorldPosition(1, 1, 1), 3);
+        Assert.NotNull(AimCache.Answer(e, 50, _now + AimCache.MaxAgeMs));
+        Assert.Null(AimCache.Answer(e, 50, _now + AimCache.MaxAgeMs + 1));
+        Assert.Null(AimCache.Answer(null, 50, _now));
+    }
+
+    [Fact]
+    public void Ranges_round_up_to_half_a_metre_and_the_last_four_are_kept()
+    {
+        Assert.Equal(20f, AimCache.Key(19.6f));
+        Assert.Equal(20.5f, AimCache.Key(20.01f));
+        Assert.Equal(0.5f, AimCache.Key(0.1f));
+        Assert.Equal(200f, AimCache.Key(5000));
+        Assert.Equal(AimCache.DefaultRange, AimCache.Key(float.NaN));
+        Assert.Equal(AimCache.DefaultRange, AimCache.Key(0));
+        for (var i = 1; i <= 6; i++)
+        {
+            _now += 10;
+            AimCache.Want(i * 10);
+        }
+        Assert.Equal([30f, 40f, 50f, 60f], AimCache.WantedRanges.Order());
+        Assert.True(AimCache.Demand);
+    }
+
+    [Fact]
+    public void A_call_makes_its_player_hot_and_its_range_wanted()
+    {
+        Assert.False(AimCache.Demand);
+        AimCache.Touch(3, 33);
+        Assert.True(AimCache.Demand);
+        Assert.Contains(33f, AimCache.WantedRanges);
+    }
+
+    [Fact]
+    public void The_transform_is_the_games_WorldTransform()
+    {
+        var t = new byte[56];
+        Assert.True(AimCache.WriteTransform(t, new WorldPosition(1.5, -2, 3.25), MathF.PI / 2));
+        Assert.Equal((long)(1.5 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(t));
+        Assert.Equal((long)(-2 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(t.AsSpan(8)));
+        Assert.Equal((long)(3.25 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(t.AsSpan(16)));
+        var q = new Quaternion(BitConverter.ToSingle(t, 24), BitConverter.ToSingle(t, 28), BitConverter.ToSingle(t, 32), BitConverter.ToSingle(t, 36));
+        var forward = Vector3.Transform(Vector3.UnitZ, q);
+        Assert.Equal(1f, forward.X, 4);  // a yaw of 90 degrees turns the game's forward +Z to +X
+        Assert.Equal(0f, forward.Z, 4);
+        Assert.Equal([1f, 1f, 1f], new[] { BitConverter.ToSingle(t, 40), BitConverter.ToSingle(t, 44), BitConverter.ToSingle(t, 48) });
+        Assert.False(AimCache.WriteTransform(new byte[12], default, 0));
+    }
+
+    [Fact]
+    public void The_entry_put_is_the_entry_read()
+    {
+        var e = Entry(new WorldPosition(1, 1, 1), 2);
+        AimCache.Put(9, e);
+        Assert.Same(e, AimCache.EntryOf(9));
+        Assert.Null(AimCache.EntryOf(10));
+    }
+
+    [Fact]
+    public void Ranges_a_program_computes_stay_at_the_most_kept()
+    {
+        // 0.2.0-dev.32.37 review: Touch added every new range; past MaxRanges one player's rays no longer fit the step's 12
+        for (var r = 1; r <= 20; r++)
+        {
+            _now += 1;
+            AimCache.Touch(7, r * 3);
+        }
+        Assert.Equal(AimCache.MaxRanges, AimCache.WantedRanges.Count);
+        Assert.Contains(60f, AimCache.WantedRanges);  // the ones asked for last stay
+        _now += 1;
+        AimCache.Touch(7, 51);                          // in use again: kept while four new ones come
+        for (var r = 70; r < 73; r++)
+        {
+            _now += 1;
+            AimCache.Touch(7, r);
+        }
+        Assert.Contains(51f, AimCache.WantedRanges);
+        Assert.True(1 + AimCache.MaxRanges <= AimCache.RaysPerStep);
+    }
+
+    [Fact]
+    public void Hot_players_past_the_budget_are_cast_in_turn()
+    {
+        // five hot players, two fit a step (four ranges: 5 rays each of 12): every one is cast within three steps
+        var seen = new HashSet<int>();
+        var start = 0;
+        for (var step = 0; step < 3; step++)
+        {
+            var (picks, next) = AimCache.Turn(5, start, 2);
+            Assert.True(picks.Count <= 2);
+            seen.UnionWith(picks);
+            start = next;
+        }
+        Assert.Equal(5, seen.Count);
+        var all = AimCache.Turn(3, 1, 5);                // all fit: every one, and the next step from the first again
+        Assert.Equal([1, 2, 0], all.Picks);
+        Assert.Equal(0, all.Next);
+        Assert.Empty(AimCache.Turn(0, 4, 2).Picks);
+        Assert.Equal([4, 0], AimCache.Turn(5, 4, 2).Picks);
+    }
+
+    [Fact]
+    public void An_entry_of_a_player_who_moved_far_is_stale()
+    {
+        var e = Entry(new WorldPosition(10, 10, 0), 12);  // cast from the chest at (0, 11.5, 0): standing at (0, 10, 0)
+        Assert.False(AimCache.Drifted(e, new WorldPosition(0, 10, 0)));
+        Assert.False(AimCache.Drifted(e, new WorldPosition(6, 10, 0)));   // a sprint's second
+        Assert.True(AimCache.Drifted(e, new WorldPosition(40, 10, 0)));   // a teleport
+        Assert.True(AimCache.Drifted(e, new WorldPosition(0, 30, 0)));    // a respawn far up
+    }
+
+    [Fact]
+    public void No_mod_registers_or_declares_a_kiln_native_or_its_hash()
+    {
+        // 0.2.0-dev.32.37 review: "spoof.XxHpgN7" has kiln.AimPoint's FNV-1a-32; registered first, it would answer Kiln's calls
+        Assert.Equal(AbilitiesNative.Fnv("kiln.AimPoint"), AbilitiesNative.Fnv("spoof.XxHpgN7"));
+        Assert.Contains("kiln.AimPoint", Abilities.Natives.KilnOwned);
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.RefuseKilnOwned("spoof.XxHpgN7", "name"));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.RefuseKilnOwned("kiln.AimPoint", "name"));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.RefuseKilnOwned("kiln.Other", "name"));
+        Abilities.Natives.RefuseKilnOwned("spoof.Fine", "name");
+        // refused before anything reaches the core: the public declarations too
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.DeclareTyped("kiln.AimPoint", new NativeArg("any")));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.DeclareTyped("spoof.XxHpgN7", new NativeArg("any")));
+        Assert.Throws<ArgumentException>(() => Abilities.Natives.Declare("spoof.XxHpgN7", 4));
+    }
+
+    // The native's work on a program's variables (was Kiln.Blocks.Tests' AimNativeDispatchTests, which called it through a fake
+    // kiln.types backend: review 12-11, the Windows test host stopped part way through with it). NativeCall's reads and writes
+    // are NativesSyncTests'; the core's call is the lab's (mods/tests/aim-effects-test).
+    private AimEntry At(WorldPosition? surface, double distance) =>
+        new(_now, 1, new WorldPosition(0, 1.5, 0), 0, 50, surface, distance, new Dictionary<float, WorldPosition?>());
+
+    [Fact]
+    public void A_known_aim_is_written_and_answers_1()
+    {
+        AimCache.Put(7, At(new WorldPosition(3, 0.5, 4), 5));
+        var point = new byte[56];
+        var position = new byte[12];
+        Assert.Equal(1, AimCache.Fill(7, 30, point, position));
+        Assert.Equal((long)(3 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(point));
+        Assert.Equal((long)(0.5 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(point.AsSpan(8)));
+        Assert.Equal(1f, BinaryPrimitives.ReadSingleLittleEndian(point.AsSpan(40)));  // scale
+        Assert.Equal(4f, BinaryPrimitives.ReadSingleLittleEndian(position.AsSpan(8)));
+        Assert.Contains(30f, AimCache.WantedRanges);  // the call keeps its range cast from now on
+    }
+
+    [Fact]
+    public void No_aim_answers_0_and_leaves_the_place_as_it_was()
+    {
+        var point = new byte[56];
+        BinaryPrimitives.WriteInt64LittleEndian(point, 0x1234);  // a fallback place the native must not touch when it answers 0
+        Assert.Equal(0, AimCache.Fill(8, AimCache.DefaultRange, point, Span<byte>.Empty));  // no entry; the range not connected
+        Assert.Equal(0x1234, BinaryPrimitives.ReadInt64LittleEndian(point));
+        Assert.Contains(AimCache.DefaultRange, AimCache.WantedRanges);
+        Assert.True(AimCache.Demand);  // the first call starts the cache
+        AimCache.Put(9, At(new WorldPosition(30, 0, 0), 30));
+        Assert.Equal(0, AimCache.Fill(9, 10, point, new byte[12]));  // the surface is beyond a 10 m reach, whose ground was not cast
+        _now += AimCache.MaxAgeMs + 1;
+        Assert.Equal(0, AimCache.Fill(9, 50, point, new byte[12]));  // too old
+        Assert.Equal(0x1234, BinaryPrimitives.ReadInt64LittleEndian(point));
+        AimCache.Put(10, At(new WorldPosition(1, 0, 1), 2));               // known, but the point variable is no WorldTransform
+        Assert.Equal(0, AimCache.Fill(10, 30, new byte[12], Span<byte>.Empty));
+    }
+}

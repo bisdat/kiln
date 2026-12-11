@@ -325,12 +325,12 @@ internal static unsafe class AbilitiesNative
     public static bool Has(Table* t, string field) =>
         t != null && t->Header.Size >= (uint)Marshal.OffsetOf<TableV2>(field) + (uint)sizeof(nint);
 
-    /// <summary>The table with the dev.29 members up to <paramref name="field"/>, or null (no kiln.abilities, or an
-    /// older one).</summary>
+    /// <summary>The table with the dev.29 members up to <paramref name="field"/>, or null (no kiln.abilities, an older one,
+    /// or a table whose <paramref name="field"/> is empty: a call through it would be a call of address 0).</summary>
     public static TableV2* V2(string field)
     {
         var t = T;
-        return Has(t, field) ? (TableV2*)t : null;
+        return Has(t, field) && *(nint*)((byte*)t + Marshal.OffsetOf<TableV2>(field)) != 0 ? (TableV2*)t : null;
     }
 
     /// <summary>The thunks' counters, or null (no kiln.abilities, or one older than dev.29).</summary>

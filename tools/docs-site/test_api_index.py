@@ -784,8 +784,9 @@ class ReleaseScript(unittest.TestCase):
         (api-gate.sh api-version) as --release-api to both of its runs; the run after the promote passes none (the ledger then
         has the release's rows, and the closing commit holds the plain form)."""
         text = (HERE.parent / "release" / "release.sh").read_text(encoding="utf-8")
-        step0 = text.split("# ---------------------------------------------------------------- 0. the agent API index")[1]
-        step0 = step0.split("# ---------------------------------------------------------------- 1. export")[0]
+        # the step's header lost its "0. " in f282353a (release: resumable builds): either form
+        step0 = re.split(r"\n# -+ (?:0\. )?the agent API index\n", text, maxsplit=1)[1]
+        step0 = re.split(r"\n# -+ 1\. export\n", step0, maxsplit=1)[0]
         calls = [l for l in step0.split("\n") if "api_index.py" in l and "python3" in l]
         self.assertEqual(len(calls), 2, calls)
         for c in calls:

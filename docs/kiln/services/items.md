@@ -264,6 +264,29 @@ elsewhere). Continuations of `await Items.Give(...)` come back on the tick threa
 its pending results are dropped (the transaction itself may still run). Item entity ids (`ItemEntity`) of gear are
 reassigned when the save loads: do not keep them across restarts.
 
+## Give or drop (since 0.2.0-dev.32.37)
+`Items.GiveOrDrop(target, item, count, gear, options)` is a `Give` that cannot run out of room. What does not fit a full
+inventory drops at the target's feet as the game's own loose pickup (`Spawn.Item`: collected like loot, not saved by the
+game).
+```csharp
+var r = await Items.GiveOrDrop(player, logsId, 20);
+if (r.Dropped > 0) Log.Info($"{r.Dropped} fell at {player}'s feet");
+```
+- `GiveOrDropResult`: `Given` is the give's own `ItemsResult`, `Dropped` how many dropped, `Drop` the pickup entity,
+  and `Reason` why some arrived neither way. `Ok` is true when every one arrived, given or dropped. `DisplayName` is the
+  item's name, never empty.
+- **Only room drops.** A give that is `Partial` or `NoRoom` drops the rest. Any other status drops nothing and says
+  so in `Reason` (`UnknownItem`, `NoInventory`, `Refused`, ...). `AllOrNothing` is ignored, since the rest drops
+  anyway. A dry run drops nothing.
+- A dropped piece of gear keeps its level only (the pickup has no rarity).
+- `count` is 1 to 65535. Tick thread, server.
+- **One pickup a call.** However many drop, a call makes at most one pickup entity, holding the whole rest (lab: 50,003
+  logs in one pickup). So a call can't flood the world with entities. A mod (or a
+  block's `gives` on a fast trigger) that calls it every step still makes one pickup a step: Kiln sets no cap on that.
+- Lab (`mods/tests/aim-effects-test`): 60,000 logs to a lab bot gave 9,997 (`Partial`) and dropped 50,003 as one
+  pickup at its feet.
+- Blocks give items from an effect with `gives: { item, count }` ([blocks.md](../modding/blocks.md)).
+
 ## Water in containers (`Items.Fuel`)
 Watering cans, water pouches, the water pump, barrels and wells hold water in the game's `Fuel` attribute, 64 units per
 charge (a can of 100 charges holds 6,400). `Items.Fuel` reads it and changes it through the game's tracked write, so

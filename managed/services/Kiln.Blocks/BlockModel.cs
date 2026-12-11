@@ -97,6 +97,45 @@ public sealed record EffectBlock : IBlock
     /// (<c>ref DamageSetup</c>: the same hit's); any other name, or a required one with nothing to bind here, is a build error (lint
     /// KL340). When it returns false the rest of this effect, <see cref="Then"/> included, does not happen. Since 0.2.0-dev.29.</summary>
     public NativeRef? Run { get; init; }
+
+    /// <summary>Where the effect's place is: where it happens (<see cref="PlaceAt.Here"/>, the default), or the point the
+    /// caster aims at (<see cref="PlaceAt.Aim"/>: the camera's view ray, the first surface within <see cref="AimRange"/>,
+    /// else the ground below its end, as <c>Players.AimPoint</c> finds it). It moves what happens at a place: <see cref="Area"/>,
+    /// <see cref="Spawns"/>, <see cref="Vfx"/>, <see cref="Sound"/>, <see cref="Dig"/> and <see cref="Teleport"/>'s
+    /// <see cref="TeleportTo.Place"/>; what happens to the target (damage, heal, statuses) stays on the target. When the caster
+    /// is no player or there is no aim to be had (nothing on the ground within reach), the place is where it happens.
+    /// Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public PlaceAt At { get; init; } = PlaceAt.Here;
+
+    /// <summary>With <see cref="At"/> = <see cref="PlaceAt.Aim"/> or <see cref="Teleport"/> to the aim: how far the caster's
+    /// view reaches, in metres (more than 0, at most 200). Null: 50. Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public float? AimRange { get; init; }
+
+    /// <summary><see cref="AimRange"/>, or its default.</summary>
+    internal float AimReach => AimRange ?? 50;
+
+    /// <summary>The target (with <see cref="On"/> = caster, the caster) is moved: to the caster's aim, or to the effect's
+    /// place, by the game's own teleport with its ground search. Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TeleportBlock? Teleport { get; init; }
+
+    /// <summary>The caster gets back shares of the damage the hit that triggered this effect actually dealt (after armour,
+    /// what the target lost), as the game's own leech perks do: in a weapon's, armour's, perk's or talent's
+    /// <c>OnHit</c> or <c>OnKill</c>. Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LeechBlock? Leech { get; init; }
+
+    /// <summary>The ground at the effect's place is dug out, the way a bomb's crater is (the game's terraforming), owned by the
+    /// caster: Kiln's protection zones and, for a player, the game's terraform and base rights apply. Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DigBlock? Dig { get; init; }
+
+    /// <summary>Items given to the target (with <see cref="On"/> = caster, the caster): <c>new GiveBlock { Item = "mana-shard", Count = 2 }</c>.
+    /// What does not fit drops at their feet. Since 0.2.0-dev.32.37.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public GiveBlock? Gives { get; init; }
 }
 
 /// <summary>An area: who is in it is found when it happens.</summary>

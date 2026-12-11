@@ -16,7 +16,13 @@ public sealed unsafe class DataPassProgressTests : IDisposable
     private static readonly List<(string Id, string Label, string Detail, ulong Done, ulong Total)> Calls = [];
     private StartProgress.Table* _table;
     private static readonly Func<ModEntry, ulong> Real = BlocksStartup.Counter;
-    private static readonly Func<string, bool> RealFolders = ModFolders.DirectoryExists;
+    private static readonly Func<string, bool> RealFolders = Directory.Exists;  // ModFolders.DirectoryExists' default
+
+    // An explicit static constructor (no beforefieldinit): the fields above are read before any test of this class runs.
+    // Without it the runtime could first read RealFolders inside the hook below, after the test had put that hook in, so
+    // RealFolders was the hook itself and it called itself until the stack overflowed (12-11: the Windows test host,
+    // with its smaller stacks, stopped part way through Kiln.Blocks.Tests with 0xC00000FD).
+    static DataPassProgressTests() { }
 
     private const string Keen = """{ "name": "Keen", "stat": "crit-chance", "stacks": false, "group": "edge", "tiers": [ { "min": 0.02, "max": 0.05 } ] }""";
 

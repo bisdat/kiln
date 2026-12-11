@@ -154,6 +154,7 @@ pub(crate) fn run(l: &mut Linter) {
         blocks(&mut out, m, &code, cat);
         ui_rows(&mut out, m);
         run_bindings(&mut out, m);
+        leech_places(&mut out, m);
         skipped_refs += vfx(&mut out, m, cat);
         surfaces(&mut out, m);
         quests_native(&mut out, m);
@@ -2053,6 +2054,10 @@ fn natives(out: &mut Out, m: &LMod, f: &LFile) {
         {
             out.push(Diagnostic::new(&f.display, codes::NATIVE_HASH, a.span, &format!("argc {argc} but {} args are listed", args.len())));
         }
+        // since 0.2.0-dev.32.37: Kiln's own natives (kiln.abilities natives_core.h kKilnOwnedNatives) keep their hashes
+        if let Some(kiln) = ["kiln.AimPoint"].into_iter().find(|k| *k != name && fnv1a(k.as_bytes()) == want) {
+            out.push(Diagnostic::new(&f.display, codes::NATIVE_HASH, name_node.span, &format!("FNV-1a(\"{name}\") = 0x{want:08x} is Kiln's native {kiln}'s hash: Kiln refuses to register it; rename it")));
+        }
         let prefix = name.split('.').next().unwrap_or("");
         if prefix.eq_ignore_ascii_case("kiln") {
             out.push(Diagnostic::new(&f.display, codes::NATIVE_PREFIX, name_node.span, "mod id \"kiln\" is reserved for Kiln's built-in natives").severity(Severity::Error));
@@ -2144,6 +2149,60 @@ fn run_bindings(out: &mut Out, m: &LMod) {
     for f in m.files.iter().filter(|f| f.kind == "blocks") {
         if let Some(root) = &f.root {
             walk(out, &f.display, root, &declared);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------ leech places ----
+
+/// An effect's `leech` (0.2.0-dev.32.37) reads the hit that triggered it, which only a wielder's onHit or onKill has (a weapon's,
+/// armour's, perk's or talent's). A spell block's programs read no hit: a leech in a spell, inline or in a named effect the spell
+/// uses, is KL341 (Kiln.Blocks refuses it when it compiles the spell), with the C# recipe for a spell's own hits.
+fn leech_places(out: &mut Out, m: &LMod) {
+    const RECIPE: &str = "for a spell's own hits, give the spell a perk with the leech, or use the C# recipe (EntityDamagedEvent, Abilities.CauseOf, Combat.Heal: docs/kiln/modding/blocks.md, \"Leech from code\")";
+    let files: Vec<&LFile> = m.files.iter().filter(|f| f.kind == "blocks").collect();
+    // named effects (the "effects" map of every blocks file) that leech, anywhere inside them
+    fn leeches(node: &Node) -> bool {
+        if let Some(members) = node.as_object() {
+            members.iter().any(|mb| mb.key == "leech" || leeches(&mb.value))
+        } else {
+            node.as_array().is_some_and(|items| items.iter().any(leeches))
+        }
+    }
+    let mut named: HashSet<&str> = HashSet::new();
+    for f in &files {
+        for mb in f.root.as_ref().and_then(|r| r.get("effects")).and_then(Node::as_object).into_iter().flatten() {
+            if leeches(&mb.value) {
+                named.insert(mb.key.as_str());
+            }
+        }
+    }
+    fn walk(out: &mut Out, file: &str, spell: &str, node: &Node, named: &HashSet<&str>, recipe: &str) {
+        if let Some(members) = node.as_object() {
+            for mb in members {
+                if mb.key == "leech" {
+                    out.push(Diagnostic::new(file, codes::LEECH_PLACE, mb.key_span, &format!(
+                        "spell \"{spell}\": leech gives back a share of the hit that triggered the effect, and a spell's programs read none; {recipe}")));
+                } else {
+                    walk(out, file, spell, &mb.value, named, recipe);
+                }
+            }
+        } else if let Some(items) = node.as_array() {
+            for x in items {
+                if let Some(name) = x.as_str()
+                    && named.contains(name)
+                {
+                    out.push(Diagnostic::new(file, codes::LEECH_PLACE, x.span, &format!(
+                        "spell \"{spell}\": effect \"{name}\" leeches, and a spell's programs read no hit; {recipe}")));
+                } else {
+                    walk(out, file, spell, x, named, recipe);
+                }
+            }
+        }
+    }
+    for f in &files {
+        for mb in f.root.as_ref().and_then(|r| r.get("spells")).and_then(Node::as_object).into_iter().flatten() {
+            walk(out, &f.display, &mb.key, &mb.value, &named, RECIPE);
         }
     }
 }

@@ -101,6 +101,7 @@ public sealed class ConformanceTests : ContractTest
         ["saves.instance_data"] = "Kiln.Saves (InstanceData), at its start (Visuals.SetItemColors, ClearItemColors and ItemColors in Kiln.Visuals name it, since 0.2.0-dev.32.35: the item colours are Kiln's own instance data; the store is kiln.saves')",
         ["items.inventory_kinds"] = "Kiln.Items at its start (Kiln.Blocks' Bases.Chests reads Items.FindInventoryOwners)",
         ["items.tool_wear_debit"] = "Kiln.Items, with its other rows (ToolBlock.WearPerDebit in Kiln.Blocks names it; the rule is Kiln.Items')",
+        ["queries.voxel_ray"] = "Kiln.Queries at its start (Players.AimPoint in Kiln.Players names it, since 0.2.0-dev.32.37; the view ray is Kiln.Queries')",
         ["queries.overlap_origins"] = "Kiln.Queries at its start (Survivors.FindBedAt in Kiln.Quests names it, since 0.2.0-dev.31.33; the entity query is Kiln.Queries')",
         ["kiln.gamedata"] = "Kiln.Content's game data row, reported at its start (AnimalProduce.Template/SetTemplateCycle/SetTemplateItem in Kiln.Taming name it, since 0.2.0-dev.32.37; the game data is kiln.content's)",
         ["stationmenus.store"] = "Kiln.Content's StationMenuCaps, at its start (MenuBlock.Tabs and StationMenus.Define in Kiln.Blocks name it; the store is kiln.content's)",

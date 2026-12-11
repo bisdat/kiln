@@ -100,6 +100,8 @@
 
 ## SummonBlock — Something spawned in front of the caster: a `GameTemplates` constant or a template's GUID, as a child of the caster, at its level and of its faction.
 - `Ahead { get; init; } -> float` — Metres in front of the caster.
+- `AimRange { get; init; } -> float` `upcoming` — With `SummonBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
+- `At { get; init; } -> PlaceAt` `upcoming` — Where they are put: in front of the caster (`PlaceAt.Here`, `SummonBlock.Ahead`), or at the point the caster aims at...
 - `Count { get; init; } -> int` — 1 to 16, side by side.
 - `Seconds { get; init; } -> double?` — When they are taken away.
 - `Template { get; init; } -> TemplateRef` — What is spawned: a `GameTemplates` constant or a template's GUID.
@@ -157,6 +159,8 @@
 ## ZoneBlock — A place that keeps hitting whoever is in it.
 - `Affects { get; init; } -> AreaAffects` — Whom it reaches: enemies of the caster (the default) or its friends, as the game's own enemy and friend checks tell.
 - `Ahead { get; init; } -> float` — Metres in front of the caster.
+- `AimRange { get; init; } -> float` `upcoming` — With `ZoneBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
+- `At { get; init; } -> PlaceAt` `upcoming` — Where it is put: in front of the caster (`PlaceAt.Here`, `ZoneBlock.Ahead`), or at the point the caster aims at...
 - `Effects { get; init; } -> IReadOnlyList<EffectRef>` — What each one in the place gets, at every hit.
 - `Radius { get; init; } -> float` — Metres.
 - `Seconds { get; init; } -> double` — How long the place keeps hitting, in seconds.
