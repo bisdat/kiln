@@ -2,6 +2,7 @@
 
 ## AbsorbBlock `upcoming` — An absorb shield (temporary health) on a status: `Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }`, in JSON...
 - `Amount { get; init; } -> int` — The health points it absorbs in all, 1 or more.
+- `Color { get; init; } -> string?` — The colour of what is left of the pool on its holder's health bars (its own HUD bar and the over-head bars others...
 - `OnAbsorb { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever dealt a hit the shield absorbed part of: a thorns, a hit back.
 - `Types { get; init; } -> IReadOnlyList<DamageType>?` — The damage it absorbs: null, every type; else only the share of a hit of these types (the game's own split of the hit).
 

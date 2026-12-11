@@ -1,16 +1,5 @@
 # Ui (Kiln.Ui): part 2 of 4
 
-## KeyListener `0.2.11` — A listener made by `KeyInput.Listen`.
-- `Disown(uint virtualKey = 0, int controller = 0) -> int` `0.2.22` — Gives up the press of `virtualKey` (0: every press the listener owns), without a call: its repeats and release reach...
-- `Dispose() -> void` — Stops the listener: once it returns, no new press reaches it.
-- `Mouse { get; } -> bool` — It gets the mouse inputs of `KeyListenFlags.Mouse` as well.
-- `Ok { get; } -> bool` — True when the listener gets presses.
-- `Own { get; } -> bool` `0.2.22` — It owns the presses it keeps (`KeyListenFlags.Own`).
-- `Owns(uint virtualKey, int controller = 0) -> bool` `0.2.22` — It owns the press of `virtualKey` (on `controller`, for a controller's button) now: pressed, kept, not yet released.
-- `Pad { get; } -> bool` `0.2.14` — It gets a game controller's buttons (`KeyListenFlags.Pad`) as well.
-- `Pointer { get; } -> bool` `0.2.22` — It gets the left and right mouse buttons (`KeyListenFlags.Pointer`).
-- `Reason { get; } -> string?` — Why it gets none (no Kiln overlay here: a dedicated server, or kiln-ui.dll did not load); null when `KeyListener.Ok`.
-
 ## KeyListenFlags `0.2.11` — What a key listener gets besides keyboard keys.
 enum: None, Mouse, Pad `0.2.14`, Own `0.2.22`, Pointer `0.2.22`
 
@@ -139,6 +128,7 @@ enum: Health, Mana, Stamina, Focus
 - `Max { get; init; } -> int` — The bar's max as the HUD drew it (the bar's full width).
 - `ScreenPosition { get; init; } -> Vector2` — The bar's top-left corner in window pixels (the frame's viewport origin + canvas x pixels per unit, as...
 - `ScreenSize { get; init; } -> Vector2` — The bar's width and height in window pixels.
+- `Shield { get; init; } -> int` — The shield (absorb) drawn on this bar in that frame, in health points; 0 for none.
 - `TickSpacing { get; init; } -> float` — The tick spacing drawn, in the bar's value units; 0 = no ticks (also when a mod's spacing was finer than max / 512).
 - `TickSpacingSet { get; init; } -> bool` — True when a mod's `PlayerBars.SetTickSpacing` drew this bar's ticks.
 - `Value { get; init; } -> int` — The bar's value as the HUD drew it.

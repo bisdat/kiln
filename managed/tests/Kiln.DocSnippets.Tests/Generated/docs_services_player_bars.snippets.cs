@@ -8,7 +8,7 @@ namespace DocSnippets.docs_services_player_bars_1
     {
         public async Task Run()
         {
-#line 34 "docs/kiln/services/player-bars.md"
+#line 35 "docs/kiln/services/player-bars.md"
 if (Ui.PlayerBars.TryGet(PlayerBar.Focus, out var focus) && focus.IsVisible && focus.HasScreenRect)
 {
     var topLeft = focus.ScreenPosition;
@@ -26,7 +26,7 @@ namespace DocSnippets.docs_services_player_bars_2
     {
         public async Task Run()
         {
-#line 48 "docs/kiln/services/player-bars.md"
+#line 49 "docs/kiln/services/player-bars.md"
 Span<PlayerBarAnchor> bars = stackalloc PlayerBarAnchor[4];
 ulong frame = Ui.PlayerBars.CopyAll(bars);
 var mana = bars[(int)PlayerBar.Mana];
@@ -42,7 +42,7 @@ namespace DocSnippets.docs_services_player_bars_3
     {
         public async Task Run()
         {
-#line 63 "docs/kiln/services/player-bars.md"
+#line 64 "docs/kiln/services/player-bars.md"
 // one segment per special when a special costs 25 focus
 if (Ui.PlayerBars.Available)
     Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, 25);
@@ -59,7 +59,7 @@ namespace DocSnippets.docs_services_player_bars_4
     {
         public async Task Run()
         {
-#line 91 "docs/kiln/services/player-bars.md"
+#line 92 "docs/kiln/services/player-bars.md"
 if (Capabilities.Is(Ui.PlayerBars.CueCapability))
     Ui.PlayerBars.PlayFocusFullCue();
 #line default
@@ -71,7 +71,7 @@ namespace DocSnippets.docs_services_player_bars_5
 {
     public sealed partial class Snippet : Mod
     {
-#line 102 "docs/kiln/services/player-bars.md"
+#line 103 "docs/kiln/services/player-bars.md"
 const int Cost = 50;  // what a special costs with your mod
 int _lastFocus;
 
@@ -99,6 +99,20 @@ void CheckReady()
 
 namespace DocSnippets.docs_services_player_bars_6
 {
+    public sealed partial class Snippet : Mod
+    {
+#line 148 "docs/kiln/services/player-bars.md"
+// a ward the mod keeps itself, shown in gold on whoever has it
+void ShowWard(EntityId who, int wardLeft) =>
+    Ui.ShieldBars.Set(who, wardLeft, new Color(255, 200, 90));
+
+void WardEnded(EntityId who) => Ui.ShieldBars.Clear(who);
+#line default
+    }
+}
+
+namespace DocSnippets.docs_services_player_bars_7
+{
     using Kiln.TestKit;
     using Xunit;
     public sealed partial class SnippetTest
@@ -106,7 +120,7 @@ namespace DocSnippets.docs_services_player_bars_6
         public void Run()
         {
 #pragma warning disable KILN121
-#line 138 "docs/kiln/services/player-bars.md"
+#line 179 "docs/kiln/services/player-bars.md"
 using var h = new KilnHarness();
 h.Step();
 h.Run(() => Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, 25));

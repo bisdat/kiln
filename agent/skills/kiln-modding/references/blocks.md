@@ -185,6 +185,9 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
 holder come out of the pool first (damage after armour; `types` = only that share; `onAbsorb` runs on the attacker, the
 holder is the caster). The pool fills when the status starts; `"refreshes": false` refills it on every cast. Runs at
 `EventPriority.Lowest` (after other mods' hit changes); several shields go in start order; death/leave/unload drops the pool.
+The pool left shows on the holder's health bars (own HUD bar + over-head bars, every Kiln client): `"color": "#rrggbb"`
+on `absorbs` (default `Ui.ShieldBars.DefaultColor`, pale ice blue); shields of one holder sum, colour of the largest. Own
+shield logic in C#: `Ui.ShieldBars.Set(entity, amount, color)` (display only; on a server it goes to every Kiln client).
 `StatusBlock.Controls`: `"root"` = move-speed -1 (no `move-speed` in `modifies` then); `"stun"` = the game's long stun +
 a Kiln.CreatureControl hold on a creature (PetStay base role: never taken from a pet/mount/other holder; stuns share one hold),
 root on a player (no player input lock yet). `Flinch.LongStun`, `TrapStun`,

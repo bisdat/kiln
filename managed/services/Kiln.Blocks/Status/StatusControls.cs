@@ -8,6 +8,8 @@
 // A holder that dies, leaves (a player) or is gone from the world (unloaded, despawned) is let go even when no end signal comes: ids are reused.
 // A creature's stuns share one hold, let go when the last of them ends. Nothing subscribes until a block needs it, and the hurt event (which holds every hit
 // one step) only while a loaded status has a shield; it runs at EventPriority.Lowest, after the handlers that change or cancel a hit.
+// A shield's pool is shown on its holder's health bars (Kiln.Ui's ShieldBarsRuntime, one source per status: it goes to every Kiln client) as it starts,
+// as hits take from it, and until it ends or its holder goes.
 namespace Kiln;
 
 internal static class StatusControls
@@ -19,7 +21,12 @@ internal static class StatusControls
     /// <param name="Types">The damage it absorbs; null: every type.</param>
     /// <param name="OnAbsorb">The program that runs OnAbsorb on whoever dealt the hit (its target variable is the configs' <see cref="EffectEmitter.CfgTarget"/>).</param>
     /// <param name="Stun">A creature that has it is held still.</param>
-    internal sealed record Spec(string Mod, string Status, int? Absorb, DamageType[]? Types, Guid? OnAbsorb, bool Stun);
+    /// <param name="ShieldColor">The shield's colour on health bars, 0xRRGGBBAA (<see cref="AbsorbBlock.Color"/>); null: <see cref="Ui.ShieldBars.DefaultColor"/>.</param>
+    internal sealed record Spec(string Mod, string Status, int? Absorb, DamageType[]? Types, Guid? OnAbsorb, bool Stun, uint? ShieldColor = null)
+    {
+        /// <summary>The colour its pool shows in on health bars.</summary>
+        public uint BarColor => ShieldColor ?? Ui.ShieldBars.DefaultColor.Rgba;
+    }
 
     /// <summary>One holder of one status, while it lasts.</summary>
     internal sealed class Held
@@ -98,6 +105,7 @@ internal static class StatusControls
                 entities.Add(k.Entity);
             }
             release = Unwanted(entities);
+            foreach (var t in gone) ShieldBarsRuntime.RemoveSource(ShieldBarsRuntime.StatusSource(t));
         }
         foreach (var l in release) Release(l);
     }
@@ -169,7 +177,11 @@ internal static class StatusControls
         ControlLeaseId? release = null;
         lock (Gate)
         {
-            foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList()) Holders.Remove(k);
+            foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList())
+            {
+                Holders.Remove(k);
+                ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(k.Tag), null, entity.Value, 0, 0);
+            }
             if (Holds.Remove(entity.Value, out var l)) release = l;
         }
         if (release is { } lease) Release(lease);
@@ -205,6 +217,7 @@ internal static class StatusControls
                 Holders.Remove((holder.Value, tag));
                 // one stun of several ending leaves the hold to the others
                 release = Unwanted([holder.Value]);
+                if (spec.Absorb != null) ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, holder.Value, 0, 0);
             }
             else
             {
@@ -212,6 +225,8 @@ internal static class StatusControls
                 if (!Holders.TryGetValue((holder.Value, tag), out var held))
                     Holders[(holder.Value, tag)] = held = new Held { Order = ++_order };
                 held.Pool = spec.Absorb ?? 0;
+                if (spec.Absorb != null)
+                    ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, holder.Value, held.Pool, spec.BarColor);
             }
         }
         if (release != null) foreach (var l in release) Release(l);
@@ -312,6 +327,8 @@ internal static class StatusControls
                 held.Pool -= absorbed;
                 e.Amount -= absorbed;
                 (done ??= []).Add((spec, absorbed));
+                // the bar shows what is left (0: the shield is used up and leaves the bar; the status may run on)
+                ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(key.Tag), null, target, held.Pool, spec.BarColor);
                 if (e.Amount <= 0) break;
             }
         }

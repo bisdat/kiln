@@ -3,9 +3,12 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, unused_imports)]
 use crate::*;
 pub const KILN_UI_PLAYERBARS_CUE_FRAMES: u32 = 120;
+pub const KILN_UI_PLAYERBARS_MAX_SHIELDS: u32 = 512;
 pub const KILN_UI_PLAYERBARS_MAX_TICKS: u32 = 512;
 pub const KILN_UI_PLAYERBARS_REASON_MAX: i32 = 160;
 pub const KILN_UI_PLAYERBARS_SERVICE: &[u8] = b"kiln.ui.playerbars\0";
+pub const KILN_UI_PLAYERBARS_SHIELD_OVERHEAD: u32 = 2;
+pub const KILN_UI_PLAYERBARS_SHIELD_OWN: u32 = 1;
 pub const KILN_UI_PLAYERBARS_VERSION: u32 = 1;
 pub const KILN_UI_PLAYERBAR_COUNT: u32 = 4;
 pub const KILN_UI_PLAYERBAR_FOCUS: u32 = 3;
@@ -13,6 +16,7 @@ pub const KILN_UI_PLAYERBAR_HEALTH: u32 = 0;
 pub const KILN_UI_PLAYERBAR_MANA: u32 = 1;
 pub const KILN_UI_PLAYERBAR_SNAP_SCREEN: u32 = 4;
 pub const KILN_UI_PLAYERBAR_SNAP_SEEN: u32 = 2;
+pub const KILN_UI_PLAYERBAR_SNAP_SHIELD: u32 = 16;
 pub const KILN_UI_PLAYERBAR_SNAP_TICKS_SET: u32 = 8;
 pub const KILN_UI_PLAYERBAR_SNAP_VISIBLE: u32 = 1;
 pub const KILN_UI_PLAYERBAR_STAMINA: u32 = 2;
@@ -37,6 +41,8 @@ pub struct KilnUiPlayerBarSnapshot {
     pub tick_spacing: f32,
     pub game_tick_spacing: f32,
     pub frame: u64,
+    pub shield: i32,
+    pub reserved1: u32,
 }
 
 #[repr(C)]
@@ -48,6 +54,8 @@ pub struct KilnUiPlayerBarsStatus {
     pub cue_ready: u32,
     pub frame: u64,
     pub reason: [core::ffi::c_char; 160],
+    pub shields: u32,
+    pub reserved0: u32,
 }
 
 #[repr(C)]
@@ -60,4 +68,7 @@ pub struct KilnUiPlayerBarsApi {
     pub clear_tick_spacing: Option<unsafe extern "C" fn(KilnOwner, u32) -> KilnResult>,
     pub get_tick_spacing: Option<unsafe extern "C" fn(u32, *mut f32, *mut u32) -> KilnResult>,
     pub focus_full_cue: Option<unsafe extern "C" fn(KilnOwner) -> KilnResult>,
+    pub set_own_shield: Option<unsafe extern "C" fn(i32, u32) -> KilnResult>,
+    pub set_shield: Option<unsafe extern "C" fn(u32, i32, u32) -> KilnResult>,
+    pub clear_shields: Option<unsafe extern "C" fn() -> KilnResult>,
 }

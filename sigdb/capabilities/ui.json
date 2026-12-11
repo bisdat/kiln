@@ -2581,13 +2581,15 @@
       "inputs": {
         "capabilities": [
           "ui.player_bars",
-          "ui.focus_full_cue"
+          "ui.focus_full_cue",
+          "ui.shield_bars",
+          "ui.shield_overhead"
         ]
       },
       "writes": [
         {
           "what": "per-bar tick spacing written into the game's bar while the game draws it (put back right after), and the HUD's focus-full event posted on request",
-          "at": "native/core/abi/services/kiln_ui_playerbars.h:81"
+          "at": "native/core/abi/services/kiln_ui_playerbars.h:102"
         }
       ],
       "api": [
@@ -2606,7 +2608,7 @@
         "KilnUiPlayerBarsApi.focus_full_cue"
       ],
       "evidence": [
-        "native/core/abi/services/kiln_ui_playerbars.h:33",
+        "native/core/abi/services/kiln_ui_playerbars.h:44",
         "native/core/src/services/ui_values_service.cpp:1065"
       ],
       "confidence": "checked",
@@ -2637,12 +2639,12 @@
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:330"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:510"
         },
         {
           "symbol": "ui/ResourceBar",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:346"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:526"
         }
       ],
       "writes": [
@@ -2651,7 +2653,7 @@
           "via": [
             "ui/ResourceBar"
           ],
-          "at": "native/core/src/services/ui_native_playerbars.cpp:229"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:338"
         }
       ],
       "api": [
@@ -2665,7 +2667,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui-player-bars.json:1",
-        "native/core/src/services/ui_native_playerbars.cpp:101"
+        "native/core/src/services/ui_native_playerbars.cpp:135"
       ],
       "confidence": "checked",
       "note": "Static analysis of 5 clients (native/services/ui/tests/ui_playerbars_sigdb_test.py); not yet seen in a running game."
@@ -2688,7 +2690,7 @@
           "via": [
             "ui/HudEventPost"
           ],
-          "at": "native/core/src/services/ui_native_playerbars.cpp:193"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:248"
         }
       ],
       "api": [
@@ -2700,6 +2702,92 @@
       ],
       "confidence": "checked",
       "note": "Static analysis of 5 clients; the sound is not yet heard in a running game."
+    },
+    "ui.shield_bars": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui.playerbars",
+      "class": 3,
+      "inputs": {
+        "constants": [
+          "ui/pb.bar_scale",
+          "ui/pb.bar_fill",
+          "ui/pb.bar_trail",
+          "ui/pb.bar_falling",
+          "ui/pb.bar_rising",
+          "ui/pb.style_rising"
+        ]
+      },
+      "writes": [
+        {
+          "what": "the health bar's rising segment (its end, the falling and rising bytes, the fill when the shield overflows the bar) and the health style's rising colour set for the local player's shield just before the game's resource bar widget draws the health bar, and the game's own values written back when the widget returns",
+          "via": [
+            "ui/ResourceBar"
+          ],
+          "at": "native/core/src/services/ui_native_playerbars.cpp:295"
+        }
+      ],
+      "api": [
+        "Ui.ShieldBars.Available",
+        "Ui.ShieldBars.Set",
+        "PlayerBarAnchor.Shield",
+        "KilnUiPlayerBarsApi.set_own_shield"
+      ],
+      "evidence": [
+        "sigdb/symbols/client.d/ui-shield-bars.json:1",
+        "native/core/src/services/ui_native_playerbars.cpp:186"
+      ],
+      "confidence": "checked",
+      "note": "Static analysis of 5 clients; the segment is not yet seen in a running game."
+    },
+    "ui.shield_overhead": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui.playerbars",
+      "class": 3,
+      "inputs": {
+        "constants": [
+          "ui/eb.w_entity",
+          "ui/eb.w_max_health",
+          "ui/ohb.trail_colour"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "ui/DrawCachedHealthWidget",
+          "mode": "observe",
+          "at": "native/core/src/services/ui_native_playerbars.cpp:463"
+        },
+        {
+          "symbol": "ui/OverheadBarFill",
+          "mode": "steer",
+          "at": "native/core/src/services/ui_native_playerbars.cpp:469"
+        }
+      ],
+      "writes": [
+        {
+          "what": "none of the game's: the over-head fill helper is called with Kiln's fill and trail width and a copy of its colour block holding the shield colour",
+          "via": [
+            "ui/OverheadBarFill"
+          ],
+          "at": "native/core/src/services/ui_native_playerbars.cpp:452"
+        }
+      ],
+      "api": [
+        "Ui.ShieldBars.OverheadAvailable",
+        "Ui.ShieldBars.Set",
+        "KilnUiPlayerBarsApi.set_shield"
+      ],
+      "evidence": [
+        "sigdb/symbols/client.d/ui-shield-bars.json:1",
+        "native/core/src/services/ui_native_playerbars.cpp:195"
+      ],
+      "confidence": "checked",
+      "note": "Static analysis of 5 clients; the segment is not yet seen in a running game."
     }
   }
 }

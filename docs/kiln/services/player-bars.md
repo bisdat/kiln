@@ -3,15 +3,16 @@
 Kiln.Ui, client only (namespace `Kiln`). `Ui.PlayerBars` tells a client mod where the game drew each of the local
 player's own bars (health, mana, stamina and the focus bar) in the latest UI frame, at the current resolution, UI scale
 and HUD layout, whether it drew it at all, and the bar's value and max. It also sets the game's own tick marks per bar,
-and plays the HUD's own focus-full cue. Since 0.2.0-dev.32.37 (GitHub #259).
+and plays the HUD's own focus-full cue. Since 0.2.0-dev.32.37 (GitHub #259). `Ui.ShieldBars` draws shields (absorbs) on
+health bars: the player's own and the over-head bars of other players and creatures ([below](#shields-on-health-bars-uishieldbars)).
 
 | Layer | Where |
 |---|---|
 | C table | `native/core/abi/services/kiln_ui_playerbars.h` (`kiln.ui.playerbars` v1) |
 | Core service | `native/core/src/services/ui_native_playerbars.cpp`, `ui_playerbars_core.h` |
-| Managed | `managed/services/Kiln.Ui/PlayerBars.cs` (`Ui.PlayerBars`, `PlayerBar`, `PlayerBarAnchor`) |
+| Managed | `managed/services/Kiln.Ui/PlayerBars.cs` (`Ui.PlayerBars`, `PlayerBar`, `PlayerBarAnchor`); `ShieldBars.cs` (`Ui.ShieldBars`, the Kiln channel `kiln:shields`) |
 | TestKit | `managed/Kiln.TestKit/Fakes/UiPlayerBars/UiPlayerBarsFake.cs` (`KilnHarness.UiPlayerBars`) |
-| Sigdb | `sigdb/symbols/client.d/ui-player-bars.json` (features `ui.player_bars`, `ui.focus_full_cue`) |
+| Sigdb | `sigdb/symbols/client.d/ui-player-bars.json` (features `ui.player_bars`, `ui.focus_full_cue`); `ui-shield-bars.json` (`ui.shield_bars`, `ui.shield_overhead`) |
 | gameFunctions | `ui.resourceBar` (before/after), `ui.hudEventPost` (call), both internal |
 | Tests | `native/core/tests/test-ui-playerbars.sh`; `native/core/tests/test-ui-values.sh` (`ui_native_playerbars_test.inc`); `native/services/ui/tests/game_functions_pilot_test.cpp` (`test_playerbars_gf`); `native/services/ui/tests/ui_playerbars_sigdb_test.py`; `managed/tests/Kiln.Ui.Tests/PlayerBarsTests.cs`; `managed/tests/Kiln.TestKit.Tests/UiPlayerBarsFakeTests.cs` |
 
@@ -125,10 +126,50 @@ void CheckReady()
 All of it is client side and presentation only, so it works on any server, a vanilla one included. The game still plays
 its own feedback when the bar reaches its max.
 
+## Shields on health bars (`Ui.ShieldBars`)
+
+A shield (an absorb, temporary health) shows on a health bar as a segment of its own colour right after the current
+health, as long as the shield in health points (against the bar's max). When it does not fit before the bar's end it sits
+at the end and covers the last of the health, so the bar reads "full, and this much of it is shield". It is drawn on the
+local player's own HUD health bar and on the over-head bars of other players and creatures.
+
+- **Statuses.** Every status with an `absorbs` pool shows what is left of it on its holder ([blocks.md](../modding/blocks.md),
+  Shields): it starts full, shrinks as hits take from it, and goes when it is used up or the status ends. `absorbs.color`
+  sets its colour.
+- **Your own shield logic.** `Ui.ShieldBars.Set(entity, amount, color)` shows a value; `amount` 0 (or `Clear`) takes it off.
+  It is display only: it changes no damage. Values are kept per mod and entity and go when your mod unloads.
+- **Who sees what.** On a server (dedicated or host) every value goes to every Kiln client on the Kiln channel
+  `kiln:shields` (changes at most every 3rd step, everything to a client once it is ready); only the server sends, so no
+  client sets another's shield. On a joined client, `Set` shows on that client only. A vanilla client sees none.
+- **Several shields.** An entity shows the sum of every status's and mod's shield, in the colour of the largest.
+  `Ui.ShieldBars.Get(entity)` / `TryGet` read what this side shows.
+
+```csharp
+// a ward the mod keeps itself, shown in gold on whoever has it
+void ShowWard(EntityId who, int wardLeft) =>
+    Ui.ShieldBars.Set(who, wardLeft, new Color(255, 200, 90));
+
+void WardEnded(EntityId who) => Ui.ShieldBars.Clear(who);
+```
+
+How it is drawn (`docs/re/game-ui.md`, "Shields on health bars"): the game's resource bar widget already draws a
+"rising" segment after the fill, from the fill's end to the bar's trail end, in its style's own colour. Kiln sets that
+segment's end, its colour and the two flags that select it just before the widget draws the health bar, and writes the
+game's values back as soon as the widget returns (also when the draw fails), as for tick marks. For over-head bars Kiln
+calls the game's own fill helper with its fill and trail width and a copy of the colour block whose trail colour is the
+shield's; the game's damage trail does not show on a bar while it has a shield. Nothing of the game's state changes and
+the look is the game's own (its texture, its rounded ends, its highlight).
+
+`Ui.ShieldBars.Available` is true on a game client whose health bar fields are measured (sigdb feature
+`ui.shield_bars`), `OverheadAvailable` for over-head bars (`ui.shield_overhead`); an unknown game build draws none and
+says why in `UnavailableReason`. `PlayerBarAnchor.Shield` reports the shield drawn on the health bar in that frame.
+At most 512 entities draw a shield at once; a server sends and a client keeps at most `Ui.ShieldBars.MaxEntities`.
+
 ## Only a client can prove
 
 Static analysis and host tests prove the sites, the bar each style is, the tick fraction and the HUD event type on
-every measured build, and the logic around them. Only a running game client shows that the rectangles match the bars
+every measured build, and the logic around them. Shields: only a running client shows the segment's look on the HUD and
+over-head bars. Only a running game client shows that the rectangles match the bars
 on screen at every resolution, UI scale and HUD layout, that the ticks look right on the focus bar, and that the cue
 plays the sound.
 

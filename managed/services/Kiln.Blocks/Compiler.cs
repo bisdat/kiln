@@ -648,6 +648,7 @@ internal static partial class Compiler
         if (s.Absorbs == null && s.Controls != StatusControl.Stun) return (status, null);
         Guid? onAbsorb = null;
         DamageType[]? types = null;
+        uint? shieldColor = null;
         if (s.Absorbs is { } a)
         {
             if (a.Amount < 1) throw new BlockError(ctx.Block, "absorbs.amount", $"{a.Amount} must be 1 or more: the health points it takes");
@@ -655,6 +656,12 @@ internal static partial class Compiler
             foreach (var t in a.Types ?? [])
                 if (!Enum.IsDefined(t)) throw new BlockError(ctx.Block, "absorbs.types", $"{t} is not a damage type");
             types = a.Types?.Distinct().ToArray();
+            if (a.Color is { } colorText)
+            {
+                if (!UiColors.TryParse(colorText, out var c))
+                    throw new BlockError(ctx.Block, "absorbs.color", $"'{colorText}' is not a colour: {UiColors.Known}");
+                shieldColor = c.Rgba;
+            }
             if (a.OnAbsorb is { Count: > 0 } effects)
             {
                 var (g, blob, listing) = EffectEmitter.TargetProgram(ctx, $"{key}.absorb", effects, "absorbs.onAbsorb");
@@ -663,7 +670,7 @@ internal static partial class Compiler
             }
         }
         var tag = StatusControls.TagOf(ctx.Mod.Id, key);
-        var spec = new StatusControls.Spec(ctx.Mod.Id, name, s.Absorbs?.Amount, types, onAbsorb, s.Controls == StatusControl.Stun);
+        var spec = new StatusControls.Spec(ctx.Mod.Id, name, s.Absorbs?.Amount, types, onAbsorb, s.Controls == StatusControl.Stun, shieldColor);
         low.AfterCommit(() => StatusControls.Add(tag, spec));
         return (status, tag);
     }

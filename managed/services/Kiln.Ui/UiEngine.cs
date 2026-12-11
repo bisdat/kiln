@@ -478,6 +478,7 @@ internal static unsafe partial class UiEngine
         DamageNumbersRuntime.RemoveOwnedBy(mod);   // its handlers and global hide leave damage numbers
         EnemyBarsRuntime.RemoveOwnedBy(mod);       // its global/per-entity enemy bar hides clear
         PlayerBarsRuntime.RemoveOwnedBy(mod);      // its player bar tick spacings clear
+        ShieldBarsRuntime.RemoveOwnedBy(mod);      // its shields leave the health bars
         KeyBindings.RemoveOwnedBy(mod);
         KeyInput.RemoveOwnedBy(mod);
         FrameHandlers.RemoveOwnedBy(mod);
@@ -1583,6 +1584,8 @@ internal static class UiStartup
         // kiln:ui.entityscreens (0.2.0-dev.32.3): both sides, before any hello lists the channels (the server answers a
         // client's chest, factory and altar opens; a client links kiln-core's questions to it)
         UiEntityScreensNet.Start();
+        // kiln:shields (0.2.0-dev.32.37): both sides, before any hello: shields (absorbs) from the server to its clients' bars
+        ShieldBarsRuntime.Start();
         UiEngine.EnsureStarted();
         PlayerStorageAmmoUi.Install();  // the HUD half of PlayerStorage.Client.ProvideAmmo (0.2.0-dev.30.7)
         ModAttributePanel.Install();    // mods' own attributes beside the character screen (0.2.0-dev.32.37); drawn only with some

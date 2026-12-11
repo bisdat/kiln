@@ -203,6 +203,14 @@ unloaded) loses its pools. `OnAbsorb` starts a program on the next step, never i
 only while their pools last. `Blocks.StatusOn(entity, status)` reads what is left. In C#, the same without a block: subscribe `EntityHurtEvent`
 and lower `e.Amount` ([combat.md](../services/combat.md#an-absorb-shield-in-c)).
 
+What is left of a pool shows on its holder's health bars: on the player's own HUD health bar and on the over-head bar other
+players see over them (and over a creature), as a segment of its own colour right after the health, as long as the shield in
+health points. It shrinks as hits take from the pool and goes when the pool is used up or the status ends. `Color` (`"color":
+"#9fd8ff"`, `#rrggbbaa` or a name: white, black, gray, red, green, yellow, orange, cyan) sets that colour; the default is
+`Ui.ShieldBars.DefaultColor`, a pale ice blue. Several shields on one holder show as one segment, their sum, in the colour of the
+largest. A mod with shield logic of its own shows its value with `Ui.ShieldBars.Set(entity, amount, color)`
+([player-bars.md](../services/player-bars.md#shields-on-health-bars-uishieldbars)).
+
 **Controls** (since 0.2.0-dev.32.37). `Controls = StatusControl.Root` (`"controls": "root"`) stops the holder moving: it is
 `move-speed: -1` (leave `move-speed` out of `Modifies`), and it can still turn, attack and cast. `StatusControl.Stun` stops a
 creature: the game's long stun as it starts, then Kiln.CreatureControl holds it still (AI off) from when its current action

@@ -11,6 +11,17 @@
 //   root rectangle the widget returned and the bar's value/max staged for the frame.
 // Nothing of the game's state is changed: the tick fraction is the game's again before the widget returns, and the cue is
 // the HUD event the game itself posts when focus reaches its max (ui/HudEventPost, sigdb ui/hud.special_full).
+//
+// Shields (absorbs, sigdb ui-shield-bars.json, docs/re/game-ui.md "Shields on health bars"):
+// - The local player's HUD health bar (feature ui.shield_bars): the widget draws a "rising" segment after the fill, from
+//   the fill's end to the bar's trail end (+ui/pb.bar_trail), in the style's rising colour (+ui/pb.style_rising), when the
+//   bar is not falling (+ui/pb.bar_falling 0) and its rising byte (+ui/pb.bar_rising) is set. Before the health bar draws,
+//   those four (and the fill +ui/pb.bar_fill, only when the shield overflows the bar) are set for the shield; after it
+//   returns (also unwinding) the game's values are written back.
+// - Over-head bars (feature ui.shield_overhead): raw hooks on ui/DrawCachedHealthWidget (the widget drawn, per thread) and
+//   ui/OverheadBarFill(size, colours, fill, trail, flag), the helper that draws the health fill and its damage trail in the
+//   colour block's trail colour (+ui/ohb.trail_colour). Its first call per widget with flag 0 is the health bar: Kiln calls
+//   it with its own fill and trail width and a copy of the colour block holding the shield colour. No game memory written.
 #include "ui_playerbars_core.h"
 
 #include <atomic>
@@ -39,12 +50,18 @@ namespace pb_impl {
 
 using GameUiFrameFn = void(KILN_PB_FASTCALL*)(void* sys10, void* p2);
 using ResourceBarFn = void*(KILN_PB_FASTCALL*)(void* out, void* bar, const void* style);
+// DrawCachedHealthWidget(widget): one argument; the others pass through untouched.
+using DrawWidgetFn = void*(KILN_PB_FASTCALL*)(void* widget, void* a2, void* a3, void* a4);
+// OverheadBarFill(Vec2 size, const Colour* colours, float fill, float trail, bool flag): the fifth is a stack slot.
+using OverheadFillFn = void(KILN_PB_FASTCALL*)(uint64_t size, const void* colours, float fill, float trail, uint64_t flag);
 
 struct Sites {
     uintptr_t game_ui_frame = 0;
     uintptr_t resource_bar = 0;
     uintptr_t ui_app = 0;
     uintptr_t hud_event_post = 0;
+    uintptr_t draw_widget = 0;   // ui/DrawCachedHealthWidget (ui.shield_overhead)
+    uintptr_t overhead_fill = 0; // ui/OverheadBarFill (ui.shield_overhead)
 };
 
 constexpr const char* kReadyMsg = "ready";
@@ -59,6 +76,13 @@ pb::Layout g_l{};
 int64_t g_cue_type = -1;
 GameUiFrameFn g_orig_frame = nullptr;
 ResourceBarFn g_orig_bar = nullptr;
+DrawWidgetFn g_orig_draw_widget = nullptr;
+OverheadFillFn g_orig_overhead_fill = nullptr;
+std::atomic<bool> g_shield_own_ready{false};
+std::atomic<bool> g_shield_overhead_ready{false};
+pb::ShieldLayout g_sl{};
+pb::OverheadLayout g_ol{};
+pb::ShieldTable g_shields;
 
 struct PbGfSubs {
     gf::Subscription frame_after, frame_before, bar_after, bar_before;
@@ -85,6 +109,14 @@ struct Pending {
     int32_t max = 0;
     bool overridden = false;
     float spacing = 0.0f;  // the mod's spacing drawn (0 when it was too fine for the bar: no ticks)
+    // a shield drawn on the health bar: the game's values to put back
+    bool shield = false;
+    bool shield_fill = false;  // the fill was moved (the shield overflows the bar)
+    int32_t shield_amount = 0;
+    uintptr_t style = 0;
+    float game_fill = 0.0f, game_trail = 0.0f;
+    uint8_t game_falling = 0, game_rising = 0;
+    uint32_t game_rising_colour = 0;
 };
 
 thread_local int t_frame_depth = 0;
@@ -92,6 +124,8 @@ thread_local pb::FrameMetrics t_metrics{};
 thread_local pb::Staged t_staged{};
 thread_local Pending t_pending[kDepthMax]{};
 thread_local uint32_t t_bar_depth = 0;
+thread_local uintptr_t t_widget = 0;      // the over-head widget DrawCachedHealthWidget draws (0 = none)
+thread_local uint32_t t_widget_fills = 0; // its OverheadBarFill calls so far
 
 template <typename T>
 bool rd(uintptr_t addr, T* out) {
@@ -147,6 +181,27 @@ bool read_sigdb_and_layout(std::string* why) {
     s.hud_event_post = cue_ok ? post : 0;
     g_cue_type = cue_ok ? cue : -1;
     g_cue_ready.store(cue_ok, std::memory_order_release);
+    // Shields: each part is optional, its own feature.
+    pb::ShieldLayout sl{};
+    const bool own_ok = env().feature_open("ui.shield_bars") && env().constant("ui/pb.bar_scale", &sl.bar_scale) &&
+                        env().constant("ui/pb.bar_fill", &sl.bar_fill) && env().constant("ui/pb.bar_trail", &sl.bar_trail) &&
+                        env().constant("ui/pb.bar_falling", &sl.bar_falling) &&
+                        env().constant("ui/pb.bar_rising", &sl.bar_rising) &&
+                        env().constant("ui/pb.style_rising", &sl.style_rising) && pb::shield_layout_fits(sl);
+    g_sl = own_ok ? sl : pb::ShieldLayout{};
+    g_shield_own_ready.store(own_ok, std::memory_order_release);
+    pb::OverheadLayout ol{};
+    uintptr_t draw_widget = 0, overhead_fill = 0;
+    const bool overhead_ok = env().feature_open("ui.shield_overhead") &&
+                             env().symbol("ui/DrawCachedHealthWidget", &draw_widget) && draw_widget != 0 &&
+                             env().symbol("ui/OverheadBarFill", &overhead_fill) && overhead_fill != 0 &&
+                             env().constant("ui/eb.w_entity", &ol.w_entity) &&
+                             env().constant("ui/eb.w_max_health", &ol.w_max_health) &&
+                             env().constant("ui/ohb.trail_colour", &ol.trail_colour) && pb::overhead_layout_fits(ol);
+    s.draw_widget = overhead_ok ? draw_widget : 0;
+    s.overhead_fill = overhead_ok ? overhead_fill : 0;
+    g_ol = overhead_ok ? ol : pb::OverheadLayout{};
+    g_shield_overhead_ready.store(false, std::memory_order_release);  // set once its hooks are in
     g_sites = s;
     g_l = l;
     return true;
@@ -203,6 +258,60 @@ void post_cue() {
     }
 }
 
+// The local player's shield on its health bar: the widget's rising segment set for it (see the file's comment).
+void shield_before(Pending& p, uintptr_t style) {
+    if (!g_shield_own_ready.load(std::memory_order_acquire) || !style || !env().write) return;
+    int32_t amount = 0;
+    uint32_t rgba = 0;
+    if (!g_shields.own(&amount, &rgba)) return;
+    const pb::ShieldLayout& l = g_sl;
+    const uintptr_t b = p.bar_ptr;
+    float scale = 0.0f, fill = 0.0f, trail = 0.0f;
+    uint8_t falling = 0, rising = 0;
+    uint32_t colour = 0;
+    if (!rd(b + static_cast<uintptr_t>(l.bar_scale), &scale) || !rd(b + static_cast<uintptr_t>(l.bar_fill), &fill) ||
+        !rd(b + static_cast<uintptr_t>(l.bar_trail), &trail) || !rd(b + static_cast<uintptr_t>(l.bar_falling), &falling) ||
+        !rd(b + static_cast<uintptr_t>(l.bar_rising), &rising) ||
+        !rd(style + static_cast<uintptr_t>(l.style_rising), &colour)) {
+        return;
+    }
+    if (!std::isfinite(scale) || !(scale > 0.0f) || !std::isfinite(fill) || !std::isfinite(trail)) return;
+    const pb::Segment seg = pb::shield_segment(fill / scale, amount, p.max);
+    if (!seg.ok) return;
+    p.style = style;
+    p.game_fill = fill;
+    p.game_trail = trail;
+    p.game_falling = falling;
+    p.game_rising = rising;
+    p.game_rising_colour = colour;
+    const float new_trail = seg.end * scale;
+    const float new_fill = seg.fill * scale;
+    const uint8_t zero = 0, one = 1;
+    const uint32_t abgr = pb::abgr_of_rgba(rgba);
+    p.shield_fill = new_fill != fill;
+    // all or nothing: what went in is what comes back out in shield_after
+    p.shield = true;
+    p.shield_amount = amount;
+    bool ok = env().write(b + static_cast<uintptr_t>(l.bar_trail), &new_trail, sizeof new_trail) &&
+              env().write(b + static_cast<uintptr_t>(l.bar_falling), &zero, 1) &&
+              env().write(b + static_cast<uintptr_t>(l.bar_rising), &one, 1) &&
+              env().write(style + static_cast<uintptr_t>(l.style_rising), &abgr, sizeof abgr);
+    if (ok && p.shield_fill) ok = env().write(b + static_cast<uintptr_t>(l.bar_fill), &new_fill, sizeof new_fill);
+    if (!ok) p.shield_amount = 0;  // put back what went in; no shield reported
+}
+
+void shield_after(Pending& p) {
+    if (!p.shield || !env().write) return;
+    const pb::ShieldLayout& l = g_sl;
+    const uintptr_t b = p.bar_ptr;
+    (void)env().write(b + static_cast<uintptr_t>(l.bar_trail), &p.game_trail, sizeof p.game_trail);
+    (void)env().write(b + static_cast<uintptr_t>(l.bar_falling), &p.game_falling, 1);
+    (void)env().write(b + static_cast<uintptr_t>(l.bar_rising), &p.game_rising, 1);
+    (void)env().write(p.style + static_cast<uintptr_t>(l.style_rising), &p.game_rising_colour, sizeof p.game_rising_colour);
+    if (p.shield_fill) (void)env().write(b + static_cast<uintptr_t>(l.bar_fill), &p.game_fill, sizeof p.game_fill);
+    p.shield = false;
+}
+
 void bar_before(void* out, void* bar, const void* style) {
     const uint32_t depth = t_bar_depth++;
     if (depth >= kDepthMax) return;
@@ -232,6 +341,7 @@ void bar_before(void* out, void* bar, const void* style) {
             p.spacing = frac > 0.0f ? spacing : 0.0f;
         }
     }
+    if (which == KILN_UI_PLAYERBAR_HEALTH) shield_before(p, reinterpret_cast<uintptr_t>(style));
     if (g_cue.pending() && g_cue.take()) post_cue();  // the HUD draws: UiApp and its UI data are live
 }
 
@@ -244,6 +354,8 @@ void bar_after(bool unwinding = false) {
     if (p.restore && env().write) {
         (void)env().write(p.bar_ptr + static_cast<uintptr_t>(g_l.bar_tick), &p.game_fraction, sizeof p.game_fraction);
     }
+    const int32_t shield_drawn = p.shield ? p.shield_amount : 0;
+    shield_after(p);
     float rect[4]{};
     if (unwinding || !env().read || !env().read(rect, p.out, sizeof rect) || !pb::rect_ok(rect)) {
         p.bar = -1;
@@ -265,6 +377,10 @@ void bar_after(bool unwinding = false) {
         row.tick_spacing = p.spacing;
     } else {
         row.tick_spacing = row.game_tick_spacing;
+    }
+    if (shield_drawn > 0) {
+        row.flags |= KILN_UI_PLAYERBAR_SNAP_SHIELD;
+        row.shield = shield_drawn;
     }
     t_staged.put(row);
     p.bar = -1;
@@ -293,6 +409,70 @@ void* KILN_PB_FASTCALL hk_bar(void* out, void* bar, const void* style) {
         ~Close() { bar_after(std::uncaught_exceptions() > in_flight); }
     } close;
     return orig(out, bar, style);
+}
+
+// Over-head bars: the widget being drawn, for the fill helper it calls.
+void* KILN_PB_FASTCALL hk_draw_widget(void* widget, void* a2, void* a3, void* a4) {
+    DrawWidgetFn orig = g_orig_draw_widget;
+    if (!orig) return nullptr;
+    struct Keep {
+        uintptr_t widget = t_widget;
+        uint32_t fills = t_widget_fills;
+        ~Keep() {
+            t_widget = widget;
+            t_widget_fills = fills;
+        }
+    } keep;
+    t_widget = reinterpret_cast<uintptr_t>(widget);
+    t_widget_fills = 0;
+    return orig(widget, a2, a3, a4);
+}
+
+// The over-head bar's health fill: with a shield, Kiln's fill and trail width and a colour block whose trail colour is the
+// shield's (a copy: the caller's block is left as it is).
+void KILN_PB_FASTCALL hk_overhead_fill(uint64_t size, const void* colours, float fill, float trail, uint64_t flag) {
+    OverheadFillFn orig = g_orig_overhead_fill;
+    if (!orig) return;
+    const uintptr_t widget = t_widget;
+    const uint32_t nth = widget ? t_widget_fills++ : 1u;
+    alignas(16) uint8_t copy[pb::kOverheadColoursMax];
+    if (nth == 0 && (flag & 0xffu) == 0 && colours && g_shield_overhead_ready.load(std::memory_order_acquire) &&
+        g_shields.count() != 0) {
+        const pb::OverheadLayout& l = g_ol;
+        uint32_t entity = 0;
+        int32_t max = 0;
+        pb::ShieldTable::Entry e{};
+        if (rd(widget + static_cast<uintptr_t>(l.w_entity), &entity) && entity != 0 &&
+            rd(widget + static_cast<uintptr_t>(l.w_max_health), &max) && g_shields.get(entity, &e)) {
+            const pb::Segment seg = pb::shield_segment(fill, e.amount, max);
+            const uint32_t n = (std::min)(pb::kOverheadColoursMax, static_cast<uint32_t>(l.trail_colour) + 0x10u);
+            if (seg.ok && env().read && env().read(copy, reinterpret_cast<uintptr_t>(colours), n)) {
+                const uint32_t abgr = pb::abgr_of_rgba(e.rgba);
+                std::memcpy(copy + l.trail_colour, &abgr, sizeof abgr);
+                orig(size, copy, seg.fill, seg.end - seg.fill, flag);
+                return;
+            }
+        }
+    }
+    orig(size, colours, fill, trail, flag);
+}
+
+bool install_overhead() {
+    if (!g_sites.draw_widget || !g_sites.overhead_fill || !env().hook_raw) return false;
+    if (!g_orig_draw_widget &&
+        (env().hook_raw(g_sites.draw_widget, "ui.playerbars/DrawCachedHealthWidget", 0,
+                        reinterpret_cast<void*>(&hk_draw_widget), reinterpret_cast<void**>(&g_orig_draw_widget)) != KILN_OK ||
+         !g_orig_draw_widget)) {
+        return false;
+    }
+    if (!g_orig_overhead_fill &&
+        (env().hook_raw(g_sites.overhead_fill, "ui.playerbars/OverheadBarFill", 0,
+                        reinterpret_cast<void*>(&hk_overhead_fill),
+                        reinterpret_cast<void**>(&g_orig_overhead_fill)) != KILN_OK ||
+         !g_orig_overhead_fill)) {
+        return false;  // the widget hook stays in and passes straight through
+    }
+    return true;
 }
 
 bool ensure_ready(std::string* why) {
@@ -359,6 +539,8 @@ bool ensure_ready(std::string* why) {
         }
     }
     if (!ok) return fail("installing ui.player_bars hooks failed");
+    // over-head shields: optional, the bars work without them
+    g_shield_overhead_ready.store(install_overhead(), std::memory_order_release);
     g_why = kReadyMsg;
     g_ready.store(1, std::memory_order_release);
     if (why) *why = g_why;
@@ -383,6 +565,12 @@ KilnResult KILN_CALL api_prepare(KilnUiPlayerBarsStatus* status) {
     status->cue_ready = ok && g_cue_ready.load(std::memory_order_acquire) ? 1u : 0u;
     status->frame = g_live.frame();
     write_reason(status->reason, KILN_UI_PLAYERBARS_REASON_MAX, why);
+    if (status->size >= sizeof(KilnUiPlayerBarsStatus)) {
+        status->shields = 0;
+        if (ok && g_shield_own_ready.load(std::memory_order_acquire)) status->shields |= KILN_UI_PLAYERBARS_SHIELD_OWN;
+        if (ok && g_shield_overhead_ready.load(std::memory_order_acquire))
+            status->shields |= KILN_UI_PLAYERBARS_SHIELD_OVERHEAD;
+    }
     return ok ? KILN_OK : KILN_ERR_UNAVAILABLE;
 }
 
@@ -422,6 +610,21 @@ KilnResult KILN_CALL api_focus_full_cue(KilnOwner owner) {
     return KILN_OK;
 }
 
+KilnResult KILN_CALL api_set_own_shield(int32_t amount, uint32_t rgba) {
+    g_shields.set_own(amount, rgba);
+    return ensure_ready(nullptr) && g_shield_own_ready.load(std::memory_order_acquire) ? KILN_OK : KILN_ERR_UNAVAILABLE;
+}
+
+KilnResult KILN_CALL api_set_shield(uint32_t entity, int32_t amount, uint32_t rgba) {
+    if (entity == 0) return KILN_ERR_INVALID_ARGUMENT;
+    return g_shields.set(entity, amount, rgba) ? KILN_OK : KILN_ERR_BUFFER_TOO_SMALL;
+}
+
+KilnResult KILN_CALL api_clear_shields() {
+    g_shields.clear();
+    return KILN_OK;
+}
+
 const KilnUiPlayerBarsApi kTable = {
     {sizeof(KilnUiPlayerBarsApi), KILN_UI_PLAYERBARS_VERSION},
     &api_prepare,
@@ -430,6 +633,9 @@ const KilnUiPlayerBarsApi kTable = {
     &api_clear_tick_spacing,
     &api_get_tick_spacing,
     &api_focus_full_cue,
+    &api_set_own_shield,
+    &api_set_shield,
+    &api_clear_shields,
 };
 
 }  // namespace pb_impl
@@ -444,6 +650,7 @@ void KILN_CALL playerbars_world_event(const KilnWorldEvent* event, void*) {
     if (event->kind == KILN_WORLD_CLIENT && (event->event == KILN_WORLD_STOPPING || event->event == KILN_WORLD_STARTED)) {
         pb_impl::g_live.clear_world();
         pb_impl::g_cue.reset();
+        pb_impl::g_shields.clear();  // another world's entities (Kiln.Ui sends what the new one has)
     }
 }
 
@@ -458,11 +665,20 @@ void playerbars_reset_for_tests() {
     pb_impl::g_cue_type = -1;
     pb_impl::g_orig_frame = nullptr;
     pb_impl::g_orig_bar = nullptr;
+    pb_impl::g_orig_draw_widget = nullptr;
+    pb_impl::g_orig_overhead_fill = nullptr;
+    pb_impl::g_shield_own_ready.store(false, std::memory_order_release);
+    pb_impl::g_shield_overhead_ready.store(false, std::memory_order_release);
+    pb_impl::g_sl = pb::ShieldLayout{};
+    pb_impl::g_ol = pb::OverheadLayout{};
+    pb_impl::g_shields.clear();
     pb_impl::g_ticks.reset();
     pb_impl::g_live.reset();
     pb_impl::g_cue.reset();
     pb_impl::t_frame_depth = 0;
     pb_impl::t_bar_depth = 0;
+    pb_impl::t_widget = 0;
+    pb_impl::t_widget_fills = 0;
     pb_impl::t_metrics = pb::FrameMetrics{};
     pb_impl::t_staged.clear();
 }

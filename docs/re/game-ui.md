@@ -1403,3 +1403,40 @@ run. Feature `ui.player_bars` / `ui.focus_full_cue` (`sigdb/symbols/client.d/ui-
   (`+0x3044`), `0xf` = **focus full**: posted by a UI-side watcher (around `0xb3cdd0`) on the rising edge of play
   `+0x5b0 == +0x5b4`, and taken only by the focus pass, which plays the bundle's `+0x13310` sound (specialAbilityFull)
   once per stamp. The focus bar's "full" pulse is the widget's own look at fill 1 (`+0xd6`), not an event.
+
+## Shields on health bars (client 27234833; 0.2.0-dev.32.37, shield-bars lane) [dis]
+
+Static analysis of clients 26430625, 27054636, 27063612, 27093864 and 27234833 (RVAs below are 27234833's; every offset is
+the same on all five); nothing run. Features `ui.shield_bars` / `ui.shield_overhead`
+(`sigdb/symbols/client.d/ui-shield-bars.json`), service `kiln.ui.playerbars` (`docs/kiln/services/player-bars.md`, Shields).
+
+- **The resource bar's fill and trail.** `ResourceBarUpdate` (`0xdb1820`) keeps, in fill units (value / range): `+0` the
+  range as a float, `+4` max / range (the full bar; the widget's `rsi`), `+0x3c` the target fill, `+0x34` the drawn fill
+  (animated towards `+0x3c` through `0xb318f0`), `+0x7c` the trail (animated after a delay), `+0x50` a byte "falling" (the new
+  value is below the old). `ResourceBar` (`0xc92220`) divides `+0x34` and `+0x7c` by `+4` (`0xc92339`, `0xc92406`), mirrors
+  both when `+0x30` is set, and lays the trail segment from min to max of the fill's end and the trail's end
+  (`0xc92455..0xc9249f`, full height).
+- **Two trail draws.** Before the fill, when `+0x50` is set (`0xc92728`): the segment clipped out of the bar's full rounded
+  image (`+0x1030c` of the UI bundle) in the style's falling colour `[style + 0x20]` (alpha pulsed when `+0xd4`), then a soft
+  edge (`+0xda3c`, 20 units wide). After the fill, when `+0x50` is clear and the bar's byte `+0xd5` is set (`0xc92f25`): the
+  same segment in the style's rising colour `[style + 0x28]`, then the bundle's highlight gradient (`+0xdacc`) with an alpha
+  that grows with the segment's width over its height. Colours are `{ABGR u32, strength f32}` (as `kiln.ui.tints`). The
+  falling draw is under the fill, the rising one over it.
+- **Kiln's shield on the HUD health bar** uses the rising draw: for the health style only, it writes `+0x50` = 0, `+0xd5` =
+  1, `+0x7c` = the shield's end and the style's `+0x28` = the shield colour before the widget runs, and the fill `+0x34` only
+  when the shield overflows the bar (the shield then covers the end of the health: fill = full - shield); the five values
+  are written back when the widget returns. `+0xd5` and `+0x7c` are read once each in the widget; `+0x50` twice (the two
+  draws). While a shield shows, the game's own falling trail and its heal preview do not.
+- **Over-head bars.** `DrawCachedHealthWidget` (`0xbb26c0`, widget in `r13` = `rcx`: entity `+0`, health `+0x80`, max
+  `+0x84`, smoothed health `+0x1bc`) picks per widget kind a colour block of three 16-byte groups from the UI bundle
+  (friendly `+0xea28`, hostile `+0xea80`, others `+0xeae0`, `+0xeb20`, `+0xeb50`), copies it to its frame and calls
+  `OverheadBarFill(Vec2 size, const Colour* colours, float fill, float trailWidth, bool flag)` `0xb5ace0` (`0xbb4463`;
+  fill = health / max, trailWidth = smoothed - fill, flag 0). A second call for a secondary bar (`+0x8c/+0x90`, colours
+  `+0xeab0`, flag 1) follows for some kinds. The helper lays out three rectangles of its root: the empty part
+  (background, `colours[0]` or `[1]` by the flag), the fill `[0, fill]` (`colours[2]` + an edge sprite `colours[3]` at its
+  end) and the trail `[fill, fill + trailWidth]` in `colours[4]` (`[r15 + 0x20]`, `0xb5af76`), each the bundle's `+0xe8c4`
+  image clipped to the rectangle; the trail is drawn last.
+- **Kiln's shield on over-head bars**: a raw hook on `DrawCachedHealthWidget` notes the widget per thread; a raw hook on
+  `OverheadBarFill` changes only the widget's first call with flag 0 (the health bar): it calls the game's helper with
+  Kiln's fill and trail width (the segment) and a copy of the colour block with the shield colour at `+0x20`. Nothing of the
+  game's is written.

@@ -14,6 +14,8 @@ internal sealed class UiPlayerBarsFakeState
     public ulong Frame;
     public int CuesQueued;
     public int CuesPlayed;
+    public (int Amount, uint Rgba) OwnShield;
+    public readonly Dictionary<uint, (int Amount, uint Rgba)> Shields = new();
 }
 
 internal sealed unsafe class UiPlayerBarsFake : IKitFake
@@ -33,6 +35,9 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
             _table->ClearTickSpacing = &ClearTick;
             _table->GetTickSpacing = &GetTick;
             _table->FocusFullCue = &Cue;
+            _table->SetOwnShield = &SetOwnShield;
+            _table->SetShield = &SetShield;
+            _table->ClearShields = &ClearShields;
         }
         KitBackend.Instance.RegisterTable(Service, (nint)_table);
         FakeTables.Features([Ui.PlayerBars.Capability, Ui.PlayerBars.CueCapability]);
@@ -94,6 +99,7 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
                 Size = (uint)sizeof(PlayerBarsNative.NativeStatus),
                 Ready = 1,
                 CueReady = FakeTables.Off(Ui.PlayerBars.CueCapability) ? 0u : 1u,
+                Shields = PlayerBarsNative.ShieldOwn | PlayerBarsNative.ShieldOverhead,
                 Overrides = (uint)st.Overrides.Count(l => l.Count > 0),
                 Frame = st.Frame,
             };
@@ -162,6 +168,39 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
                 *spacing = st.Overrides[bar][^1].Spacing;
                 *set = 1;
             }
+        }
+        return FakeTables.Ok;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetOwnShield(int amount, uint rgba)
+    {
+        if (!TryState(out _, out var st)) return FakeTables.Unavailable;
+        lock (st.Gate) st.OwnShield = amount > 0 ? (amount, rgba) : (0, 0);
+        return FakeTables.Ok;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int SetShield(uint entity, int amount, uint rgba)
+    {
+        if (entity == 0) return FakeTables.InvalidArgument;
+        if (!TryState(out _, out var st)) return FakeTables.Unavailable;
+        lock (st.Gate)
+        {
+            if (amount <= 0) st.Shields.Remove(entity);
+            else st.Shields[entity] = (amount, rgba);
+        }
+        return FakeTables.Ok;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ClearShields()
+    {
+        if (!TryState(out _, out var st)) return FakeTables.Ok;
+        lock (st.Gate)
+        {
+            st.Shields.Clear();
+            st.OwnShield = (0, 0);
         }
         return FakeTables.Ok;
     }
