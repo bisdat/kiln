@@ -235,6 +235,37 @@ public sealed class AimEffectsTests
         Assert.Null(EffectActions.PositionOf(new byte[12]));
     }
 
+    [Fact]
+    public void A_dig_runs_only_after_its_own_casters_signal_of_the_same_step()
+    {
+        // 0.2.0-dev.32.37 review: a dig whose caster signal is missing (the core drops signals when its queue is full) used to
+        // run with no owner, so without the player's build rights; another impact's caster never stands in for it
+        const string mod = "dig-order";
+        var by = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.DigBy, 0, null, null));
+        var dig = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.Dig, 50, null, new DigBlock()));
+        var place = new byte[56];
+        Assert.True(AimCache.WriteTransform(place, new WorldPosition(1, 2, 3), 0));
+        var caster = BitConverter.GetBytes(7u);
+        ImpactSignalEvent Signal(uint impact, uint tag, byte[] value, ulong step) =>
+            new(new ImpactRef(impact, 1, new EntityId(100), EntityId.None), tag, 1, 0, value, step);
+
+        EffectActions.OnSignal(Signal(11, dig, place, 5));                 // no caster signal
+        Assert.True(EffectActions.Noted(mod, "dig: its caster's signal did not arrive"));
+        Assert.False(EffectActions.Noted(mod, "dig: the mod is not loaded"));
+
+        EffectActions.OnSignal(Signal(12, by, caster, 6));                 // another impact's caster
+        EffectActions.OnSignal(Signal(13, dig, place, 6));
+        Assert.False(EffectActions.Noted(mod, "dig: the mod is not loaded"));
+
+        EffectActions.OnSignal(Signal(14, by, caster, 7));                 // its own caster, a step earlier
+        EffectActions.OnSignal(Signal(14, dig, place, 8));
+        Assert.False(EffectActions.Noted(mod, "dig: the mod is not loaded"));
+
+        EffectActions.OnSignal(Signal(15, by, caster, 9));                 // its own, in its step: on to the dig (no such mod here)
+        EffectActions.OnSignal(Signal(15, dig, place, 9));
+        Assert.True(EffectActions.Noted(mod, "dig: the mod is not loaded"));
+    }
+
     private static List<EffectActions.Spec> Specs(string mod)
     {
         var list = new List<EffectActions.Spec>();

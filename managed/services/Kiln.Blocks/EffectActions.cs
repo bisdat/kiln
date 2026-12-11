@@ -165,7 +165,7 @@ internal static class EffectActions
             BinaryPrimitives.ReadInt64LittleEndian(value.AsSpan(16)) / Fixed);
     }
 
-    private static void OnSignal(ImpactSignalEvent e)
+    internal static void OnSignal(ImpactSignalEvent e)  // internal: tests send signals
     {
         if ((e.Tag & 0xFFFF0000) != TagBit || SpecOf(e.Tag) is not { } spec) return;
         try
@@ -189,9 +189,16 @@ internal static class EffectActions
                 }
                 case Kind.Dig:
                 {
+                    // the caster's signal comes first in the same step; without it (a signal the core dropped: its queue was
+                    // full) the dig does not run, rather than run with no owner and so without the player's build rights
                     (ulong Step, EntityId Who) by;
-                    lock (Gate)
-                        if (!Diggers.Remove(e.Impact.ImpactId, out by) || by.Step != e.Step) by = (e.Step, EntityId.None);
+                    bool known;
+                    lock (Gate) known = Diggers.Remove(e.Impact.ImpactId, out by) && by.Step == e.Step;
+                    if (!known)
+                    {
+                        Note(spec, "dig: its caster's signal did not arrive in its step (the signal queue was full?): not dug");
+                        return;
+                    }
                     if (PositionOf(e.Value) is { } where) Dig(spec, by.Who, where);
                     return;
                 }
@@ -289,14 +296,14 @@ internal static class EffectActions
     private static void Dig(Spec spec, EntityId caster, WorldPosition place)
     {
         var d = spec.Dig!;
-        WorldPosition? chest = null;
-        if (!caster.IsNone && World.Position(caster) is { } stands) chest = stands with { Y = stands.Y + 1.5 };
         var mod = Kiln.Mods.Get(spec.Mod)?.Info is { } info ? ModContext.FindLive(info) : null;
         if (mod is null)
         {
             Note(spec, "dig: the mod is not loaded now");
             return;
         }
+        WorldPosition? chest = null;  // the tunnel's start (Along only)
+        if (d.Along && !caster.IsNone && World.Position(caster) is { } stands) chest = stands with { Y = stands.Y + 1.5 };
         var options = new TerrainDamageOptions { Owner = caster, Keep = d.Keep };
         var strength = StrengthOf(d.Strength);
         // as the block's mod (its budget of blasts) and on its scheduler: the blast's awaits come back to the tick thread
@@ -318,6 +325,12 @@ internal static class EffectActions
         {
             Note(spec, $"dig at {at}: {e.Message}");
         }
+    }
+
+    /// <summary>Tests: whether a note for <paramref name="mod"/> starting with <paramref name="start"/> was logged.</summary>
+    internal static bool Noted(string mod, string start)
+    {
+        lock (Gate) return Warned.Any(w => w.StartsWith($"{mod}|{start}", StringComparison.Ordinal));
     }
 
     private static void Note(Spec spec, string text)
