@@ -1213,8 +1213,8 @@
       "evidence": [
         "native/services/content/gamedata_clones.cpp:2382",
         "native/services/content/gamedata_clones.cpp:1880-1905",
-        "native/services/players/playerstate.cpp:1008-1014",
-        "native/services/players/playerstate.cpp:1419",
+        "native/services/players/playerstate.cpp:1042-1048",
+        "native/services/players/playerstate.cpp:1490",
         "native/services/content/gamedata_clones.cpp:1880-1905"
       ],
       "confidence": "checked",
