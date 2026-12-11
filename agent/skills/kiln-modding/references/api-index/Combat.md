@@ -1,6 +1,6 @@
 # Combat (Kiln.Combat)
 
-## ActionSpeed `0.2.28` — Per-player speed multipliers for melee, bow and tool actions.
+## ActionSpeed `0.2.28` — Per-player speed multipliers for melee, bow, tool, staff and wand actions.
 - `static Available { get; } -> bool` — The sequence and graph scaling work in this game (server, host or joined client).
 - `static Changed -> Action<ActionSpeedChanged>?` — An effective value changed (any side).
 - `static Clear(EntityId player) -> void` — Removes all of this mod's values for one player.
@@ -33,7 +33,8 @@
 
 ## ActionSpeedStatus `0.2.28` — Which parts of `ActionSpeed` work in this game.
 - `ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming, bool MeleeSampling, bool Prediction, string? Reason)`
-- `BowTiming { get; init; } -> bool` — Bow charge and fire durations are scaled.
+- `BowTiming { get; init; } -> bool` — Bow charge and fire durations are scaled (staffs and wands: `ActionSpeedStatus.CastTiming`).
+- `CastTiming { get; init; } -> bool` `upcoming` — Staff and wand charge and fire durations are scaled (`ActionKind.Staff`, `ActionKind.Wand`; capability...
 - `Graph { get; init; } -> bool` — The animation graph delta is scaled (visible and collision poses).
 - `MeleeSampling { get; init; } -> bool` — Melee contacts are sampled between frames above `ActionSpeed.MeleeSamplingAbove`.
 - `Prediction { get; init; } -> bool` — A joined client applies the rates to its own actor's prediction and presentation.
@@ -149,6 +150,7 @@ enum: Game, Kiln, Other
 - `Unattributed { get; } -> int` — Points without known type proportions (Kiln true damage, an older runtime, or a zero engine vector changed to a...
 
 ## DamageCalculation `0.2.37` — One hit at the end of the game's damage computation (`Combat.OnDamageCalculated`): every part the game built it from, and the two things a handler may change...
+- `Ammunition { get; } -> ItemId` `upcoming` — The ammunition the hit came from: the arrow of a bow shot, the spell of a staff's cast (the item that says the element).
 - `Amount { get; set; } -> int` — The health points the hit changes, positive: damage, or health restored for a healing hit.
 - `AttackCategoryMask { get; } -> uint` — The game's attack category mask after its own adjustments: bit n is the game's AttackCategory n (Melee 0, Ranged 1...
 - `Attacker { get; } -> EntityId` — The hit's root attacker: the player behind a swing, a projectile or a spell's zone; the creature for a creature's...
@@ -179,11 +181,13 @@ enum: Game, Kiln, Other
 - `ProgramId { get; } -> uint` — The Impact program that made the hit (FNV-1a-32 of its GUID).
 - `Raw { get; } -> DamageVector` — The call's damage config: the weapon's or spell's power times its type distribution.
 - `RawAmount { get; } -> int` — The game's amount of `DamageCalculation.Raw` (health points, positive).
+- `Source { get; } -> EntityId` `upcoming` — The hit's direct source: the swing's impact entity, the arrow or spell projectile, the explosion or zone it spawned...
 - `StatScale { get; } -> float` — 1 + the hit's damage-scale attribute (Strength, Intelligence, ...) times the balancing table's damage per point; 1...
 - `Susceptible { get; } -> DamageVector` — PreTarget times the target's damage susceptibility per type.
 - `Target { get; } -> EntityId` — The entity hit.
 - `TargetFactor(DamageType type) -> float` — What the target did to one type: `DamageCalculation.Final` / `DamageCalculation.PreTarget` (its susceptibility and...
 - `TargetImmune { get; } -> bool` — The game makes the target immune to this hit: it takes 0 whatever `DamageCalculation.Amount` says.
+- `Weapon { get; } -> ItemId` `upcoming` — The item the hit came from, as the game made `DamageCalculation.Source`: the held weapon of a melee swing, the bow...
 - `WeaponScale { get; } -> float` — The attacker's attribute the hit's weapon category names; 1 without.
 
 ## DamageCalculationHandler `0.2.37` — A handler of `Combat.OnDamageCalculated`: reads the parts of one hit and may change its `DamageCalculation.Amount` and `DamageCalculation.Crit`.
