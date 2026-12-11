@@ -132,6 +132,13 @@ internal static unsafe class ContentNative
 
         // ---- appended to v4 since 0.2.0-dev.31.13 (check Header.Size, HasPackModReloaded): a mod of the list loaded again ----
         public delegate* unmanaged[Cdecl]<NativeStr, NativeStr, int> PackModReloaded;
+
+        // ---- appended to v4 since 0.2.0-dev.32.17: text_language and item_name (not called from here) ----
+        public void* TextLanguage;
+        public void* ItemName;
+
+        // ---- appended to v4 since 0.2.0-dev.32.37 (check Header.Size, HasOwnText): Kiln's own texts by loca tag, any side ----
+        public delegate* unmanaged[Cdecl]<uint, NativeStr, byte*, nuint, nuint*, int> OwnText;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -148,6 +155,10 @@ internal static unsafe class ContentNative
     /// <summary>The table has the game-text slots (appended to v4 in 0.2.0-dev.29.18).</summary>
     internal static bool HasText(Table* t) =>
         t != null && t->Header.Size >= (uint)Marshal.OffsetOf<Table>(nameof(Table.GetTextInfo)) + (uint)sizeof(nint) && t->Text != null && t->GetTextInfo != null;
+
+    /// <summary>The table has the OwnText slot (appended to v4 in 0.2.0-dev.32.37).</summary>
+    internal static bool HasOwnText(Table* t) =>
+        t != null && t->Header.Size >= (uint)Marshal.OffsetOf<Table>(nameof(Table.OwnText)) + (uint)sizeof(nint) && t->OwnText != null;
 
     /// <summary>The table has the PackModReloaded slot (appended to v4 in 0.2.0-dev.31.13).</summary>
     internal static bool HasPackModReloaded(Table* t) =>

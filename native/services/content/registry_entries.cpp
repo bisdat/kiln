@@ -125,6 +125,20 @@ const registry::BaseModel::Entry* base_entry(const RegistryLive& in, const std::
     return nullptr;
 }
 
+// 32.37 lane G: an added entry's shown texts in the body its back-end takes, in the shape kiln.content's item definitions and
+// kiln.gamedata's perk and buff clones read (newcontent.cpp, gamedata_clones.cpp): "displayName" / "description" for every language
+// ("*"), "texts" {"<language>": {"name", "description"}} per language. A slot no mod gave is left out: the definition keeps its like
+// entry's loca tag, so a Kiln client shows the like's own text in the player's language (the default name).
+void put_texts(const registry::EntryDefinition& d, json* body) {
+    json per = json::object();
+    for (const auto& [slot, langs] : d.texts)
+        for (const auto& [lang, text] : langs) {
+            if (lang == "*") (*body)[slot == "name" ? "displayName" : slot] = text;
+            else per[lang][slot] = text;
+        }
+    if (!per.empty()) (*body)["texts"] = std::move(per);
+}
+
 // loot: the added item's own random-loot entry, carried by the item's definition ("loot": like another item that drops).
 json loot_part(const std::string& id, const RegistryLive& in, std::string* why) {
     const auto def = in.result.definitions.find({"loot", id});
@@ -148,6 +162,7 @@ json content_definition(const registry::EntryRef& ref, const registry::EntryDefi
     std::erase(name, '-');
     json body = {{"guid", guid}, {"name", name}, {"base", base->second}, {"registryId", ref.id},
                  {"registryKind", ref.registry}, {"registryFields", json::object()}};
+    if (ref.registry == "items") put_texts(d, &body);  // 32.37 lane G (recipes take none: a recipe shows its output's name)
     std::set<std::string> dependencies;
     if (content_dependency(in, ref.registry, d.like)) dependencies.insert(ref.registry + "|" + d.like);
     const auto* spec = in.schema->registry(ref.registry);
@@ -259,8 +274,10 @@ json gamedata_definition(const registry::EntryRef& ref, const registry::EntryDef
     if (!added_identity(ref, in, &guid, &num, why)) return nullptr;
     const std::string name = native_name(ref.id);
     if (name.size() > 128) return fail("the id " + ref.id + " is longer than a kiln.gamedata name (128)");
-    return json{{"guid", guid}, {"name", name}, {"base", base}, {"fields", json::object()}, {"registryId", ref.id},
-                {"registryKind", ref.registry}};
+    json body{{"guid", guid}, {"name", name}, {"base", base}, {"fields", json::object()}, {"registryId", ref.id},
+              {"registryKind", ref.registry}};
+    put_texts(d, &body);  // 32.37 lane G: perks and buffs (the registries whose schema lists entry.texts)
+    return body;
 }
 
 // skills: a kiln.skills node like the game node, linked with the nodes its links name; the tree the next world reads is built

@@ -423,6 +423,18 @@ typedef struct KilnContentApi {
      * row is off, the copy for the current tables is still being made: text_language's KILN_CONTENT_TEXT_ITEM_NAMES).
      * KILN_ERR_INVALID_ARGUMENT: unknown flags. */
     KilnResult(KILN_CALL* item_name)(uint32_t item_id, uint32_t flags, char* buffer, size_t cap, size_t* out_len);
+
+    /* ---- appended to v4, since 0.2.0-dev.32.37 (check header.size): Kiln's own texts by loca tag, on any side ---- */
+
+    /* own_text: the text Kiln itself gives a loca tag id: the names and descriptions of new content (kiln.content's items, a
+     * registry entry's add, kiln.gamedata's perk and buff clones), never the game's own tables (text(), Content.TextIn read
+     * those). language: a key ("de", "de-de", "pt-br"), picked as the game's UI picks it (that key, its primary language, then
+     * "en", then every language's "*"); empty: the fallback ("en", then "*"); "*": every language's text. Any thread, any side:
+     * a dedicated server has the texts its definitions give, though only a client shows them. UTF-8, copied into buffer
+     * (NUL-terminated, cut at cap); *out_len = the whole text's length (KILN_ERR_BUFFER_TOO_SMALL when it did not fit).
+     * KILN_ERR_NOT_FOUND: Kiln gives the id no text in that language nor a fallback (or id 0). KILN_ERR_INVALID_ARGUMENT: a
+     * language that is no key. */
+    KilnResult(KILN_CALL* own_text)(uint32_t loca_id, KilnStr language, char* buffer, size_t cap, size_t* out_len);
 } KilnContentApi;
 
 

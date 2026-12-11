@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: MIT
+// The shown texts of registry entries a mod adds (0.2.0-dev.32.37, lane G): a name and a description, in every language or per
+// language, as kiln.content's definitions take texts (an item's displayName / description / texts). The IR's "name" and
+// "description" (native ir.h text_set_of): a lone every-language text is written as a plain string, the rest as an object.
+using System.Collections;
+using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Nodes;
+
+namespace Kiln.Registry;
+
+/// <summary>A text players see, in every language or per language: <c>new RegistryText("Frost Lance") { ["de"] = "Frostlanze" }</c>.
+/// A language key is <c>"en"</c>, <c>"de"</c>, <c>"pt-BR"</c> (case and <c>_</c> or <c>-</c> do not matter), or <c>"*"</c> for every
+/// language; the game's language picks its own key, then its primary language (<c>"pt"</c>), then <c>"en"</c>, then <c>"*"</c>.
+/// A plain string converts to the every-language text. Since 0.2.0-dev.32.37.</summary>
+[Experimental("KILNX031")]
+public sealed class RegistryText : IEnumerable<KeyValuePair<string, string>>
+{
+    /// <summary>The longest text, in UTF-8 bytes (kiln.content's longest name).</summary>
+    public const int MaxBytes = 4096;
+
+    private readonly SortedDictionary<string, string> _texts = new(StringComparer.Ordinal);
+
+    /// <summary>No text yet: give one per language (<c>new RegistryText { ["en"] = "Frost Lance", ["de"] = "Frostlanze" }</c>).</summary>
+    public RegistryText() { }
+
+    /// <summary>The text in every language (<c>"*"</c>).</summary>
+    /// <exception cref="ArgumentException">The text is empty or longer than <see cref="MaxBytes"/>.</exception>
+    public RegistryText(string text) => this["*"] = text;
+
+    /// <summary>The text of a language key (null: none of its own). Setting null takes the language's text away.</summary>
+    /// <exception cref="ArgumentException">The key is not a language key, or the text is empty or longer than <see cref="MaxBytes"/>.</exception>
+    public string? this[string language]
+    {
+        get => _texts.TryGetValue(Key(language), out var text) ? text : null;
+        set
+        {
+            var key = Key(language);
+            if (value is null)
+            {
+                _texts.Remove(key);
+                return;
+            }
+            if (value.Length == 0) throw new ArgumentException("a shown text is not empty (leave it out to keep the like entry's)", nameof(value));
+            if (System.Text.Encoding.UTF8.GetByteCount(value) > MaxBytes) throw new ArgumentException($"a shown text is at most {MaxBytes} bytes", nameof(value));
+            _texts[key] = value;
+        }
+    }
+
+    /// <summary>Adds a language's text (a collection initializer: <c>new RegistryText { { "en", "Lance" }, { "de", "Lanze" } }</c>).</summary>
+    public void Add(string language, string text) => this[language] = text;
+
+    /// <summary>The texts by language key, lower case (<c>"*"</c>: every language).</summary>
+    public IReadOnlyDictionary<string, string> Languages => _texts;
+
+    /// <summary>Whether no language has a text.</summary>
+    public bool IsEmpty => _texts.Count == 0;
+
+    /// <summary>The text in every language.</summary>
+    public static implicit operator RegistryText(string text) => new(text);
+
+    /// <inheritdoc/>
+    public IEnumerator<KeyValuePair<string, string>> GetEnumerator() => _texts.GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>The every-language text, else the English one, else the first; for messages.</summary>
+    public override string ToString() => this["*"] ?? this["en"] ?? _texts.Values.FirstOrDefault() ?? "";
+
+    internal JsonNode ToJson()
+    {
+        if (_texts.Count == 1 && _texts.ContainsKey("*")) return JsonValue.Create(_texts["*"])!;
+        var o = new JsonObject();
+        foreach (var (k, v) in _texts) o[k] = v;
+        return o;
+    }
+
+    // ir.cpp text_set_of's rule: lower case, '_' as '-'; "*" or 2..12 of a-z, 0-9 and '-' (not first)
+    internal static string Key(string language)
+    {
+        ArgumentNullException.ThrowIfNull(language);
+        var k = language.Trim().Replace('_', '-').ToLowerInvariant();
+        var ok = k == "*" || (k.Length is >= 2 and <= 12 && k[0] != '-' && k.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-'));
+        return ok ? k : throw new ArgumentException($"\"{language}\" is not a language key (\"en\", \"de\", \"pt-BR\", \"*\")", nameof(language));
+    }
+}
+
+/// <summary>The shown texts of an entry a mod adds (items, perks, buffs: the registries whose page lists them): its name and its
+/// description. Null: not given (an add keeps its like entry's; an edit leaves it as it is). Since 0.2.0-dev.32.37.</summary>
+/// <remarks>Kiln clients show them in tooltips, the inventory, crafting and the HUD through kiln.content's texts, the path its new
+/// items' names take. A vanilla client has no definition of an added entry at all.</remarks>
+[Experimental("KILNX031")]
+public sealed record RegistryTexts
+{
+    /// <summary>The name players see.</summary>
+    public RegistryText? Name { get; init; }
+
+    /// <summary>The description players see (an item's tooltip text, a perk's or a buff's description).</summary>
+    public RegistryText? Description { get; init; }
+
+    // the IR's members: "name" / "description"; an empty text set is refused (nothing to give)
+    internal void WriteTo(JsonObject edit, string parameter)
+    {
+        if (Name is null && Description is null) throw new ArgumentException("give a Name, a Description or both", parameter);
+        foreach (var (slot, text) in new[] { ("name", Name), ("description", Description) })
+        {
+            if (text is null) continue;
+            if (text.IsEmpty) throw new ArgumentException($"the {slot} has no text in any language", parameter);
+            edit[slot] = text.ToJson();
+        }
+    }
+}

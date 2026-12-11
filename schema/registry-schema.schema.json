@@ -123,6 +123,13 @@
         "removeDoc": {
           "type": "string",
           "description": "What removing an entry means (remove hidden or disabled), or why entries cannot be removed (remove false): kiln.content's refusal of a remove says it, and the registry's page shows it."
+        },
+        "texts": {
+          "type": "array",
+          "items": { "enum": ["name", "description"] },
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "The shown texts an added entry takes (since 0.2.0-dev.32.37): a mod's add gives its name and description, per language, and an alter or final edit of an entry a mod added changes them; Kiln's loca hooks show them on Kiln clients. Leave it out when the game shows no text of the entry's own (a copy then shows what its like entry shows). Only with add true."
         }
       }
     },

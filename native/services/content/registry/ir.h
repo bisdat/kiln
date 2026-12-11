@@ -8,7 +8,9 @@
 //                "field": "maxStack", "op": {"mul": 4, "max": 9999} | <plain value>, "exclusive": false, "yield": false},
 //               {"registry": "recipes", "select": {...}, "field": "inputs", "list": {"append": [...]} },
 //               {"registry": "items", "entry": "remove", "select": {"id": "game:x"}},
-//               {"registry": "items", "entry": "add", "id": "<mod>:<name>", "like": "game:y", "fields": {"maxStack": 500}} ]}
+//               {"registry": "items", "entry": "add", "id": "<mod>:<name>", "like": "game:y", "fields": {"maxStack": 500},
+//                "name": "Frost Lance" | {"en": "Frost Lance", "de": "Frostlanze"}, "description": "..."},
+//               {"registry": "items", "select": {"id": "<mod>:<name>"}, "name": {"fr": "Lance de givre"}} ]}  (alter, final: texts only)
 // The op vocabulary and its evaluation are today's data packs' (packs.cpp parse_value): r = clamp(v * mul + add, min, max),
 // then raiseOnly / lowerOnly against v, integer fields rounded. Validation is per edit and all or nothing: a malformed edit is
 // refused with a reason, the rest of the batch stands. The schema descriptor below is what S1's generator emits
@@ -131,6 +133,9 @@ struct RegistrySpec {
     bool add = true, remove = true;
     // why entries are not added / not removed (the schema's entry.addDoc / removeDoc, dev.32 R3c): the refusal names it
     std::string add_doc, remove_doc;
+    // The shown texts an added entry takes (the schema's entry.texts, 32.37 lane G: "name", "description"): a mod's add gives them,
+    // and an alter or final edit of an entry a mod added changes them (kTextSlots). Empty: its entries take no texts.
+    std::set<std::string> texts;
     bool raw = false;  // "raw": "allowed": edits may name the game's member paths (the Advanced tier, D5)
     uint32_t edits_per_call = 4096;  // edits of this registry one call takes (schema editsPerCall): refuse_over_cap
     // A field by its path; an element's index ("[3]", "[*]") reads as "[]": "inputs[2].count" is "inputs[].count".
@@ -208,6 +213,20 @@ struct Op {
     json to_json() const;
 };
 
+// ---- shown texts (32.37 lane G) ----
+// A shown text in every language a mod gives it: language key -> text ("*": every language; "en", "de", "pt-br"), as kiln.content's
+// definitions take texts (newcontent.cpp: the UI picks the game language's key, then its primary language, then "en", then "*").
+using TextSet = std::map<std::string, std::string>;
+using TextSlots = std::map<std::string, TextSet>;  // slot ("name", "description") -> its texts
+inline constexpr const char* kTextSlots[] = {"name", "description"};
+constexpr size_t kMaxTextBytes = 4096;   // one text (kiln.content's longest name)
+constexpr size_t kMaxTextLanguages = 64;
+// A slot's value as an edit writes it: "text" (every language: "*") or {"<language>": "text", ...}. Keys are made lower case with
+// '_' as '-' ("pt_BR" is "pt-br"); a key is "*" or 2..12 of a-z, 0-9 and '-'. A text is not empty and at most kMaxTextBytes.
+// false + *err: why not (slot names the place).
+bool text_set_of(const json& j, const std::string& slot, TextSet* out, std::string* err);
+json text_set_json(const TextSet& t);  // the inverse: a lone "*" as a plain text, else the object
+
 enum class ListOp : uint8_t { None, Clear, Append, Remove, Replace };
 enum class EntryOp : uint8_t { None, Add, Remove };
 
@@ -255,6 +274,10 @@ struct Edit {
     // kind there (the IR checks only its shape, as a raw path's); op is unset.
     bool map_key = false;
     json map_op;
+    // Shown texts (32.37 lane G): an add's "name" / "description", or an alter or final edit's (no field: it changes the texts of
+    // the entries it selects, which a mod added). Slot ("name", "description") -> language key ("*" every language, "en", "de",
+    // "pt-br": lower case, '_' read as '-') -> the text. Empty: no texts.
+    TextSlots texts;
     bool exclusive = false, yield = false;
     // Kiln-internal, never read from IR: a target this edit cannot take (a conflict, a value that does not fit) refuses that
     // entry alone, named, and the edit applies to the others (entry-point live changes, review4 NS6). Off: the whole edit.

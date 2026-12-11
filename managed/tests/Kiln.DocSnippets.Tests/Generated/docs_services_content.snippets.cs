@@ -84,13 +84,33 @@ public sealed class OpenerLevelLootFloor : Mod
 #line default
 }
 
-namespace DocSnippets.docs_services_content_11
+namespace DocSnippets.docs_services_content_9
+{
+    using static DocSnippets.docs_services_content_9.Stubs;
+    internal static class Stubs
+    {
+        public static Guid nameGuid => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 1275 "docs/kiln/services/content.md"
+var tag = Texts.TagOf(nameGuid);                 // a LocaTag GUID, e.g. an item's ItemInfo name
+string? mine = Texts.Own(tag, "de");             // Kiln's own text alone: "Frostlanze", or null (the tag is the game's)
+string? any  = Texts.Of(tag, "de");              // Kiln's own text, else the game's table of that language, else English
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_content_12
 {
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-#line 1465 "docs/kiln/services/content.md"
+#line 1485 "docs/kiln/services/content.md"
 // Find-style chest filter: the group heading in the player's language, refreshed until the game's words are there.
 string Heading(ItemInfo item) => $"{Content.CategoryLabel(item.Category)} · {Content.RarityLabel(item.Rarity)}";
 var label = Content.RarityLabel(ItemRarity.Legendary, "fr-fr");
@@ -100,9 +120,9 @@ if (label.DisplayNameSource != DisplayNameSource.Game) Log.Info($"{label.Display
     }
 }
 
-namespace DocSnippets.docs_services_content_12
+namespace DocSnippets.docs_services_content_13
 {
-    using static DocSnippets.docs_services_content_12.Stubs;
+    using static DocSnippets.docs_services_content_13.Stubs;
     internal static class Stubs
     {
         public static Dictionary<RegistryId, RegistryId> spells => default!;
@@ -114,7 +134,7 @@ namespace DocSnippets.docs_services_content_12
         {
             if (!Kiln.Registry.Registries.Available) return;
             var registry = Kiln.Registry.Registries.For(context);
-#line 1489 "docs/kiln/services/content.md"
+#line 1509 "docs/kiln/services/content.md"
 registry.Alter(stage =>
 {
     foreach (var item in stage.Items.Select("game:ammo_*"))

@@ -182,4 +182,5 @@ pub struct KilnContentApi {
     pub pack_mod_reloaded: Option<unsafe extern "C" fn(KilnStr, KilnStr) -> KilnResult>,
     pub text_language: Option<unsafe extern "C" fn(*mut KilnContentTextLanguage) -> KilnResult>,
     pub item_name: Option<unsafe extern "C" fn(u32, u32, *mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
+    pub own_text: Option<unsafe extern "C" fn(u32, KilnStr, *mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
 }

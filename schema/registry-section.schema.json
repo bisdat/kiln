@@ -135,6 +135,29 @@
         }
       ]
     },
+    "text": {
+      "description": "A shown text: in every language, or {\"<language>\": \"text\"} (\"en\", \"de\", \"pt-BR\", \"*\" for every language); the game's language picks its own key, then its primary language, then en, then *.",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {
+            "pattern": "^(\\*|[A-Za-z0-9][A-Za-z0-9_-]{1,11})$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      ]
+    },
     "items": {
       "$defs": {
         "field": {
@@ -341,6 +364,14 @@
                   }
                 }
               }
+            },
+            "name": {
+              "$ref": "#/$defs/text",
+              "description": "The entry's shown name: a text in every language, or per language. On an add the new entry's (left out: its like entry's); with select and no field, the name of entries a mod added."
+            },
+            "description": {
+              "$ref": "#/$defs/text",
+              "description": "The entry's shown description: a text in every language, or per language. On an add the new entry's (left out: its like entry's); with select and no field, the description of entries a mod added."
             }
           },
           "allOf": [
@@ -1782,6 +1813,14 @@
               "propertyNames": {
                 "$ref": "#/$defs/perks/$defs/field"
               }
+            },
+            "name": {
+              "$ref": "#/$defs/text",
+              "description": "The entry's shown name: a text in every language, or per language. On an add the new entry's (left out: its like entry's); with select and no field, the name of entries a mod added."
+            },
+            "description": {
+              "$ref": "#/$defs/text",
+              "description": "The entry's shown description: a text in every language, or per language. On an add the new entry's (left out: its like entry's); with select and no field, the description of entries a mod added."
             }
           }
         }
@@ -3798,6 +3837,14 @@
               "propertyNames": {
                 "$ref": "#/$defs/buffs/$defs/field"
               }
+            },
+            "name": {
+              "$ref": "#/$defs/text",
+              "description": "The entry's shown name: a text in every language, or per language. On an add the new entry's (left out: its like entry's); with select and no field, the name of entries a mod added."
+            },
+            "description": {
+              "$ref": "#/$defs/text",
+              "description": "The entry's shown description: a text in every language, or per language. On an add the new entry's (left out: its like entry's); with select and no field, the description of entries a mod added."
             }
           }
         }

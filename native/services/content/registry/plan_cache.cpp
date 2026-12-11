@@ -394,6 +394,7 @@ json result_json(const Result& r) {
         json def = {{"ref", entry_ref_json(ref)}, {"constructorValues", value_map_json(d.constructor_values)}, {"values", value_map_json(d.values)},
                     {"traits", d.traits}};
         put(def, "like", d.like), put(def, "base", d.base), put(def, "mod", d.mod), put(def, "source", d.source), put_num(def, "n", d.n);
+        if (!d.texts.empty()) def["texts"] = d.texts, def["textsBy"] = d.texts_by;  // 32.37 lane G
         defs.push_back(std::move(def));
     }
     json rems = json::array();
@@ -434,6 +435,25 @@ Result result_from(const json& j, const Schema& schema) {
         for (const json& t : arr(d, "traits")) {
             if (!t.is_string()) bad("a trait is not text");
             def.traits.insert(t.get<std::string>());
+        }
+        if (d.contains("texts")) {  // 32.37 lane G: slot -> language -> text; slot -> the mods that wrote it
+            const json& t = d["texts"];
+            const json& by = d.contains("textsBy") ? d["textsBy"] : json::object();
+            if (!t.is_object() || !by.is_object()) bad("an entry's texts are not objects");
+            for (const auto& [slot, langs] : t.items()) {
+                if (!langs.is_object()) bad("an entry's texts are not objects");
+                for (const auto& [lang, text] : langs.items()) {
+                    if (!text.is_string()) bad("an entry's text is not text");
+                    def.texts[slot][lang] = text.get<std::string>();
+                }
+            }
+            for (const auto& [slot, mods] : by.items()) {
+                if (!mods.is_array()) bad("an entry's text writers are not a list");
+                for (const json& m : mods) {
+                    if (!m.is_string()) bad("an entry's text writer is not text");
+                    def.texts_by[slot].push_back(m.get<std::string>());
+                }
+            }
         }
         if (!r.definitions.emplace(entry_ref_from(at(d, "ref")), std::move(def)).second) bad("an entry defined twice");
     }

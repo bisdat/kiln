@@ -220,6 +220,8 @@ json report_json(const Schema& schema, const Result& r, const ReportMeta& meta, 
                 if (const auto d = r.definitions.find(e); d != r.definitions.end()) {
                     row["mod"] = d->second.mod; row["source"] = d->second.source; row["n"] = d->second.n;
                     row["like"] = d->second.like; row["base"] = d->second.base;
+                    // 32.37 lane G: the shown texts it was given ({"name": {"*": ..., "de": ...}}), and who wrote each
+                    if (!d->second.texts.empty()) row["texts"] = d->second.texts, row["textsBy"] = d->second.texts_by;
                 }
             } else if (const auto removal = r.removals.find(e); removal != r.removals.end()) {
                 row["mod"] = removal->second.mod; row["source"] = removal->second.source;

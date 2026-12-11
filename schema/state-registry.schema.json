@@ -1811,7 +1811,17 @@
         "n": { "type": "integer", "minimum": 0 },
         "like": { "type": "string" },
         "base": { "type": "string" },
-        "reason": { "type": "string" }
+        "reason": { "type": "string" },
+        "texts": {
+          "type": "object",
+          "description": "An added entry's shown texts after every stage (since 0.2.0-dev.32.37): slot (name, description) -> language key (* every language) -> text. A slot not listed shows the like entry's.",
+          "additionalProperties": { "type": "object", "additionalProperties": { "type": "string" } }
+        },
+        "textsBy": {
+          "type": "object",
+          "description": "The mods that wrote each shown text, in load order (the add's mod first).",
+          "additionalProperties": { "type": "array", "items": { "type": "string" } }
+        }
       },
       "additionalProperties": false
     },

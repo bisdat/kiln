@@ -37,7 +37,7 @@ public sealed record TextsStatus(bool Loaded, string? Source, string? Build, int
 /// calls do not wait for it: they answer null (no table yet) until it is done. A catalog that gave no table (missing, no
 /// <c>loca</c> section, broken) is looked at again after a minute, and read again only when a catalog file changed (a file that
 /// could not be opened is tried again after a minute either way). <see cref="Status"/> says "still loading" meanwhile.</summary>
-public static class Texts
+public static partial class Texts
 {
     private const long MaxFileBytes = 512L << 20;
     private const int MaxTexts = 2_000_000, MaxTextLength = 1 << 16;
@@ -111,6 +111,51 @@ public static class Texts
     public static string? GetPlain(Guid tag) => Plain(Get(tag));
     /// <summary>As <see cref="GetPlain(uint)"/>, for a tag given as <c>"0x..."</c>, a GUID or a decimal id.</summary>
     public static string? GetPlain(string tag) => Plain(Get(tag));
+
+    /// <summary>The text a loca tag shows in <paramref name="language"/> (a key: <c>"en"</c>, <c>"de"</c>, <c>"pt-BR"</c>; null: the
+    /// game's text language on a client, English on a server), on any thread and either side: Kiln's own text of the tag first (the
+    /// names and descriptions mods give new items, registry entries, perk and buff clones: <see cref="Own(uint, string?)"/>), then
+    /// the game's table of that language (<c>Content.TextIn</c>: the client's own tables, a dedicated server's Kiln catalog in
+    /// English), then this catalog's English. With the game's markup; null when nothing has a text for the tag. Since
+    /// 0.2.0-dev.32.37.</summary>
+    /// <remarks>An added registry entry without a name of its own keeps its like entry's tag, so this gives the like entry's text
+    /// (the default name). Never waits: a table not read yet answers null until it is (see <see cref="Get(uint)"/>).</remarks>
+    public static string? Of(uint locaId, string? language = null)
+    {
+        if (locaId == 0) return null;
+        if (Own(locaId, language) is { } own) return own;
+        try
+        {
+            if (Content.TextIn(locaId, language) is { Length: > 0 } game) return game;
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or NotSupportedException or KilnUnavailableException)
+        {
+            // this catalog's English below
+        }
+        return language is null || language.StartsWith("en", StringComparison.OrdinalIgnoreCase) ? Get(locaId) : null;
+    }
+
+    /// <summary>As <see cref="Of(uint, string?)"/>, for a LocaTag reference (a GUID: <c>ItemInfo.name</c>).</summary>
+    public static string? Of(Guid tag, string? language = null) => tag == Guid.Empty ? null : Of(TagOf(tag), language);
+
+    /// <summary>Kiln's own text of a loca tag alone, in <paramref name="language"/> (picked as the game's UI picks it: that key, its
+    /// primary language, <c>"en"</c>, then every language's text; null: the English or every-language text): the names and
+    /// descriptions mods give new content (kiln.content's items, registry entries' adds, kiln.gamedata's perk and buff clones).
+    /// Any thread, either side (a dedicated server has the texts its definitions give, though only a client shows them). Null
+    /// when Kiln gives the tag no text (it is the game's, or no one's). Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException">The language is not a key.</exception>
+    public static string? Own(uint locaId, string? language = null)
+    {
+        if (language is not null && language != "*" && !LanguageKey().IsMatch(language))
+            throw new ArgumentException($"\"{language}\" is not a language key (\"en\", \"de\", \"pt-BR\")", nameof(language));
+        return Content.OwnTextCore(locaId, language);
+    }
+
+    /// <summary>As <see cref="Own(uint, string?)"/>, for a LocaTag reference (a GUID).</summary>
+    public static string? Own(Guid tag, string? language = null) => tag == Guid.Empty ? null : Own(TagOf(tag), language);
+
+    [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_-]{1,11}$", RegexOptions.CultureInvariant)]
+    private static partial Regex LanguageKey();
 
     /// <summary>The tag id of a LocaTag reference: FNV-1a-32 of the GUID's 16 bytes in the game's order (.NET's
     /// <see cref="Guid.ToByteArray()"/>).</summary>

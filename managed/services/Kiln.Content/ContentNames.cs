@@ -19,6 +19,10 @@ internal static class ContentNames
         /// <c>"*"</c>, the definition's own <c>description</c>. An empty one is "no description" (not the base item's).</summary>
         public IReadOnlyDictionary<string, string> Descriptions { get; init; } = new Dictionary<string, string>();
 
+        /// <summary>The Kiln id a registry add gave it (its definition's <c>"registryId"</c>, since 0.2.0-dev.32.37); null for an
+        /// item an older API defined.</summary>
+        public string? RegistryId { get; init; }
+
         /// <summary>The game item at the end of its BaseOn chain as kiln.content recorded it when it built the item
         /// ("rootBase", since 0.2.0-dev.32.9: the client hooks on the game's shown-item swap decide by it); null until then.</summary>
         public uint? RootBase { get; init; }
@@ -126,10 +130,11 @@ internal static class ContentNames
             var id = NewContent.IdOf(guid);
             var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var descriptions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            string? display = Str(e, "displayName");
+            string? display = Str(e, "displayName"), registryId = null;
             if (e.TryGetProperty("definition", out var body) && body.ValueKind == JsonValueKind.Object)
             {
                 display ??= Str(body, "displayName");
+                if (Str(body, "registryKind") is "items" or null) registryId = Str(body, "registryId");
                 if (Str(body, "description") is { } all) descriptions["*"] = all;
                 if (body.TryGetProperty("texts", out var texts) && texts.ValueKind == JsonValueKind.Object)
                     foreach (var t in texts.EnumerateObject())
@@ -140,7 +145,7 @@ internal static class ContentNames
                     }
             }
             map[id] = new Def(id, guid, Ref(Str(e, "iconGuid")), Ref(Str(e, "baseGuid")), display is { Length: > 0 } ? display : null, names,
-                Str(e, "iconFile") is { Length: > 0 }) { Descriptions = descriptions, RootBase = Hex(Str(e, "rootBase")) };
+                Str(e, "iconFile") is { Length: > 0 }) { Descriptions = descriptions, RootBase = Hex(Str(e, "rootBase")), RegistryId = registryId };
         }
         return map;
     }
@@ -202,6 +207,20 @@ internal static class ContentNames
     /// ItemInfo resource, whose flags say what a slot holding it shows on a client that joined another's world. Null: no new
     /// item (yet) by this id. Never waits (a miss reads the listing again in the background, as <see cref="Find"/>).</summary>
     internal static Guid? GuidOf(uint id) => Find(id)?.Guid;
+
+    /// <summary>Kiln.Items' items registry names ask this (by reflection, since 0.2.0-dev.32.37) for the item a registry add made
+    /// under a mod's Kiln id (<c>"my-mod:frost_lance"</c>): its item id, or null (none, or the listing is being read: a miss reads
+    /// it again in the background, as <see cref="Find"/>). Never waits.</summary>
+    internal static uint? ItemOfRegistryId(string kilnId)
+    {
+        lock (Gate)
+        {
+            foreach (var d in _defs.Values)
+                if (d.RegistryId == kilnId) return d.Id;
+        }
+        _ = Find(0);  // a miss: read the listing again (at most every Stale)
+        return null;
+    }
 
     /// <summary>Kiln.Items' ShownItems asks this (by reflection, since 0.2.0-dev.32.9) for a new item's root base: the game item at
     /// the end of its BaseOn chain, as kiln.content records it for the game's shown-item swap ("rootBase",

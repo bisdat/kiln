@@ -487,12 +487,13 @@ struct TextView {
     uint64_t n;
     const uint8_t* rec;  // a keen::LocaTagResource {id, text BlobString, arguments {0,0}, genericArguments 0} + text
 };
+using TextSet = std::map<std::string, std::string>;  // language key -> text
 struct TextEntry {
     TextView all{};                  // the fallback (no language table, or a language without its own text)
     std::vector<TextView> by_lang;   // index = keen::LanguageId value; p == nullptr: use `all`
+    TextSet set;                     // the texts as given, by language key (own_text: any side, any language, 32.37 lane G)
 };
 using TextMap = std::unordered_map<uint32_t, const TextEntry*>;
-using TextSet = std::map<std::string, std::string>;  // language key -> text
 // Copy on write, so that the hooks read without a lock; in shards, so that a change copies a small map: thousands of definitions each
 // set their texts. Old maps are never freed (a reader may hold one).
 constexpr size_t kShards = 256;
@@ -601,7 +602,7 @@ void set_texts(uint32_t tag, const TextSet& texts, KilnOwner boot_owner = 0) {
         auto it = cur->find(tag);
         if (it != cur->end()) {
             const TextEntry& e = *it->second;
-            bool same = same_view(e.all, all) && e.by_lang.size() == g_lang_keys.size();
+            bool same = e.set == texts && same_view(e.all, all) && e.by_lang.size() == g_lang_keys.size();
             for (size_t i = 0; same && i < g_lang_keys.size(); ++i) {
                 const std::string* s = pick_text(texts, g_lang_keys[i]);
                 same = s == all ? e.by_lang[i].p == nullptr : same_view(e.by_lang[i], s);
@@ -610,6 +611,7 @@ void set_texts(uint32_t tag, const TextSet& texts, KilnOwner boot_owner = 0) {
         }
     }
     auto* e = new TextEntry;
+    e->set = texts;
     if (all) e->all = make_view(tag, *all);
     e->by_lang.resize(g_lang_keys.size(), TextView{nullptr, 0, nullptr});
     bool any = all != nullptr;
@@ -5222,6 +5224,25 @@ KilnResult KILN_CALL nc_item_name_api(uint32_t item_id, uint32_t flags, char* bu
     std::string text;
     if (const KilnResult rc = textnames::answer(*c, item_id, flags, &text)) return rc;
     return textnames::copy_out(text, buffer, cap, out_len);
+}
+
+// own_text (32.37 lane G): the text Kiln itself gives a loca tag (set_texts: new content's, kiln.gamedata clones', registry entries'),
+// in a language by key, as the UI picks it (pick_text: the key, its primary language, "en", "*"); an empty key: the fallback ("en",
+// then "*"). Any thread, any side: the table is definitions' data, a dedicated server's too (only the loca hooks are a client's).
+KilnResult KILN_CALL nc_own_text_api(uint32_t loca_id, KilnStr language, char* buffer, size_t cap, size_t* out_len) {
+    if (out_len) *out_len = 0;
+    if (buffer && cap) buffer[0] = 0;
+    if (!loca_id || (language.len && !language.ptr) || language.len > 32) return loca_id ? KILN_ERR_INVALID_ARGUMENT : KILN_ERR_NOT_FOUND;
+    const std::string key = lang_key(std::string(language.ptr ? language.ptr : "", language.len));
+    if (!key.empty() && key != "*" && !valid_lang(key)) return KILN_ERR_INVALID_ARGUMENT;
+    const TextMap* m = text_shard(loca_id).load(std::memory_order_acquire);
+    if (!m) return KILN_ERR_NOT_FOUND;
+    const auto it = m->find(loca_id);
+    if (it == m->end()) return KILN_ERR_NOT_FOUND;
+    const std::string* text = key == "*" ? (it->second->set.count("*") ? &it->second->set.at("*") : pick_text(it->second->set, ""))
+                                         : pick_text(it->second->set, key);
+    if (!text) return KILN_ERR_NOT_FOUND;
+    return textnames::copy_out(*text, buffer, cap, out_len);
 }
 
 namespace {

@@ -39,3 +39,34 @@
 [KILNX031]Kiln.Registry.RegistryAbilityReleaseCount.Min.set -> void
 [KILNX031]Kiln.Registry.RegistryFieldSpec.AddsKeys.get -> bool
 [KILNX031]Kiln.Registry.RegistryRawMap.AddsKeys.get -> bool
+[KILNX031]const Kiln.Registry.RegistryText.MaxBytes = 4096 -> int
+[KILNX031]Kiln.Registry.RegistryText
+[KILNX031]Kiln.Registry.RegistryText.Add(string! language, string! text) -> void
+[KILNX031]Kiln.Registry.RegistryText.GetEnumerator() -> System.Collections.Generic.IEnumerator<System.Collections.Generic.KeyValuePair<string!, string!>>!
+[KILNX031]Kiln.Registry.RegistryText.IsEmpty.get -> bool
+[KILNX031]Kiln.Registry.RegistryText.Languages.get -> System.Collections.Generic.IReadOnlyDictionary<string!, string!>!
+[KILNX031]Kiln.Registry.RegistryText.RegistryText() -> void
+[KILNX031]Kiln.Registry.RegistryText.RegistryText(string! text) -> void
+[KILNX031]Kiln.Registry.RegistryText.this[string! language].get -> string?
+[KILNX031]Kiln.Registry.RegistryText.this[string! language].set -> void
+[KILNX031]Kiln.Registry.RegistryTexts
+[KILNX031]Kiln.Registry.RegistryTexts.<Clone>$() -> Kiln.Registry.RegistryTexts!
+[KILNX031]Kiln.Registry.RegistryTexts.Description.get -> Kiln.Registry.RegistryText?
+[KILNX031]Kiln.Registry.RegistryTexts.Description.init -> void
+[KILNX031]Kiln.Registry.RegistryTexts.Equals(Kiln.Registry.RegistryTexts? other) -> bool
+[KILNX031]Kiln.Registry.RegistryTexts.Name.get -> Kiln.Registry.RegistryText?
+[KILNX031]Kiln.Registry.RegistryTexts.Name.init -> void
+[KILNX031]Kiln.Registry.RegistryTexts.RegistryTexts() -> void
+[KILNX031]override Kiln.Registry.RegistryText.ToString() -> string!
+[KILNX031]override Kiln.Registry.RegistryTexts.Equals(object? obj) -> bool
+[KILNX031]override Kiln.Registry.RegistryTexts.GetHashCode() -> int
+[KILNX031]override Kiln.Registry.RegistryTexts.ToString() -> string!
+[KILNX031]static Kiln.Registry.RegistryEntryOperations.AddLike(this Kiln.Registry.RegistryEntries<Kiln.Registry.BuffEntry!>! entries, Kiln.Registry.RegistryId id, Kiln.Registry.RegistryId like, Kiln.Registry.RegistryTexts! texts, System.Action<Kiln.Registry.BuffEntry!>! configure) -> void
+[KILNX031]static Kiln.Registry.RegistryEntryOperations.AddLike(this Kiln.Registry.RegistryEntries<Kiln.Registry.ItemEntry!>! entries, Kiln.Registry.RegistryId id, Kiln.Registry.RegistryId like, Kiln.Registry.RegistryTexts! texts, System.Action<Kiln.Registry.ItemEntry!>! configure) -> void
+[KILNX031]static Kiln.Registry.RegistryEntryOperations.AddLike(this Kiln.Registry.RegistryEntries<Kiln.Registry.PerkEntry!>! entries, Kiln.Registry.RegistryId id, Kiln.Registry.RegistryId like, Kiln.Registry.RegistryTexts! texts, System.Action<Kiln.Registry.PerkEntry!>! configure) -> void
+[KILNX031]static Kiln.Registry.RegistryEntryOperations.SetTexts(this Kiln.Registry.RegistryEntries<Kiln.Registry.BuffEntry!>! entries, string! pattern, Kiln.Registry.RegistryTexts! texts) -> void
+[KILNX031]static Kiln.Registry.RegistryEntryOperations.SetTexts(this Kiln.Registry.RegistryEntries<Kiln.Registry.ItemEntry!>! entries, string! pattern, Kiln.Registry.RegistryTexts! texts) -> void
+[KILNX031]static Kiln.Registry.RegistryEntryOperations.SetTexts(this Kiln.Registry.RegistryEntries<Kiln.Registry.PerkEntry!>! entries, string! pattern, Kiln.Registry.RegistryTexts! texts) -> void
+[KILNX031]static Kiln.Registry.RegistryText.implicit operator Kiln.Registry.RegistryText!(string! text) -> Kiln.Registry.RegistryText!
+[KILNX031]static Kiln.Registry.RegistryTexts.operator !=(Kiln.Registry.RegistryTexts? left, Kiln.Registry.RegistryTexts? right) -> bool
+[KILNX031]static Kiln.Registry.RegistryTexts.operator ==(Kiln.Registry.RegistryTexts? left, Kiln.Registry.RegistryTexts? right) -> bool

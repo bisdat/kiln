@@ -1,1 +1,5 @@
 #nullable enable
+static Kiln.Texts.Of(System.Guid tag, string? language = null) -> string?
+static Kiln.Texts.Of(uint locaId, string? language = null) -> string?
+static Kiln.Texts.Own(System.Guid tag, string? language = null) -> string?
+static Kiln.Texts.Own(uint locaId, string? language = null) -> string?

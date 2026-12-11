@@ -256,6 +256,8 @@ struct EntryState {
     std::vector<std::string> archive;  // BaseModel::Entry::archive: the archive-writer packages that wrote it (a game entry only)
     std::map<std::string, std::set<std::string>> archive_fields;  // BaseModel::Entry::archive_fields: packages named per field
     std::map<std::string, std::string> covers;  // BaseModel::Entry::covers: raw map keys that are a named field's place here
+    TextSlots texts;  // 32.37 lane G: an added entry's shown texts so far (EntryDefinition::texts)
+    std::map<std::string, std::vector<std::string>> texts_by;
     // The packages named on `field`, in run order: each whole-entry package, and each per-field one whose fields hold it.
     std::vector<std::pair<std::string, bool>> archive_for(const std::string& field) const {
         std::vector<std::pair<std::string, bool>> out;
@@ -1148,6 +1150,51 @@ bool value_fits(const Value& v, const FieldSpec& f, std::string* why, bool eleme
 // The field an edit's report lines name: its Kiln field, or its first raw path's chain.
 std::string edit_field(const Edit& e) { return e.raw.empty() ? e.field : raw_field(e.raw.front().key); }
 
+// 32.37 lane G: an alter or final edit of the shown texts of the entries it selects. Only an entry a mod added through the registry
+// takes it (its definition carries the texts: the start's own, so a later entry point's edit is RestartRequired, registry_live.cpp): a
+// game entry's texts are the game's loca tags, shared with whatever else names them, and an entry an older front-end defined (a
+// block, NewContent.Register, kiln.gamedata define) has the texts its definition gives. All or nothing over the selection (an entry
+// point's per-entry edit refuses that entry alone). A later edit's languages replace those languages of the slot; the others stay.
+void run_texts(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const std::vector<std::string>* resolved) {
+    const RegistrySpec* reg = c.schema.registry(e.registry);
+    for (const auto& [slot, t] : e.texts)
+        if (!reg->texts.count(slot)) return refuse(c, w, e, e.registry + ": its entries take no " + slot);
+    std::vector<std::string> ids;
+    if (resolved) {
+        for (const std::string& id : *resolved)
+            if (const EntryState* x = s.entry(e.registry, id); x && !x->removed) ids.push_back(id);
+    } else {
+        std::string why, dropped_by;
+        if (!select(StateView(s, &c.schema), c.schema, s, e.registry, e.select, &ids, &why, &dropped_by)) return refuse(c, w, e, why);
+        if (!dropped_by.empty()) return;
+    }
+    std::vector<std::string> take;
+    for (const std::string& id : ids) {
+        const EntryState* x = s.entry(e.registry, id);
+        if (!x) continue;
+        std::string why;
+        if (!x->added) why = e.registry + " " + id + " is a game entry: its name and description are the game's own texts (shared with what "
+                             "else names them), which the registry does not change; add an entry like it with its own";
+        else if (x->adopted) why = e.registry + " " + id + " was defined by an older front-end (a block, NewContent.Register, kiln.gamedata "
+                                   "define): its name and description are its definition's; change them there";
+        if (why.empty()) {
+            take.push_back(id);
+            continue;
+        }
+        c.failed_id = id;
+        if (!e.per_entry) return refuse(c, w, e, why);
+        refuse(c, w, e, why);
+    }
+    (void)report;
+    for (const std::string& id : take) {
+        EntryState* x = s.entry(e.registry, id);
+        for (const auto& [slot, t] : e.texts) {
+            for (const auto& [lang, text] : t) x->texts[slot][lang] = text;
+            x->texts_by[slot].push_back(w.mod);
+        }
+    }
+}
+
 // One edit at its mod's turn on state s. resolved: the entries a final edit named on its mod's own copy (else resolved here).
 void run_edit(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const std::vector<std::string>* resolved) {
     const RegistrySpec* reg = c.schema.registry(e.registry);
@@ -1190,6 +1237,14 @@ void run_edit(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const 
                 n.base[it->first.field] = it->second.result;
         }
         for (const auto& [f, v] : defined) n.base[f->name] = v;
+        // 32.37 lane G: its shown texts (a copy of another added entry starts from that one's, as its values do)
+        if (!n.like.empty())
+            if (const EntryState* l = s.entry(e.registry, n.like); l && l->added && !l->adopted) n.texts = l->texts;
+        for (const auto& [slot, t] : e.texts) {
+            if (!reg->texts.count(slot)) return refuse_add(e.registry + ": its entries take no " + slot + "; the entry is not added");
+            n.texts[slot] = t;
+            n.texts_by[slot] = {w.mod};
+        }
         s.add_entry(e.registry, std::move(n));
         if (report) c.out.added.push_back({e.registry, e.add_id});
         c.adders[{e.registry, e.add_id}] = {w.mod, w.source, e.n};
@@ -1206,6 +1261,7 @@ void run_edit(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const 
         return;
     }
     if (w.stage == Stage::Add) return refuse(c, w, e, "stage add adds entries; field edits belong in alter or final");
+    if (e.entry == EntryOp::None && !e.texts.empty()) return run_texts(c, s, w, e, report, resolved);
     if (e.entry != EntryOp::Remove && e.raw.empty() && !reg->field(e.element.on ? e.element.list : e.field)) return refuse(c, w, e, e.registry + " has no field \"" + e.field + "\"");
     if (e.entry == EntryOp::None && e.raw.empty() && !e.map_key) {
         std::string why;
@@ -1978,7 +2034,8 @@ static Result compose_impl(const Schema& schema, const BaseModel& base, const st
                 if (e.entry == EntryOp::Add) return refuse(c, w, e, "an entry is added in stage add");
                 const RegistrySpec* reg = schema.registry(e.registry);
                 if (!reg) return refuse(c, w, e, "no registry \"" + e.registry + "\"");
-                if (e.entry != EntryOp::Remove && e.raw.empty() && !reg->field(e.element.on ? e.element.list : e.field)) return refuse(c, w, e, e.registry + " has no field \"" + e.field + "\"");
+                if (e.entry != EntryOp::Remove && e.raw.empty() && e.texts.empty() && !reg->field(e.element.on ? e.element.list : e.field))
+                    return refuse(c, w, e, e.registry + " has no field \"" + e.field + "\"");
                 std::vector<std::string> ids;
                 std::string why, dropped_by;
                 if (!select(StateView(scratch, &schema), schema, scratch, e.registry, e.select, &ids, &why, &dropped_by)) return refuse(c, w, e, why);
@@ -2023,6 +2080,8 @@ static Result compose_impl(const Schema& schema, const BaseModel& base, const st
             }
             d.mod = adder->second.mod; d.source = adder->second.source; d.n = adder->second.n;
             d.traits = e->traits;
+            d.texts = e->texts;
+            d.texts_by = e->texts_by;
             d.constructor_values = constructors.at(ref);
             d.values = e->base;
             for (auto f = s.fields.lower_bound({ref.registry, ref.id, ""}); f != s.fields.end() && f->first.registry == ref.registry && f->first.id == ref.id; ++f)

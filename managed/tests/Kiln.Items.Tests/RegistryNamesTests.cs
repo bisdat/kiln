@@ -67,6 +67,23 @@ public sealed class RegistryNamesTests : IDisposable
         Assert.Equal(("Stout Logs", DisplayNameSource.Derived), DisplayNames.Entry("items", "my-mod:stout_logs"));
     }
 
+    // 0.2.0-dev.32.37 (lane G): an item a registry add made is found by its Kiln id (its definition's registryId) and named by the
+    // name its add gave it; without one (and no readable text of its like item) by its Kiln id, never its internal debug name
+    [Fact]
+    public void A_registry_added_item_is_named_by_its_given_name_else_by_its_kiln_id()
+    {
+        var lance = new ItemId(0x7a000001);
+        var plain = new ItemId(0x7a000002);
+        ItemRegistryNames.ListOverride = () => [Info(Logs, "Material_T1_Wood_Logs"), Info(lance, "Kiln_Registry_items_aaaa"), Info(plain, "Kiln_Registry_items_bbbb")];
+        DefinedNames.RegistryItemOverride = id => id switch { "my-mod:frost_lance" => lance.Value, "my-mod:plain_logs" => plain.Value, _ => null };
+        DefinedNames.Override = (id, _) => id == lance.Value ? "Frost Lance" : null;
+        ItemRegistryNames.Register();
+        Assert.Equal(lance.Value, ItemRegistryNames.IdOf("my-mod:frost_lance"));
+        Assert.Equal(("Frost Lance", DisplayNameSource.Mod), DisplayNames.Entry("items", "my-mod:frost_lance"));
+        Assert.Null(ItemRegistryNames.Item("my-mod:plain_logs"));
+        Assert.Equal(("Plain Logs", DisplayNameSource.Derived), DisplayNames.Entry("items", "my-mod:plain_logs"));
+    }
+
     [Fact]
     public void A_station_is_named_by_its_item_else_by_its_workshop_s_text()
     {

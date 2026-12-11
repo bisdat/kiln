@@ -515,6 +515,59 @@ rather than claiming an unapplied hide. Dedicated-server and synthetic-memory te
 already-equipped save round trips or multiplayer parity. Existing content synchronization/look-alike rules still apply; vanilla
 clients do not acquire Kiln registry views merely by joining a Kiln server.
 
+### Names and descriptions of added entries
+
+Since 0.2.0-dev.32.37, an entry a mod adds to `items`, `perks` or `buffs` takes its own **name** and **description** (the
+registries whose page lists "Shown texts" under Entries). Each is a text in every language, or one per language with the same
+language keys kiln.content's definitions use (`"en"`, `"de"`, `"pt-BR"`, `"*"` for every language; case and `_` or `-` do not
+matter). The game's language picks its own key, then its primary language (`pt` for `pt-br`), then `en`, then `*`.
+
+```json
+{ "format": 1, "registry": {
+  "add": [
+    { "registry": "items", "entry": "add", "id": "my-mod:frost_lance", "like": "game:ammo_t1_spell_ice_bolt_lvl5",
+      "name": { "en": "Frost Lance", "de": "Frostlanze" }, "description": "A lance of ice that slows what it hits." },
+    { "registry": "perks", "entry": "add", "id": "my-mod:venom", "like": "game:perk_poison", "name": "Venom" } ],
+  "alter": [
+    { "registry": "items", "select": "my-mod:frost_lance", "name": { "fr": "Lance de givre" } } ] } }
+```
+
+```csharp
+if (Capabilities.Is("registry.items.add"))
+    registry.Add(stage => stage.Items.AddLike(new("my-mod:frost_lance"), new("game:ammo_t1_spell_ice_bolt_lvl5"),
+        new RegistryTexts { Name = new("Frost Lance") { ["de"] = "Frostlanze" }, Description = "A lance of ice that slows what it hits." },
+        item => item.ManaCost = 20));
+registry.Alter(stage => stage.Items.SetTexts("my-mod:frost_lance", new RegistryTexts { Name = new() { ["fr"] = "Lance de givre" } }));
+```
+
+- **Where they show.** On a Kiln client, wherever the game shows the entry's own text: an item's name and description in its
+  tooltip, the inventory, crafting and the HUD; a perk's in the item tooltip that lists it; a buff's on the HUD's status icons.
+  They go the way kiln.content's new items' names go: the added entry's definition carries them, its clone gets loca tags of its
+  own, and Kiln's loca hooks answer those tags in the player's language. The content sync carries the definition, so a joined
+  Kiln client shows the server's texts.
+- **Default.** A name or description a mod leaves out is the like entry's own: the copy keeps its like entry's loca tag, so the
+  game shows that text in the player's language (a copy of Fireball I is named "Fireball I"). Kiln adds no "(copy)" suffix.
+  The entry's `DisplayName` (the registry's and the launcher's) is the given name, else the like entry's text where Kiln can
+  read it (Kiln's catalog on a dedicated server), else a name made from the entry's Kiln id (`my-mod:frost_lance` is
+  "Frost Lance"): never empty.
+- **Changing them.** An `alter` or `final` edit with `select` and `name` / `description` (no `field`; C#: `SetTexts`) changes the
+  texts of the entries it selects that a mod added through the registry, this mod's or another's. A language it gives replaces
+  that language; the others stay. Load order decides, as for fields; registry.json's `added` rows list the result (`texts`) and
+  every mod that wrote each one (`textsBy`). A **game entry** is refused with the reason (its texts are the game's loca tags,
+  shared with whatever else names them): add an entry like it with its own. An entry an older front-end defined (a block,
+  `NewContent.Register`, `kiln.gamedata` define) is refused too: its texts are its definition's, so change them there (a block's
+  `Name` and `Description` already reach the same loca path, once). A selection with one such entry is refused whole.
+- **When.** GameStart, with the add: the definition carries the texts, so a later entry point's edit of them (WorldLoad, a
+  `Registries.Change`) is `RestartRequired`.
+- **Vanilla clients** never see an added entry (they have no definition of it), so they show none of these texts; a vanilla
+  client in a world where a player holds the item sees what it sees of any mod's item.
+- **Reading them back.** registry.json's `added` row (`texts`, `textsBy`); the entry's `DisplayName`; and on either side,
+  `Texts.Of(tag, language)` / `Texts.Own(tag, language)` (Kiln.Content) for a loca tag: Kiln's own text of the tag first (the
+  texts mods give), then the game's. Native code: kiln.content's `own_text`.
+- `creatures` and the other registries take no texts: a creature copy shows its like creature's name (the game reads a
+  creature's name from its template's components; kiln.gamedata's template clones name such a component's text by tag), and a
+  recipe shows its output's name.
+
 ### Explicit changes and ready
 
 Inside a loaded mod callback on the active world's thread:

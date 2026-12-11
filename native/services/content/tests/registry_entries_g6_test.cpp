@@ -287,6 +287,54 @@ void guarding() {
        "given_at_add names the three definition fields only");
 }
 
+// 32.37 lane G: an added item's, perk's and buff's shown texts lower into the body its back-end takes (kiln.content's item definition,
+// kiln.gamedata's clone): "displayName" / "description" for every language, "texts" per language; without them the body says nothing
+// (the clone keeps its like entry's loca tag); another mod's alter of them is in the body too
+void texts_lowering() {
+    RegistryLive in = g6_live();
+    auto schema = std::make_shared<registry::Schema>(*in.schema);
+    for (const char* r : {"items", "perks", "buffs"}) schema->registries[r].texts = {"name", "description"};
+    in.schema = schema;
+    in.mods = {g6_mod(in, "a", {
+                   {{"registry", "items"}, {"entry", "add"}, {"id", "a:lance"}, {"like", "game:wood"},
+                    {"name", {{"*", "Frost Lance"}, {"de", "Frostlanze"}}}, {"description", "A lance of ice."}},
+                   {{"registry", "items"}, {"entry", "add"}, {"id", "a:plain"}, {"like", "game:wood"}},
+                   {{"registry", "perks"}, {"entry", "add"}, {"id", "a:venom"}, {"like", "game:perk_poison"}, {"name", "Venom"}},
+                   {{"registry", "buffs"}, {"entry", "add"}, {"id", "a:chill"}, {"like", "game:buff_5f5d2f5c"}, {"description", {{"en", "Cold."}}}}}),
+               g6_mod(in, "b", {{{"registry", "items"}, {"select", "a:lance"}, {"name", {{"fr", "Lance de givre"}}}}}, "alter")};
+    compose_into(in);
+    for (const auto& [ref, d] : in.result.definitions) {
+        const std::string guid = fake_guid(ref.registry, ref.id);
+        uint8_t g[16];
+        guid_parse(guid, g);
+        in.ids[ref.registry + "|" + ref.id] = guid, in.nums[ref.registry + "|" + ref.id] = fnv1a(g, 16);
+    }
+    std::string why;
+    auto lower = [&](const char* reg, const char* id) {
+        why.clear();
+        return registry_entry_definition({reg, id}, in.result.definitions.at({reg, id}), in, &why);
+    };
+    const json item = lower("items", "a:lance");
+    g6(sv(item, "displayName") == "Frost Lance" && sv(item, "description") == "A lance of ice." &&
+           at(item, "texts") == json::parse(R"({"de": {"name": "Frostlanze"}, "fr": {"name": "Lance de givre"}})"),
+       "an added item's texts are kiln.content's displayName, description and texts per language, another mod's alter included: " + item.dump() + why);
+    const json plain = lower("items", "a:plain");
+    g6(plain.is_object() && !plain.contains("displayName") && !plain.contains("description") && !plain.contains("texts"),
+       "an added item without texts says none (its clone keeps the like item's loca tags: the default name): " + plain.dump());
+    const json perk = lower("perks", "a:venom");
+    g6(sv(perk, "displayName") == "Venom" && !perk.contains("description"), "a perk clone takes its name: " + perk.dump() + why);
+    const json buff = lower("buffs", "a:chill");
+    g6(at(buff, "texts") == json::parse(R"({"en": {"description": "Cold."}})") && !buff.contains("displayName"),
+       "a buff clone takes a description per language: " + buff.dump() + why);
+    // the report lists them with their writers
+    const json report = registry::report_json(*in.schema, in.result, registry::ReportMeta{});
+    bool listed = false;
+    for (const json& row : report["added"])
+        if (row.value("id", "") == "a:lance")
+            listed = row["texts"]["name"]["fr"] == "Lance de givre" && row["textsBy"]["name"] == json::array({"a", "b"});
+    g6(listed, "registry.json's added row has the texts and who wrote them: " + report["added"].dump());
+}
+
 void preparing() {
     RegistryLive in = g6_live();
     in.mods = {g6_mod(in, "a", {
@@ -1018,6 +1066,7 @@ int main() {
         if (!registry::map::load_dir(KILN_REGMAP_DIR, "server", "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2", g_regmap.get(), &errors)) g_regmap.reset();
     }
     lowering();
+    texts_lowering();
     guarding();
     preparing();
     adopting();

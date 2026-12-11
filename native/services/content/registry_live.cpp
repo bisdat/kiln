@@ -5466,6 +5466,11 @@ Submission parse_submission(const SubmitContext& c, const std::string& ir) {
             reason = "RestartRequired: this start runs on the rolled-back registry plan " + in.rollback.substr(0, 12) + ", which leaves mod " + c.mod +
                      " out (registry.json rollback.leftOut); its registry edits apply after kilnctl registry rollback --clear and a restart";
         } else if (edit.entry != registry::EntryOp::None || !edit.raw.empty()) reason = "live changes use mapped Kiln fields, not entry add/remove or raw game paths";
+        else if (!edit.texts.empty()) {
+            // 32.37 lane G: an added entry's name and description are its definition's, made once per start
+            s.restart = true;
+            reason = "RestartRequired: " + edit.registry + " names and descriptions are given at GameStart (the added entry's definition carries them); restart the game to change them";
+        }
         else if (field && field->applies == registry::Applies::Restart) { s.restart = true; reason = "RestartRequired: " + edit.registry + "." + field->name + " is read at game start"; }
         else if (field && !in.decoded.count(edit.registry + "." + field->name)) { s.restart = true; reason = "RestartRequired: the base did not read " + edit.registry + "." + field->name + " at start"; }
         if (reason.empty()) return false;

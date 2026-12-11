@@ -115,6 +115,56 @@ public sealed unsafe class ContentTextTests : FakeTableTest
         Assert.Equal(h, id);
     }
 
+    // own_text (0.2.0-dev.32.37, lane G): Kiln's own texts by loca tag, any side; Texts.Of asks them first
+    private static readonly Dictionary<(uint, string), string> Own = new();
+    private static string? _lastLanguage;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeOwnText(uint id, NativeStr language, byte* buf, nuint cap, nuint* len)
+    {
+        _lastLanguage = language.ToString();
+        *len = 0;
+        if (!Own.TryGetValue((id, _lastLanguage), out var s) && !Own.TryGetValue((id, ""), out s)) return ContentNative.NotFound;
+        var b = Encoding.UTF8.GetBytes(s);
+        *len = (nuint)b.Length;
+        if (buf != null && cap > 0)
+        {
+            var n = Math.Min(b.Length, (int)cap - 1);
+            for (var i = 0; i < n; i++) buf[i] = b[i];
+            buf[n] = 0;
+        }
+        return buf != null && cap > (nuint)b.Length ? ContentNative.Ok : ContentNative.BufferTooSmall;
+    }
+
+    [Fact]
+    public void Kilns_own_text_answers_by_language_and_comes_before_the_games()
+    {
+        Own.Clear();
+        _t->OwnText = &FakeOwnText;
+        Own[(0x1234, "")] = "Frost Lance";
+        Own[(0x1234, "de")] = "Frostlanze";
+        Assert.True(ContentNative.HasOwnText(_t));
+        Assert.Equal("Frost Lance", Texts.Own(0x1234));
+        Assert.Equal("Frostlanze", Texts.Own(0x1234, "de"));
+        Assert.Equal("de", _lastLanguage);
+        Assert.Equal("Frostlanze", Texts.Of(0x1234, "de"));  // Kiln's own text first
+        Assert.Null(Texts.Own(0xbe5b2600));                    // the game's tag: none of Kiln's
+        Assert.Null(Texts.Own(0));
+        Assert.Throws<ArgumentException>(() => Texts.Own(0x1234, "e n"));
+        var longText = string.Concat(Enumerable.Repeat("Ä Lore. ", 400));
+        Own[(0x5678, "")] = longText;
+        Assert.Equal(longText, Texts.Own(0x5678));
+    }
+
+    [Fact]
+    public void An_older_table_has_no_own_text()
+    {
+        _t->Header = new ServiceHeader { Size = (uint)Marshal.OffsetOf<ContentNative.Table>(nameof(ContentNative.Table.OwnText)), Version = 4 };
+        _t->OwnText = &FakeOwnText;
+        Assert.False(ContentNative.HasOwnText(_t));
+        Assert.Null(Texts.Own(0x1234));
+    }
+
     [Fact]
     public void Pending_is_not_available_and_has_no_language()
     {

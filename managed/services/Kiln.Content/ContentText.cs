@@ -157,6 +157,29 @@ public static unsafe partial class Content
 
     private const int MaxTextBytes = 1 << 20;
 
+    // own_text (0.2.0-dev.32.37): the text Kiln itself gives a loca tag (new content's names and descriptions, a registry entry's,
+    // kiln.gamedata clones'), any thread, any side; null when none or when this kiln.content has no own_text (Texts.Own).
+    internal static string? OwnTextCore(uint locaId, string? language)
+    {
+        var t = T;
+        if (t == null || locaId == 0 || !ContentNative.HasOwnText(t)) return null;
+        using var key = new ContentNative.Utf8(language ?? "");
+        nuint len = 0;
+        var small = stackalloc byte[512];
+        var rc = t->OwnText(locaId, key.Str, small, 512, &len);
+        if (rc == ContentNative.Ok) return Encoding.UTF8.GetString(small, (int)len);
+        if (rc == ContentNative.BufferTooSmall && len > 0 && len < MaxTextBytes)
+        {
+            var big = new byte[(int)len + 1];
+            fixed (byte* b = big)
+            {
+                rc = t->OwnText(locaId, key.Str, b, (nuint)big.Length, &len);
+                if (rc == ContentNative.Ok) return Encoding.UTF8.GetString(b, (int)len);
+            }
+        }
+        return null;
+    }
+
     internal static string? TextCore(uint locaId, bool throwOnWrongThread)
     {
         var t = T;

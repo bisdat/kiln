@@ -207,7 +207,74 @@
                 ]
               },
               "description": "Absolute values of Kiln fields for the new entry."
+            },
+            "name": {
+              "$ref": "#/$defs/text",
+              "description": "The new entry's shown name (since 0.2.0-dev.32.37; registries whose schema lists entry.texts). Left out: its like entry's."
+            },
+            "description": {
+              "$ref": "#/$defs/text",
+              "description": "The new entry's shown description (since 0.2.0-dev.32.37). Left out: its like entry's."
             }
+          }
+        },
+        {
+          "title": "texts edit (stage alter or final)",
+          "description": "The shown name and description of the selected entries (since 0.2.0-dev.32.37): entries a mod added through the registry only (a game entry's or an older front-end's are refused). A language given replaces that language; the others stay. GameStart only: a later entry point's is RestartRequired.",
+          "required": [
+            "select"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "name"
+              ]
+            },
+            {
+              "required": [
+                "description"
+              ]
+            }
+          ],
+          "properties": {
+            "select": {
+              "$ref": "#/$defs/selector"
+            },
+            "name": {
+              "$ref": "#/$defs/text"
+            },
+            "description": {
+              "$ref": "#/$defs/text"
+            }
+          },
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "field"
+                ]
+              },
+              {
+                "required": [
+                  "raw"
+                ]
+              },
+              {
+                "required": [
+                  "entry"
+                ]
+              },
+              {
+                "required": [
+                  "exclusive"
+                ]
+              },
+              {
+                "required": [
+                  "yield"
+                ]
+              }
+            ]
           }
         },
         {
@@ -227,6 +294,27 @@
         }
       ],
       "unevaluatedProperties": false
+    },
+    "text": {
+      "description": "A shown text (since 0.2.0-dev.32.37): in every language, or {\"<language>\": \"text\"} (\"en\", \"de\", \"pt-BR\", \"*\" for every language; case and _ or - do not matter); the game's language picks its own key, then its primary language, then en, then *. Not empty, at most 4096 bytes.",
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {
+            "pattern": "^(\\*|[A-Za-z0-9][A-Za-z0-9_-]{1,11})$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ]
     },
     "id": {
       "type": "string",

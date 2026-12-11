@@ -109,6 +109,57 @@ public static class RegistryEntryOperations
     {
         ArgumentNullException.ThrowIfNull(entries); entries.AddLikeCore(id, like, configure);
     }
+    /// <summary>Adds a new item as <see cref="AddLike(RegistryEntries{ItemEntry}, RegistryId, RegistryId, Action{ItemEntry})"/> does,
+    /// with its own name and description (<paramref name="texts"/>; one left null shows the like item's): Kiln clients show them in
+    /// tooltips, the inventory, crafting and the HUD. Since 0.2.0-dev.32.37.</summary>
+    /// <example><code>stage.Items.AddLike(new("my-mod:frost_lance"), new("game:ammo_t1_spell_ice_bolt_lvl5"),
+    ///     new RegistryTexts { Name = new("Frost Lance") { ["de"] = "Frostlanze" }, Description = "A lance of ice." }, item =&gt; { });</code></example>
+    /// <exception cref="ArgumentException"><paramref name="texts"/> gives neither a name nor a description.</exception>
+    [RequiresCapability("registry.items.add")]
+    public static void AddLike(this RegistryEntries<ItemEntry> entries, RegistryId id, RegistryId like, RegistryTexts texts, Action<ItemEntry> configure)
+    {
+        ArgumentNullException.ThrowIfNull(entries); ArgumentNullException.ThrowIfNull(texts); entries.AddLikeCore(id, like, configure, texts: texts);
+    }
+    /// <summary>Adds a perk like a game perk with its own name and description (one left null shows the like perk's): Kiln clients
+    /// show them where the game shows the perk's (an item's tooltip). Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException"><paramref name="texts"/> gives neither a name nor a description.</exception>
+    [RequiresCapability("registry.perks.add")]
+    public static void AddLike(this RegistryEntries<PerkEntry> entries, RegistryId id, RegistryId like, RegistryTexts texts, Action<PerkEntry> configure)
+    {
+        ArgumentNullException.ThrowIfNull(entries); ArgumentNullException.ThrowIfNull(texts); entries.AddLikeCore(id, like, configure, texts: texts);
+    }
+    /// <summary>Adds a buff like a game buff with its own name and description (one left null shows the like buff's): Kiln clients
+    /// show them where the game shows the buff's (the HUD's status icons). Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException"><paramref name="texts"/> gives neither a name nor a description.</exception>
+    [RequiresCapability("registry.buffs.add")]
+    public static void AddLike(this RegistryEntries<BuffEntry> entries, RegistryId id, RegistryId like, RegistryTexts texts, Action<BuffEntry> configure)
+    {
+        ArgumentNullException.ThrowIfNull(entries); ArgumentNullException.ThrowIfNull(texts); entries.AddLikeCore(id, like, configure, texts: texts);
+    }
+    /// <summary>Changes the name and description of the items <paramref name="pattern"/> selects (an id or a glob), in the alter or
+    /// final pass: items a mod added through the registry, this mod's or another's. A text left null stays as it is; a language a
+    /// later edit gives replaces that language only. A game item, or one an older API or a block defined, is refused with the reason
+    /// (its texts are the game's, or its definition's). GameStart only: a later entry point's edit is RestartRequired, since the
+    /// added item's definition carries its texts. Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException"><paramref name="texts"/> gives neither a name nor a description.</exception>
+    public static void SetTexts(this RegistryEntries<ItemEntry> entries, string pattern, RegistryTexts texts)
+    {
+        ArgumentNullException.ThrowIfNull(entries); entries.SetTextsCore(pattern, texts);
+    }
+    /// <summary>Changes the name and description of the perks <paramref name="pattern"/> selects, as
+    /// <see cref="SetTexts(RegistryEntries{ItemEntry}, string, RegistryTexts)"/> does for items. Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException"><paramref name="texts"/> gives neither a name nor a description.</exception>
+    public static void SetTexts(this RegistryEntries<PerkEntry> entries, string pattern, RegistryTexts texts)
+    {
+        ArgumentNullException.ThrowIfNull(entries); entries.SetTextsCore(pattern, texts);
+    }
+    /// <summary>Changes the name and description of the buffs <paramref name="pattern"/> selects, as
+    /// <see cref="SetTexts(RegistryEntries{ItemEntry}, string, RegistryTexts)"/> does for items. Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException"><paramref name="texts"/> gives neither a name nor a description.</exception>
+    public static void SetTexts(this RegistryEntries<BuffEntry> entries, string pattern, RegistryTexts texts)
+    {
+        ArgumentNullException.ThrowIfNull(entries); entries.SetTextsCore(pattern, texts);
+    }
     /// <summary>Hides matching items from loot, drops and recipes. Copies already in inventories, equipment or containers stay usable.
     /// Refused whole for an item when drop exclusion is unproven or would leave an unsafe all-zero group.</summary>
     [RequiresCapability("registry.items.remove")]

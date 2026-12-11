@@ -1266,6 +1266,26 @@ if (Content.TextAvailable)                                   // false on a dedic
   `header.size`); `text` answers `KILN_ERR_WRONG_THREAD` off the main thread and `KILN_ERR_UNAVAILABLE` where the row is not
   available.
 
+### Kiln's own texts on either side: `Texts.Of` and `Texts.Own` (since 0.2.0-dev.32.37)
+The names and descriptions mods give new content (a definition's `displayName` / `description` / `texts`, a registry entry's
+add, a perk or buff clone's texts) are kept by kiln.content on a dedicated server too; only a client shows them. Two lookups
+read them by loca tag, on any thread and either side:
+
+```csharp
+var tag = Texts.TagOf(nameGuid);                 // a LocaTag GUID, e.g. an item's ItemInfo name
+string? mine = Texts.Own(tag, "de");             // Kiln's own text alone: "Frostlanze", or null (the tag is the game's)
+string? any  = Texts.Of(tag, "de");              // Kiln's own text, else the game's table of that language, else English
+```
+
+- `Texts.Own(tag, language)`: Kiln's own text of the tag, picked as the game's UI picks it (that key, its primary language,
+  `en`, then the every-language text); `language` null: English or the every-language text. Null when Kiln gives the tag
+  none. `ArgumentException` for a language that is no key.
+- `Texts.Of(tag, language)`: `Own` first, then `Content.TextIn` (the client's tables; a dedicated server's Kiln catalog in
+  English), then the catalog's English. An entry a mod added without a name of its own keeps its like entry's tag, so this gives
+  the like entry's text: the default name. Never waits.
+- C: `own_text(loca_id, language, buffer, cap, out_len)` in `kiln_content.h` (appended to v4, check `header.size`):
+  `KILN_ERR_NOT_FOUND` when Kiln gives the id no text in that language nor a fallback.
+
 ### Languages and item names from any thread (C, since 0.2.0-dev.32.17)
 The game keeps two text tables: the selected language's (the settings' choice) and a fallback language's (En_Us,
 written when the game makes its text pool). Its lookup searches the selected table first, then the fallback one; a

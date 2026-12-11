@@ -136,6 +136,7 @@ Selectors ask for these with `has` / `hasNot`.
 
 - Add (stage add, id `<your mod id>:<name>`): yes.
 - Add requires GameStart and an explicit present Kiln `like` id; clone chains end at a game entry. Kiln retains the stable identity and pins the structural base install-wide. Use a new id for an incompatible base.
+- Shown texts (since 0.2.0-dev.32.37): an add takes `name` and `description`, a text in every language or per language (`{"en": ..., "de": ...}`); without them the entry shows its like entry's. An alter or final edit with `select` and no field changes them on entries a mod added. [Names and descriptions](README.md#names-and-descriptions-of-added-entries).
 - Remove (hidden): GameStart only. Retains records and usable saved copies in inventory, equipment and containers; hides random loot and dependent recipes, and disables direct-drop slots without resizing. Whole removal is refused for unproven drop/recipe dependencies, missing group metadata or a group with no surviving spawnable stack. Removal wins later registry chance/weight conflicts.
 - Raw game paths in edits (the Advanced tier): allowed.
 
@@ -152,6 +153,10 @@ a field and an operation:
 - Add and remove an item (GameStart only): `{"registry": "items", "entry": "add", "id": "my-mod:crate", "like": "game:material_t1_wood_logs",
   "fields": {"maxStack": 50}}` in `add`, and `{"registry": "items", "entry": "remove", "select": {"id": "..."}}`.
   What removal hides and what it keeps: [entry add and remove](README.md#entry-add-and-remove-gamestart-only).
+- An added item's own name and description (since 0.2.0-dev.32.37): `"name"` and `"description"` on the add, a text in every
+  language or per language (`{"en": "Frost Lance", "de": "Frostlanze"}`); left out, the copy shows its like item's. An alter
+  or final edit with `select` and `name` / `description` and no `field` changes them on items a mod added, this mod's or
+  another's (a game item's are refused): [names and descriptions](README.md#names-and-descriptions-of-added-entries).
 
 The gear numbers (`power`, `speed`, `damage.*`, `armor.*`) are what the tooltip shows at `levels.min`; Kiln solves the
 game's own factors for them. A data pack's older `gear` section says the same things by other names
@@ -264,6 +269,16 @@ stage.Items["game:weapon_t1_2h_greatsword_01"].AttackSpeed = 1.25;   // 25 % fas
 stage.Items["game:weapon_t1_2h_greatsword_01"].Configs.Set(0x7a1297c6, 0.08);  // any equipment bonus, added where it is missing
 ```
 
+An added item's own name and description (since 0.2.0-dev.32.37; a text left out shows the like item's), and another mod's item
+renamed in French:
+
+```csharp
+if (Capabilities.Is("registry.items.add"))                                   // in Add, at GameStart
+    stage.Items.AddLike(new("my-mod:frost_lance"), new("game:ammo_t1_spell_ice_bolt_lvl5"),
+        new RegistryTexts { Name = new("Frost Lance") { ["de"] = "Frostlanze" }, Description = "A lance of ice." }, item => item.ManaCost = 20);
+stage.Items.SetTexts("other-mod:*", new RegistryTexts { Name = new() { ["fr"] = "Lance de givre" } });   // in Alter or Final
+```
+
 `stage.Items[id]` is an `ItemEntry`; `Select(pattern)` lists entries by glob. What a read inside the callback shows:
 [C# authoring](README.md#c-authoring-api-0217). To change an item while a world runs, use `Registries.Change(stage => ...)`
 (and `change.Revert()`); to follow a setting, declare the `WorldLoad` point and call
@@ -306,6 +321,9 @@ same way (the item's added configs by their ids, its rows as one list); a vanill
 applied by kiln.combat on the server or the host and reaches joined Kiln clients through kiln.combat's own relay. For a pack with only item edits set `clients` to `kiln`
 (matching tooltips) or `none` (vanilla players welcome; their tooltips differ). Adding or removing an item needs `kiln` at least,
 and `mod` for assets of your own ([choosing clients](README.md#registry-only-packs-choosing-clients)).
+
+An added item's name and description travel in its definition (the content sync), so a joined Kiln client shows the server's
+texts in its own language; a vanilla client has no definition of an added item at all.
 
 ## Known limits
 

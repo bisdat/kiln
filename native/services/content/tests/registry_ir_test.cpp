@@ -5,6 +5,7 @@
 // "[3]" and "[*]" as "[]", and the data pack section {"add" | "alter" | "final": [edits]} lowered to IR batches.
 #include <cstdio>
 #include <string>
+#include <tuple>
 
 #include "../registry/compose.h"
 
@@ -597,6 +598,68 @@ int main() {
         std::vector<Refusal> plain;
         batch(s, "a", "add", R"([{"registry": "balance", "entry": "add", "id": "a:more", "like": "game:balance"}])", &plain);
         CHECK(plain.size() == 1 && plain[0].reason == "balance: entries are not added to this registry", "without a reason the refusal is as before");
+    }
+
+    // 32.37 lane G: an added entry's shown name and description (per language), and an alter or final edit of them on entries a
+    // mod added; a registry that takes none refuses them, and so does a game entry or one an older front-end defined
+    {
+        Schema t = s;
+        t.registries["items"].texts = {"name", "description"};
+        BaseModel tb = b;
+        BaseModel::Entry pot;
+        pot.id = "game:potion";
+        pot.fields["tags"] = Value::of_list({});
+        pot.fields["perks"] = Value::of_list({});
+        tb.registries["items"].push_back(pot);
+        // the IR: a text in every language, a per-language object (keys made lower case, '_' read as '-'), and the round trip
+        const Batch add = batch(t, "a", "add", R"([{"registry": "items", "entry": "add", "id": "a:lance", "like": "game:chest",
+            "name": {"en": "Frost Lance", "pt_BR": "Lanca"}, "description": "Cold."}])");
+        CHECK(add.edits.size() == 1 && add.edits[0].texts.at("name").at("en") == "Frost Lance" && add.edits[0].texts.at("name").at("pt-br") == "Lanca" &&
+                  add.edits[0].texts.at("description").at("*") == "Cold.", "an add's name per language and description in every language");
+        const json round = batch_json(add)["edits"][0];
+        CHECK(round["name"] == json::parse(R"({"en": "Frost Lance", "pt-br": "Lanca"})") && round["description"] == "Cold.",
+              ("batch_json writes the texts back: " + round.dump()).c_str());
+        Batch again;
+        std::vector<Refusal> none;
+        std::string err;
+        CHECK(parse_batch(batch_json(add), t, &again, &none, &err) && none.empty() && again.edits[0].texts == add.edits[0].texts, "and reads them again");
+        // refusals: a registry without texts, an empty text, a bad language key, a field next to texts, texts in stage add without an add
+        for (const auto& [edits, stage, says] : std::vector<std::tuple<std::string, std::string, std::string>>{
+                 {R"([{"registry": "recipes", "entry": "add", "id": "a:r", "like": "game:arrow", "name": "Bolt"}])", "add", "take no name"},
+                 {R"([{"registry": "items", "entry": "add", "id": "a:x", "like": "game:chest", "name": ""}])", "add", "is empty"},
+                 {R"([{"registry": "items", "entry": "add", "id": "a:x", "like": "game:chest", "name": {"e n": "x"}}])", "add", "is not a language key"},
+                 {R"([{"registry": "items", "entry": "add", "id": "a:x", "like": "game:chest", "name": 3}])", "add", "is a text"},
+                 {R"([{"registry": "items", "select": "a:x", "field": "tags", "op": [], "name": "x"}])", "alter", "has no \"field\""},
+                 {R"([{"registry": "items", "select": "a:x", "name": "x", "exclusive": true}])", "alter", "has no \"exclusive\""},
+                 {R"([{"registry": "items", "select": "a:x", "name": "x"}])", "add", "stage add adds entries"},
+                 {R"([{"registry": "items", "entry": "remove", "select": "a:x", "name": "x"}])", "alter", "takes no \"name\""}}) {
+            std::vector<Refusal> r;
+            batch(t, "a", stage, edits, &r);
+            CHECK(r.size() == 1 && r[0].reason.find(says) != std::string::npos, (says + ": " + (r.empty() ? std::string("none") : r[0].reason)).c_str());
+        }
+        // compose: the add's texts, a copy of it starts from them, another mod's alter replaces one language and adds one, a final edit
+        // comes after; the mods that wrote each slot in order
+        const Result r = compose(t, tb, {}, {
+            mod("a", {add, batch(t, "a", "add", R"([{"registry": "items", "entry": "add", "id": "a:lance2", "like": "a:lance"}])")}),
+            mod("b", {batch(t, "b", "alter", R"([{"registry": "items", "select": {"id": "a:lance"}, "name": {"en": "Ice Lance", "de": "Eislanze"}}])"),
+                      batch(t, "b", "final", R"([{"registry": "items", "select": "a:*", "description": {"fr": "Froid."}}])")})});
+        const auto d = r.definitions.find({"items", "a:lance"});
+        CHECK(d != r.definitions.end() && d->second.texts.at("name") == TextSet({{"en", "Ice Lance"}, {"pt-br", "Lanca"}, {"de", "Eislanze"}}) &&
+                  d->second.texts.at("description") == TextSet({{"*", "Cold."}, {"fr", "Froid."}}),
+              "the alter's languages replace those languages, the rest stay; the final adds one");
+        CHECK(d != r.definitions.end() && d->second.texts_by.at("name") == std::vector<std::string>({"a", "b"}) &&
+                  d->second.texts_by.at("description") == std::vector<std::string>({"a", "b"}), "the writers of each slot, in order");
+        const auto d2 = r.definitions.find({"items", "a:lance2"});
+        CHECK(d2 != r.definitions.end() && d2->second.texts.at("name").at("en") == "Frost Lance" && d2->second.texts.at("description").count("fr"),
+              "a copy of an added entry starts from its texts at its add (not the later alter), and the final's glob reaches it too");
+        // a game entry's texts are refused with the reason, the whole edit (the added entry it also selects keeps its texts)
+        const Result g = compose(t, tb, {}, {mod("a", {add, batch(t, "a", "alter", R"([{"registry": "items", "select": "*", "name": "Thing"}])")})});
+        bool game_refused = false;
+        for (const Refusal& x : g.refused) game_refused |= x.reason.find("is a game entry") != std::string::npos;
+        CHECK(game_refused && g.definitions.at({"items", "a:lance"}).texts.at("name").at("en") == "Frost Lance", "a game entry's texts are refused, whole");
+        // an add with no texts: none (the like entry's tag stays); the report lists them for one that has
+        const Result plain = compose(t, tb, {}, {mod("a", {batch(t, "a", "add", R"([{"registry": "items", "entry": "add", "id": "a:plain", "like": "game:potion"}])")})});
+        CHECK(plain.definitions.at({"items", "a:plain"}).texts.empty(), "an add without texts has none (it shows its like entry's)");
     }
 
     // Codex R4-02: a value's text as to_json().dump() writes it, counted without making it (a registry's read refuses a value longer
