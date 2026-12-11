@@ -562,17 +562,18 @@ public sealed class AimEffectsTestMod : Mod
             Info($"fire hit: {r}; health {h0} -> {h1}");
             return (int)(h0 - h1);
         }
+        // a fresh Vukah took no hit of the blast before something of the bot's touched it (run5: four blasts, 0 each): wake it first
+        Info($"wake the Vukah: {await Combat.Damage(vukah, 1, bot.Entity)}");
+        await Steps(30);
         var plain = await FireHit();
-        for (var i = 0; i < 3 && plain == 0; i++)
-        {
-            await Steps(30);
-            plain = await FireHit();  // a Vukah just spawned may not take hits yet
-        }
+        var plain2 = await FireHit();
         var status = Blocks.Find("fire-weakness", Me)!;
         await Abilities.ApplyBuff(vukah, status.Guid, TimeSpan.FromSeconds(60), bot.Entity);
         await Steps(10);
         var has = Abilities.BuffsOf(vukah).Any(b => b.Id == BuffId.Of(status.Guid).Value);
         var weak = await FireHit();
+        var weak2 = await FireHit();
+        Info($"resist: two 20 fire hits without the status took {plain}, {plain2}; with it {weak}, {weak2}");
         Info($"resist: a 20 fire hit dealt {plain} to the Vukah; with resist-fire -0.5 ({(has ? "on" : "not on")} it): {weak}");
         Check(has && plain > 0 && weak > plain, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: {plain} -> {weak}");
         if (Spawn.Exists(vukah)) Spawn.Destroy(vukah);
