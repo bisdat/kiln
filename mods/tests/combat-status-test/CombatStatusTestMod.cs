@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Lab only (0.2.0-dev.32.37, More Spells lane F). Once a lab bot is in the world (run.sh sends one), this mod prints
 // "combat-status-test: PASS|FAIL|INFO ..." and "combat-status-test: done":
-//  - attack kinds: EntityDamagedEvent.Attacks of a Vukah's swing at the bot (Melee), a Scavenger crossbowman's shot
-//    (Ranged) and the game's Fireball explosion made for the bot on a Vukah (Magic);
-//  - a status's onHitDealt: the next hit the bot deals (the fireball again) runs the status's effect once on what it hit,
-//    then the status is taken off (consume), and a later hit runs nothing;
+//  - attack kinds: EntityDamagedEvent.Attacks of the game's own explosions made for the bot on a Vukah (Explosions.Explode,
+//    the vanilla carrier: its AttackCategoryMask is the template's; the Fireball's is [Magic, AoE]), each look logged; a
+//    Vukah's swing at the bot (Melee) and a Scavenger crossbowman's shot (Ranged) when they attack it (a lab bot has no game
+//    client: creatures may never attack it, then INFO, not a result);
+//  - a status's onHitDealt: the next magic hit the bot deals (the fireball again) runs the status's effect once on what it
+//    hit, then the status is taken off (consume), and a later hit runs nothing;
 //  - Abilities.RemoveBuffsTagged(bot, BuffTag.Poison) takes Poisoned off and leaves the Frost Slow on;
 //  - healing received: a Combat.Heal of 20 on the bot with a +100% share (half from Combat.AddHealingReceived, half from a
 //    status block's healing-received while the bot has it) heals 40, and 20 again without them.
@@ -15,7 +17,6 @@ namespace CombatStatusTest;
 
 public sealed class CombatStatusTestMod : Mod
 {
-    private const string Fireball = "31e7c423-2c04-44ef-81ff-584d72fe6c28";   // Explosion_Player_Spell_Fireball_1: [Magic, AoE]
     private const uint Poisoned = 0x5f425faf, FrostSlow = 0x5f5d2f5c;
     private int _pass, _fail;
     private readonly List<EntityDamagedEvent> _damaged = [];
@@ -132,10 +133,11 @@ public sealed class CombatStatusTestMod : Mod
     {
         TopUp(bot);
         var vukah = await Enemy("Enemy_Vukah_Melee", new WorldPosition(at.X + 2, at.Y + 0.5, at.Z));
-        var hit = await WaitHit(e => e.Attacker == vukah && e.Target == bot && e.Amount > 0, 90);
-        Info($"melee: {(hit is null ? "no hit" : $"{hit.Amount} with AttackCategory {hit.AttackCategory} = {hit.Attacks}")}");
-        Check(hit is not null && hit.Attacks.HasFlag(AttackCategories.Melee) && !hit.Attacks.HasFlag(AttackCategories.Ranged | AttackCategories.Magic),
-            $"a Vukah's swing at the bot is a Melee hit on EntityDamagedEvent ({hit?.Attacks})");
+        var hit = await WaitHit(e => e.Attacker == vukah && e.Target == bot && e.Amount > 0, 60);
+        Info($"melee: {(hit is null ? "no swing at the bot in 60 s (no game client)" : $"{hit.Amount} with AttackCategory {hit.AttackCategory} = {hit.Attacks}")}");
+        if (hit is not null)
+            Check(hit.Attacks.HasFlag(AttackCategories.Melee) && (hit.Attacks & (AttackCategories.Ranged | AttackCategories.Magic)) == 0,
+                $"a Vukah's swing at the bot is a Melee hit on EntityDamagedEvent ({hit.Attacks.ToString()})");
         Gone(vukah);
         TopUp(bot);
     }
@@ -143,23 +145,32 @@ public sealed class CombatStatusTestMod : Mod
     private async Task TestRanged(EntityId bot, WorldPosition at)
     {
         var archer = await Enemy("Enemy_Scavenger_Ranger_Crossbow02", new WorldPosition(at.X + 10, at.Y + 0.5, at.Z));
-        var hit = await WaitHit(e => e.Attacker == archer && e.Target == bot && e.Amount > 0, 120);
-        Info($"ranged: {(hit is null ? "no hit" : $"{hit.Amount} with AttackCategory {hit.AttackCategory} = {hit.Attacks}")}");
-        Check(hit is not null && hit.Attacks.HasFlag(AttackCategories.Ranged), $"a Scavenger crossbowman's shot at the bot is a Ranged hit ({hit?.Attacks})");
+        var hit = await WaitHit(e => e.Attacker == archer && e.Target == bot && e.Amount > 0, 60);
+        Info($"ranged: {(hit is null ? "no shot at the bot in 60 s (no game client)" : $"{hit.Amount} with AttackCategory {hit.AttackCategory} = {hit.Attacks}")}");
+        if (hit is not null)
+            Check(hit.Attacks.HasFlag(AttackCategories.Ranged), $"a Scavenger crossbowman's shot at the bot is a Ranged hit ({hit.Attacks.ToString()})");
         Gone(archer);
         TopUp(bot);
     }
 
     private async Task<EntityId> TestMagic(EntityId bot, WorldPosition at)
     {
-        var spot = new WorldPosition(at.X + 25, at.Y + 0.5, at.Z + 25);
+        var spot = new WorldPosition(at.X + 6, at.Y + 0.5, at.Z);
         var target = await Enemy("Enemy_Vukah_Melee", spot);
         await Steps(10);
-        var where = World.Position(target) ?? spot;
-        await Abilities.RunImpact(Guid.Parse(Fireball), where, new ImpactOptions { Root = bot, Tag = "combat-status-test" });
-        var hit = await WaitHit(e => e.Target == target && e.Attacker == bot && e.Amount > 0, 10);
-        Info($"magic: {(hit is null ? "no hit" : $"{hit.Amount} with AttackCategory {hit.AttackCategory} = {hit.Attacks}")}");
-        Check(hit is not null && hit.Attacks.HasFlag(AttackCategories.Magic), $"the game's Fireball explosion made for the bot is a Magic hit ({hit?.Attacks})");
+        foreach (var look in new[] { ExplosionLook.Tnt, ExplosionLook.IceBolt, ExplosionLook.Meteor, ExplosionLook.Fireball })
+        {
+            var since = Hits(_ => true).Count;
+            var r = await Blast(bot, target, look);
+            await Steps(15);
+            List<EntityDamagedEvent> got;
+            lock (_damaged) got = _damaged.Skip(since).Where(e => e.Target == target && e.Amount > 0).ToList();
+            Info($"{look}: {r.Path} via {r.Carrier}: {string.Join(", ", got.Select(e => $"{e.Amount} by {e.Attacker} {e.AttackCategory} = {e.Attacks.ToString()}"))}");
+            if (look == ExplosionLook.Fireball)
+                Check(got.Count > 0 && got.All(e => e.Attacker == bot && e.Attacks.HasFlag(AttackCategories.Magic)),
+                    $"the game's Fireball explosion made for the bot is a Magic hit by the bot on EntityDamagedEvent ({string.Join(", ", got.Select(e => e.Attacks.ToString()))})");
+            if (Combat.GetHealth(target) is { } h && h.Max > 0) Combat.SetHealth(target, h.Max);
+        }
         return target;
     }
 
@@ -168,12 +179,21 @@ public sealed class CombatStatusTestMod : Mod
         if (_empower is null || !World.Exists(target)) { Check(false, "onHitDealt: no status or no target"); return; }
         var buff = BuffId.Of(_empower.Guid);
         Check(BuffTags.Has(buff, new BuffTag("arcane")), "a status block's tags are its buff's (BuffTags.Of)");
+        // the earlier blasts' burns tick on as the bot's hits: wait until the bot deals none for 3 s, or one would use the status
+        var quiet = Stopwatch.StartNew();
+        for (var last = Hits(e => e.Attacker == bot).Count; quiet.Elapsed.TotalSeconds < 60;)
+        {
+            await Steps(90);
+            var now = Hits(e => e.Attacker == bot).Count;
+            if (now == last) break;
+            Info($"the bot still deals hits: {string.Join(", ", Hits(e => e.Attacker == bot).Skip(last).Select(e => $"{e.Amount} {e.Attacks} on {e.Target}"))}");
+            last = now;
+        }
         await Abilities.ApplyBuff(bot, _empower.Guid);
         await Steps(6);
         Check(Abilities.BuffsOf(bot).Any(b => b.Id == buff.Value), "the bot has Empower");
         var since = Hits(_ => true).Count;
-        var where = World.Position(target)!.Value;
-        await Abilities.RunImpact(Guid.Parse(Fireball), where, new ImpactOptions { Root = bot, Tag = "combat-status-test" });
+        await Blast(bot, target, ExplosionLook.Fireball);
         await Steps(30);
         List<EntityDamagedEvent> after;
         lock (_damaged) after = _damaged.Skip(since).Where(e => e.Target == target).ToList();
@@ -182,10 +202,18 @@ public sealed class CombatStatusTestMod : Mod
         Check(effect.Count == 1 && effect[0].Attacker == bot, $"onHitDealt ran its effect once on what the bot hit, with the bot as caster ({effect.Count} effect hit(s))");
         Check(!Abilities.BuffsOf(bot).Any(b => b.Id == buff.Value), "consume: Empower is gone after its one hit");
         since = Hits(_ => true).Count;
-        await Abilities.RunImpact(Guid.Parse(Fireball), World.Position(target) ?? where, new ImpactOptions { Root = bot, Tag = "combat-status-test" });
+        await Blast(bot, target, ExplosionLook.Fireball);
         await Steps(30);
         lock (_damaged) after = _damaged.Skip(since).Where(e => e.Target == target).ToList();
         Check(after.Count > 0 && !after.Any(e => e.Attacks.HasFlag(AttackCategories.Other)), $"a later hit without the status runs nothing ({after.Count} hit(s), none the effect's)");
+    }
+
+    // A game explosion on the target, the bot its owner: its hits are the bot's, with the template's own attack kinds.
+    private static async Task<ExplosionResult> Blast(EntityId bot, EntityId target, ExplosionLook look)
+    {
+        var at = World.Position(target) ?? throw new InvalidOperationException("the target is gone");
+        return await Explosions.Explode(new WorldPosition(at.X, at.Y + 0.5, at.Z),
+            new ExplosionSpec { Radius = 2.5f, Damage = new DamageSetup { Fire = 15 }, Look = look, Owner = bot, Terrain = null });
     }
 
     private async Task TestCleanse(EntityId bot)

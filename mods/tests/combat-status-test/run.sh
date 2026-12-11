@@ -37,6 +37,6 @@ fi
 tools/lab/lab.sh stop "$lab" > "$out/stop.txt" 2>&1
 say "stopped: $(tail -1 "$out/stop.txt")"
 mkdir -p "$out/logs" && cp -a "$dir/kiln/logs/." "$out/logs/" 2>/dev/null
-grep -E 'combat-status-test: (PASS|FAIL|done)' "$out/logs/kiln.log" | sed 's/.*//' | tee "$out/summary.txt"
+grep -E 'combat-status-test: (PASS|FAIL|done)' "$out/logs/kiln.log" | sed 's/.*combat-status-test: //' | tee "$out/summary.txt"
 grep -q 'FAIL' "$out/summary.txt" && rc=1
 exit $rc
