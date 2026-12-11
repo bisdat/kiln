@@ -89,40 +89,66 @@ fn by_name(path: &Path) -> PathBuf {
     out
 }
 
-/// The mod's own folder in the game, when there is one ([module docs](self)); `profile`: the one the mod is in.
-pub fn installed(dirs: &DataDirs, game: &GameInstall, profile: &Profile, kind: ModKind, m: &ProfileMod) -> Option<PathBuf> {
-    // an id Windows cannot hold as a folder name is no folder of the game's
-    if !engine_mods::is_game_folder_name(&m.id) {
-        return None;
-    }
-    let game_dir = game.path.as_path();
-    let route = crate::sfi_routing::route_of(game_dir);
-    let mut found = None;
-    // the folder the engine's plugin reads: Kiln's copy there, or the player's own of the same mod
-    if let Some(p) = engine_mods::game_path_of(dirs, kind, m, game_dir) {
-        found = contained_dir(game_dir, &p);
-    }
-    // ShroudForge's and SET's mods folders: ShroudForge's own config may name one outside the game
-    if found.is_none() && let Some(p) = engine_mods::placed_folder_routed(kind, game_dir, &m.id, &route) {
-        let root = if kind == ModKind::ShroudForge { by_name(&route.sf_mods(game_dir)) } else { game_dir.to_path_buf() };
-        found = contained_dir(&root, &by_name(&p));
-    }
-    // Copy mode: the game runs a copy of every enabled mod under kiln/profiles
-    if found.is_none() && crate::game::path_mode(game, dirs).is_ok_and(|mode| mode == PathMode::Copy) {
-        let copy = game_dir.join(crate::paths::game::COPY_PROFILES).join(&profile.id).join(kind.as_str()).join(&m.id);
-        found = contained_dir(game_dir, &copy);
-    }
-    found
+/// What every mod of one answer shares: ShroudForge's route (kiln.json, read once and only when a ShroudForge or SET mod
+/// asks) and whether the game runs Copy mode.
+struct Ctx<'a> {
+    dirs: &'a DataDirs,
+    game: &'a GameInstall,
+    profile: &'a Profile,
+    route: std::cell::OnceCell<crate::sfi_routing::Route>,
+    copy: bool,
 }
 
-/// Where each mod of `profile` is in `game`.
+impl<'a> Ctx<'a> {
+    fn new(dirs: &'a DataDirs, game: &'a GameInstall, profile: &'a Profile) -> Self {
+        let copy = crate::game::path_mode(game, dirs).is_ok_and(|mode| mode == PathMode::Copy);
+        Ctx { dirs, game, profile, route: std::cell::OnceCell::new(), copy }
+    }
+
+    fn installed(&self, kind: ModKind, m: &ProfileMod) -> Option<PathBuf> {
+        // an id Windows cannot hold as a folder name is no folder of the game's
+        if !engine_mods::is_game_folder_name(&m.id) {
+            return None;
+        }
+        let game_dir = self.game.path.as_path();
+        // the folder the engine's plugin reads: Kiln's copy there, or the player's own of the same mod
+        if let Some(found) = engine_mods::game_path_of(self.dirs, kind, m, game_dir).and_then(|p| contained_dir(game_dir, &p)) {
+            return Some(found);
+        }
+        // ShroudForge's and SET's mods folders: ShroudForge's own config may name one outside the game
+        if matches!(kind, ModKind::ShroudForge | ModKind::Set) {
+            let route = self.route.get_or_init(|| crate::sfi_routing::route_of(game_dir));
+            if let Some(p) = engine_mods::placed_folder_routed(kind, game_dir, &m.id, route) {
+                let root = if kind == ModKind::ShroudForge { by_name(&route.sf_mods(game_dir)) } else { game_dir.to_path_buf() };
+                if let Some(found) = contained_dir(&root, &by_name(&p)) {
+                    return Some(found);
+                }
+            }
+        }
+        // Copy mode: the game runs a copy of every enabled mod under kiln/profiles
+        if self.copy {
+            let copy = game_dir.join(crate::paths::game::COPY_PROFILES).join(&self.profile.id).join(kind.as_str()).join(&m.id);
+            return contained_dir(game_dir, &copy);
+        }
+        None
+    }
+}
+
+/// The mod's own folder in the game, when there is one ([module docs](self)); `profile`: the one the mod is in.
+pub fn installed(dirs: &DataDirs, game: &GameInstall, profile: &Profile, kind: ModKind, m: &ProfileMod) -> Option<PathBuf> {
+    Ctx::new(dirs, game, profile).installed(kind, m)
+}
+
+/// Where each mod of `profile` is in `game` (the launcher asks every few seconds while the Mods page shows: kiln.json and
+/// the prefix are read once per answer, then a few stat calls per mod).
 pub fn folders(dirs: &DataDirs, game: &GameInstall, profile: &Profile) -> ModFolders {
+    let ctx = Ctx::new(dirs, game, profile);
     let mods = ModKind::ALL.into_iter()
         .flat_map(|k| profile.mods.list(k).iter().map(move |m| (k, m)))
         .map(|(kind, m)| ModFolder {
             kind,
             id: m.id.clone(),
-            installed: installed(dirs, game, profile, kind, m).map(|p| p.to_string_lossy().into_owned()),
+            installed: ctx.installed(kind, m).map(|p| p.to_string_lossy().into_owned()),
         })
         .collect();
     ModFolders { mods, game_root_kinds: ModKind::ALL.into_iter().filter(|k| writes_game_root(*k)).collect() }
