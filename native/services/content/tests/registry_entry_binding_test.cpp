@@ -55,6 +55,28 @@ int main() {
         entry_check(body["registryFields"]["maxStack"] == 99, "definition keeps stable effective values for initialization and persistence");
         entry_check(body.value("name", "").find(':') == std::string::npos && body.value("registryId", "") == "a:logs", "internal legal debug name does not replace the public Kiln identity");
     }
+    // attr-gear review (with spells-registry-builder's 4e59f8db): the like item's raw config map is the clone's own bytes, never a first
+    // value (newcontent refused the whole clone over it: no registry items add registered)
+    {
+        registry::EntryDefinition dm = d;
+        registry::Value cfgs;
+        cfgs.kind = registry::Value::Struct;
+        cfgs.keys = {"0xc0ffee01"};
+        cfgs.list = {registry::Value::integer(7)};
+        dm.constructor_values["configs"] = cfgs;
+        // items.configs proven on the fixture's build, as on server 27235125 (41bef056): only a mapped field is a first value at all
+        auto proven = std::make_shared<registry::map::RegMap>(*in.regmap);
+        proven->build.rows["items.configs"] = registry::map::BuildRow::Ok;
+        RegistryLive in2 = in;
+        in2.regmap = proven;
+        std::string mapped_why;
+        entry_check(in2.regmap->mapping("items", "configs", &mapped_why) == registry::map::Mapping::Mapped, ("items.configs is mapped here: " + mapped_why).c_str());
+        std::string why2;
+        auto bm = registry_entry_definition({"items", "a:logs"}, dm, in2, &why2);
+        entry_check(bm.is_object() && !bm["registryFields"].contains("configs") && bm["registryFields"]["maxStack"] == 99,
+                    ("an added item with the like item's configs map registers, the map no first value: " +
+                     (bm.is_object() ? bm["registryFields"].dump() : why2)).c_str());
+    }
     d.like.clear();
     entry_check(registry_entry_definition({"items", "a:logs"}, d, in, &why).is_null(), "add without a clone source is honestly refused");
     d.like = d.base = "game:material_t1_wood_logs";
