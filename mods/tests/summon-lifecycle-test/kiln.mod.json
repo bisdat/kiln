@@ -1,0 +1,10 @@
+{
+  "id": "summon-lifecycle-test",
+  "name": "Summon lifecycle lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "SummonLifecycleTest.dll",
+  "side": "server",
+  "clients": "kiln",
+  "description": "Lab only (0.2.0-dev.32.37): with one lab bot in the world, casts SummonBlocks as the bot (a cap of 2 that replaces the oldest, a cap of 1 that refuses, one linked to its caster, one that never goes with it), has the bot log out, and checks its summons went with it. Prints 'summon-lifecycle-test: PASS|FAIL|INFO ...' and 'summon-lifecycle-test: done' to kiln.log."
+}

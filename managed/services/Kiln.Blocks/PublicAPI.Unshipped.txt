@@ -202,6 +202,12 @@ Kiln.SummonBlock.AimRange.get -> float
 Kiln.SummonBlock.AimRange.init -> void
 Kiln.SummonBlock.At.get -> Kiln.PlaceAt
 Kiln.SummonBlock.At.init -> void
+Kiln.SummonBlock.DespawnWith.get -> Kiln.SummonDespawn
+Kiln.SummonBlock.DespawnWith.init -> void
+Kiln.SummonBlock.Max.get -> int?
+Kiln.SummonBlock.Max.init -> void
+Kiln.SummonBlock.OnMax.get -> Kiln.SummonOverflow
+Kiln.SummonBlock.OnMax.init -> void
 Kiln.SummonBlock.Side.get -> Kiln.Faction?
 Kiln.SummonBlock.Side.init -> void
 Kiln.SummonBlock.Style.get -> Kiln.SummonStyle?

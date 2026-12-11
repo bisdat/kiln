@@ -627,8 +627,8 @@ public static unsafe partial class Abilities
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         public static ulong? LabLockBypass => AbilitiesNative.Counters() is { } c ? c.LockBypass : null;
 
-        /// <summary>The natives Kiln registers itself (owner 0; natives_core.h kKilnOwnedNatives). Since 0.2.0-dev.32.37.</summary>
-        internal static readonly string[] KilnOwned = ["kiln.AimPoint"];
+        /// <summary>The natives Kiln registers itself (owner 0; natives_core.h kKilnOwnedNatives): kiln.AimPoint, kiln.Summon. Since 0.2.0-dev.32.37.</summary>
+        internal static readonly string[] KilnOwned = ["kiln.AimPoint", "kiln.Summon"];
 
         // Since 0.2.0-dev.32.37: a mod neither registers nor declares a "kiln.*" name, nor a name whose hash is a Kiln
         // native's (an FNV-1a-32 collision, e.g. "spoof.XxHpgN7" for kiln.AimPoint): programs that call Kiln's natives get Kiln's.

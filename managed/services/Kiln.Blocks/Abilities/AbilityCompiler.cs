@@ -214,6 +214,10 @@ internal static partial class Compiler
                 if (s.Seconds is <= 0) throw new BlockError(ctx.Block, $"{path}.seconds", $"{s.Seconds} must be more than 0");
                 if (s.Side is { } side && (side == Faction.None || !Enum.IsDefined(side)))
                     throw new BlockError(ctx.Block, $"{path}.side", $"{side} is not one of the game's factions: playerAlly, vukah, scavenger, ...");
+                if (!Enum.IsDefined(s.DespawnWith)) throw new BlockError(ctx.Block, $"{path}.despawnWith", $"{s.DespawnWith}: caster or never");
+                if (!Enum.IsDefined(s.OnMax)) throw new BlockError(ctx.Block, $"{path}.onMax", $"{s.OnMax}: replaceOldest or refuse");
+                if (s.Max is { } max && max < s.Count)
+                    throw new BlockError(ctx.Block, $"{path}.max", $"{max} is less than count ({s.Count}): a cast summons count at once");
                 break;
         }
     }

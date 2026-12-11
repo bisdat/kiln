@@ -303,6 +303,95 @@ public sealed class DeliveryChannelZoneTests
         Assert.Equal("delivery.style.scale", e.Field);
     }
 
+    // ---- a summon's caster and cap (0.2.0-dev.32.37: kiln.Summon, Kiln.Abilities Summons) -------------------------------
+
+    private const string Imp = "5f3b5b6a-0000-4000-8000-000000000001";
+
+    private static (string Listing, Vm Vm) Summoned(SummonBlock s, string block = "ability imps", bool room = true, int steps = 3)
+    {
+        var ctx = new BlockContext(new ModBlocks("summon-test", 1), block);
+        var (_, blob, _, listing) = EffectEmitter.DeliveryProgram(ctx, "imps", s, "delivery", null, "onCast", false);
+        var vm = new Vm(blob) { Room = room };
+        vm.Run(steps, dt: 1);
+        return (listing, vm);
+    }
+
+    [Fact]
+    public void A_summon_is_handed_to_Kiln_with_its_caster_by_default_and_its_lifetime_is_Kiln_s()
+    {
+        var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Count = 2, Seconds = 5 });
+        var key = RunNatives.Fnv("summon-test:imps");
+        Assert.Contains("kiln.Summon(summonOpTrack, caster, summoned0, summonRule1)", listing);
+        Assert.Contains("kiln.Summon(summonOpTrack, caster, summoned1, summonRule1)", listing);
+        Assert.DoesNotContain("summonOpRoom", listing);  // no cap: nothing to ask first
+        Assert.DoesNotContain("destroyEntity", listing); // the lifetime is the table's: the delivery ends at once
+        Assert.Equal([(SummonRuntime.OpTrack, 101L, 200L, key), (SummonRuntime.OpTrack, 101L, 200L, key)], vm.SummonCalls);
+        Assert.Equal(0, vm.Destroyed);
+        var rule = SummonRuntime.Table.RuleOf(key)!;
+        Assert.Equal(("summon-test:imps", 2, null, SummonDespawn.Caster, 5.0, "summon-test"), (rule.Group, rule.Count, rule.Max, rule.DespawnWith, rule.Lifetime, rule.Mod));
+    }
+
+    [Fact]
+    public void A_summon_that_never_goes_with_its_caster_and_has_no_cap_compiles_as_before()
+    {
+        var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Count = 2, Seconds = 1, DespawnWith = SummonDespawn.Never });
+        Assert.DoesNotContain("kiln.Summon", listing);
+        Assert.Empty(vm.SummonCalls);
+        Assert.Equal(2, vm.Destroyed);  // the delivery's own wait, then destroyEntity on each
+    }
+
+    [Fact]
+    public void A_cap_that_refuses_asks_first_and_a_refused_cast_spawns_nothing()
+    {
+        var block = new SummonBlock { Template = Imp, Count = 1, Max = 2, OnMax = SummonOverflow.Refuse };
+        var lines = Summoned(block).Listing.Split('\n', StringSplitOptions.TrimEntries);
+        var room = Array.FindIndex(lines, l => l.StartsWith("kiln.Summon(summonOpRoom, caster, _, summonRule1)", StringComparison.Ordinal));
+        var spawn = Array.FindIndex(lines, l => l.StartsWith("spawnEntity(", StringComparison.Ordinal));
+        Assert.True(room >= 0 && spawn > room, string.Join("\n", lines));
+
+        var (_, refused) = Summoned(block, room: false);
+        Assert.Empty(refused.SpawnFactions);                                   // no spawnEntity ran
+        Assert.Equal([SummonRuntime.OpRoom], refused.SummonCalls.Select(c => c.Op));
+
+        var (_, allowed) = Summoned(block, room: true);
+        Assert.Single(allowed.SpawnFactions);
+        Assert.Equal([SummonRuntime.OpRoom, SummonRuntime.OpTrack], allowed.SummonCalls.Select(c => c.Op));
+        var rule = SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:imps"))!;
+        Assert.Equal((2, SummonOverflow.Refuse), (rule.Max!.Value, rule.OnMax));
+    }
+
+    [Fact]
+    public void A_cap_that_replaces_the_oldest_always_summons_and_a_summon_elsewhere_than_the_delivery_has_a_group_of_its_own()
+    {
+        var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Max = 2 }, room: false);
+        Assert.DoesNotContain("summonOpRoom", listing);  // nothing to ask: the table makes the room once the new one is handed over
+        Assert.Single(vm.SpawnFactions);
+        Assert.Equal([SummonRuntime.OpTrack], vm.SummonCalls.Select(c => c.Op));
+        var ctx = new BlockContext(new ModBlocks("summon-test", 1), "ability imps");
+        EffectEmitter.DeliveryProgram(ctx, "imps", new SummonBlock { Template = Imp, Max = 3 }, "delivery.onImpact[0]", null, "onCast", false);
+        Assert.Equal(3, SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:imps/delivery.onImpact[0]"))!.Max);
+    }
+
+    [Fact]
+    public void A_summon_s_lifecycle_options_read_from_json_and_a_cap_below_count_is_an_error()
+    {
+        var s = System.Text.Json.JsonSerializer.Deserialize<SummonBlock>(
+            """{ "template": "x", "despawnWith": "never", "max": 2, "onMax": "refuse" }""", BlockJson.SharedOptions)!;
+        Assert.Equal((SummonDespawn.Never, 2, SummonOverflow.Refuse), (s.DespawnWith, s.Max!.Value, s.OnMax));
+        var plain = System.Text.Json.JsonSerializer.Deserialize<SummonBlock>("""{ "template": "x" }""", BlockJson.SharedOptions)!;
+        Assert.Equal((SummonDespawn.Caster, (int?)null, SummonOverflow.ReplaceOldest), (plain.DespawnWith, plain.Max, plain.OnMax));
+        var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imps", new AbilityBlock
+        {
+            Name = "Imps", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", Count = 3, Max = 2 },
+        }));
+        Assert.Equal("delivery.max", e.Field);
+        var bad = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imps", new AbilityBlock
+        {
+            Name = "Imps", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", DespawnWith = (SummonDespawn)7 },
+        }));
+        Assert.Equal("delivery.despawnWith", bad.Field);
+    }
+
     // ---- the machine ------------------------------------------------------------------------------------------------
 
     // The emitted instructions run as the game's VM would, step by step on a clock; the game natives are stubs. Entities: 1..n stand at
@@ -326,6 +415,10 @@ public sealed class DeliveryChannelZoneTests
         public readonly List<(int Step, uint Who, int Amount)> Heals = [];
         public readonly List<Vector3> Moves = [];
         public readonly List<byte> SpawnFactions = [];
+        /// <summary>kiln.Summon's calls (op, caster, summon, rule), and its answer to op 0.</summary>
+        public readonly List<(uint Op, long Caster, long Summon, uint Rule)> SummonCalls = [];
+        public bool Room = true;
+        public int Destroyed;
 
         public Vm(byte[] blob)
         {
@@ -343,6 +436,7 @@ public sealed class DeliveryChannelZoneTests
                 .GetField("Natives", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
             _argc = natives.Values.ToDictionary(n => n.Hash, n => n.Argc);
             _argc[EffectEmitter.AimPointNative] = 4;   // kiln.AimPoint(entity, range, out transform, out position)
+            _argc[EffectEmitter.SummonNative] = 4;     // kiln.Summon(op, caster, summon, rule)
         }
 
         private byte[] Value(long h) => _values[(int)(h & 0xffff)];
@@ -457,11 +551,15 @@ public sealed class DeliveryChannelZoneTests
                 case 0xac31b17d: return Friends.Contains((uint)Get(a[1])) ? 1 : 0; // isFriend
                 case 0x61b11b03: Put(a[0], 200); SpawnFactions.Add((byte)Get(a[12])); break; // spawnEntity
                 case 0xcf3810a6: case 0x93e40aa9: break; // isValidEntity, destroyFactionQuery
+                case 0xc691c4da: Destroyed++; break; // destroyEntity
                 case var h when h == EffectEmitter.AimPointNative: // the caster's aim point, or nothing written
                     if (AimAt is not { } aim) return 0;
                     PutVec(a[2], aim);
                     PutVec(a[3], aim);
                     break;
+                case var h when h == EffectEmitter.SummonNative: // kiln.Summon(op, caster, summon, rule): op 0 answers Room
+                    SummonCalls.Add(((uint)Get(a[0]), Get(a[1]), Get(a[2]), (uint)Get(a[3])));
+                    return Get(a[0]) == SummonRuntime.OpRoom ? (Room ? 1 : 0) : 1;
                 default: throw new InvalidOperationException($"unexpected native {hash:x8}");
             }
             return 1;

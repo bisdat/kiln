@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: MIT
+// Lab only (0.2.0-dev.32.37: SummonBlock despawnWith, max and onMax; Kiln.Summons). Once a lab bot is in the world
+// (mods/tests/summon-lifecycle-test/run.sh sends one), this mod casts summons as the bot and prints
+// "summon-lifecycle-test: PASS|FAIL|INFO ..." and "summon-lifecycle-test: done":
+//  - a cap of 2 that replaces the oldest keeps 2 after three casts: the first is gone, the newest two are there;
+//  - a cap of 1 that refuses summons once, and the refused cast spawns nothing;
+//  - the bot logs out (drive.py, on "leave now": the game's own logout): every summon linked to it is gone, and the one that never
+//    goes with its caster is still there.
+using System.Diagnostics;
+using Kiln;
+
+namespace SummonLifecycleTest;
+
+public sealed class SummonLifecycleTestMod : Mod
+{
+    private const string Me = "summon-lifecycle-test";
+    private const string Bunny = "Animal_Bunny";
+    private int _pass, _fail;
+
+    public override void OnLoad()
+    {
+        Blocks.Define("imp-max", new AbilityBlock { Name = "Two at most", Delivery = new SummonBlock { Template = Bunny, Max = 2 } });
+        Blocks.Define("imp-refuse", new AbilityBlock
+        {
+            Name = "One, refused after", Delivery = new SummonBlock { Template = Bunny, Max = 1, OnMax = SummonOverflow.Refuse },
+        });
+        Blocks.Define("imp", new AbilityBlock { Name = "Linked", Delivery = new SummonBlock { Template = Bunny } });
+        Blocks.Define("imp-free", new AbilityBlock { Name = "Never linked", Delivery = new SummonBlock { Template = Bunny, DespawnWith = SummonDespawn.Never } });
+        _ = Run();
+    }
+
+    private void Info(string s) => Log.Info($"{Me}: INFO " + s);
+
+    private bool Check(bool ok, string what)
+    {
+        if (ok) _pass++; else _fail++;
+        Log.Info($"{Me}: {(ok ? "PASS" : "FAIL")} {what}");
+        return ok;
+    }
+
+    private async Task Steps(int n)
+    {
+        for (var i = 0; i < n; i++) await Context.Scheduler.NextTick();
+    }
+
+    private static string Group(string block) => $"{Me}:{block}";
+
+    private async Task<bool> Cast(EntityId bot, string block, int steps = 30)
+    {
+        var id = Blocks.Find(block, Me)!.GameName;
+        var r = Abilities.Cast(bot, id);
+        if (!r.Ok) Info($"cast {id}: {r.Reason}");
+        await Steps(steps);
+        return r.Ok;
+    }
+
+    private static int BunniesNear(EntityId bot) =>
+        World.Position(bot) is { } at ? Spawn.FindByName(Bunny, at, 40, 200).Count : -1;
+
+    private async Task Run()
+    {
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            while (!Spawn.WorldRunning && sw.Elapsed.TotalSeconds < 300) await Steps(1);
+            while ((Abilities.Status?.ProgramsTotal ?? 0) < 500 && sw.Elapsed.TotalSeconds < 360) await Steps(10);
+            LabBotInfo? found = null;
+            while (sw.Elapsed.TotalSeconds < 900 && found is null)
+            {
+                found = LabBots.All().FirstOrDefault(b => b.InGame && World.Position(b.Entity) is not null);
+                if (found is null) await Steps(15);
+            }
+            if (found is null) { Check(false, "a lab bot joined (none within 15 minutes)"); return; }
+            await Steps(90);
+            var bot = found.Entity;
+            Info($"bot {found.Id} entity {bot} at {World.Position(bot)}; kiln.Summon {Abilities.Natives.StateOf(0xd7289858)}");
+
+            // ---- a cap of 2 that replaces the oldest
+            var first = new List<EntityId>();
+            for (var i = 0; i < 3; i++)
+            {
+                Check(await Cast(bot, "imp-max"), $"imp-max cast {i + 1}");
+                if (i == 0) first.AddRange(Summons.Of(bot, Group("imp-max")));
+            }
+            var kept = Summons.Of(bot, Group("imp-max"));
+            Check(first.Count == 1, $"the first cast's summon is tracked for the bot: {string.Join(",", first)}");
+            Check(kept.Count == 2 && kept.All(World.Exists), $"max 2 with replaceOldest keeps 2, both in the world: {string.Join(",", kept)}");
+            Check(first.Count == 1 && !kept.Contains(first[0]) && !World.Exists(first[0]), $"... and the oldest ({string.Join(",", first)}) is gone");
+
+            // ---- a cap of 1 that refuses
+            Check(await Cast(bot, "imp-refuse"), "imp-refuse cast 1");
+            var one = Summons.Of(bot, Group("imp-refuse"));
+            Check(one.Count == 1 && World.Exists(one[0]), $"the first refusing cast summons one: {string.Join(",", one)}");
+            var before = BunniesNear(bot);
+            Check(await Cast(bot, "imp-refuse"), "imp-refuse cast 2 (the cast itself runs)");
+            var after = BunniesNear(bot);
+            var still = Summons.Of(bot, Group("imp-refuse"));
+            Check(still.SequenceEqual(one) && after == before, $"a refused summon does not spawn: tracked {string.Join(",", still)}, bunnies near {before} -> {after}");
+
+            // ---- linked to the caster, and not
+            Check(await Cast(bot, "imp"), "imp cast");
+            Check(await Cast(bot, "imp-free"), "imp-free cast");
+            var linked = Summons.Of(bot);
+            var free = Summons.Of(bot, Group("imp-free"));
+            Check(linked.Count == 5 && free.Count == 1, $"the bot has 5 tracked summons, one of them never linked: {string.Join(",", linked)} (free {string.Join(",", free)})");
+            Check(Summons.OwnerOf(linked[0]) == bot, "OwnerOf names the bot");
+
+            // ---- the bot logs out (the game's own logout, sent by drive.py)
+            Log.Info($"{Me}: leave now");
+            var left = Stopwatch.StartNew();
+            while (left.Elapsed.TotalSeconds < 90 && LabBots.All().Any(b => b.Id == found.Id && b.InGame)) await Steps(10);
+            await Steps(30);
+            Info($"bot gone after {left.Elapsed.TotalSeconds:F1} s: {!LabBots.All().Any(b => b.Id == found.Id && b.InGame)}");
+            var stayed = linked.Except(free).Where(World.Exists).ToList();
+            Check(stayed.Count == 0, $"every summon linked to the bot went when it left: {stayed.Count} of {linked.Count - free.Count} left in the world");
+            Check(free.Count == 1 && World.Exists(free[0]), $"the summon that never goes with its caster is still there: {string.Join(",", free)}");
+            Check(Summons.Count(bot) == 0, $"nothing is tracked for the bot any more: {Summons.Count(bot)}");
+            foreach (var e in free) Spawn.Destroy(e);
+        }
+        catch (Exception e)
+        {
+            Check(false, $"threw: {e}");
+        }
+        finally
+        {
+            Log.Info($"{Me}: {_pass} passed, {_fail} failed");
+            Log.Info($"{Me}: done");
+        }
+    }
+}

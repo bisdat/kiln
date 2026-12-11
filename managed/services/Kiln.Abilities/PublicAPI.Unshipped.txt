@@ -393,6 +393,23 @@ Kiln.SpellReleaseKind
 Kiln.SpellReleaseKind.Entity = 1 -> Kiln.SpellReleaseKind
 Kiln.SpellReleaseKind.Impact = 2 -> Kiln.SpellReleaseKind
 Kiln.SpellReleaseKind.Projectile = 0 -> Kiln.SpellReleaseKind
+Kiln.SummonDespawn
+Kiln.SummonDespawn.Caster = 0 -> Kiln.SummonDespawn
+Kiln.SummonDespawn.Never = 1 -> Kiln.SummonDespawn
+Kiln.SummonOptions
+Kiln.SummonOptions.<Clone>$() -> Kiln.SummonOptions!
+Kiln.SummonOptions.DespawnWith.get -> Kiln.SummonDespawn
+Kiln.SummonOptions.DespawnWith.init -> void
+Kiln.SummonOptions.Equals(Kiln.SummonOptions? other) -> bool
+Kiln.SummonOptions.Group.get -> string?
+Kiln.SummonOptions.Group.init -> void
+Kiln.SummonOptions.Lifetime.get -> double?
+Kiln.SummonOptions.Lifetime.init -> void
+Kiln.SummonOptions.SummonOptions() -> void
+Kiln.SummonOverflow
+Kiln.SummonOverflow.Refuse = 1 -> Kiln.SummonOverflow
+Kiln.SummonOverflow.ReplaceOldest = 0 -> Kiln.SummonOverflow
+Kiln.Summons
 Kiln.TerrainBlast
 Kiln.TerrainBlast.<Clone>$() -> Kiln.TerrainBlast!
 Kiln.TerrainBlast.Deconstruct(out float Radius, out Kiln.TerrainStrength Strength) -> void
@@ -507,6 +524,9 @@ override Kiln.SpellEventsStatus.GetHashCode() -> int
 override Kiln.SpellEventsStatus.ToString() -> string!
 override Kiln.SpellImpactEvent.ToString() -> string!
 override Kiln.SpellImpactOutcome.GetHashCode() -> int
+override Kiln.SummonOptions.Equals(object? obj) -> bool
+override Kiln.SummonOptions.GetHashCode() -> int
+override Kiln.SummonOptions.ToString() -> string!
 override Kiln.TerrainBlast.Equals(object? obj) -> bool
 override Kiln.TerrainBlast.GetHashCode() -> int
 override Kiln.TerrainBlast.ToString() -> string!
@@ -575,6 +595,15 @@ static Kiln.SpellEventsStatus.operator !=(Kiln.SpellEventsStatus? left, Kiln.Spe
 static Kiln.SpellEventsStatus.operator ==(Kiln.SpellEventsStatus? left, Kiln.SpellEventsStatus? right) -> bool
 static Kiln.SpellImpactOutcome.operator !=(Kiln.SpellImpactOutcome left, Kiln.SpellImpactOutcome right) -> bool
 static Kiln.SpellImpactOutcome.operator ==(Kiln.SpellImpactOutcome left, Kiln.SpellImpactOutcome right) -> bool
+static Kiln.SummonOptions.operator !=(Kiln.SummonOptions? left, Kiln.SummonOptions? right) -> bool
+static Kiln.SummonOptions.operator ==(Kiln.SummonOptions? left, Kiln.SummonOptions? right) -> bool
+static Kiln.Summons.Count(Kiln.EntityId owner, string? group = null) -> int
+static Kiln.Summons.Despawn(Kiln.EntityId owner, string? group = null) -> int
+static Kiln.Summons.MakeRoom(Kiln.EntityId owner, string! group, int max, int incoming = 1, Kiln.SummonOverflow onMax = Kiln.SummonOverflow.ReplaceOldest) -> bool
+static Kiln.Summons.Of(Kiln.EntityId owner, string? group = null) -> System.Collections.Generic.IReadOnlyList<Kiln.EntityId>!
+static Kiln.Summons.OwnerOf(Kiln.EntityId summon) -> Kiln.EntityId
+static Kiln.Summons.Release(Kiln.EntityId summon) -> bool
+static Kiln.Summons.Track(Kiln.EntityId summon, Kiln.EntityId owner, Kiln.SummonOptions? options = null) -> bool
 static Kiln.TerrainBlast.operator !=(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
 static Kiln.TerrainBlast.operator ==(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
 static Kiln.TerrainDamageOptions.operator !=(Kiln.TerrainDamageOptions? left, Kiln.TerrainDamageOptions? right) -> bool

@@ -198,8 +198,18 @@ public sealed record SummonBlock : PlacedDelivery
     public PlaceAt At { get; init; } = PlaceAt.Here;
     /// <summary>With <see cref="At"/> = aim: how far the caster's view reaches, in metres (more than 0, at most 200). Since 0.2.0-dev.32.37.</summary>
     public float AimRange { get; init; } = 50;
-    /// <summary>When they are taken away. Null: they live on.</summary>
+    /// <summary>Their lifetime: seconds until they are taken away. Null: they live until something else takes them (their caster, with
+    /// <see cref="DespawnWith"/> = caster).</summary>
     public double? Seconds { get; init; }
+    /// <summary>When Kiln takes them away with their caster: <see cref="SummonDespawn.Caster"/> (the default) when the caster dies or
+    /// leaves, when the mod unloads and when the world ends; <see cref="SummonDespawn.Never"/> leaves them in the world, as before
+    /// 0.2.0-dev.32.37. Kiln keeps the link (the <c>Summons</c> API): the game has none from a summon to its caster. Since 0.2.0-dev.32.37.</summary>
+    public SummonDespawn DespawnWith { get; init; } = SummonDespawn.Caster;
+    /// <summary>The most a caster has of this block's summons at once (at least <see cref="Count"/>). Null: no cap. Since 0.2.0-dev.32.37.</summary>
+    public int? Max { get; init; }
+    /// <summary>With <see cref="Max"/>: what a cast does when the caster has that many already. <see cref="SummonOverflow.ReplaceOldest"/>
+    /// (the default): the oldest go; <see cref="SummonOverflow.Refuse"/>: this cast summons none (and places no VFX). Since 0.2.0-dev.32.37.</summary>
+    public SummonOverflow OnMax { get; init; } = SummonOverflow.ReplaceOldest;
     /// <summary>Whose side they are on: a faction of the game's. <see cref="Kiln.Faction.PlayerAlly"/> fights on the players' side, whatever the template
     /// (an allied summon of a Vukah). Null: the caster's faction, as the summon is the caster's child. Since 0.2.0-dev.32.37.</summary>
     public Faction? Side { get; init; }

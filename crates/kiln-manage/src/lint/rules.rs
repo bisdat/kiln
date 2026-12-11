@@ -2140,7 +2140,7 @@ fn natives(out: &mut Out, m: &LMod, f: &LFile) {
             out.push(Diagnostic::new(&f.display, codes::NATIVE_HASH, a.span, &format!("argc {argc} but {} args are listed", args.len())));
         }
         // since 0.2.0-dev.32.37: Kiln's own natives (kiln.abilities natives_core.h kKilnOwnedNatives) keep their hashes
-        if let Some(kiln) = ["kiln.AimPoint"].into_iter().find(|k| *k != name && fnv1a(k.as_bytes()) == want) {
+        if let Some(kiln) = ["kiln.AimPoint", "kiln.Summon"].into_iter().find(|k| *k != name && fnv1a(k.as_bytes()) == want) {
             out.push(Diagnostic::new(&f.display, codes::NATIVE_HASH, name_node.span, &format!("FNV-1a(\"{name}\") = 0x{want:08x} is Kiln's native {kiln}'s hash: Kiln refuses to register it; rename it")));
         }
         let prefix = name.split('.').next().unwrap_or("");

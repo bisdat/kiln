@@ -593,6 +593,21 @@ internal sealed partial class EffectEmitter
         var spawned = new List<int>();
         var from = origin;
         var ahead = s.Ahead;
+        // Kiln's link to the caster and the cap (since 0.2.0-dev.32.37; Kiln.Abilities Summons): the game has no link from a summon to
+        // its caster (docs/re/abilities.md, "A summon's link to its caster"). kiln.Summon asks a refusing cap first and is handed each summon.
+        var rule = SummonRuleOf(s, path);
+        int? ruleVar = null;
+        ProgramBuilder.Label? refused = null;
+        if (rule != null)
+        {
+            ruleVar = _b.V($"summonRule{id}", ImpactType.Uint32, BitConverter.GetBytes(rule.Key));
+            if (rule is { Max: not null, OnMax: SummonOverflow.Refuse })  // replacing the oldest always summons: Kiln makes the room after
+            {
+                refused = _b.NewLabel();
+                SummonCall(SummonRuntime.OpRoom, null, ruleVar.Value, $"summonRoom{id}");
+                _b.IfFalse(refused);
+            }
+        }
         if (s.At == PlaceAt.Aim)
         {
             // from the caster's aim, side by side across it; in front of the caster when there is none (since 0.2.0-dev.32.37)
@@ -615,15 +630,44 @@ internal sealed partial class EffectEmitter
                 _b.Call("spawnEntity", null, entity, no, no, yes, no, template, place, null, null, null, null, null, _b.VByte($"summonSide", ImpactType.FactionType, (byte)side));
             else _b.Call("spawnEntity", null, entity, no, no, yes, yes, template, place, null, null, null, null, null, null);
             _b.Pop();
+            if (ruleVar is { } rv)
+            {
+                SummonCall(SummonRuntime.OpTrack, entity, rv, $"summonTrack{id}_{i}");
+                _b.Pop();
+            }
         }
-        if (s.Seconds is not { } seconds) return;
-        _b.Wait(_b.VTime("seconds", seconds));
-        foreach (var entity in spawned)
+        // a tracked summon's lifetime is Kiln's (the delivery ends now); an untracked one's is the delivery's wait, as before
+        if (rule == null && s.Seconds is { } seconds)
         {
-            _b.Call("destroyEntity", null, entity);
-            _b.Pop();
+            _b.Wait(_b.VTime("seconds", seconds));
+            foreach (var entity in spawned)
+            {
+                _b.Call("destroyEntity", null, entity);
+                _b.Pop();
+            }
         }
+        if (refused is { } r) _b.Mark(r);
     }
+
+    /// <summary>kiln.Summon's hash (FNV-1a-32 of the name).</summary>
+    internal static readonly uint SummonNative = RunNatives.Fnv(SummonRuntime.NativeName);
+
+    /// <summary>The block's summon rule, registered with Kiln.Abilities, or null when its summons are neither linked to the caster nor
+    /// capped (despawnWith: never, no max): then the program is what it was before 0.2.0-dev.32.37.</summary>
+    private SummonRule? SummonRuleOf(SummonBlock s, string path)
+    {
+        if (s.DespawnWith == SummonDespawn.Never && s.Max == null) return null;
+        var name = _ctx.Block[(_ctx.Block.LastIndexOf(' ') + 1)..];
+        var group = path == "delivery" ? $"{_ctx.Mod.Id}:{name}" : $"{_ctx.Mod.Id}:{name}/{path}";
+        var rule = new SummonRule(group, s.Count, s.Max, s.OnMax, s.DespawnWith, s.Seconds, _ctx.Mod.Id);
+        SummonRuntime.Rule(rule);
+        return rule;
+    }
+
+    // kiln.Summon(op, caster, summon, rule)
+    private void SummonCall(uint op, int? summon, int rule, string site) =>
+        _b.CallNative(SummonRuntime.NativeName, SummonNative, site,
+            [_b.V(op == SummonRuntime.OpRoom ? "summonOpRoom" : "summonOpTrack", ImpactType.Uint32, BitConverter.GetBytes(op)), Caster, summon, rule]);
 
     // kiln.AimPoint(caster, range, place): the caster's aim point into `place`, which keeps its value when there is none
     private void AimInto(int place, float range, string path, int? position = null, string site = "aimPlace")
