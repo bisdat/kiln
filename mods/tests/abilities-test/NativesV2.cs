@@ -44,7 +44,7 @@ public sealed partial class AbilitiesTestMod
             await TestTypedNatives(at(40, 60));
         }
         await TestArgcRevive(at(44, 60));
-        await TestRegistryFull();  // last: the natives it adds stay in this world's registry
+        await TestRegistryFull();  // last: the natives it adds stay for the process
         await TestReviveAtFullRegistry();
     }
 
@@ -187,21 +187,23 @@ public sealed partial class AbilitiesTestMod
             $"{(inst is null ? "gone" : inst.Flags.ToString())})");
     }
 
-    // Sync natives until a game-state limit says no: Ok = false with the reason (the registry keeps one entry free).
+    // Since 0.2.0-dev.32.37 a Kiln native takes no key of the game's registry (Kiln's routers carry its calls): 300 more
+    // sync natives are all Ok and the registry's keys stay as they were. (Before: Ok = false at the registry's 128th key.)
     private async Task TestRegistryFull()
     {
         var n = 0;
         NativeResult? last = null;
+        var before = Abilities.Natives.Usage;
         for (var i = 0; i < 300; i++)
         {
             last = Abilities.Natives.RegisterSync($"NvFill{i}", 0, (ref NativeCall c) => 1);
             if (!last.Ok) break;
             n++;
         }
-        var status = Abilities.Status;
-        Check(last is { Ok: false } && (last.Reason?.Contains("registry full") == true || last.Reason?.Contains("slot") == true),
-            $"registry full is Ok=false after {n} more sync native(s): \"{last?.Reason}\" (registry {status?.VanillaNatives} vanilla + " +
-            $"{status?.KilnNatives} Kiln, capacity {status?.NativeCapacity})");
+        var after = Abilities.Natives.Usage;
+        Check(n == 300 && before is not null && after is not null && after.RegistryKeys == before.RegistryKeys,
+            $"no key per native: {n} of 300 more sync natives Ok (last: {last?.Ok} \"{last?.Reason}\"); the game's registry " +
+            $"{before?.RegistryKeys} keys before, {after?.RegistryKeys} after (of {after?.RegistryKeyLimit}); {after?.KilnNatives} Kiln natives");
         await Task.CompletedTask;
     }
 }

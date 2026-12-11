@@ -229,6 +229,34 @@ Kiln.ImpactTracker.Key.get -> System.Guid
 Kiln.ImpactTracker.Live() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
 Kiln.ImpactTracker.Orphaned -> System.Action<Kiln.ImpactOrphanedEvent!>?
 Kiln.ImpactTracker.Released -> System.Action<Kiln.ImpactReleasedEvent!>?
+Kiln.NativeUsage
+Kiln.NativeUsage.<Clone>$() -> Kiln.NativeUsage!
+Kiln.NativeUsage.Deconstruct(out int KilnNatives, out int KilnNativeLimit, out int Routers, out int Routes, out int RegistryKeys, out int RegistryKeyLimit, out int GameKeys, out System.Collections.Generic.IReadOnlyDictionary<string!, int>! PerMod, out long RoutedCalls, out long RouteMisses, out long RouteArgcRefused) -> void
+Kiln.NativeUsage.Equals(Kiln.NativeUsage? other) -> bool
+Kiln.NativeUsage.GameKeys.get -> int
+Kiln.NativeUsage.GameKeys.init -> void
+Kiln.NativeUsage.KilnNativeLimit.get -> int
+Kiln.NativeUsage.KilnNativeLimit.init -> void
+Kiln.NativeUsage.KilnNatives.get -> int
+Kiln.NativeUsage.KilnNatives.init -> void
+Kiln.NativeUsage.NativeUsage(int KilnNatives, int KilnNativeLimit, int Routers, int Routes, int RegistryKeys, int RegistryKeyLimit, int GameKeys, System.Collections.Generic.IReadOnlyDictionary<string!, int>! PerMod, long RoutedCalls, long RouteMisses, long RouteArgcRefused) -> void
+Kiln.NativeUsage.PerMod.get -> System.Collections.Generic.IReadOnlyDictionary<string!, int>!
+Kiln.NativeUsage.PerMod.init -> void
+Kiln.NativeUsage.RegistryKeyLimit.get -> int
+Kiln.NativeUsage.RegistryKeyLimit.init -> void
+Kiln.NativeUsage.RegistryKeys.get -> int
+Kiln.NativeUsage.RegistryKeys.init -> void
+Kiln.NativeUsage.RegistryKeysFree.get -> int
+Kiln.NativeUsage.RouteArgcRefused.get -> long
+Kiln.NativeUsage.RouteArgcRefused.init -> void
+Kiln.NativeUsage.RouteMisses.get -> long
+Kiln.NativeUsage.RouteMisses.init -> void
+Kiln.NativeUsage.RoutedCalls.get -> long
+Kiln.NativeUsage.RoutedCalls.init -> void
+Kiln.NativeUsage.Routers.get -> int
+Kiln.NativeUsage.Routers.init -> void
+Kiln.NativeUsage.Routes.get -> int
+Kiln.NativeUsage.Routes.init -> void
 Kiln.PushBack
 Kiln.PushBack.Big = 4 -> Kiln.PushBack
 Kiln.PushBack.None = 0 -> Kiln.PushBack
@@ -498,6 +526,9 @@ override Kiln.ImpactPool.Equals(object? obj) -> bool
 override Kiln.ImpactPool.GetHashCode() -> int
 override Kiln.ImpactPool.ToString() -> string!
 override Kiln.ImpactTracker.ToString() -> string!
+override Kiln.NativeUsage.Equals(object? obj) -> bool
+override Kiln.NativeUsage.GetHashCode() -> int
+override Kiln.NativeUsage.ToString() -> string!
 override Kiln.SpecialAbilityFull.GetHashCode() -> int
 override Kiln.SpellCastEvent.ToString() -> string!
 override Kiln.SpellCastReadyEvent.ToString() -> string!
@@ -534,6 +565,7 @@ static Kiln.Abilities.Impacts.Track(System.Guid programOrTemplate, Kiln.ImpactTr
 static Kiln.Abilities.Impacts.Track(string! templateName, Kiln.ImpactTrackOptions? options = null) -> Kiln.ImpactTracker!
 static Kiln.Abilities.Impacts.WatchPressure(double percent, double? rearmBelow = null) -> Kiln.ImpactPressureWatch!
 static Kiln.Abilities.IsImmune(Kiln.EntityId target, Kiln.BuffId buff) -> bool
+static Kiln.Abilities.Natives.Usage.get -> Kiln.NativeUsage?
 static Kiln.Abilities.OnHitDealtWhile(Kiln.BuffId buff, System.Action<Kiln.BuffHitDealt!>! handler, Kiln.HitDealtOptions? options = null) -> System.IDisposable!
 static Kiln.Abilities.RemoveBuffs(Kiln.EntityId target, Kiln.BuffSlots slots) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
 static Kiln.Abilities.RemoveBuffsTagged(Kiln.EntityId target, Kiln.BuffTag tag, Kiln.BuffSlots slots = Kiln.BuffSlots.Debuff | Kiln.BuffSlots.TerrainDebuff) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
@@ -563,6 +595,8 @@ static Kiln.HitDealtOptions.operator !=(Kiln.HitDealtOptions? left, Kiln.HitDeal
 static Kiln.HitDealtOptions.operator ==(Kiln.HitDealtOptions? left, Kiln.HitDealtOptions? right) -> bool
 static Kiln.ImpactPool.operator !=(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
 static Kiln.ImpactPool.operator ==(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
+static Kiln.NativeUsage.operator !=(Kiln.NativeUsage? left, Kiln.NativeUsage? right) -> bool
+static Kiln.NativeUsage.operator ==(Kiln.NativeUsage? left, Kiln.NativeUsage? right) -> bool
 static Kiln.SpecialAbilityFull.operator !=(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
 static Kiln.SpecialAbilityFull.operator ==(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
 static Kiln.SpellEvents.IsSpell(Kiln.ItemId item) -> bool

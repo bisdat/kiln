@@ -46,16 +46,128 @@ inline bool valid_native_name(std::string_view n) {
 // are Kiln's from the start, whoever registers first: a mod's name whose FNV-1a-32 equals one of them (a collision is
 // easy to make: "spoof.XxHpgN7" is kiln.AimPoint's) is refused, so no mod answers a program's call of a Kiln native.
 constexpr uint32_t kKilnOwnedNatives[] = {fnv1a("kiln.AimPoint")};
+
+// ---- Kiln's routers (since 0.2.0-dev.32.37, native-pool) ----
+// The game's native registry takes 128 keys and cannot grow: the ImpactSystem's constructor builds its map for 128
+// entries (capacity 256) without the allocator a grow needs, so RegisterNative refuses the 129th key (server 27235125:
+// docs/re/impact.md §11). 107 keys are the game's own. A key per Kiln native left 21 for Kiln and every mod together.
+// Kiln's natives now take no key of their own. When a program is registered, each ECALL of a Kiln native is rewritten to
+// call the router for its argument count ("kiln.Route<argc>": one key per argument count that programs use) at a call
+// site Kiln numbered (RouteTable). The interpreter hands a native the ECALL's site (NativeCtx +0x58) and never its hash,
+// so the site carries the route: the router reads the native and the program's own site from it.
+constexpr uint32_t kMaxNativeArgc = 31;  // the interpreter's limit (an entry's argc above 31 errors the instance)
+constexpr uint32_t router_hash(uint32_t argc) {
+    uint32_t h = fnv1a("kiln.Route");
+    if (argc >= 10) h = (h ^ static_cast<uint8_t>('0' + argc / 10)) * 0x01000193u;
+    return (h ^ static_cast<uint8_t>('0' + argc % 10)) * 0x01000193u;
+}
+static_assert(router_hash(0) == fnv1a("kiln.Route0") && router_hash(7) == fnv1a("kiln.Route7") &&
+              router_hash(31) == fnv1a("kiln.Route31"));
+// The argument count of a router's hash, or -1.
+constexpr int router_argc(uint32_t hash) {
+    for (uint32_t a = 0; a <= kMaxNativeArgc; ++a)
+        if (router_hash(a) == hash) return static_cast<int>(a);
+    return -1;
+}
+constexpr bool routers_distinct() {
+    for (uint32_t a = 0; a <= kMaxNativeArgc; ++a)
+        for (uint32_t b = a + 1; b <= kMaxNativeArgc; ++b)
+            if (router_hash(a) == router_hash(b)) return false;
+    return true;
+}
+static_assert(routers_distinct());
+
+// A Kiln native's hash or a router's: a mod's name with that FNV-1a-32 is refused, and a program may not call a router.
 constexpr bool kiln_owned_hash(uint32_t hash) {
     for (const uint32_t h : kKilnOwnedNatives)
         if (h == hash) return true;
-    return false;
+    return router_argc(hash) >= 0;
 }
 
+// One call site of a Kiln native in a program Kiln registered: the native and the program's own site id (what the native
+// sees as its site). Made once per (native, site) and never changed, except `slot`: -1 until the native has a slot, then
+// that slot for good (a hash keeps its slot across take-off and registering again).
+struct Route {
+    uint32_t hash = 0;
+    uint32_t site = 0;
+    std::atomic<int32_t> slot{-1};
+};
+
+// The routes, append-only. Written under the caller's lock (the tick thread); read by the routers on any thread with no
+// lock: a route is complete before the count that publishes it, and a chunk before the routes in it.
+class RouteTable {
+public:
+    static constexpr uint32_t kTag = 0x4B000000u;  // the high byte of a site Kiln numbered ('K')
+    static constexpr uint32_t kChunkBits = 12, kChunk = 1u << kChunkBits, kChunks = 256;
+    static constexpr uint32_t kCapacity = kChunk * kChunks;  // 1,048,576 call sites
+    static constexpr uint32_t kNone = 0xFFFFFFFFu;
+    static constexpr uint32_t site_of(uint32_t index) { return kTag | index; }
+
+    RouteTable() = default;
+    RouteTable(const RouteTable&) = delete;
+    RouteTable& operator=(const RouteTable&) = delete;
+    ~RouteTable() {
+        for (auto& c : chunks_) delete[] c.load();
+    }
+
+    // The route of (hash, site), made on first use (writer). `slot` >= 0: the native's slot. kNone: the table is full.
+    uint32_t add(uint32_t hash, uint32_t site, int32_t slot) {
+        const uint64_t key = static_cast<uint64_t>(hash) << 32 | site;
+        if (const auto it = index_.find(key); it != index_.end()) {
+            if (slot >= 0) at_index(it->second)->slot.store(slot, std::memory_order_release);
+            return it->second;
+        }
+        const uint32_t n = count_.load(std::memory_order_relaxed);
+        if (n >= kCapacity) return kNone;
+        Route* chunk = chunks_[n >> kChunkBits].load(std::memory_order_relaxed);
+        if (!chunk) {
+            chunk = new Route[kChunk];
+            chunks_[n >> kChunkBits].store(chunk, std::memory_order_release);
+        }
+        Route& r = chunk[n & (kChunk - 1)];
+        r.hash = hash;
+        r.site = site;
+        r.slot.store(slot, std::memory_order_relaxed);
+        count_.store(n + 1, std::memory_order_release);
+        index_.emplace(key, n);
+        by_hash_[hash].push_back(n);
+        return n;
+    }
+    // The native `hash` has its slot now: every route to it takes it (writer).
+    void bind(uint32_t hash, int32_t slot) {
+        if (const auto it = by_hash_.find(hash); it != by_hash_.end())
+            for (const uint32_t i : it->second) at_index(i)->slot.store(slot, std::memory_order_release);
+    }
+    // The route a site Kiln numbered names, or null (any thread).
+    const Route* at(uint32_t site) const {
+        if ((site & 0xFF000000u) != kTag) return nullptr;
+        const uint32_t i = site & 0x00FFFFFFu;
+        if (i >= count_.load(std::memory_order_acquire)) return nullptr;
+        return at_index(i);
+    }
+    uint32_t size() const { return count_.load(std::memory_order_acquire); }
+    // Routes to `hash` (writer).
+    size_t routes_to(uint32_t hash) const {
+        const auto it = by_hash_.find(hash);
+        return it == by_hash_.end() ? 0 : it->second.size();
+    }
+
+private:
+    Route* at_index(uint32_t i) const {
+        Route* c = chunks_[i >> kChunkBits].load(std::memory_order_acquire);
+        return c ? &c[i & (kChunk - 1)] : nullptr;
+    }
+    std::atomic<Route*> chunks_[kChunks]{};
+    std::atomic<uint32_t> count_{0};
+    std::unordered_map<uint64_t, uint32_t> index_;               // (hash, site) -> route (writer)
+    std::unordered_map<uint32_t, std::vector<uint32_t>> by_hash_; // hash -> its routes (writer)
+};
+
 // The game's native registry is a hash map of capacity 256 whose RegisterNative takes no new key once it holds half of
-// that (measured in the lab on server 26430253: the 129th key was refused; 107 keys are the game's own). Kiln refuses
-// first, with the reason, and never fills the map (its lookups stop at an empty entry). count/cap as the map says; cap 0
-// = unreadable.
+// that (measured in the lab on server 26430253: the 129th key was refused; 107 keys are the game's own; server 27235125:
+// the map is built for 128 entries with no allocator to grow it, docs/re/impact.md §11). Kiln refuses first, with the
+// reason, and never fills the map (its lookups stop at an empty entry). count/cap as the map says; cap 0 = unreadable.
+// Since 0.2.0-dev.32.37 only Kiln's routers take keys (a wrap rewrites a key the game has).
 inline bool registry_has_room(uint32_t count, uint64_t cap) { return cap != 0 && static_cast<uint64_t>(count) + 1 <= cap / 2; }
 
 // What a sync native's call answers once its fn returned: what fn set, or error 0 value 0 when it set nothing.
@@ -211,6 +323,19 @@ inline bool code_calls(const uint32_t* code, size_t n, uint32_t hash, uint32_t s
         pc += 1 + static_cast<size_t>(w);
     }
     return false;
+}
+
+// Since 0.2.0-dev.32.37: the pcs of the ECALLs of a code array (instruction starts, in order). Stops at a word that is
+// no opcode (the verifier refuses such a program before anything rewrites it).
+inline std::vector<uint32_t> ecall_pcs(const uint32_t* code, size_t n) {
+    std::vector<uint32_t> pcs;
+    for (size_t pc = 0; pc < n;) {
+        const uint32_t op = code[pc];
+        if (op < 1 || op > 30) break;
+        if (op == 19 && pc + 2 < n) pcs.push_back(static_cast<uint32_t>(pc));
+        pc += 1 + static_cast<size_t>(operand_words(op));
+    }
+    return pcs;
 }
 
 

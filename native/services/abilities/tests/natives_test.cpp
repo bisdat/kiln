@@ -5,6 +5,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <fstream>
+#include <sstream>
 #include <thread>
 #include <string>
 #include <vector>
@@ -452,7 +454,66 @@ static void watchdog() {
     CHECK(t.claim(1, "full", 1) == -1);      // a full table watches no more calls (they still run)
 }
 
-int main() {
+// since 0.2.0-dev.32.37 (native-pool): Kiln's routers and the route table. `vanilla` is tools/impact/data/natives.json
+// (the game's 107 natives): no router's hash may be one of them.
+static void routes(const char* vanilla) {
+    // the routers: "kiln.Route<argc>" for 0..31, distinct, Kiln's, not the game's
+    for (uint32_t a = 0; a <= kMaxNativeArgc; ++a) {
+        const std::string name = "kiln.Route" + std::to_string(a);
+        CHECK(router_hash(a) == fnv1a(name.c_str()));
+        CHECK(router_argc(router_hash(a)) == static_cast<int>(a));
+        CHECK(kiln_owned_hash(router_hash(a)));
+    }
+    CHECK(router_argc(fnv1a("kiln.AimPoint")) == -1 && kiln_owned_hash(fnv1a("kiln.AimPoint")));
+    CHECK(router_argc(fnv1a("kiln.Route32")) == -1 && !kiln_owned_hash(fnv1a("mymod.Route1")));
+    if (vanilla) {
+        std::ifstream in(vanilla);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string text = ss.str();
+        int seen = 0, clash = 0;
+        for (size_t at = text.find("\"hash\": \"0x"); at != std::string::npos; at = text.find("\"hash\": \"0x", at + 1)) {
+            const uint32_t h = static_cast<uint32_t>(std::stoul(text.substr(at + 11, 8), nullptr, 16));
+            ++seen;
+            clash += router_argc(h) >= 0 || kiln_owned_hash(h);
+        }
+        CHECK(seen == 107);
+        CHECK(clash == 0);
+    }
+
+    // a route per (native, site), made once; the site Kiln numbers carries it
+    RouteTable t;
+    CHECK(t.size() == 0 && t.at(RouteTable::site_of(0)) == nullptr);
+    const uint32_t a = t.add(0x1111, 0x77, -1);
+    const uint32_t b = t.add(0x2222, 0x77, 200);
+    CHECK(a == 0 && b == 1 && t.add(0x1111, 0x77, -1) == a && t.size() == 2);  // the same call site again: the same route
+    CHECK(RouteTable::site_of(a) == 0x4B000000u && RouteTable::site_of(b) == 0x4B000001u);
+    const Route* ra = t.at(RouteTable::site_of(a));
+    CHECK(ra && ra->hash == 0x1111 && ra->site == 0x77 && ra->slot.load() == -1);  // declared only: no slot yet
+    CHECK(t.at(RouteTable::site_of(b))->slot.load() == 200);
+    CHECK(t.at(0x77) == nullptr && t.at(0x4C000000u) == nullptr && t.at(RouteTable::site_of(2)) == nullptr);  // not Kiln's
+    CHECK(t.add(0x1111, 0x99, -1) == 2 && t.routes_to(0x1111) == 2 && t.routes_to(0x3333) == 0);
+    t.bind(0x1111, 300);  // the native registered: every route to it takes its slot
+    CHECK(t.at(RouteTable::site_of(0))->slot.load() == 300 && t.at(RouteTable::site_of(2))->slot.load() == 300);
+    CHECK(t.at(RouteTable::site_of(1))->slot.load() == 200);
+    CHECK(t.add(0x1111, 0x77, 301) == 0 && t.at(RouteTable::site_of(0))->slot.load() == 301);
+    // past a chunk (4096 routes each)
+    for (uint32_t i = 0; i < 5000; ++i) t.add(0x5000 + i, i, static_cast<int32_t>(160 + i % 100));
+    CHECK(t.size() == 5003);
+    const Route* far = t.at(RouteTable::site_of(4999));
+    CHECK(far && far->hash == 0x5000 + 4996 && far->site == 4996 && far->slot.load() == 160 + 4996 % 100);
+    CHECK(RouteTable::kCapacity == 1048576u && (RouteTable::site_of(RouteTable::kCapacity - 1) & 0xFF000000u) == RouteTable::kTag);
+
+    // the ECALLs of a code array, by instruction start (an ECALL's operands are never read as one)
+    const uint32_t code[] = {11, 19, 11, 0xFFFF0000u, 19, 0x10, 0x20, 27, 8, 0, 19, 0x11, 0x21, 27, 30};
+    const auto pcs = ecall_pcs(code, sizeof code / 4);
+    CHECK(pcs.size() == 2 && pcs[0] == 4 && pcs[1] == 10);
+    const uint32_t bad[] = {19, 1, 2, 0, 19, 3, 4};
+    CHECK(ecall_pcs(bad, 7).size() == 1);  // stops at a word that is no opcode
+}
+
+int main(int argc, char** argv) {
+    routes(argc > 1 ? argv[1] : nullptr);
     names();
     gates();
     ecs();

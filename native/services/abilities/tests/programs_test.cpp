@@ -25,6 +25,7 @@
 #include "services/kiln_abilities.h"
 #include "services/kiln_assets.h"
 #include "verify.h"
+#include "natives_core.h"
 using namespace kab;
 
 static int g_failed = 0, g_passed = 0;
@@ -39,16 +40,22 @@ static int g_failed = 0, g_passed = 0;
 
 // ---- the log: refusals are what the report saw ----
 std::mutex g_log_mu;
-std::vector<std::string> g_warnings;
+std::vector<std::string> g_warnings, g_infos;
 static void logv(bool warn, const char* fmt, va_list ap) {
     char b[512];
     std::vsnprintf(b, sizeof b, fmt, ap);
     std::lock_guard l(g_log_mu);
-    if (warn) g_warnings.emplace_back(b);
+    (warn ? g_warnings : g_infos).emplace_back(b);
     if (std::getenv("PROGRAMS_TEST_LOG")) std::printf("%s %s\n", warn ? "[W]" : "[I]", b);
 }
 void logw(const char* fmt, ...) { va_list ap; va_start(ap, fmt); logv(true, fmt, ap); va_end(ap); }
 void logi(const char* fmt, ...) { va_list ap; va_start(ap, fmt); logv(false, fmt, ap); va_end(ap); }
+static size_t infos_with(const char* s) {
+    std::lock_guard l(g_log_mu);
+    size_t n = 0;
+    for (auto& i : g_infos) n += i.find(s) != std::string::npos;
+    return n;
+}
 static size_t warnings_with(const char* s) {
     std::lock_guard l(g_log_mu);
     size_t n = 0;
@@ -128,7 +135,9 @@ std::atomic<uintptr_t> g_system{0}, g_prog_registry{0}, g_native_registry{0};
 std::atomic<bool> g_programs_added{false};
 bool g_have_programs = true, g_have_natives = false;
 uintptr_t g_cap_registry = 0, g_setup_world = 0, g_setup_registry = 0;
-int argc_of(uint32_t) { return -1; }
+// since 0.2.0-dev.32.37: one Kiln native (argc 1) that a routed program calls; every other hash is unknown
+constexpr uint32_t kTestNative = 0x4b11e001u;
+int argc_of(uint32_t h) { return h == kTestNative ? 1 : -1; }
 TypedArgs typed_of(uint32_t) { return {}; }
 std::string guid_text(const uint8_t* b) {
     char s[40];
@@ -136,14 +145,40 @@ std::string guid_text(const uint8_t* b) {
     return s;
 }
 void selftest_programs(uintptr_t) {}
+void log_native_usage(const char*) {}  // check_programs_ready's line (since 0.2.0-dev.32.37)
 void check_attachments(uintptr_t) {}
 const KilnAssetsApi* g_assets = nullptr;
 // on_world's
 std::vector<KilnAbilityEvent> g_events, g_batch;
 std::atomic<uint32_t> g_inflight{0}, g_ecs_state{0}, g_ecs_reason{0};
 std::atomic<void*> g_ecs{nullptr};
-struct Slot { uintptr_t registered_in = 0; };
-std::vector<Slot> g_slots(4);
+// the routers' part of the slots (router_slot, ensure_routers, route_program; on_world's registered_in)
+enum : uint32_t { SLOT_FREE = 0, SLOT_ROUTER = 7 };
+struct Slot {
+    std::atomic<uint32_t> kind{SLOT_FREE};
+    uint32_t hash = 0, argc = 0;
+    std::atomic<NativeFn> original{nullptr};
+    char name[96]{};
+    KilnOwner owner = 0;
+    uintptr_t registered_in = 0;
+};
+constexpr int kThunkSlots = 4;
+Slot g_slots[kThunkSlots];
+int g_router_slot[kMaxNativeArgc + 1];
+RouteTable g_routes;
+std::unordered_map<uint32_t, uint32_t> g_vanilla_argc;
+std::unordered_map<uint32_t, int> g_slot_of;
+int alloc_thunk_slot() {
+    for (int i = 0; i < kThunkSlots; ++i)
+        if (g_slots[i].kind.load() == SLOT_FREE) return i;
+    return -1;
+}
+bool registry_room(uintptr_t) { return true; }
+bool registry_keys(uintptr_t, uint32_t*, uint64_t*) { return false; }
+bool register_slot_in(int s, uintptr_t r) {
+    g_slots[s].registered_in = r;
+    return true;
+}
 std::unordered_set<uint32_t> g_held;
 std::unordered_map<uint32_t, uint64_t> g_canceled;
 std::unordered_map<uint32_t, int> g_impact_ovr, g_entity_ovr;
@@ -206,6 +241,30 @@ static std::vector<uint8_t> program(const char* tag, uint32_t marker = 0) {
     return b;
 }
 static uint32_t id_of(const std::vector<uint8_t>& b) { return fnv1a(b.data() + 4, 16); }
+// since 0.2.0-dev.32.37: a program whose code calls the Kiln native kTestNative at site 0x55 (ICONST $0, ECALL, POP, HALT)
+static std::vector<uint8_t> calling(const char* tag) {
+    auto b = program(tag);
+    const uint32_t code[] = {11, 0xFFFF0000u, 19, 0x55, kTestNative, 27, 30};
+    const size_t at = b.size();
+    b.resize(at + sizeof code);
+    std::memcpy(b.data() + at, code, sizeof code);
+    const int32_t off = static_cast<int32_t>(at - 0x18);
+    const uint32_t count = 7;
+    std::memcpy(b.data() + 0x18, &off, 4);
+    std::memcpy(b.data() + 0x1c, &count, 4);
+    return b;
+}
+// The registry's copy of a routed program: its ECALL goes to kiln.Route1 at a site Kiln numbered; the rest as given.
+static bool live_routed(const std::vector<uint8_t>& b) {
+    const uint8_t* p = get_program(g_prog_registry.load(), id_of(b));
+    if (!p) return false;
+    const size_t code = b.size() - 7 * 4;
+    uint32_t w[7];
+    std::memcpy(w, p + code, sizeof w);
+    const Route* r = g_routes.at(w[3]);
+    return std::memcmp(p, b.data(), code) == 0 && w[2] == 19 && w[4] == router_hash(1) && r && r->hash == kTestNative &&
+           r->site == 0x55;
+}
 
 const auto kBuff = program("kiln.applyBuff"), kRemove = program("kiln.removeBuff"), kMod = program("mod.Program"),
            kAsset = program("assets.Program");
@@ -288,6 +347,7 @@ static void after_change(const char* what) {
 }
 
 int main() {
+    for (int& r : g_router_slot) r = -1;
     KilnAssetsApi assets{};
     assets.resource_list = &fake_list;
     assets.resource_read = &fake_read;
@@ -443,6 +503,63 @@ int main() {
         CHECK(calls > 0);
         start_world(first, 0x12000);
         after_change("after a stop raced the tick thread");
+    }
+
+    // since 0.2.0-dev.32.37 (native-pool): a program that calls a Kiln native goes in routed (its ECALL to kiln.Route1 at
+    // a site Kiln numbered); the same bytes again change nothing (Kiln compares the bytes as given, not its routed
+    // copy); a new world gets the routed copy back; a program that calls a router itself is refused
+    // (review) a program that waits for a native it calls makes no router yet: no key of the game's registry for a
+    // program that may never go in; it is routed when it goes in
+    {
+        auto waits = calling("mod.Waits");
+        const uint32_t unknown = 0x0badf00du;
+        std::memcpy(waits.data() + waits.size() - 3 * 4, &unknown, 4);  // the ECALL's hash: a native nobody registered
+        bool w = false;
+        CHECK(mod_register(waits, &w) == KILN_OK && w);
+        CHECK(g_router_slot[1] == -1 && g_routes.size() == 0);
+        std::lock_guard lock(g_mu);
+        g_waiting.clear();
+    }
+    {
+        const auto routed = calling("mod.Routed");
+        const VerifyResult r = verify_program(routed.data(), routed.size(), [](uint32_t h) { return argc_of(h); });
+        CHECK(r.ok && r.unknown_natives.empty());
+        bool w = true;
+        g_selftest_on = true;  // a lab with kiln/data/kiln.abilities/selftest: the routed copy is checked as it goes in
+        CHECK(mod_register(routed, &w) == KILN_OK && !w && live_routed(routed) && !live(routed));
+        g_selftest_on = false;
+        CHECK(infos_with("routed copy passes the verifier (max stack depth 1, 1 as given)") == 1 &&
+              warnings_with("routed copy FAILS") == 0);
+        // (review) the verifier accepts Kiln's routed copy as it accepted the program, with the same stack depth (the lab
+        // selftest's argc: a router's from its hash)
+        {
+            const uint8_t* copy = get_program(g_prog_registry.load(), id_of(routed));
+            const VerifyResult rv = verify_program(copy, routed.size(), [](uint32_t h) {
+                const int ra = router_argc(h);
+                return ra >= 0 ? ra : argc_of(h);
+            });
+            CHECK(rv.ok && rv.unknown_natives.empty() && rv.max_depth == r.max_depth && rv.error.empty());
+        }
+        const uint8_t* copy = get_program(g_prog_registry.load(), id_of(routed));
+        const uint32_t routes = g_routes.size();
+        CHECK(routes == 1 && g_router_slot[1] >= 0 && g_slots[g_router_slot[1]].kind.load() == SLOT_ROUTER);
+        CHECK(mod_register(routed, &w) == KILN_OK && !w && get_program(g_prog_registry.load(), id_of(routed)) == copy);
+        CHECK(kiln_programs() == 5 && g_routes.size() == routes);
+        stop_world(0x12000);
+        start_world(other, 0x13000);
+        CHECK(live_routed(routed) && get_program(g_prog_registry.load(), id_of(routed)) == copy);  // put back as routed
+        CHECK(mod_register(routed, &w) == KILN_OK && !w && g_routes.size() == routes && kiln_programs() == 5);
+        // the routed copy itself (a program that calls kiln.Route1 by its hash) is refused, not left waiting
+        std::vector<uint8_t> direct(copy, copy + routed.size());
+        std::memcpy(direct.data() + 4, "mod.Direct\0\0\0\0\0\0", 16);
+        const uint32_t did = fnv1a(direct.data() + 4, 16);
+        std::memcpy(direct.data(), &did, 4);
+        std::string err;
+        uint32_t id = 0;
+        CHECK(add_program(direct.data(), direct.size(), 7, "a mod", &id, err, &w) == KILN_ERR_INVALID_ARGUMENT);
+        CHECK(err.find("kiln.Route1") != std::string::npos && kiln_programs() == 5);
+        std::printf("programs_test: a program calling a Kiln native goes in routed, again and across worlds; one calling a "
+                    "router is refused\n");
     }
 
     // INT3 (G12's seam): a mod's registered program is an asset reference of its own, <mod>:impactProgram/code/<guid>

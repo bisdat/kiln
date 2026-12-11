@@ -459,10 +459,21 @@
             "ecs_state": 120,
             "flags": 8,
             "inflight": 4,
+            "kiln_native_limit": 152,
+            "kiln_natives": 148,
             "lock_bypass": 112,
+            "registry_game_keys": 136,
+            "registry_key_limit": 132,
+            "registry_keys": 128,
             "reserved": 12,
+            "reserved2": 156,
             "retire_deferred": 80,
             "retire_pending": 96,
+            "route_argc_refused": 176,
+            "route_misses": 168,
+            "routed_calls": 160,
+            "routers": 140,
+            "routes": 144,
             "size": 0,
             "sync_calls": 16,
             "sync_faults": 24,
@@ -471,7 +482,7 @@
             "typed_unconnected": 72,
             "watchdog_reports": 88
           },
-          "size": 128
+          "size": 184
         },
         "KilnNativeFilter": {
           "align": 4,
@@ -496,7 +507,7 @@
           "size": 88
         }
       },
-      "sha256": "d6e08a846317530892b3f78e97db0fc8d058016777ffd963297e13cc24954403"
+      "sha256": "a324670e2fbb45a0f6af5795fdf647ad4cce59392ac4c7630fabc5f1e5ebf818"
     },
     "native/core/abi/services/kiln_action_speed.h": {
       "function_macros": [],
@@ -15232,8 +15243,8 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "c7f127710df8e7946d97ef589386176e123836154e7456149f156311700c1711",
-    "src/services/kiln_abilities.rs": "968314dd73a768a34135dcdc14e618bfa0390a963f56e32a3690b349fea54d07",
+    "src/layout.rs": "7ced0d8b877fb3f1eb4e08672bbbd691d69c421940edb0c3d27ddb08b76a6c31",
+    "src/services/kiln_abilities.rs": "9e878cf91fa289ccdb410f7656e22bc5ed392c1013b07fe20d58e15aff5c3f0a",
     "src/services/kiln_action_speed.rs": "763c6710b9833cf5263cce42a2850af11b73d46c27cd10ecd7f819218a4d45ce",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
     "src/services/kiln_assets_vfx.rs": "90ed8ce5ad512bbf4f002db3277bc3b439d648ca437a58d4477eac4ce46c3b81",

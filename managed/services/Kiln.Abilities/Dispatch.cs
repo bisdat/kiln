@@ -691,8 +691,10 @@ internal static unsafe class AbilitiesDispatch
 
     internal static int SyncCount(ModContext? mod) => Syncs.Values.Count(e => ReferenceEquals(e.Mod, mod));
 
-    // review P1 item 4: a sync native registered before a world existed is checked each tick until the world's registry
-    // took it; one the world's setup refused for room is reported to its mod (NativeRegistrationRefusedEvent, its log).
+    // review P1 item 4: a sync native registered before a world existed is checked each tick until the world's setup took
+    // it; one the setup refused is reported to its mod (NativeRegistrationRefusedEvent, its log). Since 0.2.0-dev.32.37 no
+    // setup refuses one for room (Kiln's natives take no key): only for a hash that is one of the game's natives, which
+    // the core learns at the world's setup.
     private static void CheckSetupRefusals()
     {
         foreach (var e in Syncs.Values)
@@ -707,9 +709,13 @@ internal static unsafe class AbilitiesDispatch
                     break;
                 case NativeState.Refused:
                     e.Watched = false;
-                    e.Mod?.Log.Warn($"abilities: sync native {e.Name} was accepted before the world and the world's native registry had no room for it: programs that call it stop with Error");
+                    // an older core (before 0.2.0-dev.32.37) refused it for room; a newer one only when its hash is one of
+                    // the game's natives (the game's native keeps its calls)
+                    var reason = AbilitiesNative.Counters() is { KilnNativeLimit: > 0 }
+                        ? AbilitiesNative.Refusal(AbilitiesNative.RefusedVanilla) : AbilitiesNative.Refusal(AbilitiesNative.RefusedRegistryFull);
+                    e.Mod?.Log.Warn($"abilities: sync native {e.Name} was accepted before the world and the world's setup refused it ({reason}): programs that call it do not reach it");
                     if (Events.HasSubscribers<NativeRegistrationRefusedEvent>())
-                        Events.Post(new NativeRegistrationRefusedEvent(e.Name, e.Hash, AbilitiesNative.Refusal(AbilitiesNative.RefusedRegistryFull)));
+                        Events.Post(new NativeRegistrationRefusedEvent(e.Name, e.Hash, reason));
                     break;
             }
         }

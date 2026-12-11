@@ -157,7 +157,9 @@ stage, handler)` runs Before, Instead or After one vanilla native's calls in one
 first, with parameters bound by name (`self`, `target`, `attacker`, `caster`, `position`, `attackMod`, `damage`), so an
 extra hit can change its own `attackMod` (KL340 for a parameter that binds to nothing). Inside a native,
 `NativeContext.TryRead<T>` / `TryWrite<T>` reach components the program declares, on any entity; `NativeContext.Post`
-defers to the tick. All mods share 19 free native registry entries. Handlers must not block. Sample `FrostMark`; page
+defers to the tick. No limit per mod (dev.32.37+: Kiln natives take no key of the game's 128-key registry; Kiln routes
+programs' calls through `kiln.Route<argc>`, 3936 natives for all mods, 21 argument counts; `Abilities.Natives.Usage`).
+Before dev.32.37 all mods shared 21 keys. Handlers must not block. Sample `FrostMark`; page
 `docs/kiln/modding/impact.md`; test kit `kiln.ImpactNatives`.
 
 **Impact instances (dev.32.37+; server world, tick thread; kiln#116).** `Abilities.Impacts.Pool` (`ImpactPool`: `Live`,

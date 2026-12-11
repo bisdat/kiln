@@ -48,8 +48,8 @@ public sealed partial class AbilitiesTestMod
         await Kiln.Mods.UnloadAsync("natives-helper");
     }
 
-    // After the registry is full: the same name again with the same argc keeps its entry (Ok); with another argc the
-    // entry must be written again, which the game may refuse at 128 keys (then Ok = false with the reason).
+    // After TestRegistryFull's 300 natives: the same name again with the same argc keeps its slot (Ok); with another argc
+    // too (since 0.2.0-dev.32.37 a native has no key of its own that the game could refuse to write again).
     private async Task TestReviveAtFullRegistry()
     {
         if (!Kiln.Mods.All.Any(m => m.Id == "natives-helper")) return;
@@ -57,7 +57,7 @@ public sealed partial class AbilitiesTestMod
         Info($"natives v2: at a full registry, Count again with another argc: {other}");
         await Kiln.Mods.UnloadAsync("natives-helper");
         var same = await LoadHelper(argc2: false);
-        Check(same.Contains("RegisterSync said: 1 True"), $"at a full registry, a native taken off and registered again with the same argc keeps its entry: {same}");
+        Check(same.Contains("RegisterSync said: 1 True"), $"after 300 more natives, a native taken off and registered again with the same argc keeps its slot: {same}");
         await Kiln.Mods.UnloadAsync("natives-helper");
     }
 }

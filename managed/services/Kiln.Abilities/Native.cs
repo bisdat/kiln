@@ -295,6 +295,9 @@ internal static unsafe class AbilitiesNative
         public uint RetirePending, AttachPending, AttachActive, AttachOff;
         public ulong LockBypass;
         public uint EcsState, EcsReason;
+        // since 0.2.0-dev.32.37 (native-pool): the registry and Kiln's routers (an older core leaves them 0)
+        public uint RegistryKeys, RegistryKeyLimit, RegistryGameKeys, Routers, Routes, KilnNatives, KilnNativeLimit, Reserved2;
+        public ulong RoutedCalls, RouteMisses, RouteArgcRefused;
     }
 
     public const uint CountersNatives = 1;  // KILN_NATIVE_COUNTERS_NATIVES: the RegisterNative hook is in
@@ -307,7 +310,7 @@ internal static unsafe class AbilitiesNative
     public static string Refusal(uint code) => code switch
     {
         RefusedRegistryFull => "native registry full (the game takes 128 natives, 107 of them its own)",
-        RefusedNoSlot => "no free Kiln native slot (160)",
+        RefusedNoSlot => "no free Kiln native slot (Kiln has 3936 for every mod's natives together)",
         RefusedTaken => "a Kiln native with this name is registered",
         RefusedVanilla => "the name's hash is one of the game's natives",
         RefusedProgramNotLoaded => "program not loaded (not in the ImpactRegistry)",

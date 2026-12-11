@@ -9,7 +9,12 @@ mkdir -p "$out"
 flags=(-std=c++20 -O1 -g -pthread -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined
        -D__fastcall= -I"$here/.." -I"$here/../../../core/abi" -I"$here/../../../third_party")
 g++ "${flags[@]}" "$here/natives_test.cpp" "$here/../verify.cpp" -o "$out/natives_test"
-"$out/natives_test"
+# the routers' hashes are checked against the game's 107 natives (tools/impact/data/natives.json)
+"$out/natives_test" "$here/../../../../tools/impact/data/natives.json"
+# 0.2.0-dev.32.37 (native-pool): the route table read by routers on several threads while the tick thread adds routes
+tsan=("${flags[@]/-fsanitize=address,undefined/-fsanitize=thread}")
+g++ "${tsan[@]}" "$here/route_tsan_test.cpp" -o "$out/route_tsan_test"
+TSAN_OPTIONS=halt_on_error=1 "$out/route_tsan_test"
 
 # TriggerSequence's "no input" (PlayerInputType.Count) per build from a fake kiln.types of 26430253 and 27054986
 g++ "${flags[@]}" -I"$here/../../rules/tests/stubs" "$here/input_none_test.cpp" -o "$out/input_none_test"
@@ -95,9 +100,34 @@ retire += "\n" + source[start:source.index("// since 0.2.0-dev.29 (see the table
 start = source.index("KilnResult KILN_CALL t_native_declare_typed(")
 retire += "\n" + source[start:source.index("\n// A Kiln native in a slot", start)]
 Path(sys.argv[2]).with_name("retire_under_test.h").write_text(retire)
+# 0.2.0-dev.32.37 (native-pool): the slot allocators; the routers and the routing of programs (dispatch_native,
+# dispatch_routed, router_slot, ensure_routers, route_program, argc_of) and the natives' numbers (native_usage)
+start = source.index("// A slot with a thunk: a wrap")
+Path(sys.argv[2]).with_name("alloc_under_test.h").write_text(source[start:source.index("\n// ------", start)])
+start = source.index("// ---- the routers (since 0.2.0-dev.32.37")
+routing = source[start:source.index("\nvoid dispatch_inner(", start)]
+start = source.index("int argc_of(uint32_t hash) {")
+routing += "\n" + source[start:source.index("\n// ---- programs ----", start)]
+start = source.index("// ---- routing a program's calls of Kiln natives")
+routing += "\n" + source[start:source.index("// Verify + insert.", start)]
+start = source.index("// ---- the natives' numbers")
+routing += "\n" + source[start:source.index("// Lab self-test", start)]
+Path(sys.argv[2]).with_name("routing_under_test.h").write_text(routing)
+# the review's route_bench: the slot's dispatch (a wrap, a router, a Kiln native) as the thunk calls it
+start = source.index("void dispatch_inner(")
+Path(sys.argv[2]).with_name("dispatch_inner_under_test.h").write_text(source[start:source.index("\nint seh_dispatch(", start)])
 PYCODE
 g++ "${flags[@]}" -I"$out" "$here/registration_test.cpp" -o "$out/registration_test"
 "$out/registration_test"
+# the same with TSan: routers' calls on job threads while the tick thread registers natives, routes programs, takes an
+# owner's natives off and registers one again with another argument count
+g++ "${tsan[@]}" -I"$out" "$here/registration_test.cpp" -o "$out/registration_test_tsan"
+TSAN_OPTIONS=halt_on_error=1 "$out/registration_test_tsan"
+# what a router adds per call against a native's own thunk (the production thunk and dispatch, -O2, no sanitizer): a
+# measurement printed for the notes; it fails only on a wrong answer
+g++ -std=c++20 -O2 -pthread -DROUTE_BENCH -D__fastcall= -I"$here/.." -I"$here/../../../core/abi" -I"$here/../../../third_party" \
+    -I"$out" "$here/registration_test.cpp" -o "$out/route_bench"
+"$out/route_bench"
 
 python3 - "$here/../abilities.cpp" "$out/watchdog_under_test.h" <<'PYCODE'
 from pathlib import Path
@@ -146,6 +176,5 @@ Path(sys.argv[2]).write_text(programs + "\n" + ready + "\n" + stop)
 PYCODE
 g++ "${flags[@]}" -I"$out" "$here/programs_test.cpp" "$here/../verify.cpp" -o "$out/programs_test"
 "$out/programs_test"
-tsan=("${flags[@]/-fsanitize=address,undefined/-fsanitize=thread}")
 g++ "${tsan[@]}" -I"$out" "$here/programs_test.cpp" "$here/../verify.cpp" -o "$out/programs_test_tsan"
 TSAN_OPTIONS=halt_on_error=1 "$out/programs_test_tsan"
