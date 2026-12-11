@@ -5,9 +5,8 @@
 //     Library row dropped on the server's pane goes on the server, a server mod dropped on the Library pane comes off;
 //     a picked row drags every picked one;
 //   - the Library pane: the Library's mods a server takes (and client-only ones, marked "not needed on a server"),
-//     search, the side filter (where each one runs: Server + Both, Server, Both, Client), each with its icon, version and
-//     where it stands against the server; Add, Add another version…, Show in
-//     Library (a right click has the same);
+//     search, the side filter (where each one runs: Server + Both, Server, Both, Client), each with its icon, version
+//     and where it stands against the server; Add, Add another version…, Show in Library (a right click has the same);
 //   - the ask before a change that hurts players (work-2d, 12-06: a mod that made a skill free came off the owner's
 //     server and both players' talent trees were reset at their next join): a removal of a mod that changes skill
 //     costs warns and offers to keep it; an add of a mod that changes characters when players join says what it does;
