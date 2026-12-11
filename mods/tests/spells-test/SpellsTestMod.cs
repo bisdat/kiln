@@ -5,19 +5,22 @@
 //    release) and its eternal twin as game data: the twin's stack of one, its rarity, its item of its own, the spell's projectile;
 //  - "lance", like the game's Ice Bolt with its own delivery: the game spell's cast kept, the block's charge time;
 //  - the registry-built spell (content/registry.json): items.placedTemplate, ability and debuff read back as written;
-//  - casts: the bot uses each spell: Abilities.UseItem refuses a spell (ammunition: NotConsumable), and a bot has no held input to
-//    charge a staff (attr-custom's review), so the lab starts the spell's own cast sequence with the spell as the used item in that
-//    slot (PlayerStates.Diagnostics.LabUseItem, KILN_PLAYERSTATE_LAB=1: run.sh sets it): the game's cast, spawn, hit and consume,
-//    without the staff's state machine. zap launches its projectile, which hits a Vukah in front of the bot for the spell, and the
+//  - casts: the bot uses each spell. Abilities.UseItem refuses a spell (ammunition: NotConsumable), and a bot has no held input to
+//    charge a staff (attr-custom's review), so the lab starts the spell's own cast sequence through the same native item use with the
+//    spell as the used item and the cost item (Kiln.Abilities' internal UseResolved, by reflection: lab only), falling back to
+//    PlayerStates.Diagnostics.LabUseItem (KILN_PLAYERSTATE_LAB=1, no cost item): the game's cast, spawn, hit and consume, without
+//    the staff's state machine. zap launches its projectile, which hits a training doll in front of the bot for the spell, and the
 //    cast takes a charge; the eternal twin does the same and is not used up; the cloned item launches the cloned projectile its
 //    placedTemplate names and its hit applies its debuff;
 //  - the eternal twin's item: its perk slots, an affix added to it, a rarity step on it;
-//  - "ward"'s Bonus (Health 40): the item names the game's equipment impact (the staff's), and with a staff and the spell
-//    equipped the game's equipment_impacts runs it for the spell slot (impact slot 10): the bot's max health.
+//  - "ward"'s Bonus (Health 40): the item names the game's equipment impact (the staff's), and with a staff in hand (the hotbar
+//    slot selected through kiln.skills' lab request 5: <kiln>/data/skills/lab-ops) and the spell in the spell slot the game's
+//    equipment_impacts runs it for the spell slot (impact slot 10): the bot's max health.
 // The mod states clients "kiln", so kiln.net would refuse the bot (it sends no Kiln frame) and hold its Gameplay Ready: the
 // mod lets a live bot's machine in, as labbot-test does (NetVanillaClientEvent).
 using System.Diagnostics;
 using System.Numerics;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using Kiln;
 using Kiln.Registry;
@@ -31,6 +34,7 @@ public sealed class SpellsTestMod : Mod
     // keen::ImpactEquippedItems: 0 the held item, 10 the spell (filled only while a staff is the ranged weapon in use)
     private const int HeldImpact = 0, SpellImpact = 10;
     private const string Staff = "Weapon_T1_2H_Staff_01";
+    private const string Doll = "Prop_Castle_TargetDummy_TrainingDoll_01";
     private int _pass, _fail;
     private readonly List<string> _templates = [];
     private readonly List<(EntityId Target, int Amount, ItemId Item)> _hits = [];
@@ -180,15 +184,20 @@ public sealed class SpellsTestMod : Mod
         while (sw.Elapsed.TotalSeconds < 300 && (at = World.Position(bot)) == null) await Steps(10);
         if (!Check(at != null, $"the bot has a place: {at}")) return;
         var p = at!.Value;
-        var vukah = await Spawn.Entity("Enemy_Vukah_Melee", new WorldPosition(p.X, p.Y, p.Z + 7), 180);
+        // a training doll: a target that takes hits and does not hit back (a Vukah's attacks on the bot aborted its casts: run r3)
+        var vukah = await Spawn.Entity(Doll, new WorldPosition(p.X, p.Y, p.Z + 6), 0, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
         await Steps(25);
-        LabBots.SetCamera(id, new WorldPosition(p.X, p.Y + 1.7, p.Z), Quaternion.CreateFromYawPitchRoll(0, 0.1f, 0));
+        var d = World.Position(vukah) ?? new WorldPosition(p.X, p.Y, p.Z + 6);
+        var flat = MathF.Sqrt((float)((d.X - p.X) * (d.X - p.X) + (d.Z - p.Z) * (d.Z - p.Z)));
+        LabBots.SetCamera(id, new WorldPosition(p.X, p.Y + 1.7, p.Z),
+            Quaternion.CreateFromYawPitchRoll(MathF.Atan2((float)(d.X - p.X), (float)(d.Z - p.Z)), MathF.Atan2((float)(p.Y + 1.7 - (d.Y + 1.2)), flat), 0));
+        Info($"bot at {p}, doll {vukah} at {d}");
 
         var zap = (SpellHandle)Blocks.Find("zap")!;
         var (r1, before1, after1, t1, h1) = await Cast(id, bot, new ItemId(zap.Id), 3, vukah);
         Check(r1 == ItemUseResult.Started, $"zap is used: {r1}");
         Check(t1.Any(t => t.Contains("zap.projectile", StringComparison.Ordinal)), $"zap's cast launches its projectile: {string.Join(", ", t1)}");
-        Check(h1.Any(h => h.Target == vukah && h.Item.Value == zap.Id && h.Amount > 0), $"and it hits the Vukah for the spell: {string.Join(", ", h1.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
+        Check(h1.Any(h => h.Target == vukah && h.Item.Value == zap.Id && h.Amount > 0), $"and it hits the doll for the spell: {string.Join(", ", h1.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
         // an item use makes the spell the cost item too (Abilities.UseItem since dev.31.5), so its cast's consume takes a charge:
         // what makes the twin's "not used up" below mean something
         Check(after1 == before1 - 1, $"a cast takes one of zap's charges: {before1} -> {after1}");
@@ -223,7 +232,7 @@ public sealed class SpellsTestMod : Mod
             Check(t3.Any(t => t.Contains("Fireball", StringComparison.OrdinalIgnoreCase) || t.Contains("spells-test", StringComparison.Ordinal)) &&
                   !t3.Contains("Projectile_Player_Staff_IceBolt_1"),
                 $"its cast (the cloned one) launches the cloned projectile its placedTemplate names, not the Ice Bolt's: {string.Join(", ", t3)}");
-            Check(h3.Any(h => h.Target == vukah && h.Amount > 0), $"which hits the Vukah: {string.Join(", ", h3.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
+            Check(h3.Any(h => h.Target == vukah && h.Amount > 0), $"which hits the doll: {string.Join(", ", h3.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
             var buffs = Abilities.BuffsOf(vukah);
             Check(buffs.Any(b => b.Id == PoisonedId), $"and its hit applies the item's debuff (Poisoned): {string.Join(", ", buffs.Select(b => $"{b.Id:x8} {b.DisplayName}"))}");
         }
@@ -236,16 +245,21 @@ public sealed class SpellsTestMod : Mod
     private async Task Bonus(EntityId bot)
     {
         var ward = Blocks.Find("ward")!;
-        var staff = Items.Lookup(Staff);
         var before = Combat.GetHealth(bot)?.Max;
         var heldBefore = EquippedItem(bot, HeldImpact);
-        var s1 = staff == null ? null : await Items.GiveEquip(bot, staff.Id, 1, EquipmentSlot.RangedWeapon);
         var s2 = await Items.GiveEquip(bot, new ItemId(ward.Id), 5, EquipmentSlot.Spell);
-        await Steps(50);
+        // the staff in hand: a hotbar slot holding it, selected (kiln.skills' lab request 5)
+        File.WriteAllText(Path.GetFullPath(Path.Combine(Context.DataDirectory, "..", "skills", "lab-ops")), "");
+        if (Items.Read(bot)?.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == Items.Lookup(Staff)?.Id.Value) is null) await Items.Give(bot, Staff, 1);
+        await Steps(12);
+        var staffSlot = Items.Read(bot)?.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == Items.Lookup(Staff)?.Id.Value);
+        var selected = staffSlot != null && GameTree.GameRequest(bot, 5, (uint)staffSlot.Slot.Index);
+        Info($"staff in hotbar slot {staffSlot?.Slot}: selected {selected}");
+        await Steps(60);
         var held = EquippedItem(bot, HeldImpact);
         var spell = EquippedItem(bot, SpellImpact);
         var after = Combat.GetHealth(bot)?.Max;
-        Info($"bonus: staff {s1?.Status} {s1?.Slot}, ward {s2.Status} {s2.Slot}; impact slots held 0x{heldBefore:x8} -> 0x{held:x8}, spell 0x{spell:x8} (ward 0x{ward.Id:x8}); max health {before} -> {after}");
+        Info($"bonus: ward {s2.Status} {s2.Slot}; impact slots held 0x{heldBefore:x8} -> 0x{held:x8}, spell 0x{spell:x8} (ward 0x{ward.Id:x8}); max health {before} -> {after}");
         if (spell != ward.Id)
         {
             // equipment_impacts fills the spell slot only while a staff is the weapon in use: a bot that never draws it has none
@@ -253,6 +267,11 @@ public sealed class SpellsTestMod : Mod
             return;
         }
         Check(after >= before + 40, $"ward's Health 40 reaches the player through the game's equipment program in the spell slot: max health {before} -> {after}");
+        // the staff put away (hotbar slot 7, empty or not the staff): the spell slot empties and the bonus goes
+        GameTree.GameRequest(bot, 5, (uint)(staffSlot!.Slot.Index == 7 ? 6 : 7));
+        await Steps(60);
+        Check(Combat.GetHealth(bot)?.Max == before && EquippedItem(bot, SpellImpact) != ward.Id,
+            $"and leaves with the staff: spell slot 0x{EquippedItem(bot, SpellImpact):x8}, max health {Combat.GetHealth(bot)?.Max}");
     }
 
     /// <summary>Gives the bot <paramref name="give"/> of the item (none: it has it), uses it once (waiting while the game answers
@@ -276,13 +295,31 @@ public sealed class SpellsTestMod : Mod
             if (result is not (ItemUseResult.NotReady or ItemUseResult.Busy)) break;
             await Steps(10);
         }
-        // a spell is ammunition: the staff casts it. The lab plays the spell's own cast sequence with the spell as the used item
+        // a spell is ammunition: the staff casts it. The lab plays the spell's own cast sequence with the spell as the used item, and as
+        // the cost item where it can (the native item use Abilities.UseItem makes, by reflection), so its consume takes from the slot
         if (result == ItemUseResult.NotConsumable &&
             Value(Content.ItemData.Get(item.Value), "sequences[0].sequence") is { } seqText && Guid.TryParse(seqText.Trim('"'), out var seq))
         {
-            how = PlayerStates.Diagnostics.LabUseItem(player, Abilities.IdOf(seq), PlayerStateId.ActionPrimary, slot.Slot.Value, item.Value)
-                ? "LabUseItem" : "LabUseItem refused (KILN_PLAYERSTATE_LAB off?)";
-            result = how == "LabUseItem" ? ItemUseResult.Started : result;
+            try
+            {
+                var use = typeof(Abilities).GetMethod("UseResolved", BindingFlags.NonPublic | BindingFlags.Static)!;
+                var table = typeof(Abilities).GetMethod("ItemUseTable", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, ["spells-test"]);
+                var tries = Stopwatch.StartNew();
+                do
+                {
+                    result = (ItemUseResult)use.Invoke(null, [table, player, slot.Slot, item, seq, true, true])!;
+                    if (result is not (ItemUseResult.NotReady or ItemUseResult.Busy)) break;
+                    await Steps(10);
+                } while (tries.Elapsed.TotalSeconds < 40);
+                how = "item use with the spell as cost item";
+            }
+            catch (Exception e)
+            {
+                how = $"reflection failed ({e.GetBaseException().Message}); ";
+                how += PlayerStates.Diagnostics.LabUseItem(player, Abilities.IdOf(seq), PlayerStateId.ActionPrimary, slot.Slot.Value, item.Value)
+                    ? "LabUseItem" : "LabUseItem refused (KILN_PLAYERSTATE_LAB off?)";
+                result = how.EndsWith("LabUseItem", StringComparison.Ordinal) ? ItemUseResult.Started : result;
+            }
             await Steps(2);
             how += $", sequence 0x{Abilities.IdOf(seq):x8} -> actor {Abilities.SequenceOf(player)}";
         }
