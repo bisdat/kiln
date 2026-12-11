@@ -84,6 +84,20 @@ public sealed class RegistryNamesTests : IDisposable
         Assert.Equal(("Plain Logs", DisplayNameSource.Derived), DisplayNames.Entry("items", "my-mod:plain_logs"));
     }
 
+    // an unnamed added item keeps its base item's name tag, so its name is the base's (a game client shows that text)
+    [Fact]
+    public void A_registry_added_item_without_a_name_is_named_like_its_base()
+    {
+        var plain = new ItemId(0x7a000002);
+        ItemRegistryNames.ListOverride = () => [Info(Logs, "Material_T1_Wood_Logs"), Info(plain, "Kiln_Registry_items_bbbb")];
+        DefinedNames.RegistryItemOverride = id => id == "my-mod:plain_logs" ? plain.Value : null;
+        DefinedNames.Override = (_, _) => null;
+        DefinedNames.RootBaseOverride = id => id == plain.Value ? Logs.Value : null;
+        ItemRegistryNames.Register();
+        Assert.Equal(("Wood Logs", DisplayNameSource.Catalog), DisplayNames.Entry("items", "my-mod:plain_logs"));
+        Assert.Equal("Wood Logs", ItemNames.Of(plain).Name);
+    }
+
     [Fact]
     public void A_station_is_named_by_its_item_else_by_its_workshop_s_text()
     {
