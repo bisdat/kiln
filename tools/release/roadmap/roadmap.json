@@ -6371,6 +6371,13 @@
           "gamePending": true
         },
         {
+          "title": "Arrows and spells selected in a storage charge normally",
+          "text": "An arrow or spell selected in place in a storage now charges and draws like one in the backpack; the server and the player both need 32.37 (#186, reported by Fuzen777).",
+          "area": "content",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
           "title": "Side filter and details column in the launcher's mod list",
           "text": "\"Runs on\" chips filter the mod list by where a mod runs (server, both, client), also on the server's Library pane and the Deck (requested by The Melted Jedi), and a mod's details open beside the list where there is room, never over a row, with Turn off and Remove (requested by HadToRegister).",
           "area": "launcher",
