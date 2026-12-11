@@ -138,16 +138,17 @@ internal static unsafe class ReleaseDispatch
 
     // ServerWorldLinks, on the server world's thread: the dispatcher a subscription off that thread left waiting, while a
     // handler still wants it
-    private static void InstallWaiting()
+    private static bool InstallWaiting()
     {
         lock (Gate)
         {
             _linkWaiting = false;
-            if (_nativeSet || _handlers.Length == 0) return;
+            if (_nativeSet || _handlers.Length == 0) return false;
             var t = ReleaseNative.T;
             var rc = t == null || t->SetDispatcher == null ? ReleaseNative.ErrUnavailable : t->SetDispatcher(Dispatcher, null);
             if (rc != ReleaseNative.Ok) throw new InvalidOperationException(ReleaseNative.Why());
             _nativeSet = true;
+            return true;
         }
     }
 

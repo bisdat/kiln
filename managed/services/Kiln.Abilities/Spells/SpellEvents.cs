@@ -206,17 +206,18 @@ public static unsafe class SpellEvents
         _phaseDetail = "";
     }
 
-    private static void InstallPhasesWaiting()
+    private static bool InstallPhasesWaiting()
     {
         lock (Gate)
         {
             _phasesWaiting = false;
-            if (_phasesSet || (Starts.Items.Length == 0 && Readies.Items.Length == 0)) return;
+            if (_phasesSet || (Starts.Items.Length == 0 && Readies.Items.Length == 0)) return false;
             var t = SpellsNative.T;
             try
             {
                 if (t == null || t->SetPhaseDispatcher == null) throw new KilnUnavailableException(SpellsNative.RowPhases, SpellsNative.Why());
                 SetPhases(t);
+                return true;
             }
             catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
             {
@@ -226,48 +227,56 @@ public static unsafe class SpellEvents
         }
     }
 
+    // The two release links, each on its own: the last OnCast handler leaving takes the OnRelease bridge off on any thread
+    // but the SpawnImpact link only on the server world's thread (ReleaseIdle), so the next subscription may find one of
+    // them still in (or still waiting) and the other gone.
     private static void EnsureReleases()
     {
-        if (_impactReleaseSet || _impactReleaseWaiting || _onRelease != null) return;
         var t = SpellsNative.T;
-        if (LinksWait)
+        if (!_impactReleaseSet && !_impactReleaseWaiting)
         {
-            if (t != null && t->SetReleaseDispatcher != null && (JoinedClient || SpellsNative.Read() is { ReleaseAvailable: 1 }))
+            if (LinksWait)
             {
-                _impactReleaseWaiting = true;
-                ServerWorldLinks.Wait("SpellEvents.OnCast", InstallReleaseWaiting);
+                if (t != null && t->SetReleaseDispatcher != null && (JoinedClient || SpellsNative.Read() is { ReleaseAvailable: 1 }))
+                {
+                    _impactReleaseWaiting = true;
+                    ServerWorldLinks.Wait("SpellEvents.OnCast", InstallReleaseWaiting);
+                }
+            }
+            else if (t != null && t->SetReleaseDispatcher != null && t->SetReleaseDispatcher(&ReleaseDispatch, null) == SpellsNative.Ok)
+            {
+                _impactReleaseSet = true;
             }
         }
-        else if (t != null && t->SetReleaseDispatcher != null && t->SetReleaseDispatcher(&ReleaseDispatch, null) == SpellsNative.Ok)
+        if (_onRelease == null)
         {
-            _impactReleaseSet = true;
-        }
-        try
-        {
-            // Kiln's own handler (no mod owns it), after every mod's OnRelease handler whatever its priority: a spell's
-            // decision is the last word. Off the server world's thread its link waits there too.
-            _onRelease = Combat.OnReleaseLast(OnReleaseBridge);
-            _releaseDetail = "";
-        }
-        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
-        {
-            _releaseDetail = "projectile releases: " + e.Message;
+            try
+            {
+                // Kiln's own handler (no mod owns it), after every mod's OnRelease handler whatever its priority: a spell's
+                // decision is the last word. Off the server world's thread its link waits there too.
+                _onRelease = Combat.OnReleaseLast(OnReleaseBridge);
+                _releaseDetail = "";
+            }
+            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+            {
+                _releaseDetail = "projectile releases: " + e.Message;
+            }
         }
         if (!_impactReleaseSet && !_impactReleaseWaiting && _onRelease == null)
             throw new KilnUnavailableException(SpellsNative.RowRelease, "SpellEvents.OnCast: " + SpellsNative.Why() + "; " + _releaseDetail);
     }
 
-    private static void InstallReleaseWaiting()
+    private static bool InstallReleaseWaiting()
     {
         lock (Gate)
         {
             _impactReleaseWaiting = false;
-            if (_impactReleaseSet || Casts.Items.Length == 0) return;
+            if (_impactReleaseSet || Casts.Items.Length == 0) return false;
             var t = SpellsNative.T;
             if (t != null && t->SetReleaseDispatcher != null && t->SetReleaseDispatcher(&ReleaseDispatch, null) == SpellsNative.Ok)
             {
                 _impactReleaseSet = true;
-                return;
+                return true;
             }
             throw new InvalidOperationException("SpawnImpact releases: " + SpellsNative.Why());
         }

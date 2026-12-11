@@ -1233,10 +1233,10 @@ content changes. Nothing per tick when nobody asks.
   Pre that removed it`, `PASS registry full is Ok=false after N more sync native(s)`. `Register` (one step later, on
   the tick thread) stays the tool for slow work and tick-thread API.
 - **`[ImpactNative]` methods** (since 0.2.0-dev.29): a static C# method with typed parameters is a synchronous native;
-  the build (Kiln.ImpactNatives) generates its thunk, its `RegisterSync` registration in the mod's first tick on the server
-  world's thread (a dedicated server: its first step; a game client: the first step of a world it hosts, since
-  0.2.0-dev.32.37; before, a client's menu load refused it with "not on the tick thread"), its typed
-  entry in the output's `impact/natives.json` and a `NativeRef` (`Natives.<Name>`). Types, diagnostics and the lab rows:
+  the build (Kiln.ImpactNatives) generates its thunk, its `RegisterSync` registration in the mod's first tick (a game
+  client's main menu: since 0.2.0-dev.32.37 its types are declared there and the native goes into the core at the first
+  step of a world it hosts, with the mod's other links; before, the menu refused it with "not on the tick thread"), its
+  typed entry in the output's `impact/natives.json` and a `NativeRef` (`Natives.<Name>`). Types, diagnostics and the lab rows:
   docs/kiln/modding/impact.md. Its natives are listed with `Kind = Sync`; a generated registration waiting for its mod's
   first tick holds nothing of a mod whose load context has unloaded.
 - **Attachments to the game's programs** (since 0.2.0-dev.29, capability `abilities.natives.attach`, server only):
@@ -1317,7 +1317,9 @@ content changes. Nothing per tick when nobody asks.
   loads (step 2 in the lab); kiln.abilities then verifies and inserts every kiln.assets ImpactProgram that is not in the
   game's own list (the `ImpactRegistryResource` c4933fae-…), and retries programs that wait for natives whenever a
   native is registered or declared. `Abilities.Programs.Register(byte[])` does the same for raw blobs (it returns
-  `waiting` while natives or the registry are missing); `Programs.Count/Info/Variables/IdOf/Refresh`. Lab:
+  `waiting` while natives or the registry are missing); it needs the server world's thread, so a game client's menu
+  `OnLoad` gets `InvalidOperationException` (register from `ServerStartingEvent` there:
+  [lifecycle.md](../modding/lifecycle.md#which-thread-runs-onload)); `Programs.Count/Info/Variables/IdOf/Refresh`. Lab:
   `kiln.abilities selftest: 571/571 programs in the registry pass the verifier (max stack depth 25)` (create
   `kiln/data/kiln.abilities/selftest` to run it).
 

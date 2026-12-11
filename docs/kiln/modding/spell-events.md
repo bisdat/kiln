@@ -149,7 +149,7 @@ A changed charge time is the server's: a vanilla client's charge look uses its o
 game client runs it in the main menu, on its UI thread, before any world exists (see
 [lifecycle.md](lifecycle.md#which-thread-runs-onload)). Kiln's links into the game can only go in on the server world's
 thread. So in the menu `OnCastStart`, `OnCastReady`, `OnCast` and `OnImpact` take the handler at once, and their links go
-in at the first step of a world the player hosts, before any mod's `Pre` of that step. kiln.log says
+in at the first step of a world the player hosts, before any mod code of that step runs. kiln.log says
 `subscriptions: N link(s) made off the server world's thread went in at its step (...)`. A joined game runs no server
 world, so its links never go in there. What is off on the game build still throws `KilnUnavailableException` at once, on
 both sides. Before 0.2.0-dev.32.37 a client's `OnLoad` got "SpellEvents must be called on the tick thread", and

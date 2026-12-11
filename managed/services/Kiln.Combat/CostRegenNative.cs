@@ -218,14 +218,15 @@ internal sealed class ResourceHandlers<THandler> where THandler : Delegate
 
     // ServerWorldLinks, on the server world's thread: the dispatcher a subscription off that thread left waiting, while a
     // handler still wants it
-    private void InstallWaiting()
+    private bool InstallWaiting()
     {
         lock (_gate)
         {
             _linkWaiting = false;
-            if (_nativeSet || _handlers.Length == 0) return;
+            if (_nativeSet || _handlers.Length == 0) return false;
             if (_setNative(true) != ResourcesNative.Ok) throw new InvalidOperationException(ResourcesNative.Why(_row));
             _nativeSet = true;
+            return true;
         }
     }
 

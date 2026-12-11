@@ -153,16 +153,17 @@ internal static unsafe class DamageDispatch
 
     // ServerWorldLinks, on the server world's thread: the dispatcher a subscription off that thread left waiting, while a
     // handler (or the gems' attribution) still wants it
-    private static void InstallWaiting()
+    private static bool InstallWaiting()
     {
         lock (Gate)
         {
             _linkWaiting = false;
-            if (_nativeSet || (_handlers.Length == 0 && !_gemInterest)) return;
+            if (_nativeSet || (_handlers.Length == 0 && !_gemInterest)) return false;
             var t = DamageNative.T;
             var rc = t == null || t->SetDispatcher == null ? DamageNative.ErrUnavailable : t->SetDispatcher(Dispatcher, null);
             if (rc != DamageNative.Ok) throw new InvalidOperationException(DamageNative.Why());
             _nativeSet = true;
+            return true;
         }
     }
 

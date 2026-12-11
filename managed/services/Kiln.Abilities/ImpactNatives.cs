@@ -245,8 +245,8 @@ public static unsafe class ImpactNativeAccess
     private const uint TimeType = 0xdfe4e404;
 
     /// <summary>The generated module initializer of a mod's [ImpactNative] methods: <paramref name="register"/> runs at
-    /// the next tick for the mod whose code it is (its load context), on the server world's thread (a game client: the
-    /// first step of a world it hosts).</summary>
+    /// Kiln's next service tick for the mod whose code it is (its load context). Off the server world's thread (a game
+    /// client's main menu) its natives wait there and go in at the first step of a world it hosts.</summary>
     [AnyThread]
     public static void Provide(Action register)
     {
@@ -257,8 +257,10 @@ public static unsafe class ImpactNativeAccess
 
 /// <summary>The registrations generated [ImpactNative] code handed over (ImpactNativeAccess.Provide). A mod's module
 /// initializer runs while the host creates the mod, before its context is bound: the registration waits for the next
-/// service tick on the server world's thread, where the delegate's load context names the mod (ModContext.OwnerOf), and
-/// runs under it. On a game client that is the first step of a world it hosts (the mods load in its main menu).</summary>
+/// service tick, where the delegate's load context names the mod (ModContext.OwnerOf), and runs under it. On a game
+/// client's main menu that declares the natives' types at once and leaves the natives waiting with the mod's other links
+/// (Natives.RegisterSync, ServerWorldLinks): they go in at the first step of a world it hosts, in the order the mod made
+/// them, as on a dedicated server.</summary>
 internal static class GeneratedNatives
 {
     private sealed class Pending(Action register)
@@ -283,12 +285,11 @@ internal static class GeneratedNatives
         if (Interlocked.Exchange(ref _hooked, 1) == 0) ServiceTick.Add("kiln.abilities [ImpactNative]", static (in TickInfo _) => Drain());
     }
 
-    // Tick thread (a service tick), on the server world's thread only: the core registers natives there. A game client runs
-    // the service tick in its main menu (where it loads the mods) and on its client world: the registrations wait for a
-    // hosted server world's first step, where they run as on a dedicated server (ServerWorldLinks). Also called by tests.
+    // Tick thread (a service tick; a game client's main menu and client world too: RegisterSync leaves the native waiting
+    // there for a hosted server world's first step). Also called by tests.
     internal static int Drain()
     {
-        if (Queue.IsEmpty || !ServerWorldLinks.Here) return 0;
+        if (Queue.IsEmpty) return 0;
         var done = 0;
         for (var n = Queue.Count; n > 0 && Queue.TryDequeue(out var p); n--)
         {

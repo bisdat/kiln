@@ -419,7 +419,8 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
     public string Version => _version;
     public bool IsTickThread => _client ? Volatile.Read(ref _driver) == Environment.CurrentManagedThreadId : _api->OnTickThread() != 0;
     // the core's tick thread (the server world's): a client's driver thread is it only while the client hosts and the
-    // server world steps the mods; in the menu (OnLoad) and on the client world it is not (ServerWorldLinks)
+    // server world steps the mods; in the menu (OnLoad), on the client world and in a joined game it is not
+    // (ServerWorldLinks). A dedicated server: IsTickThread.
     public bool OnServerWorldThread => _api->OnTickThread() != 0;
     public bool HasFeature(string name) => NativeCalls.WithUtf8(name, s => _api->Feature(s) != 0);
 
@@ -485,7 +486,8 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
     }
 
     /// <summary>One tick hop of a task, on the server world's tick before its Pre subscribers. On a client the hosted
-    /// server world drives the mods under <c>_drive</c>, and the hop is tick work like theirs.</summary>
+    /// server world drives the mods under <c>_drive</c>, and the hop is tick work like theirs: the links the menu's mods
+    /// left waiting go in first (a hosted world's first step runs its hops before Kiln.Host's Pre, ServerWorldLinks).</summary>
     private void TaskHop(ulong owner, Action hop)
     {
         if (!_client)
@@ -499,6 +501,7 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
             Volatile.Write(ref _driver, Environment.CurrentManagedThreadId);
             try
             {
+                ServerWorldLinks.Run();
                 _mods.TaskTick.Run(owner, hop);
             }
             finally

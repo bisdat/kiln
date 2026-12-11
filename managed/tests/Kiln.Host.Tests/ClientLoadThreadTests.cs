@@ -243,13 +243,16 @@ public sealed unsafe class ClientLoadThreadTests : ModsFixture
 
     /// <summary>Loads the sample mod and runs one server-world step. <paramref name="client"/>: a game client, which loads
     /// the mods in its main menu on the UI thread (two UI frames of Kiln's service tick there), then hosts a world whose
-    /// first step runs on its own thread; else a dedicated server, whose first step loads the mods on the server world's
-    /// thread. Returns the links and natives that reached the core, sorted.</summary>
-    private List<string> LoadAndStep(bool client)
+    /// first step runs on its own thread (Kiln.Host's HostedStarted: ModManager.StartHosting, then the step); else a
+    /// dedicated server, whose first step loads the mods on the server world's thread. Returns the links and natives that
+    /// reached the core, sorted.</summary>
+    private List<string> LoadAndStep(bool client) => LoadAndStep(client, out _);
+
+    private List<string> LoadAndStep(bool client, out FakeHost seen)
     {
         lock (Links) Links.Clear();
         Volatile.Write(ref _serverThread, -1);
-        var host = new FakeHost();
+        var host = seen = new FakeHost();
         var driver = -1;  // Kiln.Host's driver: the UI thread in a client's menu, the server world's thread when it steps
         host.TickThread = () => Environment.CurrentManagedThreadId == Volatile.Read(ref driver);
         host.ServerWorldThread = () => OnServer;
@@ -264,6 +267,9 @@ public sealed unsafe class ClientLoadThreadTests : ModsFixture
             Side = client ? ManifestSide.Client : ManifestSide.Server, HostedServerMods = client, KilnVersion = host.Version,
             HasFeature = host.HasFeature, StateFile = Path.Combine(LogsDir, "mods.txt"), TestResultsDirectory = Path.Combine(LogsDir, "tests"),
         });
+        // decided before the mods' OnLoad, on both sides (Kiln starts Kiln.Abilities right before it loads them)
+        AbilitiesCaps.Ensure();
+        Capabilities.Report(AbilitiesCaps.NativesSync, CapabilityState.Available, CapabilityReason.None, "test");
         if (client)
         {
             OnThread(() =>
@@ -271,19 +277,24 @@ public sealed unsafe class ClientLoadThreadTests : ModsFixture
                 Volatile.Write(ref driver, Environment.CurrentManagedThreadId);
                 mods.LoadAll();
                 ServiceTick.Run(Tick(1));
+                GeneratedNatives.Drain();  // the service tick's [ImpactNative] entry (an earlier reset may have dropped it)
                 ServiceTick.Run(Tick(2));
             });
             lock (Links) Assert.Empty(Links);  // nothing reached the core off the server world's thread
-            Assert.True(ServerWorldLinks.Waiting >= 8, $"{ServerWorldLinks.Waiting} link(s) waiting");
+            Assert.True(ServerWorldLinks.Waiting >= 10, $"{ServerWorldLinks.Waiting} link(s) waiting");  // + the two natives
         }
-        AbilitiesCaps.Ensure();
-        Capabilities.Report(AbilitiesCaps.NativesSync, CapabilityState.Available, CapabilityReason.None, "test");
         // the server world's step on its own thread (a dedicated server loads the mods in it)
         OnThread(() =>
         {
             Volatile.Write(ref driver, Environment.CurrentManagedThreadId);
             Volatile.Write(ref _serverThread, Environment.CurrentManagedThreadId);
             if (!client) mods.LoadAll();
+            else
+            {
+                mods.StartHosting();  // HostedStarted: before the side "server" mods' OnLoad and ServerStartingEvent
+                lock (Links) Assert.NotEmpty(Links);
+                Assert.Equal(0, ServerWorldLinks.Waiting);  // all in before any mod code of this world
+            }
             ServiceTick.Run(Tick(3));
             GeneratedNatives.Drain();  // the service tick's [ImpactNative] entry, in case an earlier reset dropped it
         });
@@ -307,6 +318,26 @@ public sealed unsafe class ClientLoadThreadTests : ModsFixture
                                      "native sample-client-load.Ping", "sync native sample-client-load.Zap" })
             Assert.True(links.Contains(link), $"{link} not in: {string.Join(", ", links)}");
         Assert.Single(links, "release");  // Combat.OnRelease and SpellEvents' bridge: one dispatcher
+    }
+
+    // Review (spell-events-client): the hosted world's first step runs mod code before the mods' Pre: the side "server"
+    // mods' OnLoad (ModManager.StartHosting) and ServerStartingEvent/ServerStartedEvent (HostedStarted). The links the
+    // menu's mods left waiting go in before all of it, as a dedicated server has them at its mods' OnLoad: a server mod
+    // that subscribes there joins links already in, and the core gets them in load order.
+    [Fact]
+    public void At_a_hosted_worlds_first_step_the_menus_links_go_in_before_the_server_side_mods_load()
+    {
+        Install("SampleClientLoad", "sample-client-load");
+        InstallHello();  // side "server": loads with each hosted world
+        LoadAndStep(client: true, out var host);
+        Assert.Equal(ModState.Loaded, Kiln.Mods.Get("hello")?.State);
+        string[] lines;
+        lock (host.Lines) lines = [.. host.Lines];
+        var links = Array.FindIndex(lines, l => l.Contains("link(s) made off the server world's thread went in", StringComparison.Ordinal));
+        var hello = Array.FindIndex(lines, l => l.Contains("hello from C#", StringComparison.Ordinal));
+        Assert.True(links >= 0 && hello >= 0, host.Dump());
+        Assert.True(links < hello, $"the links went in after a server mod's OnLoad:\n{host.Dump()}");
+        Assert.Contains("Abilities.Natives.RegisterSync", lines[links]);  // [ImpactNative]: with the mod's other links
     }
 
     [Fact]

@@ -462,7 +462,8 @@ internal static unsafe class AbilitiesDispatch
             // where the core takes attachments. Kept; the core attaches it at a hosted server world's first step (a refusal
             // then is logged to the mod's log and State says Off).
             e.Waiting = true;
-            ServerWorldLinks.Wait(wrap ? "Abilities.Natives.Wrap" : "Abilities.Natives.Attach", () => AttachWaiting(e));
+            // the mod's: dropped (with its handler) when the mod unloads first
+            ServerWorldLinks.Wait(wrap ? "Abilities.Natives.Wrap" : "Abilities.Natives.Attach", () => AttachWaiting(e), mod);
             if (mod is not null) Watch(mod);
             if (!wrap)
                 mod?.Log.Info($"abilities: {stage} attachment to native {Abilities.Natives.NameOf(hash)} (program 0x{program:x8}, site 0x{site:x8}, " +
@@ -492,12 +493,12 @@ internal static unsafe class AbilitiesDispatch
 
     // ServerWorldLinks, on the server world's thread: the core attaches an attachment made off it, unless it was detached
     // (or its mod retired) meanwhile
-    private static void AttachWaiting(AttachEntry e)
+    private static bool AttachWaiting(AttachEntry e)
     {
         e.Waiting = false;
-        if (!e.Active || e.Mod is { Alive: false }) return;
+        if (!e.Active || e.Mod is { Alive: false }) return false;
         var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeDetach));
-        if (t == null) return;
+        if (t == null) return false;
         var filter = new AbilitiesNative.NativeFilter { Size = (uint)sizeof(AbilitiesNative.NativeFilter), ProgramId = e.Program, Site = e.Site };
         ulong handle = 0;
         uint refusal = 0;
@@ -511,11 +512,12 @@ internal static unsafe class AbilitiesDispatch
             var text = $"abilities: the attachment to native {Abilities.Natives.NameOf(e.Hash)} (made before the server world) was refused: {e.Refusal}";
             if (e.Mod != null) e.Mod.Log.Warn(text);
             else Backend.Current.Log(0, LogLevel.Warn, text);
-            return;
+            return false;
         }
         e.Native = handle;
         // detached while the core attached it (another thread): take it off again here
         if (!e.Active && t->NativeDetach(handle) == AbilitiesNative.WrongThread) PendingDetach.Enqueue(handle);
+        return true;
     }
 
     // Puts the handler in the table the dispatcher reads (the core is asked by Attach; tests call this directly). The

@@ -523,7 +523,12 @@ public static unsafe partial class Abilities
         /// Advanced mods only (<c>"advanced": true</c> in kiln.mod.json): an ordinary mod gets
         /// <see cref="InvalidOperationException"/>. Programs shipped as assets (<see cref="Refresh"/>) need no flag.</summary>
         /// <remarks>Requires the tick thread and its calling mod context (OnLoad or a Kiln callback). An advanced mod
-        /// on an unattributed background thread is also refused; post the registration through Context.Scheduler.</remarks>
+        /// on an unattributed background thread is also refused; post the registration through Context.Scheduler.
+        /// It answers with the verifier's result at once, so it needs the server world's thread: a game client's
+        /// <c>OnLoad</c> in the main menu, its client world and a joined game get <see cref="InvalidOperationException"/>
+        /// (unlike subscriptions and natives, which wait for a hosted world there: docs/kiln/modding/lifecycle.md, "Which
+        /// thread runs OnLoad"). Register from <c>ServerStartingEvent</c> (a dedicated server, and every world a client
+        /// hosts: the client's menu <c>OnLoad</c> natives are in by then), or ship the program as an asset.</remarks>
         [AdvancedApi]
         [TickThreadOnly]
         [RequiresCapability(AbilitiesCaps.Service)]
@@ -545,11 +550,16 @@ public static unsafe partial class Abilities
             return RegisterCore(blob, out _);
         }
 
+        private const string NotOnServerWorld = "Abilities.Programs.Register needs the server world's thread: a game client's OnLoad in " +
+            "the main menu, its client world and a joined game are not it. Register the program from ServerStartingEvent (on a " +
+            "client: each world it hosts), or ship it as an asset (docs/kiln/modding/lifecycle.md, \"Which thread runs OnLoad\")";
+
         // Kiln's own programs (the buff program of ApplyBuff, run for whichever mod uses buffs) come here past the gate.
         internal static uint RegisterCore(byte[] blob, out bool waiting)
         {
             ArgumentNullException.ThrowIfNull(blob);
             Game.AssertTickThread();
+            if (ServerWorldLinks.MustWait) throw new InvalidOperationException(NotOnServerWorld);
             var t = AbilitiesNative.Require("Abilities.Programs.Register");
             var err = new byte[256];
             uint id;
@@ -559,6 +569,9 @@ public static unsafe partial class Abilities
                 rc = t->ProgramRegister(ModContext.CurrentMod?.Owner ?? 0, b, (nuint)blob.Length, &id, e, (nuint)err.Length);
             string msg;
             fixed (byte* e = err) msg = AbilitiesNative.Text(e, err.Length);
+            // the thread, not the program: a caller may retry on the server world's thread (Harvest and Explosions keep
+            // an ArgumentException as a refusal for the process)
+            if (rc == AbilitiesNative.WrongThread) throw new InvalidOperationException(NotOnServerWorld);
             if (rc != AbilitiesNative.Ok) throw new ArgumentException($"program refused: {msg} ({AbilitiesNative.Describe(rc)})");
             waiting = msg.Length > 0;
             return id;

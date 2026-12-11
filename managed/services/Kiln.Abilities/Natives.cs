@@ -516,35 +516,39 @@ public static unsafe partial class Abilities
             return hash;
         }
 
-        // Natives a game client's mod registered off the server world's thread (its OnLoad in the main menu): their hash
-        // until the core has them (StateOf answers Waiting meanwhile).
-        private static readonly ConcurrentDictionary<uint, string> WaitingNatives = new();
+        // Natives a game client's mod registered off the server world's thread (its OnLoad in the main menu), by hash: the
+        // mod, until the core has them (StateOf answers Waiting meanwhile) or the mod unloads (Unregister).
+        private static readonly ConcurrentDictionary<uint, ModContext?> WaitingNatives = new();
 
         private static void WaitForServerWorld(string api, string full, uint hash, ModContext? mod, Action register)
         {
-            WaitingNatives[hash] = full;
+            WaitingNatives[hash] = mod;
             Names[hash] = full;
+            // the mod's: dropped with its handler when the mod unloads first (ServerWorldLinks.Forget, Unregister)
             ServerWorldLinks.Wait(api, () =>
             {
-                WaitingNatives.TryRemove(hash, out _);
-                if (mod is { Alive: false }) return;  // unloaded before the server world
+                WaitingNatives.TryRemove(new KeyValuePair<uint, ModContext?>(hash, mod));
+                if (mod is { Alive: false }) return false;  // unloaded before the server world
                 var outer = ModContext.CurrentMod;
                 try
                 {
                     ModContext.CurrentMod = mod;
                     register();
+                    return true;
                 }
                 catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
                 {
                     var text = $"abilities: native {full} (registered before the server world) could not go in: {e.Message}";
                     if (mod != null) mod.Log.Warn(text);
                     else Backend.Current.Log(0, LogLevel.Warn, text);
+                    return false;
                 }
                 finally
                 {
                     ModContext.CurrentMod = outer;
                 }
-            });
+            }, mod);
+            if (mod is not null) AbilitiesDispatch.Watch(mod);
             mod?.Log.Info($"abilities: native {full} (0x{hash:x8}) waits for the server world's thread (a hosted world's first step)");
         }
 
@@ -876,6 +880,9 @@ public static unsafe partial class Abilities
 
         internal static void Unregister(ModContext mod)
         {
+            // still waiting for the server world (a client's menu): StateOf no longer says Waiting (its link was dropped)
+            foreach (var kv in WaitingNatives)
+                if (ReferenceEquals(kv.Value, mod)) WaitingNatives.TryRemove(kv);
             foreach (var kv in ManagedNatives)
                 if (ReferenceEquals(kv.Value.Mod, mod) && ManagedNatives.TryRemove(kv.Key, out _))
                     if (AbilitiesNative.T is var t && t != null && Game.IsTickThread) t->NativeUnregister(kv.Key);

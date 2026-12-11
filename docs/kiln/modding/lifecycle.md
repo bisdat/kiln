@@ -81,19 +81,26 @@ sessions). See docs/kiln/client.md, "Mods and sides".
 hooks (Kiln's links into the server world's code) go in only on the server world's own thread. **Since 0.2.0-dev.32.37,
 every event subscription and native registration is accepted on all of these threads.** Off the server world's thread,
 the handler or native is in at once, and its link into the game waits. It goes in at the first step of a world the client
-hosts, on that world's thread, before any mod's `Pre` of that step. This covers `SpellEvents.On*`, `Combat.OnRelease`,
-`OnCost`, `OnRegen` and `OnDamageCalculated`, `Abilities.OnDamage`, `Abilities.Natives.Wrap`, `Attach`, `Register` and
-`RegisterSync`, and a mod's `[ImpactNative]` methods.
+hosts, on that world's thread, before any mod code of that step runs: before the side `"server"` mods load, before
+`ServerStartingEvent`, task continuations and the mods' `Pre`. The links go in in the order the mods made them. This
+covers `SpellEvents.On*`, `Combat.OnRelease`, `OnCost`, `OnRegen` and `OnDamageCalculated`, `Abilities.OnDamage`,
+`Abilities.Natives.Wrap`, `Attach`, `Register` and `RegisterSync`, and a mod's `[ImpactNative]` methods.
 
 - What is off on the game build still throws at once (`KilnUnavailableException`), on both sides.
 - `NativeAttachment.State` says `Pending` while an attachment waits, and `Abilities.Natives.StateOf` says
   `NativeState.Waiting` for a waiting native.
 - A link the game refuses when it goes in is logged with the API's name, and an attachment's or native's refusal goes to
   the mod's log.
+- A link goes in once and stays for the process, as on a dedicated server: leaving to the menu and hosting another world
+  needs nothing again (Kiln puts the natives into each new world's registry itself). A link made in the menu after that
+  waits for the next hosted world.
+- A mod that unloads (or is reloaded) before its links went in takes them with it: nothing of it goes in later, and its
+  handlers are not kept alive.
 - A joined game runs no server world, so its links wait there, harmlessly, until the player hosts one.
 - Not deferred: `Abilities.Programs.Register` (advanced mods). It answers with the verifier's result and the program's id
-  at once, so it still needs the server world's thread. On a client, register programs from `ServerStartingEvent` (a
-  hosted world), or ship them as assets, which need no thread.
+  at once, so it needs the server world's thread: off it, it throws `InvalidOperationException` that says so. On a
+  client, register programs from `ServerStartingEvent` (each hosted world; the mod's natives from its menu `OnLoad` are in
+  by then), or ship them as assets, which need no thread.
 - kiln.log: `subscriptions: N link(s) made off the server world's thread went in at its step (...)`.
 
 Before 0.2.0-dev.32.37 these calls threw "... must be called on the tick thread" or "not on the tick thread" in a client's

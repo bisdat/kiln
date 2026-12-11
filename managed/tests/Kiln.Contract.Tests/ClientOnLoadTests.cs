@@ -164,6 +164,16 @@ public sealed unsafe class ClientOnLoadTests : FakeTableTest
         return 0;
     }
 
+    private static int _programRc;  // what kiln.abilities' ProgramRegister answers
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ProgramRegister(ulong owner, void* blob, nuint len, uint* id, byte* err, nuint cap)
+    {
+        Calls.Add("program");
+        *id = 0x5eed0001u;
+        return _programRc;
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int NativeState(uint hash, uint* state)
     {
@@ -175,7 +185,7 @@ public sealed unsafe class ClientOnLoadTests : FakeTableTest
     {
         Calls.Clear();
         Registered.Clear();
-        (_server, _releaseRc, _releaseAvailable, _attachRefusal) = (true, 0, 1, 0);
+        (_server, _releaseRc, _releaseAvailable, _attachRefusal, _programRc) = (true, 0, 1, 0, 0);
         SpellEvents.ResetForTest();
         ReleaseDispatch.Reset();
         CostDispatch.Handlers.Reset();
@@ -213,6 +223,7 @@ public sealed unsafe class ClientOnLoadTests : FakeTableTest
             slots[i] = (nint)(delegate* unmanaged[Cdecl]<int>)&Stub;
         a->V1.Header = new ServiceHeader { Size = (uint)sizeof(AbilitiesNative.TableV2), Version = AbilitiesNative.Version };
         a->V1.NativeRegister = &Register;
+        a->V1.ProgramRegister = &ProgramRegister;
         a->NativeAttach = &Attach;
         a->NativeDetach = &Detach;
         a->NativeAttachStateFn = &AttachState;
@@ -378,6 +389,170 @@ public sealed unsafe class ClientOnLoadTests : FakeTableTest
         Step();
         Assert.Equal(["sync writer.Zap", "managed writer.Ping"], Calls);
         Assert.Equal(Kiln.NativeState.Live, Abilities.Natives.StateOf(sync.Hash));
+    }
+
+    // Review (spell-events-client): the last OnCast handler leaving takes SpellEvents' OnRelease bridge off on any thread,
+    // the SpawnImpact link only on the server world's thread. A later OnCast must get the bridge back whatever state the
+    // other link is in (waiting, or in from an earlier world), or projectile spells never reach OnCast again.
+    [Fact]
+    public void OnCast_subscribed_again_off_the_server_worlds_thread_gets_its_OnRelease_bridge_back()
+    {
+        // in the menu, before any world (the SpawnImpact link waiting): a mod reloaded there
+        Menu();
+        SpellEvents.OnCast((ref SpellCastEvent e) => { }).Dispose();
+        Assert.Equal(0, ReleaseDispatch.Count);
+        var cast = SpellEvents.OnCast((ref SpellCastEvent e) => { });
+        Assert.Equal(1, ReleaseDispatch.Count);  // the bridge is back at once
+        Hosted();
+        Step();
+        Assert.Contains("impact release", Calls);
+        Assert.Contains("release", Calls);
+        Assert.True(ReleaseDispatch.LinkInstalled);
+
+        // back in the menu after that world, the handler leaves there: the bridge goes, the SpawnImpact link stays in (it
+        // comes off on the world's thread only)
+        Menu();
+        cast.Dispose();
+        Assert.Equal(0, ReleaseDispatch.Count);
+        Assert.DoesNotContain("impact release null", Calls);
+        using var again = SpellEvents.OnCast((ref SpellCastEvent e) => { });
+        Assert.Equal(1, ReleaseDispatch.Count);
+        Assert.Equal(0, ServerWorldLinks.Waiting);  // both links are in already: nothing waits
+    }
+
+    // Review: a client that leaves its hosted world and hosts another (or joins one in between) needs nothing again; the
+    // native services keep a link for the process, so nothing goes in twice, and a link first wanted in the menu between
+    // the worlds goes in at the next one.
+    [Fact]
+    public void Hosting_a_second_world_installs_nothing_twice_and_takes_what_the_menu_added()
+    {
+        Menu();
+        var subs = SubscribeAll();
+        Hosted();
+        Step();                                   // world 1
+        var first = Calls.ToList();
+        Assert.Equal(0, ServerWorldLinks.Waiting);
+
+        Menu();                                   // back to the menu, the mods stay loaded
+        Step(3);
+        subs.Add(Combat.OnRelease((ref ReleaseEvent e) => { }));  // a link that is in: the handler joins it, nothing waits
+        Assert.Equal(0, ServerWorldLinks.Waiting);
+        Hosted();
+        Step(2);                                  // world 2
+        Assert.Equal(first, Calls);               // no link went in twice
+        Assert.True(ReleaseDispatch.LinkInstalled && DamageDispatch.LinkInstalled && CostDispatch.Handlers.LinkInstalled);
+
+        foreach (var x in subs) x.Dispose();      // on the world's thread: the dispatchers come off
+        Assert.Contains("release null", Calls);
+        Assert.False(ReleaseDispatch.LinkInstalled);
+        Menu();
+        using var later = Combat.OnRelease((ref ReleaseEvent e) => { });  // first wanted again in the menu: waits
+        Assert.Equal(1, ServerWorldLinks.Waiting);
+        Hosted();
+        Step();                                   // world 3
+        Assert.Equal(2, Calls.Count(x => x == "release"));
+        Assert.True(ReleaseDispatch.LinkInstalled);
+    }
+
+    // Review: links a mod made in the menu wait as that mod's. When it unloads first (a reload in the menu, or turned
+    // off), nothing of it goes in later, StateOf no longer says Waiting, and the queue holds none of its handlers (its load
+    // context could not be collected otherwise, and Kiln's unload check would name the leak).
+    [Fact]
+    public void A_mod_unloaded_before_the_world_takes_its_waiting_links_and_handlers_with_it()
+    {
+        AbilitiesCaps.Ensure();
+        Capabilities.Report(AbilitiesCaps.NativesSync, CapabilityState.Available, CapabilityReason.None, "test");
+        Menu();
+        HostAccess.Current = null;
+        using var kiln = Combat.OnCost((ref CostEvent e) => { });  // no mod's: stays
+        HostAccess.Current = Mod;
+        var held = WaitInMenu();
+        Assert.Equal(4, ServerWorldLinks.Waiting);
+        Assert.Equal(Kiln.NativeState.Waiting, Abilities.Natives.StateOf(AbilitiesNative.Fnv("writer.Held")));
+
+        Mod.Retire();
+        Assert.Equal(1, ServerWorldLinks.Waiting);
+        Assert.NotEqual(Kiln.NativeState.Waiting, Abilities.Natives.StateOf(AbilitiesNative.Fnv("writer.Held")));
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(held.IsAlive, "a waiting link keeps the unloaded mod's handler alive");
+
+        Hosted();
+        Step();
+        Assert.Equal(["cost"], Calls);           // only Kiln's own link; nothing of the unloaded mod
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private WeakReference WaitInMenu()
+    {
+        var state = new object();
+        Abilities.Natives.RegisterSync("Held", 0, (ref NativeCall c) => { GC.KeepAlive(state); return 0; });
+        Abilities.Natives.Register("HeldToo", 0, _ => { GC.KeepAlive(state); return 0; });
+        Assert.True(AbilitiesDispatch.Attach(ApplyDamage, 0, 0, NativeStage.Before, 0, (ref NativeCall c) => GC.KeepAlive(state), Mod).Ok);
+        return new WeakReference(state);
+    }
+
+    // Review: Programs.Register is not deferred (it answers with the verifier's result). Off the server world's thread it
+    // says so with an InvalidOperationException naming ServerStartingEvent, and never an ArgumentException: Kiln's own
+    // callers (Harvest, Explosions) take that as "the program was refused" and turn their row off for the process.
+    [Fact]
+    public void Programs_Register_off_the_server_worlds_thread_says_where_to_register_and_is_no_refusal()
+    {
+        Menu();
+        var e = Assert.Throws<InvalidOperationException>(() => Abilities.Programs.RegisterCore([1, 2, 3], out _));
+        Assert.Contains("ServerStartingEvent", e.Message);
+        Assert.Empty(Calls);                     // the core was not asked
+
+        Hosted();
+        _programRc = WrongThread;                // the core's own answer (a dedicated server whose tick stopped)
+        e = Assert.Throws<InvalidOperationException>(() => Abilities.Programs.RegisterCore([1, 2, 3], out _));
+        Assert.Contains("ServerStartingEvent", e.Message);
+        _programRc = AbilitiesNative.InvalidArgument;
+        Assert.Throws<ArgumentException>(() => Abilities.Programs.RegisterCore([1, 2, 3], out _));  // a refusal stays one
+        _programRc = 0;
+        Assert.Equal(0x5eed0001u, Abilities.Programs.RegisterCore([1, 2, 3], out _));
+    }
+
+    // Review: the queue is written from the UI thread (and any thread a link is made on) and drained on the server world's
+    // thread. Many writers at once while the server world drains: every link goes in once, each writer's in its order.
+    [Fact]
+    public void Links_made_on_many_threads_while_the_server_world_drains_go_in_once_each_in_order()
+    {
+        Hosted();
+        const int writers = 8, each = 3000;
+        var ran = new int[writers * each];
+        var last = Enumerable.Repeat(-1, writers).ToArray();  // the drainer's alone
+        var outOfOrder = 0;
+        using var go = new ManualResetEventSlim();
+        var threads = Enumerable.Range(0, writers).Select(w => new Thread(() =>
+        {
+            go.Wait();
+            for (var i = 0; i < each; i++)
+            {
+                var n = i;
+                ServerWorldLinks.Wait("stress", () =>
+                {
+                    Interlocked.Increment(ref ran[w * each + n]);
+                    if (last[w] != n - 1) outOfOrder++;
+                    last[w] = n;
+                    return true;
+                });
+            }
+        })).ToList();
+        var drainer = new Thread(() =>
+        {
+            go.Wait();
+            while (threads.Exists(t => t.IsAlive) || ServerWorldLinks.Waiting > 0) ServerWorldLinks.Run();
+        });
+        threads.ForEach(t => t.Start());
+        drainer.Start();
+        go.Set();
+        threads.ForEach(t => t.Join());
+        drainer.Join();
+        Assert.Equal(0, ServerWorldLinks.Waiting);
+        Assert.All(ran, x => Assert.Equal(1, x));
+        Assert.Equal(0, outOfOrder);
     }
 
     // The contract: every tick-thread subscription of Kiln.Combat and Kiln.Abilities is proven above, or needs no native

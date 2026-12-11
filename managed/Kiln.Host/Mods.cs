@@ -1388,12 +1388,16 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
     /// <see cref="StopHosting"/>). Loads and reloads then accept <c>side: "server"</c> mods.</summary>
     public bool Hosting { get; private set; }
 
-    /// <summary>Client, the hosted server world's first step (its thread): loads the <c>side: "server"</c> mods, then
-    /// the mods that failed for want of one of them, against the mods already running (client and both mods stay as
-    /// they are). Returns the ids loaded, in load order.</summary>
+    /// <summary>Client, the hosted server world's first step (its thread): first the links the menu's mods left waiting
+    /// go in (their subscriptions and natives made off this thread, ServerWorldLinks), then the <c>side: "server"</c> mods
+    /// load, then the mods that failed for want of one of them, against the mods already running (client and both mods
+    /// stay as they are). Returns the ids loaded, in load order.</summary>
     public List<string> StartHosting()
     {
         if (_options.Side != ManifestSide.Client || Hosting) return [];
+        // before any mod code of this world (the server mods' OnLoad, ServerStartingEvent): a mod sees its own links in,
+        // and the core gets them in the order the mods made them, ahead of the server mods' (as one load would)
+        ServerWorldLinks.Run();
         Hosting = true;
         if (!_options.HostedServerMods) return [];
         var dirs = _records.Where(r => r.Mod is null && r.State == ModState.Skipped && r.Error == HostedReason)
