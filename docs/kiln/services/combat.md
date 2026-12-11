@@ -225,7 +225,7 @@ All are posted on the tick thread in **Pre** (before the sim step) and only buil
 | `EntityFallEvent` | LivingFallEvent | fall damage is about to apply (the game's fall_damage_infliction; held one step) | `Damage` (0 cancels), `Cancel()` = no damage, no hard-landing stagger; `Distance`, `DamageFraction`, `Lethal`. God-mode entities arrive canceled |
 | `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health (no 1-step hold when subscribed alone) | observe only: before/after/max, `KillingBlow`, `ImpactId`, `ProgramId`, `DamageByType`, `OwnerPlayer` |
 | `EntityDeathEvent` | LivingDeathEvent | the Pre after the game's death program marked the actor dead | observe only (see below). `Killer`/`Source` = the killing blow's, `Origin` Game/Kiln/Other |
-| `EntityDropsEvent` | LivingDropsEvent | a loot container appeared within 4 m of a corpse within 30 s of the death (about 1 s after it appeared, filled) | `Cancel()` = the container is destroyed; change items with Kiln.Items on `Container` |
+| `EntityDropsEvent` | LivingDropsEvent | a loot container appeared within 4 m of a corpse within 30 s of the death (one event per container, for the nearest such corpse, the latest death on a tie; about 1 s after it appeared, or at a player's first open when that comes first; most enemy containers fill on that open, see below) | `Cancel()` = the container is destroyed; change items with Kiln.Items on `Container`; dev.32.37+: `LootLevel`, `LootNode`, `LootTier` (what it fills with, before `Filled`) |
 | `PlayerRespawnEvent` | PlayerRespawnEvent | a dead player is alive again (respawn or revive) | observe only |
 
 Fields of the hit events (`PendingHitEvent`): `Target` (the creature, not its weakspot), `Part` (what the hit landed on),
@@ -328,6 +328,53 @@ tag near it, or the corpse itself once it turned into loot; anything else nearby
 reported or touched). The game's loot spawn itself needs the death sequence (a player near); verified in the lab
 with a stand-in container.
 
+**What a container fills with** (dev.32.37+, kiln#244). The game gives the container a creature drops the creature's level
+(as it appears) and the **area's** loot node, which picks its drop table's tier group, and fills it from them (lab, build
+27235125: a fogger ranger set to level 50 dropped a level 50 container that still filled tier 1 where it stood; with a tier 7
+node it filled celestium arrows):
+
+- `LootLevel` (the container's `Level`) is the item level of its drop-table items and where its random items start (a
+  `randomLoot` table's level modes apply on top). Each item's own level range still bounds it, and so does the container's
+  level maximum.
+- `LootNode` (its `SceneLootNodeId`, else `RandomLootContainer.parentNodeId`) is the place whose random-loot table
+  (`randomLoot` `game:world_*`) it rolls with. That table's loot tags pick which **tagged groups** of its drop table drop: an
+  enemy table such as `game:lootcontainer_enemy_fogger_ranger` holds seven tier groups (scrap to celestium arrows, lesser to
+  ancient rings), and only the group whose tag the node's table carries drops. A node is the last 8 hex digits of a
+  `game:world_<guid>_<node>` id, or `LootNode` read on a container dropped at that place.
+- `LootTiers` and `LootTier` pick that group by number instead: tier N is the drop table's N-th tagged group, in the order
+  `drops` lists its entries in. Setting `LootTier` gives the container the first loot node of the world whose table picks
+  that tier and no other (`LootNode` reads it back); above `LootTiers` is the highest tier. Kiln reads the tiers and the
+  world's tables from the game's own resources (by their reflection, once), so a mod needs no node ids.
+- 59 of the game's 84 enemy containers fill when a player **first opens** them: set these before that (`Filled` is false).
+  The other 25 (materials, mostly) filled as they appeared: changing them then does nothing. Read a value back after setting
+  it: a container without a `Level` or a node ignores it.
+
+The event comes about 1 s after the container appeared, or earlier: when a player opens a container Kiln has not reported
+yet, kiln.combat reports it right there, before the game handles the open (from kiln.gameplay's `InteractEvent` /
+`LootEvent`, only while `EntityDropsEvent` has handlers), so the values still apply. A drop canceled there is destroyed and
+the open refused.
+
+`CreatureRef.Loot.Level`, `.Node` and `.Tier` (kiln.creatures) do the same per creature: Kiln puts them on each container the
+creature drops from its own handler at `Highest`, so a mod's handlers at the other priorities see them. They can be set until
+the loot appears, from an `EntityDeathEvent` handler too (kiln.combat then watches that corpse from the same step).
+
+```csharp
+[Subscribe]
+private void OnDeath(EntityDeathEvent e)
+{
+    var c = Creatures.Of(e.Victim);
+    c.Loot.Level = c.Level;   // the creature's level, not the area's
+    c.Loot.Tier = 7;          // the drop table's highest tier group (celestium arrows for a fogger ranger)
+}
+
+[Subscribe]
+private void OnDrops(EntityDropsEvent e)
+{
+    if (e.Filled) return;                              // filled when it appeared: too late
+    e.LootTier = e.LootTiers;                          // or per container, here
+}
+```
+
 ```csharp
 [Subscribe]
 private void OnHurt(EntityHurtEvent e)
@@ -414,6 +461,13 @@ a pin of the Gate's (a mod's `Gate.Hold(CreatureState.Invulnerable, ...)`) sits 
 hold never raises a dead entity's health (`gate:dead`), and it holds again once the entity lives (a respawn). Only
 `invulnerable` prevents a death. Host tests: `native/services/combat/tests/test-creature-state.sh` (the binder under the real
 Gate core) and `test-gate-binder.sh` (kiln.combat's glue: kiln.world may load after kiln.combat).
+
+**Drops before the first open (since 0.2.0-dev.32.37, kiln#244; check `header.size >= offsetof(KilnCombatApi, drop_claim) +
+sizeof(void*)`):** `drop_claim(container, KilnCombatEvent* out)`, tick thread: a drop of a watched corpse that no scan reported
+yet is claimed (no scan reports it again) and its DROPS event written to `out`; `NOT_FOUND` otherwise. Kiln.Combat calls it
+from kiln.gameplay's interaction events and posts `EntityDropsEvent` itself. A container belongs to the nearest watched corpse
+whose baseline did not hold it (the latest death on a tie): `drops_core.h`, host test `tests/drops_test.cpp` (in
+`tests/run.sh`).
 
 **Maximum health (since 0.2.0-dev.32.11; check `header.size >= offsetof(KilnCombatApi, max_health_get) + sizeof(void*)`):**
 `max_health_raise(owner, entity, at_least, KilnMaxHealth*)`, `max_health_release(owner, entity, out)`, `max_health_get(owner,

@@ -175,6 +175,27 @@ internal static unsafe class CombatNative
         public delegate* unmanaged[Cdecl]<ulong, uint, MaxHealth*, int> MaxHealthGet;
     }
 
+    /// <summary>Since 0.2.0-dev.32.37 (appended after the inline-hit and environment functions, which Kiln.Combat does not
+    /// call): drop_claim, a death drop claimed before a player first opens it (kiln#244).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TableV6
+    {
+        public TableV5 V5;
+        public nint HitSubscribe, HitUnsubscribe, EnvironmentSubscribe, EnvironmentUnsubscribe, EnvironmentStatus;
+        public delegate* unmanaged[Cdecl]<uint, Event*, int> DropClaim;
+    }
+
+    /// <summary>The table with drop_claim, or null (kiln.combat missing, or a runtime before 0.2.0-dev.32.37).</summary>
+    public static TableV6* V6
+    {
+        get
+        {
+            var t = T;
+            if (t == null || t->Header.Size < (uint)sizeof(TableV6)) return null;
+            return (TableV6*)t;
+        }
+    }
+
     /// <summary>The table with the max-health functions, or null (kiln.combat missing, or a runtime before 0.2.0-dev.32.11).</summary>
     public static TableV5* V5
     {

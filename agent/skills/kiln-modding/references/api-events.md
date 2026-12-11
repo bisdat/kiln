@@ -27,6 +27,11 @@ with `OwnerPlayer` and `Spawner` resolved. All `Kiln.Combat` events and `EntityS
 co-op host only; joined clients receive none of them (use `Kiln.Network`, `Ui.DamageNumbers`, `Ui.Values`, or
 `Gems.EnableClientDamageAttribution`). `GemDamageEvent` fires on the server / co-op host and on subscribed joined Kiln
 clients over `kiln:gemdmg`.
+Since 0.2.0-dev.32.37 (kiln#244), `EntityDropsEvent.LootLevel` / `LootNode` / `LootTier` (with `LootTiers`) set what a death
+container fills with while `Filled` is false (most enemy containers fill when first opened; the event comes before that open):
+the item level of its drop-table items, and the loot node, or by number the tier group, of its drop table that drops (the game
+gives it the creature's level and the area's node: the area picks the tier). Per creature: `Creatures.Of(e).Loot.Level` / `.Node` / `.Tier` (layers, applied
+through that event; settable from an `EntityDeathEvent` handler). Details: `services/combat.md` "What a container fills with".
 
 ## Configs
 ```csharp

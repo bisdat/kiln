@@ -54,7 +54,7 @@ static_assert(offsetof(KilnCombatApi, attribute_set_by) == 144 && offsetof(KilnC
 // since 0.2.0-dev.32.11 (max health): raise, release, get, appended (tests/max_health_test.cpp)
 static_assert(offsetof(KilnCombatApi, max_health_raise) == 160 && offsetof(KilnCombatApi, max_health_get) == 176);
 static_assert(offsetof(KilnCombatApi, hit_subscribe) == 184 && offsetof(KilnCombatApi, hit_unsubscribe) == 192);
-static_assert(sizeof(KilnCombatApi) == 224);
+static_assert(sizeof(KilnCombatApi) == 232);
 // the v1 structs did not move
 static_assert(sizeof(KilnHealth) == 16);
 static_assert(sizeof(KilnDamageRequest) == 32);

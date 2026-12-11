@@ -485,6 +485,65 @@ Lane research-loot-rolls (12-07), the disassembly of `0x1ab520`, `0x16ccb0`, `0x
   `InventorySetup.availableSlotCount` (read-only; a creature template has none, so it reads null there). Kiln refuses nothing about a
   minimum above the cap (mechanism, not policy); `kiln lint` KL409 points at an absolute minimum or floor above 8.
 
+### 8.4c What a container's drop table fills with: level, node and tier groups **[dis] [data] [refl]** (server 41bef056, build 27235125)
+kiln#244 (a level 50 enemy's fixed drops came out tier 1 at item level 5). Static analysis of the server exe (capstone over
+`.pdata`) and kfc over its archive; not yet watched in a game (a fill on open needs a player).
+- **Two fills.** `applyDefaultInventory` has two copies: `0x19eba0` (from `default_inventory` `0x1a7ad0`, and a player program
+  at `0x1a8db5`) and `0x19eff0` (from `random_loot_on_interaction` `0x1ae830`). Both acquire the table
+  (`DefaultInventoryAcquire` `0x1a0bd0`) and walk it (`0x1a4f20`) with one context built from a parameter block: entity `+8`,
+  `LootGenerationSystem` `+0x28`, the `DefaultLootLabelRegistry` `+0x30`, then three `Opt<u32>`: the scene loot node `+0x38`,
+  the label table id `+0x40`, the **level** `+0x48`. `default_inventory` skips a container whose
+  `DefaultInventory.keepOnRandomLoot` (`+0x10`) is set, or that is `applied` (`+0x11`); `random_loot_on_interaction` fills those
+  on the first `InteractionAcceptedEvent` and stores the result in `applied`. Of the server's 84 `LootContainer_Enemy_*`
+  templates, 59 set `keepOnRandomLoot` (they fill when first opened), 25 do not (they fill as they appear, mostly materials).
+- **Where the inputs come from** (`0x1ae830`): node = `SceneLootNodeId.id` when the container has one, else
+  `RandomLootContainer.parentNodeId` (`+4`); labels = `RandomLootContainer.defaultLabelsId` (`+8`), replaced by the FNV of
+  `RandomLoot.defaultLabels` when it has `RandomLoot`; level = the container's `Level` (an initialized UInt32Attribute: flags
+  bit 0, value at base + `storageOffset`). No `RandomLootContainer` = no fill. `default_inventory` (`0x1a7ad0`) reads the same
+  but passes no `LootGenerationSystem`.
+- **Item level.** The stack applier (`0x1a4fe0`, fixed stacks `0x1a5195`) passes the context's level (`+0x3c` of the walk
+  context = the block's `+0x48`) to the item builder `0x1b5190`; the item's own level range bounds it. A `randomLoot` table's
+  level modes act only in the random roll (`0x16e7c0`), not on fixed stacks. A creature's death container takes its `Level` at
+  spawn (`level_init`; template `LootContainer_Enemy_Fogger_Ranger` has `Level {dataStorage [1, 100]}`). **[live]** lab dev32-loot244
+  (build 27235125, a lab bot near): the container a fogger ranger dropped had `Level` 1 (max 105) as the creature was, and 50
+  when the creature had been set to 50 (`CreatureRef.Level`) before Kiln wrote anything: it takes the creature's level, not
+  the area's; kiln#244's level-5 items were the tier-1 group's own item ranges. `DefaultInventory.applied` is already 1 at
+  the report, before the first open; `RandomLootContainer.spawnedLootVersion` goes 0 -> 1 at the open.
+- **Tier groups.** A group passes the walk's gate `0x1a1a00` when its `lootLabels` (`ItemLabelGroupResource` at group `+0x14`:
+  `labels` BlobArray<LootTagInfo 28 B {tagId, weight, groupIndex u8 +8, guid}>, `childGroups`) is empty, or, with a loot
+  generation system in the context, when `0x16cb80` matches it against the merged tags: the label table's tags
+  (`DefaultLootLabelRegistry` find `0x94ea40`, `tags` at `DefaultLootSettingsResource+0x58`), overridden per `groupIndex` by the
+  node's table's tags (`0x16f3a0`). Without a loot generation system (`default_inventory`) a tagged group never drops.
+  `game:lootcontainer_enemy_fogger_ranger` (`a5b0cbd4-…`) is a root of seven groups, each tagged with two or three
+  `groupIndex 3` tags; the server's 699 `SceneRandomLootResource` tables (`509feadb-…`) carry one tier tag each (tier 1 to 7:
+  90, 111, 116, 111, 90, 74, 45 tables; 57 carry another group-3 tag, 5 none) and none sets a level mode. So the area's node
+  picks the tier group; the level only sets item levels.
+- **The node map.** `0x16f3a0(system, node)` finds the node in a hash map at `LootGenerationSystem+0x88` (`0x16ec60`), whose
+  value is an index into `SceneRandomLootResource.lootContainer` (12 B `{nodeId, parentId, lootSettingsIndex}`); its
+  `lootSettingsIndex` picks the table (`lootSettings`, 100 B stride). Of the 62,156 entries, the tier tags of their tables
+  follow the fogger ranger table's seven groups in order: group 3 tags {1849364944, 1301285751, 2617634805} tier 1,
+  {14786962, 782940578} 2, {3183854756, 1489432004} 3, {4123955098, 3454849625} 4, {1699028037, 156348854} 5,
+  {1374516562, 3261339819} 6, {1143816140, 1768862566} 7 (147, 111, 116, 111, 90, 74 and 45 tables). The first node of a
+  tier-7 table: `0x00026ad4` (table 38, used by 4,002 nodes).
+- **Kiln (0.2.0-dev.32.37):** `EntityDropsEvent.LootLevel` / `LootNode` / `Filled` read and write the container's `Level`
+  (only once initialized, flags bit 0; value at `storageOffset`, kept to 1..max), `SceneLootNodeId.id` or
+  `RandomLootContainer.parentNodeId`, and `DefaultInventory` (`applied`, or `keepOnRandomLoot` clear = filled as it appeared;
+  without one `spawnedLootVersion != 0`), raw stores on the tick thread (containers are `DoNotSave`). `LootTiers` / `LootTier`
+  read the drop table's tagged groups (`DefaultInventory.defaultInventory` -> `DefaultInventoryResource`, walk order) and the
+  world's tables through the reflection (`Kiln.Combat/LootTierTables.cs`); a tier's node is the smallest node whose table
+  carries a tag of that group and of no other. kiln.combat reports a drop 12 to 24 steps after it appears, or, with
+  `drop_claim` (from Kiln.Gameplay's `InteractEvent` / `LootEvent`, Pre), at a player's first open when that comes first.
+  Its corpse watch had never taken its baseline (`Corpse{..., {}, {}}` set `baseline` false), so a LootContainer entity
+  already near a corpse at death was reported as its drop; fixed with the claim (`drops_core.h`). `CreatureRef.Loot.Level` /
+  `.Node` / `.Tier` are managed layers (keyed by the creature's spawn serial, `EntityRef`, so a reused id never inherits them)
+  put on the creature's containers through that event.
+- **[live] lab (kiln#244, mods/tests/loot-level-test, lab bot):** a Kiln-spawned `Enemy_Fogger_Ranger01` has no loot node
+  (`parentNodeId` 0, no `SceneLootNodeId`), and its container fills **nothing** on the open (every group of its table is
+  tagged). With `LootNode` 0x00026ad4 (a tier-7 world node) written before the open it filled `Ammo_T7_Arrow_Steel_Celesthium`
+  (the tier-7 group) plus untagged items, and `Weapon_T1-TX_2H_Bow_Enemy_Fogger_Ranger` at level 50 with `LootLevel` 50: the
+  game does not skip the fill for a node of another place. `LootTiers` read 7, `Loot.Tier = 99` gave that node. An open in
+  the step the container appeared was claimed and reported before the fill.
+
 ### 8.4b The backpack's "new" mark and `ItemKnowledgeResource` **[dec] [dis] [refl] [data]** (client 27234833 `598f0973…`; layout also server 27235125, 27054986, 27094742)
 Lane fix-254 (kiln#254, 12-10): a mod item's yellow diamond never cleared. Ghidra headless decompiles and capstone over the
 client exe, kfc over the game's archive, the reflection by name (`tools/kfc/tests/quest_layout_types_test.py`).

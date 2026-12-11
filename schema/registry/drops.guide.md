@@ -21,6 +21,12 @@ one by its index, or every one with `*`:
   refused.
 - A table's GUID also selects it (the older `drops` data-pack section does the same).
 
+Some groups only drop at some places: a group with loot tags (an enemy table's tier groups, such as the seven of
+`game:lootcontainer_enemy_fogger_ranger`, scrap to celestium arrows) drops when the random-loot table of the container's loot
+node carries its tag, so the area picks the tier; `entries` lists the stacks of every group. Its item levels are the container's
+level (a creature's death container takes the creature's), not a `randomLoot` level. To change both for a creature's drops: `EntityDropsEvent.LootLevel` and
+`LootTier` (or `LootNode`), or `CreatureRef.Loot.Level` and `.Tier` (since 0.2.0-dev.32.37; [combat](../../services/combat.md)).
+
 An item removed through the [items](items.md) or [loot](loot.md) registries has its slots here set to chance 0 and weight 0, never
 resized: removal wins over a later chance edit of the same slot.
 

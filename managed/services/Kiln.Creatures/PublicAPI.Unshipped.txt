@@ -176,3 +176,9 @@ static Kiln.Animals.BedsFor(Kiln.EntityId animal) -> System.Collections.Generic.
 static Kiln.Animals.Fits(Kiln.EntityId animal, Kiln.EntityId target) -> bool
 Kiln.AnimalHungryChangedEvent.Involves(Kiln.EntityId entity) -> bool
 Kiln.AnimalBedLostEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.CreatureRef.LootAccess.Level.get -> int?
+Kiln.CreatureRef.LootAccess.Level.set -> void
+Kiln.CreatureRef.LootAccess.Node.get -> uint?
+Kiln.CreatureRef.LootAccess.Node.set -> void
+Kiln.CreatureRef.LootAccess.Tier.get -> int?
+Kiln.CreatureRef.LootAccess.Tier.set -> void

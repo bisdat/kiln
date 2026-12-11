@@ -13,6 +13,9 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <ProjectReference Include="../../Kiln.Api/Kiln.Api.csproj" />
     <ProjectReference Include="../../services/Kiln.Creatures/Kiln.Creatures.csproj" />
+    <!-- kiln#244: EntityDropsEvent's fill inputs and CreatureRef.Loot's layers (DeathLootTests) -->
+    <ProjectReference Include="../../services/Kiln.Combat/Kiln.Combat.csproj" />
+    <ProjectReference Include="../../services/Kiln.World/Kiln.World.csproj" />
     <ProjectReference Include="../../Kiln.TestKit/Kiln.TestKit.csproj" />
   </ItemGroup>
 </Project>

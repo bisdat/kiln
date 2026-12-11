@@ -573,10 +573,14 @@ public sealed class PlayerRespawnEvent : KilnEvent, IEntityEvent
 
 /// <summary>A loot container appeared at a corpse (Forge: LivingDropsEvent, one event per container): an entity of a
 /// LootContainer_* template with the game's DestroyOnLoot tag (the loot spot / bag the game spawns for a killed creature) within 4 m of
-/// the victim within 30 s of its death, or the corpse itself once it turned into loot (it has an Inventory).
+/// the victim within 30 s of its death, or the corpse itself once it turned into loot (it has an Inventory). One event per
+/// container: a container near several corpses is the nearest one's (the latest death on a tie; since 0.2.0-dev.32.37).
 /// Cancel to remove the container (it is destroyed, with its items). To change the items, use Kiln.Items on
 /// <see cref="Container"/> (read, give, take: it is an ordinary inventory). Posted in Pre, about 1 s after the container
-/// appeared, so the game has filled it.</summary>
+/// appeared, or (since 0.2.0-dev.32.37) earlier, just before the game handles a player's first open of it when that comes
+/// first. Most enemy containers (59 of the game's 84) fill on that first open; the others filled when they appeared (see
+/// <see cref="Filled"/>). Before a container fills, <see cref="LootLevel"/>, <see cref="LootNode"/> and
+/// <see cref="LootTier"/> change what it fills with (since 0.2.0-dev.32.37).</summary>
 /// <remarks>The game spawns loot from the creature's death sequence, which only runs near a player: a creature killed
 /// where no player is has no loot (and no game EntityDiedEvent) until one comes near.</remarks>
 public sealed class EntityDropsEvent : CancelableEvent, IEntityEvent
@@ -603,4 +607,68 @@ public sealed class EntityDropsEvent : CancelableEvent, IEntityEvent
     public WorldPosition Position { get; }
     /// <summary>The sim step the container was reported for.</summary>
     public ulong Step { get; }
+
+    /// <summary>The container has filled its items already: it filled when it appeared (it does not wait for a player), or
+    /// a player has opened it. Until then <see cref="LootLevel"/>, <see cref="LootNode"/> and <see cref="LootTier"/> change
+    /// what it fills with. Tick thread. Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public bool Filled => LootContainerFill.Filled(Container);
+
+    /// <summary>The container's level (its Level), 0 when it has none: the item level of its drop-table items, and the level
+    /// its random items start from (a <c>randomLoot</c> table's level modes apply on top). A creature's death container
+    /// takes the creature's level as it appears. Setting it before the container fills (<see cref="Filled"/>) changes
+    /// the level it fills with; the value is kept to at least 1 and to the container's level maximum, and a container with
+    /// no level ignores it (read it back). Each item's own level range still bounds its level. Tick thread. Since
+    /// 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public int LootLevel
+    {
+        get => LootContainerFill.Level(Container);
+        set => LootContainerFill.SetLevel(Container, value);
+    }
+
+    /// <summary>The scene loot node the container rolls with (a <c>LootContainerId</c>), 0 when it has none: the place whose
+    /// random-loot table (a <c>randomLoot</c> <c>game:world_*</c> entry) applies to it. That table's loot tags pick which
+    /// tagged groups of its drop table drop (an enemy table's tier groups follow the area this way) and which random items
+    /// can roll, and its level and rarity modes apply to its random items. A death container has the node the game gave it,
+    /// which follows the area it dropped in. Setting it before the container fills makes it fill as if it were at that node: the last 8 hex
+    /// digits of a <c>game:world_&lt;guid&gt;_&lt;node&gt;</c> id are a node of that table, and this property read on a
+    /// container at another place gives that place's. A container with no node ignores it (read it back). Tick thread.
+    /// Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public uint LootNode
+    {
+        get => LootContainerFill.Node(Container);
+        set => LootContainerFill.SetNode(Container, value);
+    }
+
+    /// <summary>How many tiers the container's drop table has: its groups that drop only where the loot node's table carries
+    /// one of their loot tags, in the game's order (the order <c>drops</c> lists its entries in). An enemy table such as
+    /// <c>game:lootcontainer_enemy_fogger_ranger</c> has seven, scrap to celestium arrows; 0 when it has none (or Kiln cannot
+    /// read it). Tick thread. Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public int LootTiers => LootTierTables.TiersOf(Container)?.Length ?? 0;
+
+    /// <summary>The tier (1 to <see cref="LootTiers"/>) the container's loot node picks, 0 when it picks none (or the label
+    /// table decides). Setting it before the container fills gives the container the loot node of the world that picks that
+    /// tier and no other (the first such node: <see cref="LootNode"/> reads it back), so its drop table drops that tier's
+    /// group, and its random items roll as at that place; a value above <see cref="LootTiers"/> is the highest tier, below 1
+    /// the lowest, and a container whose table has no tiers ignores it. The item level stays <see cref="LootLevel"/>'s. Tick
+    /// thread. Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public int LootTier
+    {
+        get
+        {
+            if (LootTierTables.TiersOf(Container) is not { Length: > 0 } tiers || LootTierTables.World() is not { } world) return 0;
+            var table = world.TableOf(LootNode);
+            return table < 0 ? 0 : LootTierTables.TierOf(tiers, world.Tables[table]);
+        }
+        set
+        {
+            if (LootTierTables.TiersOf(Container) is not { Length: > 0 } tiers || LootTierTables.World() is not { } world) return;
+            var node = LootTierTables.NodeFor(tiers, Math.Clamp(value, 1, tiers.Length), world);
+            if (node != 0) LootNode = node;
+        }
+    }
 }
