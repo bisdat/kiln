@@ -85,8 +85,9 @@ public static class Animals
 
     /// <summary>Resets the animal's searches and links the way picking it up and putting it down does, and keeps the
     /// animal (its entity, its home, its food and breeding times): it lets go of its bed (unless
-    /// <paramref name="keepBed"/>) and of any bed or feeder linked to it, forgets the beds it could not reach, ends a
-    /// feeder search that runs (the game cancels it its own way) and starts a new one. The game then looks for a bed at
+    /// <paramref name="keepBed"/>) and of any bed or feeder linked to it, forgets the beds it could not reach, starts its
+    /// bed and target search afresh (a search query that never answered is dropped), ends a feeder search that runs (the
+    /// game cancels it its own way) and starts a new one. The game then looks for a bed at
     /// once and for feeders within a step or, after a cancel, within about 8 s; a meal follows when the next search finds
     /// a feeder with food. The one call for an animal that stays hungry beside a full feeder or has lost its bed.</summary>
     /// <param name="animal">A tamed animal or pet.</param>
@@ -112,7 +113,7 @@ public static class Animals
         var writes = new List<Task<WorldWriteResult>>
         {
             g.Edit(animal, AnimalComponents.Dynamic, l.DynSize, l.ResetSearches),
-            g.Edit(animal, AnimalComponents.Common, l.CommonSize, b => l.SetLinks(b, setBed: !keepBed, 0, drop)),
+            g.Edit(animal, AnimalComponents.Common, l.CommonSize, b => l.SetLinks(b, setBed: !keepBed, 0, drop, newSearch: true)),
         };
         foreach (var (t, occupant) in targets)
             if (occupant == animal.Value && t != keep)

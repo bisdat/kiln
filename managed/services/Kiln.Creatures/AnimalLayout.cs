@@ -8,7 +8,8 @@
 //   bedSearched; nextSearchBedTime.
 // AnimalSaved (saved): spawnPosition (the home every search is centred on), willConsumeFood, needs (keen::animal::Needs
 //   bits: a set bit is an unmet need; NetworkAnimal sends it to players).
-// NpcCommon (per entity, not saved): currentTargetId, bedId (the animal's side of the bed link).
+// NpcCommon (per entity, not saved): queryId (the bed and target search's range query), currentTargetId, bedId (the
+//   animal's side of the bed link), previousTargetId (the last target a search found; the next search skips it).
 // DynamicAnimalTarget (per bed/feeder): isAvailable, associatedAnimal (the bed's side of the link).
 // AnimalTarget and Animal: template data (kinds served, bed/feeder flags; the animal's type and search radii).
 using System.Buffers.Binary;
@@ -27,7 +28,7 @@ internal sealed record AnimalLayout
     // AnimalSaved
     public int SavedSize, Home, WillEat, Needs;
     // NpcCommon
-    public int CommonSize, TargetId, BedId;
+    public int CommonSize, CommonQueryId, TargetId, BedId, PreviousTargetId;
     // DynamicAnimalTarget
     public int TargetSize, Available, Occupant;
     // AnimalTarget (template)
@@ -73,8 +74,10 @@ internal sealed record AnimalLayout
                 WillEat = Path(saved, "willConsumeFood").Offset,
                 Needs = Path(saved, "needs").Offset,
                 CommonSize = common.Size,
+                CommonQueryId = Path(common, "queryId").Offset,
                 TargetId = Path(common, "currentTargetId").Offset,
                 BedId = Path(common, "bedId").Offset,
+                PreviousTargetId = Path(common, "previousTargetId").Offset,
                 TargetSize = target.Size,
                 Available = Path(target, "isAvailable").Offset,
                 Occupant = Path(target, "associatedAnimal").Offset,
@@ -268,11 +271,17 @@ internal sealed record AnimalLayout
     }
 
     /// <summary>Reset's and the bed calls' edit of NpcCommon: the bed becomes <paramref name="bed"/> (0: none) unless
-    /// <paramref name="setBed"/> is false, and a current target in <paramref name="drop"/> is let go.</summary>
-    internal void SetLinks(Span<byte> common, bool setBed, uint bed, IReadOnlySet<uint> drop)
+    /// <paramref name="setBed"/> is false, and a current target in <paramref name="drop"/> is let go. With
+    /// <paramref name="newSearch"/> (Reset) the bed and target search starts afresh, as on a new entity: its range query
+    /// is asked anew (a query that never answered is left behind, as the game leaves an entity's queries when it is picked
+    /// up) and the target it found last is no longer skipped.</summary>
+    internal void SetLinks(Span<byte> common, bool setBed, uint bed, IReadOnlySet<uint> drop, bool newSearch = false)
     {
         if (setBed) Put(common, BedId, bed);
         if (U32(common, TargetId) is var t and not 0 && drop.Contains(t)) Put(common, TargetId, 0u);
+        if (!newSearch) return;
+        Put(common, CommonQueryId, 0u);
+        Put(common, PreviousTargetId, 0u);
     }
 
     /// <summary>The displaced animal's edit of NpcCommon: it loses <paramref name="bed"/> (only if it still has it).</summary>

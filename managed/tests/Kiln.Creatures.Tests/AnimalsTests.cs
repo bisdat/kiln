@@ -82,6 +82,8 @@ internal sealed class FakeAnimalGame : IAnimalGame
         var common = new byte[l.CommonSize];
         Put(common, l.BedId, bed);
         Put(common, l.TargetId, target);
+        Put(common, l.CommonQueryId, 900 + id);   // a bed or target search's query that never answered
+        Put(common, l.PreviousTargetId, bed);     // the last target a search found (the next search skips it)
         Components[(id, AnimalComponents.Common)] = common;
         if (tame) Components[(id, AnimalComponents.Tame)] = [1];
         var tpl = new byte[l.AnimalTplSize];
@@ -122,7 +124,7 @@ public sealed class AnimalsTests : IDisposable
         PathQueryStatus = 136, PathQueryId = 140, PathIndex = 144, Unreachable = 152, UnreachableCount = 4, UnreachableStride = 16,
         BedSearched = 216, NextBedSearch = 224,
         SavedSize = 56, Home = 0, WillEat = 32, Needs = 48,
-        CommonSize = 1688, TargetId = 64, BedId = 72,
+        CommonSize = 1688, CommonQueryId = 56, TargetId = 64, BedId = 72, PreviousTargetId = 76,
         TargetSize = 8, Available = 0, Occupant = 4,
         TargetTplSize = 48, IsBed = 0, IsFood = 1, Kinds = 4,
         AnimalTplSize = 656, Type = 188, TargetRadius = 304, BedRadius = 308,
@@ -307,6 +309,8 @@ public sealed class AnimalsTests : IDisposable
         Assert.All(dyn.AsSpan(L.Unreachable, 64).ToArray(), b => Assert.Equal(0, b));
         Assert.Equal(0, dyn[L.BedSearched]);
         Assert.Equal(0, dyn[L.NextBedSearch]);
+        Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));     // the bed search asks anew
+        Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.PreviousTargetId));  // and may find its old bed again
         Assert.Equal(AnimalLayout.QueryWait, dyn[L.FoodQueryStatus]);  // a new feeder search at the next step
         Assert.Equal(AnimalLayout.QueryIdle, dyn[L.PathQueryStatus]);
         Assert.Equal(0, dyn[L.PathIndex]);
@@ -348,6 +352,7 @@ public sealed class AnimalsTests : IDisposable
         Assert.Equal(201u, _g.U32(10, AnimalComponents.Common, L.TargetId));
         Assert.Equal(10u, _g.U32(201, AnimalComponents.Target, L.Occupant));
         Assert.Equal(0u, _g.U32(101, AnimalComponents.Target, L.Occupant));
+        Assert.Equal(0u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));
     }
 
     [Fact]
@@ -402,6 +407,7 @@ public sealed class AnimalsTests : IDisposable
         Assert.Equal(0u, _g.U32(201, AnimalComponents.Target, L.Occupant));
         Assert.Equal(0u, _g.U32(11, AnimalComponents.Common, L.BedId));
         Assert.Equal(0u, _g.U32(11, AnimalComponents.Common, L.TargetId));
+        Assert.Equal(910u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));  // AssignBed leaves the searches alone
     }
 
     [Fact]

@@ -82,6 +82,8 @@ on it):
 - its bed is let go on both ends (unless `keepBed`), and every bed and feeder linked to it is let go;
 - what it walks to is let go when that is one of them;
 - the beds it could not reach are forgotten, and it may look for a bed at once;
+- its bed and target search starts afresh, as on a new entity: the search's query is asked anew (the game keeps
+  asking a query that answered nothing, and never asks another) and the bed it found last is no longer skipped;
 - a feeder search or path check that runs is ended the game's own way (the game cancels its query and searches again
   after it, within about 8 s); when none runs, a new search starts at the next step.
 

@@ -1559,7 +1559,12 @@ Helpers: FindBed step `0x48fb0`, target range query and pick `0x49830`, feeder r
   within the radius of the home, not be `previousTargetId`, and not be in `unreachableBeds` with a check less than 30 s
   old (`0x6fc23ac01` ns); the nearest to the animal wins. Found: `bedSearched` = 1, `bedId` = it, and
   `CheckAnimalBedIsReachable` is added; its path check failing records the bed in `unreachableBeds` (4 entries, oldest
-  replaced), sets `bedId` = 0 and `nextSearchBedTime` = now + 5 s.
+  replaced), sets `bedId` = 0 and `nextSearchBedTime` = now + 5 s. The search's range query id is `NpcCommon.queryId`
+  (+0x38): asked when it is 0, then polled at each search; with results it is cancelled and cleared (found or not), but
+  **a poll with no results returns "none" and keeps the id**, so every later search polls the same query again and asks
+  no new one. If that query never gets results (a search at a load or a fast travel before the beds were there), the
+  animal stays bedless until it is a new entity. `Animals.Reset` clears the id (the game's cancel is not called: the
+  query is left behind, as the game leaves a picked-up animal's) and `previousTargetId`, which the next search skips.
 - **Kinds** (`AnimalTarget.types`, `keen::animal::TypeMask` over `keen::animal::Type`: None 0, Fish, FarmAnimal 2,
   Bunny, Catdeer, Goat, SandDigger, Turkey, Yak, Capybara 9, Pet 10, Cat, Dog, Panda 13). A target serves an animal of
   kind k when its mask is 0, has bit k, has bit 2 and 2 <= k <= 9, or has bit 10 and k > 9 (the same test in the feeder
