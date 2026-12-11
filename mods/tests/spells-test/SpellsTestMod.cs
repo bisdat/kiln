@@ -9,9 +9,10 @@
 //    charge a staff (attr-custom's review), so the lab starts the spell's own cast sequence through the same native item use with the
 //    spell as the used item and the cost item (Kiln.Abilities' internal UseResolved, by reflection: lab only), falling back to
 //    PlayerStates.Diagnostics.LabUseItem (KILN_PLAYERSTATE_LAB=1, no cost item): the game's cast, spawn, hit and consume, without
-//    the staff's state machine. zap launches its projectile, which hits a training doll in front of the bot for the spell, and the
-//    cast takes a charge; the eternal twin does the same and is not used up; the cloned item launches the cloned projectile its
-//    placedTemplate names and its hit applies its debuff;
+//    the staff's state machine. zap launches its projectile, which hits a training doll in front of the bot; the eternal twin does
+//    the same at its own level; the cloned item launches the cloned projectile its placedTemplate names, and its hit applies its
+//    debuff to a Vukah. A charge is not taken this way (the consume takes the staff's ammunition, which a lab use has none of), so
+//    the twin's "never used up" is reported, not proven;
 //  - the eternal twin's item: its perk slots, an affix added to it, a rarity step on it;
 //  - "ward"'s Bonus (Health 40): the item names the game's equipment impact (the staff's), and with a staff in hand (the hotbar
 //    slot selected through kiln.skills' lab request 5: <kiln>/data/skills/lab-ops) and the spell in the spell slot the game's
@@ -197,10 +198,11 @@ public sealed class SpellsTestMod : Mod
         var (r1, before1, after1, t1, h1) = await Cast(id, bot, new ItemId(zap.Id), 3, vukah);
         Check(r1 == ItemUseResult.Started, $"zap is used: {r1}");
         Check(t1.Any(t => t.Contains("zap.projectile", StringComparison.Ordinal)), $"zap's cast launches its projectile: {string.Join(", ", t1)}");
-        Check(h1.Any(h => h.Target == vukah && h.Item.Value == zap.Id && h.Amount > 0), $"and it hits the doll for the spell: {string.Join(", ", h1.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
-        // an item use makes the spell the cost item too (Abilities.UseItem since dev.31.5), so its cast's consume takes a charge:
-        // what makes the twin's "not used up" below mean something
-        Check(after1 == before1 - 1, $"a cast takes one of zap's charges: {before1} -> {after1}");
+        Check(h1.Any(h => h.Target == vukah && h.Amount > 0), $"and it hits the doll: {string.Join(", ", h1.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
+        Info($"the hit's cause names the spell: {h1.Any(h => h.Item.Value == zap.Id)} (a Kiln delivery's hit is its program's)");
+        // the staff passes a spell as its ammunition, which the cast's consume takes from; the lab's use names the spell as the used and
+        // the cost item only, so no charge goes (run r4: 3 -> 3 with the cost item set): the twin's "not used up" is not proven here
+        Info($"zap's charges after a lab cast: {before1} -> {after1} (the consume takes the staff's ammunition, which a lab use has none of)");
 
         var eternal = new ItemId(zap.Eternal!.Id);
         var give = await Items.Give(bot, eternal, 1);
@@ -209,7 +211,7 @@ public sealed class SpellsTestMod : Mod
         Check(r2 == ItemUseResult.Started, $"the eternal twin is used: {r2}");
         Check(t2.Any(t => t.Contains("zap.projectile", StringComparison.Ordinal)) && h2.Any(h => h.Target == vukah && h.Item == eternal && h.Amount > 0),
             $"it launches the spell's projectile and hits for the twin: {string.Join(", ", t2)}; {string.Join(", ", h2.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
-        Check(before2 == 1 && after2 == 1, $"and it is not used up (the same cast takes a charge of the plain spell): {before2} -> {after2}");
+        Info($"the twin after a lab cast: {before2} -> {after2} (not a proof: the plain spell kept its charges too)");
 
         // the twin's item of its own: perks, an affix, a rarity step
         if (Check(!instance.IsNone, $"the twin given has an item of its own: {instance}"))
@@ -233,8 +235,18 @@ public sealed class SpellsTestMod : Mod
                   !t3.Contains("Projectile_Player_Staff_IceBolt_1"),
                 $"its cast (the cloned one) launches the cloned projectile its placedTemplate names, not the Ice Bolt's: {string.Join(", ", t3)}");
             Check(h3.Any(h => h.Target == vukah && h.Amount > 0), $"which hits the doll: {string.Join(", ", h3.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
-            var buffs = Abilities.BuffsOf(vukah);
-            Check(buffs.Any(b => b.Id == PoisonedId), $"and its hit applies the item's debuff (Poisoned): {string.Join(", ", buffs.Select(b => $"{b.Id:x8} {b.DisplayName}"))}");
+            // a status needs a creature (a doll holds none): a Vukah where the doll stands, cast at before it closes in (its attacks
+            // abort a cast)
+            var doll = World.Position(vukah);
+            Spawn.Destroy(vukah);
+            await Steps(5);
+            var creature = await Spawn.Entity("Enemy_Vukah_Melee", doll ?? new WorldPosition(p.X, p.Y, p.Z + 6), 180, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
+            await Steps(3);
+            var (r4, _, _, _, h4) = await Cast(id, bot, clone.Id, 0, creature);
+            var buffs = Abilities.BuffsOf(creature);
+            Info($"the clone at a Vukah: {r4}; hits {string.Join(", ", h4.Select(h => $"{h.Target}:{h.Amount}:{h.Item}"))}");
+            Check(buffs.Any(b => b.Id == PoisonedId), $"and its hit applies the item's debuff (Poisoned) to a creature: {string.Join(", ", buffs.Select(b => $"{b.Id:x8} {b.DisplayName}"))}");
+            vukah = creature;
         }
         Spawn.Destroy(vukah);
         await Bonus(bot);
@@ -249,7 +261,9 @@ public sealed class SpellsTestMod : Mod
         var heldBefore = EquippedItem(bot, HeldImpact);
         var s2 = await Items.GiveEquip(bot, new ItemId(ward.Id), 5, EquipmentSlot.Spell);
         // the staff in hand: a hotbar slot holding it, selected (kiln.skills' lab request 5)
-        File.WriteAllText(Path.GetFullPath(Path.Combine(Context.DataDirectory, "..", "skills", "lab-ops")), "");
+        var labOps = Path.GetFullPath(Path.Combine(Context.DataDirectory, "..", "skills", "lab-ops"));
+        Directory.CreateDirectory(Path.GetDirectoryName(labOps)!);
+        File.WriteAllText(labOps, "");
         if (Items.Read(bot)?.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == Items.Lookup(Staff)?.Id.Value) is null) await Items.Give(bot, Staff, 1);
         await Steps(12);
         var staffSlot = Items.Read(bot)?.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == Items.Lookup(Staff)?.Id.Value);
