@@ -563,11 +563,11 @@ void equip_pump() {
         const void* eq = g_world->component(e, g_eq_hash, &size);
         uint32_t items[equip::kSlots];
         equip::read_active(static_cast<const uint8_t*>(eq), eq ? size : 0, g_eq, items);
-        static bool warned = false;  // tick: an Equipment component smaller than the reflected one reads as no items; said once
-        if (eq && !warned && size < static_cast<uint64_t>(g_eq.impacts) + static_cast<uint64_t>(g_eq.count) * g_eq.stride) {
+        static bool warned = false;  // tick: an Equipment component too short for its 11 slots reads as no items; said once
+        if (const uint64_t need = static_cast<uint64_t>(g_eq.impacts) + static_cast<uint64_t>(g_eq.count) * g_eq.stride; eq && !warned && size < need) {
             warned = true;
-            LOGW("entity %u's Equipment is %u bytes, smaller than the %u kiln.types reflects: its items give no mod attribute bonus", e, size,
-                 g_eq.component);
+            LOGW("entity %u's Equipment is %u bytes, too short for the 11 impact slots kiln.types places in %llu (of %u): its items give "
+                 "no mod attribute bonus", e, size, static_cast<unsigned long long>(need), g_eq.component);
         }
         g_applier.update(*t, *g_store, g_items, e, items, g_pres);
     };
