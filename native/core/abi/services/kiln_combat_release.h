@@ -17,9 +17,15 @@
  * game's own do). Kiln changes the count the loop runs; the first game_count spawns are the game's own, untouched; each
  * extra one turns about its own up axis (the axis the game's yaw jitter uses) by +1, -1, +2, -2, ... times spread
  * (degrees), so the game's projectile keeps the aim and the extras fan out on both sides, each with the game's own
- * jitter too, and has its consume flag cleared unless `consume` is 1. Extra projectiles are entities like the game's
- * own: they replicate to every client, vanilla clients included. Clamped only to what the event can hold: count
- * 0..KILN_RELEASE_MAX_COUNT (the event's own count fields are 8-bit); a spread that is not a finite number counts as 0.
+ * jitter too, and has its consume flag cleared unless `consume` is 1. With `consume` each extra takes one of the used
+ * item through the game's own removal, as the game's projectiles do; when none is left the game refuses that spawn, so
+ * no extra fires free past the last arrow. Extra projectiles are entities like the game's own (the same template, items
+ * and damage): they replicate to every client, vanilla clients included.
+ * Safety limits (what the game can represent, not a policy): count 0..KILN_RELEASE_MAX_COUNT, the range of the event's
+ * own 8-bit count fields, the most the game's data can ever ask of this loop; each projectile is a new replicated entity
+ * and the world's entity update queue holds 4096 creates per step (it drops the oldest past that). A spread that is not
+ * a finite number counts as 0, and each extra's yaw is taken modulo 360 degrees (no step can turn a spawn's rotation
+ * into an infinite or NaN one).
  *
  * Not seen: events whose skill or chance check failed (they never roll a count), SpawnImpact events (melee hits, area
  * effects) and the per-target spawn events of creature attacks; spawns made by Impact programs (a projectile's
@@ -49,7 +55,7 @@ extern "C" {
 
 #define KILN_COMBAT_RELEASE_SERVICE "kiln.combat.release"
 #define KILN_COMBAT_RELEASE_VERSION 1u
-#define KILN_RELEASE_MAX_COUNT 255    /* the most projectiles one event spawns (the event's count fields are 8-bit) */
+#define KILN_RELEASE_MAX_COUNT 255    /* safety limit: the most projectiles one event spawns (its count fields are 8-bit) */
 #define KILN_RELEASE_DEFAULT_SPREAD 5.0f /* degrees between extra projectiles when the dispatcher sets none */
 
 /* KilnReleaseEvent.flags (from the event's data; read only) */
@@ -74,11 +80,12 @@ typedef struct KilnReleaseEvent {
     int32_t event_index;    /* the event among the playing sub-sequence's SpawnEntityEvents, in its order (0-based;
                                Kiln's registry's SpawnEntityEvent#k); -1 when not found (no INDEX_KNOWN) */
     int32_t game_count;     /* the count the game rolled */
-    int32_t count;          /* in/out: the projectiles the event spawns (starts at game_count) */
-    float spread;           /* in/out: degrees of yaw between extra projectiles (starts at KILN_RELEASE_DEFAULT_SPREAD) */
+    int32_t count;          /* in/out: the projectiles the event spawns (starts at game_count; kept in 0..MAX_COUNT) */
+    float spread;           /* in/out: degrees of yaw between extra projectiles (starts at KILN_RELEASE_DEFAULT_SPREAD;
+                               not finite: 0; each extra's turn is taken modulo 360) */
     float chance;           /* the event's chance (1: always; Multi Shot's 0.2); it already passed */
     uint8_t consume;        /* in/out: 1 = the extra projectiles spend the used item as the game's own do (only where the
-                               event consumes); 0 (the start) = they are free */
+                               event consumes; an extra with none left does not spawn); 0 (the start) = they are free */
     uint8_t reserved[7];
 } KilnReleaseEvent;
 

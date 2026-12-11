@@ -43,14 +43,17 @@ struct Layout {
 // A count as the event can hold it.
 inline int32_t clamp_count(int32_t v) { return v < 0 ? 0 : v > kMaxCount ? kMaxCount : v; }
 
-// A spread as Kiln applies it: degrees, a value that is not finite is 0.
-inline float clean_spread(float v) { return std::isfinite(v) ? v : 0.f; }
+// A spread as Kiln applies it: degrees, a value that is not finite is 0, and a turn is a turn: the step is taken modulo
+// 360 (a yaw of 360 + x is the yaw x), so no step makes a turn the spawn's quaternion cannot hold (FLT_MAX x 2 would be
+// infinite and its sine NaN: a NaN rotation on a replicated projectile).
+inline float clean_spread(float v) { return std::isfinite(v) ? std::fmod(v, 360.f) : 0.f; }
 
 // The yaw (degrees) of extra projectile j (0-based, after the game's own): +1, -1, +2, -2, ... times the step, so the
-// game's projectile keeps the aim and the extras fan out evenly on both sides.
+// game's projectile keeps the aim and the extras fan out evenly on both sides. Taken modulo 360 again (128 rings of a step
+// under 360 stay far inside float's exact range), so the turn's sine and cosine are those of a small angle.
 inline float extra_yaw(int32_t j, float step) {
     const int32_t ring = j / 2 + 1;
-    return static_cast<float>(j % 2 == 0 ? ring : -ring) * step;
+    return std::fmod(static_cast<float>(j % 2 == 0 ? ring : -ring) * clean_spread(step), 360.f);
 }
 
 // q (x, y, z, w) turned about its own up axis by `degrees`: q * (0, sin(a/2), 0, cos(a/2)), the local rotation the game's

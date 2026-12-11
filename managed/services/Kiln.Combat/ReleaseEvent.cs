@@ -27,7 +27,9 @@ public delegate void ReleaseHandler(ref ReleaseEvent release);
 /// </remarks>
 public readonly unsafe ref struct ReleaseEvent
 {
-    /// <summary>The most projectiles one event can fire (the game's own count fields are 8-bit): 255.</summary>
+    /// <summary>The most projectiles one event can fire: 255. A safety limit, not a rule: it is the range of the game's own
+    /// 8-bit count fields, so the most the game's data can ever ask of the spawn loop (every projectile is a new
+    /// replicated entity, and the world's entity update queue holds 4096 creates per step).</summary>
     public const int MaxCount = ReleaseNative.MaxCount;
 
     /// <summary>The <see cref="Spread"/> a release starts with: 5 degrees between extra projectiles.</summary>
@@ -89,7 +91,7 @@ public readonly unsafe ref struct ReleaseEvent
 
     /// <summary>How many projectiles the event fires. Starts at <see cref="GameCount"/>; a handler before this one may
     /// have changed it. Set it to fire more (the extras fan out by <see cref="Spread"/>) or fewer (0: none). Kept in
-    /// 0..<see cref="MaxCount"/>.</summary>
+    /// 0..<see cref="MaxCount"/> (the safety limit: what the game's spawn event can hold).</summary>
     public int Count
     {
         get => _e->Count;
@@ -98,7 +100,8 @@ public readonly unsafe ref struct ReleaseEvent
 
     /// <summary>Degrees of yaw between the extra projectiles: the first extra turns by +Spread, the second by -Spread, the
     /// third by +2 x Spread, and so on, about the shot's own up axis. Starts at <see cref="DefaultSpread"/>; 0 sends every
-    /// extra along the aim (the game's per-event jitter still applies). A value that is not a finite number counts as 0.</summary>
+    /// extra along the aim (the game's per-event jitter still applies). A value that is not a finite number counts as 0,
+    /// and each extra's turn is taken modulo 360 degrees (370 turns like 10).</summary>
     public float Spread
     {
         get => _e->Spread;
@@ -106,7 +109,9 @@ public readonly unsafe ref struct ReleaseEvent
     }
 
     /// <summary>Whether the extra projectiles spend the used item as the game's own do. Starts false: extra arrows are free.
-    /// True spends one per extra projectile only where the event itself consumes (<see cref="EventConsumes"/>).</summary>
+    /// True spends one per extra projectile, through the game's own removal, only where the event itself consumes
+    /// (<see cref="EventConsumes"/>); when none is left the game refuses that projectile, so no extra fires past the last
+    /// arrow.</summary>
     public bool Consume
     {
         get => _e->Consume != 0;

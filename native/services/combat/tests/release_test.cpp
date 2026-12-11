@@ -5,6 +5,7 @@
 // ones turned about their own up axis by +1, -1, +2, -2 steps and freed unless the handler kept consume; another
 // event's spawns and a second loop untouched. Threads: each worker's shot is its own (run under TSan too).
 //   g++ -std=c++20 -fsanitize=address,undefined -I native/core/abi native/services/combat/tests/release_test.cpp
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -100,6 +101,18 @@ static void test_values() {
     CHECK(extra_yaw(3, 5.f) == -10.f);
     CHECK(extra_yaw(4, 5.f) == 15.f);
     CHECK(extra_yaw(0, 0.f) == 0.f);
+    // a turn is a turn: steps past a full circle wrap, and no finite step makes an infinite or NaN yaw
+    CHECK(clean_spread(370.f) == 10.f && clean_spread(-725.f) == -5.f);
+    CHECK(std::isfinite(clean_spread(FLT_MAX)) && std::fabs(clean_spread(FLT_MAX)) < 360.f);
+    CHECK(extra_yaw(2, 365.f) == 10.f);
+    for (int j = 0; j < kMaxCount; ++j)
+        for (float step : {FLT_MAX, -FLT_MAX, 1e30f, 359.99f, -1e20f}) {
+            const float y = extra_yaw(j, step);
+            if (!std::isfinite(y) || std::fabs(y) >= 360.f) {
+                CHECK(!"extra_yaw stays a finite turn");
+                return;
+            }
+        }
 }
 
 static void test_turn() {
@@ -271,6 +284,21 @@ static void test_loop() {
     CHECK(!spawn(&shot, f.event, r[0].b, L) && !spawn(&shot, f.event, r[1].b, L));  // game_count 2
     CHECK(spawn(&shot, f.event, r[2].b, L));
     CHECK(near(r[2].yaw(), 0.f) && r[2].b[0xe0] == 0);
+    // the most a handler can ask for: 255 projectiles with the largest finite spread, every one a unit rotation
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    e.count = 1 << 30;
+    e.spread = FLT_MAX;
+    CHECK(decide(e, f.event, &shot) == kMaxCount);
+    int bad = 0, extras = 0;
+    for (int k = 0; k < kMaxCount; ++k) {
+        Params big;
+        extras += spawn(&shot, f.event, big.b, L);
+        float q[4];
+        std::memcpy(q, big.b + 0x30, sizeof q);
+        const float n = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+        if (!std::isfinite(q[0]) || !std::isfinite(q[1]) || !std::isfinite(q[2]) || !std::isfinite(q[3]) || !near(n, 1.f, 1e-3f)) ++bad;
+    }
+    CHECK(bad == 0 && extras == kMaxCount - 1 && shot.event == nullptr);
     // unchanged count: nothing armed
     e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
     CHECK(decide(e, f.event, &shot) == 1 && shot.event == nullptr);
