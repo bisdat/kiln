@@ -135,7 +135,7 @@ public sealed record BlinkOptions
     public double MaxGroundOffset { get; init; } = DefaultGroundOffset;
 
     /// <summary>The default <see cref="MaxGroundOffset"/>, in metres.</summary>
-    public const double DefaultGroundOffset = 10;
+    public const double DefaultGroundOffset = 10;  // kiln-game-value: not a game value: Kiln's own API default (about the reach of the game's ground search, not read from it)
 
     /// <summary>The realm the rays are cast in. 0: the overworld.</summary>
     public byte Realm { get; init; }
