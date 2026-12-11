@@ -772,6 +772,20 @@
       "clientNeeds": true,
       "evidence": "docs/re/items.md section 23 and docs/re/abilities.md sections 1 and 11: impact_initialize (server 0x197250) starts the buff an item applies with the buff's configs and then the used item's (0x191c10), the item's replacing an id they share, so the item's own amount is what a use applies, read at each use; equipment_impacts (0x147330) for worn gear; 0x0a0c87e7 (Value, with an AttributeReferenceConfig naming the attribute) on 19 items, Sint32 on the attribute flasks, float on the armour"
     },
+    "bonus.shroudTime": {
+      "paths": [
+        "impactValues"
+      ],
+      "conv": "impactConfig",
+      "config": "0xbc3567e0",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "row": "0x33f9a06c",
+      "format": "Duration",
+      "signed": true,
+      "evidence": "docs/re/items.md section 23 and out/attr-research/catalog.md: 0xbc3567e0 is FogResistance_MaxAdder (Time in the Shroud, a Sint32 of seconds, row 0x33f9a06c Duration) on 22 items: fog armour +30, rings +60, the Fog Elixir -120, the Shroud Beam and Shroud Meteor spells -240 (client 27234833); read as the item's effect starts (impact_initialize copies the used item's configs, 0x191c10; the equipment program for worn gear); spells-registry-builder (32.37)"
+    },
     "bonus.fellDamage": {
       "paths": [
         "impactValues"

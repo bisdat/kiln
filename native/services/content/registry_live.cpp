@@ -5243,7 +5243,10 @@ void registry_live_publish() {
             const uint64_t fg = g.in->front_end_gen();
             if (fg != g.front_end_gen) {
                 g.front_end_gen = fg;
-                if (g.in->adopt(g.in.get())) {
+                const bool adopted_now = g.in->adopt(g.in.get());
+                // a base the partial base cannot name: the whole base, which adopts again (as at a world's begin)
+                if (g.in->partial_base && g.in->adopt_unresolved > 0 && prepare_live_base()) ++g.epoch, ++g.bind_epoch;
+                if (adopted_now) {
                     g.stage_result = std::make_shared<const registry::Result>(g.in->result);
                     g.prepared.reset();
                     index_base();
@@ -6618,6 +6621,14 @@ void registry_live_world_begin(uint32_t kind) {
             g.stage_result = std::make_shared<const registry::Result>(g.in->result);
             g.prepared.reset();
             index_base();
+        }
+        // spells-registry-builder (32.37): a definition whose base the partial base cannot name (an item clone of a game spell
+        // in a start whose packs edit no items) is no "no entry on this build": the whole base is prepared (which adopts again),
+        // so a mod's later alter of its own block or pack items finds them (More Spells' 50 refusals)
+        if (g.in->partial_base && g.in->adopt_unresolved > 0) {
+            LOGI("registry (live): %zu front-end definition(s) name a base outside this start's partial base: the whole base is read",
+                 g.in->adopt_unresolved);
+            prepare_live_base();
         }
     }
     put_stand_ins();  // J3c: a replayed package's values below every pack, before this world's packs apply

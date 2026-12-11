@@ -47,7 +47,7 @@
     "buffs.configs": "unproven: what a config does is the buff's program's, and one config id means different things in different programs; Kiln proves an edit's read, write and revert on this game build, never what a key means",
     "items.configs": "unproven: what a config does is the program that reads it (the equipment program, a weapon's or an ability's), and one config id means different things in different programs; Kiln proves an edit's read, write, add and revert on this game build, never what a key means"
   },
-  "proof": "kilnctl regproof --mirror (2026-12-01 16:36:22Z): mirrors the server proof of d6037fd60049 (owner ruling: no client is run for a proof); layout 472 rows the same as the server build's, 1 differ; rows ok 506/527 (21 unproven); client offline 50/54 client-local rows (provenance client-offline); knowledge.skillPoints: reflected resource/entry/id/byte range checked on this exe; mirrored from the two server labs: identical GameKnowledgeResource, SkillPointUnlock and wrapped-id layouts; knowledge.kind and balance.skillPoints.{shroudRoot,elixirWell}: named-query links and backing byte range reflected on this exe, amount-independent classification; balance-only 2/4/3 served-copy rewards and actual LoginCheck lab on server 27054986 with a recipe record; other builds have matching resource/query layouts; loot-registry (hand-stamped 2026-12-07, as 81d02c30 did for the balance rows): storage.loot.slots.min, storage.loot.slots.max, storage.loot.slotsCap and creatures.loot.slotsCap added ok (the rows read keen::ecs::RandomLootSlotCount, RandomLoot and InventorySetup, whose layouts (kfc types --show) are byte-identical on this build to f0d824be's, where the rows were lab-proven); review-loot (2026-12-07): storage.loot.disabled dropped from the schema before release (the game's open fill never reads the flag: the lab's six openings with it set changed nothing), digest rebound; attr-gear (hand-stamped 2026-12-10, no lab): abilities.releases[].chance, abilities.releases[].count.min, abilities.releases[].count.max, abilities.releases[].consume, abilities.releases[].skill, abilities.releases[].forbiddenSkill, items.configs, items.overcharge, items.drawTime, items.chargeTime, items.fireTime, items.parryPower, items.attackSpeedShown, items.attackSpeed, items.arrowSpeed added unproven (no lab round trip of it on this build yet), the raw map's meaning recorded, digest rebound to regmap/common 393cf65291de (items 0.1.10: configs, weapon fields and tooltip rows; abilities 0.1.4: a release's chance, counts, consume and skills; bonus.* rows name their tooltip rows); spells-registry-builder (hand-stamped 2026-12-11, no lab): items.placedTemplate, items.ability, items.debuff, items.debuffDuration set unproven (no lab round trip of its write on this build yet), digest rebound to regmap/common d6d95cd998e6 (items 0.1.11: placedTemplate writable, ability, debuff)",
+  "proof": "kilnctl regproof --mirror (2026-12-01 16:36:22Z): mirrors the server proof of d6037fd60049 (owner ruling: no client is run for a proof); layout 472 rows the same as the server build's, 1 differ; rows ok 506/527 (21 unproven); client offline 50/54 client-local rows (provenance client-offline); knowledge.skillPoints: reflected resource/entry/id/byte range checked on this exe; mirrored from the two server labs: identical GameKnowledgeResource, SkillPointUnlock and wrapped-id layouts; knowledge.kind and balance.skillPoints.{shroudRoot,elixirWell}: named-query links and backing byte range reflected on this exe, amount-independent classification; balance-only 2/4/3 served-copy rewards and actual LoginCheck lab on server 27054986 with a recipe record; other builds have matching resource/query layouts; loot-registry (hand-stamped 2026-12-07, as 81d02c30 did for the balance rows): storage.loot.slots.min, storage.loot.slots.max, storage.loot.slotsCap and creatures.loot.slotsCap added ok (the rows read keen::ecs::RandomLootSlotCount, RandomLoot and InventorySetup, whose layouts (kfc types --show) are byte-identical on this build to f0d824be's, where the rows were lab-proven); review-loot (2026-12-07): storage.loot.disabled dropped from the schema before release (the game's open fill never reads the flag: the lab's six openings with it set changed nothing), digest rebound; attr-gear (hand-stamped 2026-12-10, no lab): abilities.releases[].chance, abilities.releases[].count.min, abilities.releases[].count.max, abilities.releases[].consume, abilities.releases[].skill, abilities.releases[].forbiddenSkill, items.configs, items.overcharge, items.drawTime, items.chargeTime, items.fireTime, items.parryPower, items.attackSpeedShown, items.attackSpeed, items.arrowSpeed added unproven (no lab round trip of it on this build yet), the raw map's meaning recorded, digest rebound to regmap/common 393cf65291de (items 0.1.10: configs, weapon fields and tooltip rows; abilities 0.1.4: a release's chance, counts, consume and skills; bonus.* rows name their tooltip rows); spells-registry-builder (hand-stamped 2026-12-11, no lab): items.bonus.shroudTime, items.placedTemplate, items.ability, items.debuff, items.debuffDuration set unproven (no lab round trip of its write on this build yet), digest rebound to regmap/common 68e67f493a48 (items 0.1.11: placedTemplate writable, ability, debuff, bonus.shroudTime)",
   "provenBy": "mirror",
   "provenance": {
     "difficultyUi.bodyHeat": "client-offline",
@@ -121,6 +121,7 @@
     "items.arrowSpeed": "no lab round trip of it on this build yet",
     "items.attackSpeed": "no lab round trip of it on this build yet",
     "items.attackSpeedShown": "no lab round trip of it on this build yet",
+    "items.bonus.shroudTime": "no lab round trip of its write on this build yet",
     "items.chargeTime": "no lab round trip of it on this build yet",
     "items.configs": "no lab round trip of it on this build yet",
     "items.debuff": "no lab round trip of its write on this build yet",
@@ -144,7 +145,7 @@
     "perks.damage.wood": "the game adds only eight kinds of a perk's damage to a hit and never reads this one from a perk, so an edit of it would change nothing"
   },
   "regmap": 1,
-  "regmapDigest": "d6d95cd998e6df61861ca816057a373536dce087b4d33d541b8cc715a2daba82",
+  "regmapDigest": "68e67f493a485e3f6c43dd269a8e530fdb9593cb8e4da65198e7e2980d5d9905",
   "rows": {
     "abilities.buffs": "ok",
     "abilities.buffs[].duration": "ok",
@@ -504,6 +505,7 @@
     "items.bonus.meleeDamage": "ok",
     "items.bonus.movement": "ok",
     "items.bonus.rangedDamage": "ok",
+    "items.bonus.shroudTime": "unproven",
     "items.bonus.stamina": "ok",
     "items.bonus.staminaRegen": "ok",
     "items.buff.duration": "ok",

@@ -63,6 +63,9 @@ by name. A config a named field covers is that field (`configs.0x9d74c0c0` is `b
 
 Configs and rows an edit adds go after the item's own, in a stable order: the named fields by name, then `configs.*` keys by id. An
 added row whose label the item already shows (another config's row of the same name) takes the number there instead of a second row.
+- `bonus.shroudTime` (items 0.1.11): the Time in the Shroud the item gives or takes, in seconds (fog armour +30, rings +60).
+  The Shroud Beam and Shroud Meteor spells carry -240: what casting them costs in the Shroud. A fire or ice copy of one keeps
+  it unless you set it to 0: `{ "registry": "items", "select": "my-mod:fire-beam", "field": "bonus.shroudTime", "op": 0 }`.
 - `bonus.fellDamage` (items 0.1.5): the damage against the Fell the Fog Elixir's buff adds, as a share (its 0.1 on this build). A
   food's or a ring's damage against the Fell is another config, not this field.
 - Read-only (items 0.1.6, round 3): `category` (where the inventory sorts it), `equipSlot` (the slot it goes in: a weapon, a

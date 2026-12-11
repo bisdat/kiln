@@ -1,4 +1,6 @@
 #nullable enable
+[KILNX031]Kiln.Registry.ItemBonus.ShroudTime.get -> int
+[KILNX031]Kiln.Registry.ItemBonus.ShroudTime.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.Ability.get -> Kiln.Registry.RegistryId?
 [KILNX031]Kiln.Registry.ItemEntry.Ability.set -> void
 [KILNX031]Kiln.Registry.ItemEntry.ArrowSpeed.get -> double

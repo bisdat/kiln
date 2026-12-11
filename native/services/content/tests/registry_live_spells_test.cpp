@@ -176,6 +176,49 @@ void debuff_config() {
     check(bytes_are(DEBUFF_AT, BA) && !r3.reason.empty(), "an id that is no buff is refused (" + r3.reason + ")");
 }
 
+// More Spells (work-df, 12-11): a start whose packs edit no items has a partial base whose ids name no item, so a block's item
+// clone of a game spell was adopted as "no items entry on this build" and every alter of it refused. An adoption that cannot
+// name a base there now prepares the whole base (which adopts again).
+void adoption_prepares_a_partial_base() {
+    spells_world();
+    int prepares = 0, adoptions = 0;
+    bool named = false;
+    const auto inner = g_stage_extra;
+    g_stage_extra = [&, inner](RegistryLive& in) {
+        inner(in);
+        const registry::stage::LiveData whole{in.base, in.old, in.result, in.ids, in.nums, in.decoded};
+        std::erase_if(in.ids, [](const auto& kv) { return kv.first.rfind("items|", 0) == 0; });  // a partial base: no item ids
+        in.partial_base = true;
+        in.prepare = [whole, &prepares](registry::stage::LiveData* out, std::string*) {
+            ++prepares;
+            *out = whole;
+            return true;
+        };
+        // registry_entries_adopt's rule, as the native wiring sees it: the like item's id is unknown in a partial base
+        in.adopt = [&](RegistryLive* t) -> size_t {
+            ++adoptions;
+            named = t->ids.count("items|game:sword_t2") != 0;
+            t->adopt_unresolved = !named && t->partial_base ? 1 : 0;
+            return named ? 1 : 0;
+        };
+    };
+    stage({});
+    registry_live_world_begin();
+    check(prepares == 1 && adoptions == 2 && named, "an adoption that cannot name a base in a partial base reads the whole base and adopts again (" +
+                                                       std::to_string(prepares) + " prepare(s), " + std::to_string(adoptions) + " adoption(s))");
+    // a start whose base names everything prepares nothing more
+    spells_world();
+    prepares = 0, adoptions = 0;
+    const auto whole_start = g_stage_extra;
+    g_stage_extra = [&, whole_start](RegistryLive& in) {
+        whole_start(in);
+        in.adopt = [&](RegistryLive* t) -> size_t { ++adoptions; t->adopt_unresolved = 0; return 0; };
+    };
+    stage({});
+    registry_live_world_begin();
+    check(prepares == 0 && adoptions == 1, "a whole base: one adoption, no prepare");
+}
+
 }  // namespace
 
 int main() {
@@ -183,7 +226,8 @@ int main() {
     g_regmap = std::make_shared<registry::map::RegMap>();
     if (!registry::map::load_dir(KILN_REGMAP_DIR, "server", "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2", g_regmap.get(), &errs)) return 2;
     int failed = 0;
-    const std::pair<const char*, void (*)()> tests[] = {{"placed_template", placed_template}, {"ability_pair", ability_pair}, {"debuff_config", debuff_config}};
+    const std::pair<const char*, void (*)()> tests[] = {{"placed_template", placed_template}, {"ability_pair", ability_pair}, {"debuff_config", debuff_config},
+                                                         {"adoption_prepares_a_partial_base", adoption_prepares_a_partial_base}};
     for (const auto& [name, fn] : tests) {
         try {
             fn();

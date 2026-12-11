@@ -115,6 +115,9 @@ with it. What the block says replaces those parts.
 - Without `Cast.Animation` the game spell's cast plays, and without `Cast.ChargeSeconds` its charge time stays. `ReleaseAt`, a cast
   VFX, `Charges = 0` and moves need an animation Kiln knows (`fast-bolt`, `lob`): a game spell's own cast is not retimed.
 - Its tooltip rows stay, each following its config (the mana cost row follows `ManaCost`); a bonus adds its row.
+- The Shroud Beam and Shroud Meteor cost Time in the Shroud (-240 s, the item's `bonus.shroudTime`). A fire or ice copy keeps
+  that cost unless it says otherwise: `"bonus": { "shroud-time": 0 }` (C# `[EquipBonus.ShroudTime] = 0`), or the registry field
+  `items.bonus.shroudTime` set to 0.
 
 ```json
 "shroud-lance": {
