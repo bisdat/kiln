@@ -358,7 +358,7 @@
     "stations.fill_ui": true,
     "stations.output_sources": true,
     "stations.read": true,
-    "stations.speed": true,
+    "stations.time_left": true,
     "stations.stock_overlay": true,
     "stations.stock_overlay_guard": true,
     "stations.stock_ui": true,
@@ -8515,7 +8515,7 @@
         "stations.fill_items": "static",
         "stations.output_sources": "static",
         "stations.read": "static",
-        "stations.speed": "static",
+        "stations.time_left": "static",
         "stations.stock_overlay": "static",
         "stations.stock_overlay_guard": "static"
       }

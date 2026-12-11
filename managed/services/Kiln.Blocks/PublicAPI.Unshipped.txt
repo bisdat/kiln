@@ -1,11 +1,18 @@
 #nullable enable
-const Kiln.Stations.SpeedCapability = "stations.speed" -> string!
-Kiln.StationInfo.SpeedFactor.get -> double
-Kiln.StationInfo.SpeedFactor.init -> void
+const Kiln.Stations.TimeLeftCapability = "stations.time_left" -> string!
+Kiln.StationAction.SetTimeLeft = 6 -> Kiln.StationAction
+Kiln.StationCycleStartedEvent
+Kiln.StationCycleStartedEvent.Base.get -> Kiln.BaseId
+Kiln.StationCycleStartedEvent.BaseIndex.get -> int
+Kiln.StationCycleStartedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.StationCycleStartedEvent.Position.get -> Kiln.WorldPosition
+Kiln.StationCycleStartedEvent.Recipe.get -> uint
+Kiln.StationCycleStartedEvent.Station.get -> Kiln.EntityId
+Kiln.StationCycleStartedEvent.TimeLeft.get -> System.TimeSpan?
+Kiln.StationCycleStartedEvent.Workshop.get -> uint
 Kiln.StationInfo.TimeLeft.get -> System.TimeSpan?
 Kiln.StationInfo.TimeLeft.init -> void
-static Kiln.Bases.ClearProductionSpeedFactor(Kiln.BaseId id) -> void
-static Kiln.Bases.ClearProductionSpeedFactors() -> void
-static Kiln.Bases.ProductionSpeedFactor(Kiln.BaseId id) -> double
-static Kiln.Bases.SetProductionSpeedFactor(Kiln.BaseId id, double factor) -> void
+override Kiln.StationCycleStartedEvent.ToString() -> string!
+static Kiln.Stations.SetTimeLeft(Kiln.EntityId station, System.TimeSpan left) -> System.Threading.Tasks.Task<Kiln.StationResult!>!
 static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
+static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan

@@ -1593,9 +1593,10 @@ and client 27093864 (`12360f80…`); no live game run yet.
   by `native/services/items/tests/altar_sources_sigdb_test.py` (31 passed on 27094742, 27054986, 26430253, and 27093864).
 
 
-## 17. Per-base production speed (0.2.0-dev.32.37) [sig][dis][cmp][lab]
+## 17. A station cycle's time (0.2.0-dev.32.37) [sig][dis][cmp][lab]
 
-What `Bases.SetProductionSpeedFactor` (kiln.stations `set_base_speed`, feature `stations.speed`) rests on. Read on server
+What `Stations.SetTimeLeft` (kiln.stations `KILN_STATION_SET_TIME_LEFT`, feature `stations.time_left`), `StationInfo.TimeLeft` and
+`StationCycleStartedEvent` rest on (a per-base speed is a mod's recipe on them: docs/kiln/services/stations.md "A cycle's time"). Read on server
 27235125 (exe `41bef056…`) and checked by sigdb on servers 26404334, 26430253, 27054986, 27094742, 27235125 and clients
 26404966, 27234833 (`native/services/items/tests/stations_speed_sigdb_test.py`, 119 checks over the seven exes). Addresses
 are server 27235125.
@@ -1618,29 +1619,37 @@ are server 27235125.
   `FactorySpeed` (C 27234833 `0xbc2ef2`, `0xc8b07e`) turn a recipe's duration into the time shown in the recipe lists, and C
   `0xdafff5` is a third inline copy of the remaining-time sum; none reads a per-station factor. [dis]
 
-**Kiln's mechanism (chosen).** Time left = `recipeStart + D − now` while Running and `D − recipePauseDuration` while Paused
-(`D` = the recipe's duration at the world's speed, as above), so one write of the one field changes a cycle's time left and
-everything downstream is the game's: its own completion, the pause/resume carry the scaled time (the pause stores what the
-cycle has run, which includes Kiln's shift), the row to every client carries the moved start, and the save keeps the
-component. kiln_items_stations (registered after the game's programs) sees a cycle the game started in this step as
-Running with `recipeStart == now` and writes `recipeStart' = now + D/f − D` (f > 1: in the past; f < 1: in the future, which
-the game's signed sums handle); when the factor of a cycle Kiln scaled changes it writes `now + (left × f_old / f_new) − D`
-(Paused: `recipePauseDuration' = D − left × f_old / f_new`). The program reads each listed station's `FactoryStation` once per
-step and looks the recipe up (for `D`) only when a write is due (`speed_step_with`; review 12-11: no list or map copy per
-step, the records are the program's own and readers get a copy when one changes). `KilnStation.left_ns`
-(`StationInfo.TimeLeft`) is the same arithmetic read back: `recipeStart + D − now` / `D − recipePauseDuration`, the game's own
-end, right for a reloaded cycle too (`speed_time_left`). Each write goes through the program's tracked write after
-`FactoryInfoInvalidate` (as a player's station action, section 2.3), so the row is sent again. A cycle Kiln has no record of
-(one running when the world loaded) is left as it is: Kiln cannot tell whether a previous session moved it. Pure logic:
-`stations_logic.h` `speed_step` (host test `stations_test.cpp`).
+**Kiln's mechanism.** Time left = `recipeStart + D − now` while Running and `D − recipePauseDuration` while Paused (`D` = the
+recipe's duration at the world's speed, as above), so one write of the one field gives a cycle any time left and everything
+downstream is the game's: its own completion, the pause/resume carry the moved time (the pause stores what the cycle has run,
+which includes the shift), the row to every client carries the moved start, and the save keeps the component.
+`KILN_STATION_SET_TIME_LEFT` runs as STOP and SELECT do (kiln_items_stations' batch, `run_control`): it reads the station,
+looks the running recipe up for `D` and writes `recipeStart' = now + left − D` (Running; never exactly `now`, which reads as
+a game start: 1 ns less) or `recipePauseDuration' = D − left` (Paused), after `FactoryInfoInvalidate` (as a player's station
+action, section 2.3), so the row is sent again; a STOP waiting for the cycle's end takes the moved start as the cycle's
+(`after_craft_due`). `KilnStation.left_ns` (`StationInfo.TimeLeft`) is the same arithmetic read back (`cycle_time_left`).
+`KILN_STATION_EV_CYCLE_STARTED`: the watch's per-step read in Pre sees a game start in the step after it as Running with
+`recipeStart == now` (that step's program time) and a start the last look did not have (`cycle_started`); a resume has
+`now − recipePauseDuration`. Pure logic: `stations_logic.h` `time_left_write`, `cycle_time_left`, `cycle_started` (host test
+`stations_test.cpp`). History: this lane first shipped a Kiln per-base factor (`Bases.SetProductionSpeedFactor`, Kiln moving
+each new cycle's start in the program in the start's own step); owner 12-11 (the API, not features) replaced it with these
+primitives. The lab numbers below are from that prototype; it wrote the same field the same way.
+
+**Lab, the primitives** [lab] (review 12-11, `small-apis-review` on the issue-150 lab save with a base, server 27235125,
+`mods/tests/station-speed-test`: 14 PASS, 0 FAIL; log `dev32/out/small-apis-1210/review/timeleft-lab.log`): SET_TIME_LEFT on a
+stopped kiln is refused (state 3, no running recipe); after a resume `KILN_STATION_EV_CYCLE_STARTED` names recipe
+`0xeef2875d`, the base and 120 s left; `SetTimeLeft(10 s)` reads back 10.00 s and the cycle ends 9.97 s later; the next
+start's event comes 0.09 s after the craft and none for the write; a mod's per-base recipe at 4 (on each start,
+SetTimeLeft(TimeLeft / 4)) makes a whole cycle 30.16 s. Seen too: right after Stop, Select (keep stopped) and a fill, the game
+started a cycle for a moment before the stop ended it: one event, a real game start.
 
 **Rejected: a hook on the FactorySpeed call site.** It would need the station in hand at the call (the program's iterator),
 would not change the row's start, so every client (vanilla ones included) would show the world-speed time left, and a Kiln
-client would need the factor per base sent to it and a hook of its own on the three client sites. The write costs one
-write per cycle and nothing per frame.
+client would need the factor sent to it and a hook of its own on the three client sites. The write costs one write per
+cycle and nothing per frame.
 
-**Lab** [lab] (dedicated server 27235125, a copy of dev29-sc2's save with one base, no player, 2026-12-11, test mod
-`mods/tests/station-speed-test`: 15 PASS, 0 FAIL): a charcoal kiln (120 s a cycle at the world's speed) placed in the base;
+**Lab, the prototype** [lab] (dedicated server 27235125, a copy of dev29-sc2's save with one base, no player, 2026-12-11,
+the per-base prototype's test: 15 PASS, 0 FAIL): a charcoal kiln (120 s a cycle at the world's speed) placed in the base;
 at a base factor of 4 a cycle the game started reads Running with `SpeedFactor` 4 and 30 s, and a whole cycle took 30.11 s
 between two `StationCraftedEvent`s (wall clock): so kiln_items_stations does see a new cycle in the step the game starts it
 (`recipeStart == now`) and the game ends it at the moved time. The factor going 4 -> 2 halfway through a cycle kept its share
@@ -1651,7 +1660,7 @@ kept; clearing the value: back to 120 s. The read-back answered 4 by the base's 
 `dev32/out/small-apis-1210/review/speed-lab-run{1,2,3}.log`): the game saves `recipeStart` as Kiln moved it: a 0.25 cycle with
 454.1 s left at an autosave (revision 31359) had 446.3 s after kill -9 and a start (`StationInfo.TimeLeft`, the world ran
 ~8 s before the read). On SIGINT Kiln.Host unloads the mods first (`lifecycle: SIGINT received; stopping mods`), the
-mod's values go (`per-base production speeds are off`), and at least one server step runs before the shutdown save: the
+mod's values go (the prototype's `per-base production speeds are off`), and at least one server step runs before the shutdown save: the
 cycle with 461.4 s left at 0.25 at the unload had 107.8 s after the start (115.3 s at the world's speed, share kept, less
 ~7.5 s of world time) and ended 107.4 s after that read. The S1..S4 timings again: 30.18 s at 4, 45.15 s for 4 -> 2.
 

@@ -164,12 +164,11 @@ the produce with the game's own interaction. Server only, tick thread, capabilit
 
 - Read: `AnimalProduce.All(kinds = TamedAnimals)`, `AnimalProduce.Read(entity)` -> `ProduceState` (`Template`, `Cycle`,
   `TimeLeft`, `Due`, `Items` of `ProduceItem(Item, PerCycle, Max)` with `Stored` and `DisplayName`, `IsTamed`, `IsAnimal`,
-  `ProducerKind`, `Paused`, `Speed`, `OwnCycle`, `Position`, `DisplayName`); `AnimalProduce.Template(guid)` ->
+  `ProducerKind`, `Paused`, `OwnCycle`, `Position`, `DisplayName`); `AnimalProduce.Template(guid)` ->
   `ProduceTemplate` (needs `kiln.gamedata`).
-- Speed: `AnimalProduce.SetSpeed(factor, kinds)` (world-wide, also for animals tamed later), `SetSpeed(entity, factor)`
-  (one animal; it replaces your world-wide factor for that animal), `ClearSpeed()`, `ClearSpeed(entity)`, `Speed(entity)`.
-  A factor is any finite number above 0. Factors of several mods multiply. Kiln divides each cycle's remaining time once
-  when the cycle starts (seen within a step) or the factor changes.
+- Speed: no Kiln factor (API, not features). Build it: look at `AnimalProduce.All()` every few steps; a `TimeLeft` that went
+  up since your last look is a new cycle: `SetTimeLeft(e, TimeLeft / factor)` once, and remember what you wrote
+  (docs/kiln/services/taming.md "A speed of your own").
 - Per animal: `SetTimeLeft(entity, left)` (written as given), `SetCycle(entity, cycle)` / `ResetCycle(entity)` (needs
   `kiln.creatures`; from the next cycle). What an animal produces is its template's, so change it with
   `SetTemplateItem(template, index, item, perCycle, max)`. Use `SetTemplateCycle(template, cycle)` and
@@ -178,13 +177,12 @@ the produce with the game's own interaction. Server only, tick thread, capabilit
   bed, sleep, food) or a wild one is run by the wildlife behaviour; nothing Kiln writes brings a refill then. The needs
   are `Animals` (Kiln.Creatures, [api-pets.md](api-pets.md) "The game's own tamed animals"): `Animals.Find(e).Needs`, and `Animals.Reset` / `AssignBed` repair an
   animal the game left hungry or bedless. `ProducerKind` is tamed/wild/other, not the species (`AnimalInfo.Kind`).
-- A cycle of zero is refused (the game would never refill). Everything you set is your mod's and is removed when it
-  unloads. Kiln saves none of it, and the game's save does not keep the time left: after a restart every
-  producer starts a whole cycle. Set world-wide factors in `OnLoad` (they scale that first cycle too) and per-animal
-  values again once the world runs (entity ids are new); record `TimeLeft` yourself if a running cycle must survive.
-- Per base: filter by `Bases.Of(animal.Entity)` (Kiln.Blocks), e.g. 2 % faster per survivor:
-  `AnimalProduce.SetSpeed(a.Entity, 1 + 0.02 * survivors)`. Set it again for animals that appear later, or use the
-  world-wide factor.
+- A cycle of zero is refused (the game would never refill). Own cycles and template edits are your mod's and are removed
+  when it unloads. Kiln saves none of it, and the game's save does not keep the time left: after a restart every producer
+  starts a whole cycle. Set own cycles again once the world runs (entity ids are new); record `TimeLeft` yourself if a
+  running cycle must survive.
+- Per base: filter by `Bases.Of(animal.Entity)` (Kiln.Blocks), e.g. 2 % faster per survivor: the speed recipe with
+  `factor = 1 + 0.02 * survivors`.
 - Guide: docs/kiln/services/taming.md "Farm-animal produce"; research: docs/re/taming.md 10.
 
 ## Tests

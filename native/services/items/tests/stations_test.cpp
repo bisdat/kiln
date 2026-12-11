@@ -82,7 +82,7 @@ int main() {
     static_assert(sizeof(KilnStationEvent) == 112 && offsetof(KilnStationEvent, by) == 64 && offsetof(KilnStationEvent, position) == 72 &&
                   offsetof(KilnStationEvent, base) == 96);
     static_assert(sizeof(KilnStationsStatus) == 188);
-    static_assert(sizeof(KilnStationsApi) == 8 + 48 * 8 && offsetof(KilnStationsApi, set_output_source) == 8 + 21 * 8 &&
+    static_assert(sizeof(KilnStationsApi) == 8 + 45 * 8 && offsetof(KilnStationsApi, set_output_source) == 8 + 21 * 8 &&
                   offsetof(KilnStationsApi, max_chests) == 8 + 23 * 8 && offsetof(KilnStationsApi, collect) == 8 + 24 * 8 &&
                   offsetof(KilnStationsApi, base_stock_with_stations) == 8 + 25 * 8 &&
                   offsetof(KilnStationsApi, set_craft_stock) == 8 + 26 * 8 && offsetof(KilnStationsApi, craft_items) == 8 + 27 * 8 &&
@@ -108,14 +108,16 @@ int main() {
                   sizeof(KilnRespecPayInfo) == 32 && offsetof(KilnRespecPayInfo, base) == 12 && sizeof(KilnRespecSource) == 16 &&
                   KILN_RESPEC_SOURCE_BAG == 1 && KILN_RESPEC_SOURCE_BASE_CHEST == 2 && KILN_RESPEC_SOURCE_LINK == 3);
     // GitHub #210 / #211: set_gem_stock and set_altar_stock after respec_sources
-    static_assert(offsetof(KilnStationsApi, set_gem_stock) == 352 && offsetof(KilnStationsApi, set_altar_stock) == 360 && KILN_CRAFT_SOURCE_GEMS == 16 && KILN_CRAFT_SOURCE_ALTAR == 32 &&
+    static_assert(offsetof(KilnStationsApi, set_gem_stock) == 352 && offsetof(KilnStationsApi, set_altar_stock) == 360 &&
+                  sizeof(KilnStationsApi) == 368 && KILN_CRAFT_SOURCE_GEMS == 16 && KILN_CRAFT_SOURCE_ALTAR == 32 &&
                   KILN_CRAFT_SOURCE_STOCK_GEMS == 32 && KILN_CRAFT_SOURCE_STOCK_ALTAR == 64 &&
                   KILN_STATIONS_MAX_GEM_STOCK == 1024 && KILN_STATIONS_MAX_ALTAR_STOCK == 1024);
-    // 0.2.0-dev.32.37: the per-base production speed after set_altar_stock; KilnStation.speed where reserved[0] was
-    static_assert(offsetof(KilnStationsApi, set_base_speed) == 368 && offsetof(KilnStationsApi, clear_base_speeds) == 376 &&
-                  offsetof(KilnStationsApi, base_speed) == 384 && sizeof(KilnStationsApi) == 392);
-    static_assert(offsetof(KilnStation, flags) == 180 && offsetof(KilnStation, speed) == 184 && offsetof(KilnStation, reserved) == 188 &&
-                  offsetof(KilnStation, left_ns) == 192 && sizeof(KilnStation) == 200 && KILN_STATION_FLAG_TIME_LEFT == 0x2);
+    // 0.2.0-dev.32.37: the table did not grow; KilnStation.left_ns where reserved[2..3] were, KilnStationRequest.time_left_ns
+    // where reserved[1..2] were
+    static_assert(offsetof(KilnStation, flags) == 180 && offsetof(KilnStation, reserved) == 184 && offsetof(KilnStation, left_ns) == 192 &&
+                  sizeof(KilnStation) == 200 && KILN_STATION_FLAG_TIME_LEFT == 0x2);
+    static_assert(offsetof(KilnStationRequest, time_left_ns) == 80 && offsetof(KilnStationRequest, chest_count) == 88 &&
+                  KILN_STATION_SET_TIME_LEFT == 6 && KILN_STATION_EV_CYCLE_STARTED == 5);
     static_assert(offsetof(KilnStationRequest, item) == 72 && offsetof(KilnStationRequest, reserved) == 76 && KILN_STATION_FILL_ITEM == 0x200);
     static_assert(KILN_CRAFT_SOURCE_FILLS == 2 && KILN_CRAFT_SOURCE_BUILDING == 4 && KILN_CRAFT_SOURCE_STOCK_FILLS == 4 &&
                   KILN_CRAFT_SOURCE_STOCK_BUILDING == 8 && KILN_STATION_FILL_LINKED == 0x100);
@@ -288,7 +290,7 @@ int main() {
     r.station = 0;
     CHECK(!request_valid(r));
     r = req(KILN_STATION_FILL);
-    r.reserved[2] = 1;
+    r.time_left_ns = 1;  // reserved[1..2] before 0.2.0-dev.32.37: only SET_TIME_LEFT takes a time left
     CHECK(!request_valid(r));
     r = req(7);
     CHECK(!request_valid(r));
@@ -1299,145 +1301,92 @@ int main() {
               std::string::npos);
     }
 
-    {  // per-base production speed (0.2.0-dev.32.37): the owners' values and the write that gives a cycle its time
-        BaseSpeeds sp;
-        KilnBaseId a{}, b{}, c{};
-        a.guid[0] = 1;
-        b.guid[0] = 2;
-        c.guid[0] = 3;
-        CHECK(sp.empty() && sp.set(7, a, 2.0) == KILN_OK && sp.set(8, a, 1.5) == KILN_OK);
-        const KilnBaseId base_ab[2] = {a, b};
-        CHECK(sp.factor(base_ab, 2) == 3.0);                   // two owners multiply
-        CHECK(sp.set(7, b, 4.0) == KILN_OK && sp.factor(base_ab, 2) == 3.0);  // owner 7's first key of the base counts once
-        const KilnBaseId base_b[1] = {b};
-        CHECK(sp.factor(base_b, 1) == 4.0);                    // the same key alone: owner 7's value for b
-        CHECK(sp.value_of(7, b) == 4.0 && sp.value_of(8, b) == 1.0 && sp.value_of(8, a) == 1.5);  // one owner's own value
-        CHECK(sp.set(7, a, 1.0) == KILN_OK && sp.factor(base_ab, 2) == 1.5 * 4.0);  // 1.0 removes a; owner 7's b now counts
-        CHECK(sp.set(9, a, 0.0) == KILN_ERR_INVALID_ARGUMENT && sp.set(9, a, -1.0) == KILN_ERR_INVALID_ARGUMENT);
-        CHECK(sp.set(9, a, std::numeric_limits<double>::infinity()) == KILN_ERR_INVALID_ARGUMENT &&
-              sp.set(9, a, std::numeric_limits<double>::quiet_NaN()) == KILN_ERR_INVALID_ARGUMENT);
-        CHECK(sp.set(9, KilnBaseId{}, 2.0) == KILN_ERR_INVALID_ARGUMENT);  // no base
-        CHECK(sp.set(9, c, 0.001) == KILN_OK && sp.set(9, c, 1000.0) == KILN_OK);  // no Kiln clamp beyond > 0 and finite
-        const uint64_t v = sp.version();
-        CHECK(sp.clear_owner(8) && sp.version() != v && sp.factor(base_ab, 2) == 4.0);  // an owner's unload
-        CHECK(!sp.clear_owner(8));
-        CHECK(sp.set(7, c, 2.0) == KILN_OK && sp.factor(&c, 1) == 2000.0);
-        sp.clear();
-        CHECK(sp.empty() && sp.factor(base_ab, 2) == 1.0);
-
-        // the game's own end: Running completes when now >= start + D; a start sets start = now (docs/re/stations.md 17)
+    {  // a cycle's time (0.2.0-dev.32.37): the read, SET_TIME_LEFT's write, its request check, the cycle-start test
         const int64_t D = 60'000'000'000;  // a 60 s cycle at the world's speed
-        auto game_end = [&](int64_t start) { return start + D; };
-        SpeedSeen s;
+        auto game_end = [&](int64_t start) { return start + D; };  // the game's own end: Running completes when now >= start + D
+        CycleSeen s;
         s.state = KILN_STATION_STATE_RUNNING;
         s.running = 0x1234;
         s.duration = D;
         s.now = 1'000'000'000'000;
-        s.start = s.now;  // the game started the cycle in this step
-        SpeedStep st = speed_step(s, 0.0, 2.0);
-        CHECK(st.write_start && !st.write_pause && st.applied == 2.0);
-        CHECK(game_end(st.value) - s.now == D / 2);            // twice as fast: 30 s left
-        CHECK(speed_progress(SpeedSeen{s.state, s.running, st.value, 0, s.now, D}, 2.0) == 0.0f);  // and it shows 0 % done
-        // the same cycle 10 s later: nothing more to write while the factor stays
-        SpeedSeen later = s;
-        later.start = st.value;
-        later.now = s.now + 10'000'000'000;
-        SpeedStep keep = speed_step(later, 2.0, 2.0);
-        CHECK(!keep.write_start && !keep.write_pause && keep.applied == 2.0);
-        CHECK(std::abs(speed_progress(later, 2.0) - 1.0f / 3.0f) < 1e-6f);
-        // the factor goes to 4 with 20 s left: 10 s left now (the share done stays)
-        SpeedStep to4 = speed_step(later, 2.0, 4.0);
-        CHECK(to4.write_start && to4.applied == 4.0 && game_end(to4.value) - later.now == 10'000'000'000);
-        CHECK(std::abs(speed_progress(SpeedSeen{later.state, later.running, to4.value, 0, later.now, D}, 4.0) - 1.0f / 3.0f) < 1e-6f);
-        // the mod unloads (factor 1): the 10 s left become 40 s, at the game's own speed; no record afterwards
-        SpeedSeen at4 = later;
-        at4.start = to4.value;
-        SpeedStep back = speed_step(at4, 4.0, 1.0);
-        CHECK(back.write_start && back.applied == 0.0 && game_end(back.value) - at4.now == 40'000'000'000);
-        // slower than the game (f < 1): the end moves out; recipeStart lies ahead of now, the game's sums are signed
-        SpeedStep slow = speed_step(s, 0.0, 0.5);
-        CHECK(slow.write_start && game_end(slow.value) - s.now == 2 * D && slow.value > s.now);
-        CHECK(speed_progress(SpeedSeen{s.state, s.running, slow.value, 0, s.now, D}, 0.5) == 0.0f);
-        // the game's pause stores pause = now - start, its resume start = now - pause: the scaled time survives both
-        const int64_t pause = (s.now + 5'000'000'000) - st.value;  // paused 5 s after Kiln's write
-        const int64_t resumed_start = (s.now + 99'000'000'000) - pause;
-        CHECK(game_end(resumed_start) - (s.now + 99'000'000'000) == D / 2 - 5'000'000'000);
-        // a paused cycle whose factor changes: its pause field is scaled (25 s left at 2 -> 50 s at 1)
-        SpeedSeen p;
+        s.start = s.now - 10'000'000'000;  // 10 s in
+        CHECK(cycle_time_left(s) == 50'000'000'000);
+        // the write: the game's own end then comes `left` from now
+        TimeLeftWrite w = time_left_write(s, 12'000'000'000);
+        CHECK(w.ok && !w.pause && game_end(w.value) - s.now == 12'000'000'000);
+        CycleSeen moved = s;
+        moved.start = w.value;
+        CHECK(cycle_time_left(moved) == 12'000'000'000);  // read back as written
+        // slower than the game: the start lies ahead of now, the game's signed sums handle it
+        TimeLeftWrite slow = time_left_write(s, 4 * D);
+        CHECK(slow.ok && slow.value > s.now && game_end(slow.value) - s.now == 4 * D);
+        // 0: due at the game's next step; a negative time is 0; past the cap is the cap
+        CHECK(game_end(time_left_write(s, 0).value) == s.now && game_end(time_left_write(s, -5).value) == s.now);
+        CHECK(game_end(time_left_write(s, INT64_MAX).value) - s.now == kMaxTimeLeft);
+        // a write of exactly D would read as a game start (start == now): moved by 1 ns
+        TimeLeftWrite full = time_left_write(s, D);
+        CHECK(full.ok && full.value == s.now - 1 && !cycle_started(s.state, s.running, s.start, full.value, s.now));
+        // paused: the time it has run is the field (pause = D - left); the game's resume carries it
+        CycleSeen p = s;
         p.state = KILN_STATION_STATE_PAUSED;
-        p.running = 0x1234;
-        p.duration = D;
-        p.now = s.now + 20'000'000'000;
-        p.pause = pause;
-        SpeedStep pst = speed_step(p, 2.0, 1.0);
-        CHECK(pst.write_pause && !pst.write_start && D - pst.value == 50'000'000'000 && pst.applied == 0.0);
-        // a cycle Kiln has no record of (running when the world loaded): left alone, whatever the factor
-        CHECK(!speed_step(later, 0.0, 3.0).write_start && speed_step(later, 0.0, 3.0).applied == 0.0);
-        // a cycle the game starts at factor 1: no write, no record
-        SpeedStep one = speed_step(s, 0.0, 1.0);
-        CHECK(!one.write_start && one.applied == 0.0);
-        // a new cycle replaces the record of the last one (the game's start is at 1.0 whatever Kiln wrote before)
-        SpeedStep fresh = speed_step(s, 4.0, 2.0);
-        CHECK(fresh.write_start && game_end(fresh.value) - s.now == D / 2);
-        // OutputFull, Stopped, no recipe, time up: nothing written, record dropped
-        SpeedSeen full = s;
-        full.state = KILN_STATION_STATE_OUTPUT_FULL;
-        CHECK(!speed_step(full, 2.0, 3.0).write_start && speed_step(full, 2.0, 3.0).applied == 0.0);
-        SpeedSeen stopped = s;
+        p.pause = 25'000'000'000;
+        CHECK(cycle_time_left(p) == D - 25'000'000'000);
+        TimeLeftWrite pw = time_left_write(p, 5'000'000'000);
+        CHECK(pw.ok && pw.pause && D - pw.value == 5'000'000'000);
+        const int64_t resumed_start = (s.now + 99'000'000'000) - pw.value;  // the game's resume: start = now - pause
+        CHECK(game_end(resumed_start) - (s.now + 99'000'000'000) == 5'000'000'000);
+        // no cycle whose time counts: refused (OutputFull's time is up; stopped; no recipe); no clock; saturated times
+        CycleSeen full_out = s;
+        full_out.state = KILN_STATION_STATE_OUTPUT_FULL;
+        CHECK(!time_left_write(full_out, 1).ok && cycle_time_left(full_out) == 0);
+        CycleSeen stopped = s;
         stopped.state = KILN_STATION_STATE_STOPPED;
-        CHECK(!speed_step(stopped, 2.0, 3.0).write_start);
-        SpeedSeen none = later;
+        CHECK(!time_left_write(stopped, 1).ok && cycle_time_left(stopped) == -1);
+        CycleSeen none = s;
         none.running = 0;
-        CHECK(!speed_step(none, 2.0, 3.0).write_start);
-        SpeedSeen due = later;
-        due.start = later.now - D - 1;  // the game's end passed: it completes in its next step
-        CHECK(!speed_step(due, 2.0, 3.0).write_start && speed_step(due, 2.0, 3.0).applied == 0.0);
-        // sane math at the extremes: a factor of 1e-12 puts the end at most kSpeedMaxLeft ahead, no overflow
-        SpeedStep tiny = speed_step(s, 0.0, 1e-12);
-        CHECK(tiny.write_start && game_end(tiny.value) - s.now == kSpeedMaxLeft);
-        SpeedStep huge = speed_step(s, 0.0, 1e12);
-        CHECK(huge.write_start && game_end(huge.value) - s.now == 0);  // done in the game's next step
-        // the game's saturated times are never touched
-        SpeedSeen sat = s;
+        CHECK(!time_left_write(none, 1).ok && cycle_time_left(none) == -1);
+        CycleSeen noclock = s;
+        noclock.now = 0;
+        CHECK(!time_left_write(noclock, 1).ok && cycle_time_left(noclock) == -1);
+        CycleSeen sat = s;
         sat.start = INT64_MAX;
-        CHECK(!speed_step(sat, 0.0, 2.0).write_start);
-        CHECK(speed_duration(D, 2.0) == D / 2 && speed_duration(D, 1.0) == D && speed_duration(D, 0.0) == D);
-
-        // review 12-11: every finite factor over 0 is taken (the managed API's rule too; 1e301 was refused before), products
-        // that leave the double range stay usable factors, and the far ends give defined times
-        const double big = std::numeric_limits<double>::max(), small = std::numeric_limits<double>::denorm_min();
-        BaseSpeeds ext;
-        CHECK(ext.set(1, a, big) == KILN_OK && ext.set(2, a, big) == KILN_OK && ext.factor(&a, 1) == big);  // overflow: max
-        CHECK(ext.set(1, b, small) == KILN_OK && ext.set(2, b, small) == KILN_OK && ext.factor(&b, 1) == small);  // underflow: min
-        CHECK(ext.set(3, c, -0.0) == KILN_ERR_INVALID_ARGUMENT && ext.set(3, c, -std::numeric_limits<double>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
-        SpeedStep fastest = speed_step(s, 0.0, big);
-        CHECK(fastest.write_start && game_end(fastest.value) - s.now == 0);
-        SpeedStep slowest = speed_step(s, 0.0, small);
-        CHECK(slowest.write_start && game_end(slowest.value) - s.now == kSpeedMaxLeft);
-        CHECK(speed_duration(D, small) == kSpeedMaxLeft && speed_duration(D, big) == 0);
-        // the share done of the slowest cycle is 0, not 1 (D / f overflowed to infinity before)
-        CHECK(speed_progress(SpeedSeen{s.state, s.running, slowest.value, 0, s.now, D}, small) == 0.0f);
-        // speed_step_with asks for the duration only when it writes (the program's recipe lookup, once per cycle)
-        int asked = 0;
-        auto dur = [&] { ++asked; return D; };
-        SpeedStep k1 = speed_step_with(later, 2.0, 2.0, dur);   // the factor stays: no lookup
-        SpeedStep k2 = speed_step_with(later, 0.0, 3.0, dur);   // no record: no lookup
-        SpeedStep k3 = speed_step_with(s, 0.0, 1.0, dur);       // a new cycle at 1.0: no lookup
-        CHECK(asked == 0 && !k1.write_start && k1.applied == 2.0 && !k2.write_start && !k3.write_start);
-        SpeedStep k4 = speed_step_with(s, 0.0, 2.0, dur);       // a new cycle at 2: one lookup, the same write as speed_step
-        CHECK(asked == 1 && k4.write_start && k4.value == st.value && k4.applied == 2.0);
-        SpeedStep k5 = speed_step_with(s, 0.0, 2.0, [] { return int64_t{0}; });  // the recipe is gone: no write, no record
-        CHECK(!k5.write_start && k5.applied == 0.0);
-        // the time left as the game counts it (station_read's left_ns): right after Kiln's write, after a reload without a record
-        // (start moved by an earlier session), paused, output full, and nothing to tell
-        CHECK(speed_time_left(SpeedSeen{s.state, s.running, st.value, 0, s.now, D}) == D / 2);
-        CHECK(speed_time_left(SpeedSeen{s.state, s.running, slow.value, 0, s.now + 1'000'000'000, D}) == 2 * D - 1'000'000'000);
-        CHECK(speed_time_left(p) == D - pause);
-        CHECK(speed_time_left(SpeedSeen{KILN_STATION_STATE_OUTPUT_FULL, 0x1234, s.now - D, 0, s.now, D}) == 0);
-        CHECK(speed_time_left(due) == 0);                                  // the game's end passed: it ends in its next step
-        CHECK(speed_time_left(none) == -1 && speed_time_left(sat) == -1);
-        CHECK(speed_time_left(SpeedSeen{s.state, s.running, s.now, 0, 0, D}) == -1);  // no clock yet
-        CHECK(speed_time_left(SpeedSeen{KILN_STATION_STATE_STOPPED, 0x1234, s.now, 0, s.now, D}) == -1);
+        CHECK(!time_left_write(sat, 1).ok && cycle_time_left(sat) == -1);
+        CycleSeen due = s;
+        due.start = s.now - D - 1;
+        CHECK(cycle_time_left(due) == 0);  // the game's end passed: it ends in its next step
+        // the cycle-start test (Pre after the step: now = that step's time)
+        CHECK(cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, s.now - 70'000'000'000, s.now, s.now));   // a new start
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, s.now, s.now, s.now));                    // seen already
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, 0, s.now - 3'000'000'000, s.now));       // a resume
+        CHECK(!cycle_started(KILN_STATION_STATE_PAUSED, 0x1234, 0, s.now, s.now));
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0, 0, s.now, s.now));
+        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, 0, 0, 0));                                // no clock
+        // the request: SET_TIME_LEFT takes a time left and nothing else; no other action takes one
+        KilnStationRequest r{};
+        r.size = sizeof r;
+        r.action = KILN_STATION_SET_TIME_LEFT;
+        r.station = 3301;
+        r.time_left_ns = 5'000'000'000;
+        CHECK(request_valid(r));
+        r.time_left_ns = 0;
+        CHECK(request_valid(r));
+        r.time_left_ns = -1;
+        CHECK(!request_valid(r));
+        r.time_left_ns = kMaxTimeLeft + 1;
+        CHECK(!request_valid(r));
+        r.time_left_ns = 1;
+        r.flags = KILN_STATION_AFTER_CRAFT;
+        CHECK(!request_valid(r));
+        r.flags = 0;
+        r.recipe = 7;
+        CHECK(!request_valid(r));
+        r.recipe = 0;
+        r.action = KILN_STATION_RESUME;
+        CHECK(!request_valid(r));  // a time left on another action
+        r.time_left_ns = 0;
+        CHECK(request_valid(r));
+        r.action = KILN_STATION_SET_TIME_LEFT;
+        CHECK(!withdraws_waiting(r));  // a waiting STOP stays (it takes the moved start as the cycle's)
     }
 
     std::printf("stations: %d checks, %d failures\n", checks, failed);

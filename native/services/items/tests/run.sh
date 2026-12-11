@@ -157,7 +157,7 @@ if [[ -n ${KILN_CLIENT_EXE:-} && -n ${KILN_SERVER_EXE:-} ]]; then
 else
   echo "SKIP item fill signatures: supply KILN_CLIENT_EXE and KILN_SERVER_EXE static copies"
 fi
-# the per-base production speed's game code (stations.speed, 0.2.0-dev.32.37) on every static copy given
+# a station cycle's time game code (stations.time_left, 0.2.0-dev.32.37) on every static copy given
 echo "== stations_speed_sigdb_test.py"
 if [[ -n ${KILN_SERVER_EXE:-} || -n ${KILN_CLIENT_EXE:-} ]]; then
   python3 -I "$here/stations_speed_sigdb_test.py" ${KILN_SERVER_EXE:+--exe "$KILN_SERVER_EXE"} ${KILN_SERVER_NEW_EXE:+--exe "$KILN_SERVER_NEW_EXE"} \

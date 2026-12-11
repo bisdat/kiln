@@ -81,18 +81,13 @@ internal static partial class KilnApis
         "M:Kiln.AltarClasses.Set(Kiln.EntityId,Kiln.AltarClass)", // AltarClasses.Set(EntityId, AltarClass): via AltarClassRuntime.Require(string)
         "M:Kiln.AltarClasses.get_All", // AltarClasses.All.get: via AltarClassRuntime.Require(string)
         "M:Kiln.AnimalProduce.All(Kiln.ProducerKinds)", // AnimalProduce.All(ProducerKinds): Services.RequireTickThread
-        "M:Kiln.AnimalProduce.ClearSpeed", // AnimalProduce.ClearSpeed(): Services.RequireTickThread
-        "M:Kiln.AnimalProduce.ClearSpeed(Kiln.EntityId)", // AnimalProduce.ClearSpeed(EntityId): Services.RequireTickThread
         "M:Kiln.AnimalProduce.Read(Kiln.EntityId)", // AnimalProduce.Read(EntityId): Services.RequireTickThread
         "M:Kiln.AnimalProduce.ResetCycle(Kiln.EntityId)", // AnimalProduce.ResetCycle(EntityId): Services.RequireTickThread
         "M:Kiln.AnimalProduce.ResetTemplate(System.Guid)", // AnimalProduce.ResetTemplate(Guid): Services.RequireTickThread
         "M:Kiln.AnimalProduce.SetCycle(Kiln.EntityId,System.TimeSpan)", // AnimalProduce.SetCycle(EntityId, TimeSpan): Services.RequireTickThread
-        "M:Kiln.AnimalProduce.SetSpeed(Kiln.EntityId,System.Double)", // AnimalProduce.SetSpeed(EntityId, double): Services.RequireTickThread
-        "M:Kiln.AnimalProduce.SetSpeed(System.Double,Kiln.ProducerKinds)", // AnimalProduce.SetSpeed(double, ProducerKinds): Services.RequireTickThread
         "M:Kiln.AnimalProduce.SetTemplateCycle(System.Guid,System.TimeSpan)", // AnimalProduce.SetTemplateCycle(Guid, TimeSpan): Services.RequireTickThread
         "M:Kiln.AnimalProduce.SetTemplateItem(System.Guid,System.Int32,System.Nullable{Kiln.ItemId},System.Nullable{System.Int32},System.Nullable{System.Int32})", // AnimalProduce.SetTemplateItem(Guid, int, ItemId?, int?, int?): Services.RequireTickThread
         "M:Kiln.AnimalProduce.SetTimeLeft(Kiln.EntityId,System.TimeSpan)", // AnimalProduce.SetTimeLeft(EntityId, TimeSpan): Services.RequireTickThread
-        "M:Kiln.AnimalProduce.Speed(Kiln.EntityId)", // AnimalProduce.Speed(EntityId): Services.RequireTickThread
         "M:Kiln.AnimalProduce.Template(System.Guid)", // AnimalProduce.Template(Guid): Services.RequireTickThread
         "M:Kiln.AreaLease.Renew(System.Nullable{System.TimeSpan})", // AreaLease.Renew(TimeSpan?): Services.RequireTickThread
         "M:Kiln.Arsenals.Define(System.String,Kiln.ArsenalSpec)", // Arsenals.Define(string, ArsenalSpec): via Arsenals.Write(Guid, ArsenalSpec, Creatures.OwnerKey, string, string)
@@ -123,14 +118,11 @@ internal static partial class KilnApis
         "M:Kiln.BaseMembers.Set(Kiln.BaseId,System.UInt64,System.Collections.Generic.IReadOnlyCollection{System.UInt64},System.Boolean)", // BaseMembers.Set(BaseId, ulong, IReadOnlyCollection<ulong>, bool): via BaseMembersCore.CheckWrite(string)
         "M:Kiln.Bases.At(Kiln.WorldPosition)", // Bases.At(WorldPosition): via StationsCore.CheckRead(string)
         "M:Kiln.Bases.Chests(Kiln.BaseId)", // Bases.Chests(BaseId): via StationsCore.CheckRead(string)
-        "M:Kiln.Bases.ClearProductionSpeedFactor(Kiln.BaseId)", // Bases.ClearProductionSpeedFactor(BaseId): via BaseSpeedState.Set(BaseId, double, string)
-        "M:Kiln.Bases.ClearProductionSpeedFactors", // Bases.ClearProductionSpeedFactors(): via BaseSpeedState.ClearMine()
         "M:Kiln.Bases.FindRoomFor(Kiln.BaseId,Kiln.ItemId)", // Bases.FindRoomFor(BaseId, ItemId): via Bases.Storage(BaseId, bool)
         "M:Kiln.Bases.Get(Kiln.BaseId)", // Bases.Get(BaseId): via StationsCore.CheckRead(string)
         "M:Kiln.Bases.MayBuild(Kiln.Player,Kiln.BaseInfo)", // Bases.MayBuild(Player, BaseInfo): via BaseMembersCore.CheckMayBuild(string)
         "M:Kiln.Bases.MayBuild(Kiln.Player,Kiln.WorldPosition)", // Bases.MayBuild(Player, WorldPosition): via BaseMembersCore.CheckMayBuild(string)
         "M:Kiln.Bases.Of(Kiln.EntityId)", // Bases.Of(EntityId): via StationsCore.CheckRead(string)
-        "M:Kiln.Bases.SetProductionSpeedFactor(Kiln.BaseId,System.Double)", // Bases.SetProductionSpeedFactor(BaseId, double): via BaseSpeedState.Set(BaseId, double, string)
         "M:Kiln.Bases.Stock(Kiln.BaseId)", // Bases.Stock(BaseId): via StationsCore.CheckRead(string)
         "M:Kiln.Bases.Stock(Kiln.BaseId,Kiln.ItemId)", // Bases.Stock(BaseId, ItemId): via Bases.Stock(BaseId)
         "M:Kiln.Bases.StockWithStations(Kiln.BaseId)", // Bases.StockWithStations(BaseId): via StationsCore.CheckRead(string)
@@ -934,6 +926,7 @@ internal static partial class KilnApis
         "M:Kiln.Stations.Resume(Kiln.EntityId)", // Stations.Resume(EntityId): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.Select(Kiln.EntityId,System.UInt32,System.Collections.Generic.IReadOnlyList{Kiln.CategoryChoice},System.Boolean,System.Boolean)", // Stations.Select(EntityId, uint, IReadOnlyList<CategoryChoice>?, bool, bool): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.SetOutputSource(Kiln.EntityId,System.Boolean)", // Stations.SetOutputSource(EntityId, bool): via StationsCore.CheckOutputs(string)
+        "M:Kiln.Stations.SetTimeLeft(Kiln.EntityId,System.TimeSpan)", // Stations.SetTimeLeft(EntityId, TimeSpan): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.Stop(Kiln.EntityId,Kiln.StopWhen)", // Stations.Stop(EntityId, StopWhen): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.get_Categories", // Stations.Categories.get: via StationsCore.CheckRead(string)
         "M:Kiln.Survivor.RescuedFor(Kiln.Player)", // Survivor.RescuedFor(Player): via ProgressFact.Holds(EntityId)

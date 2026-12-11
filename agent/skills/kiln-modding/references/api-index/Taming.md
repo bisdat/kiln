@@ -4,18 +4,13 @@
 - `static All(ProducerKinds kinds = ProducerKinds.TamedAnimals) -> IReadOnlyList<ProduceState>` — Every producer in the loaded world of `kinds` (default: tamed animals).
 - `static Available { get; } -> bool` — True when produce can be read and driven here (`AnimalProduce.Capability` is on).
 - `const Capability = "taming.produce" -> string` — The capability: `"taming.produce"`.
-- `static ClearSpeed() -> void` — Takes every speed factor of the calling mod off.
-- `static ClearSpeed(EntityId entity) -> void` — Takes the calling mod's factor for one producer off (its world-wide factor applies again).
 - `static Read(EntityId entity) -> ProduceState?` — One producer now; null when the entity has no refill (no producer, or gone).
 - `static ResetCycle(EntityId entity) -> void` — Takes the calling mod's own cycle of the producer off (it reads its template's again, or another mod's).
 - `static ResetTemplate(Guid template) -> bool` — Takes the calling mod's edits of a template's produce off (cycle and items).
 - `static SetCycle(EntityId entity, TimeSpan cycle) -> void` — Gives the producer a cycle of its own (the calling mod's layer; other producers of its template keep the template's).
-- `static SetSpeed(EntityId entity, double factor) -> void` — The calling mod's speed factor for one producer; it replaces the mod's world-wide factor for it (other mods' factors...
-- `static SetSpeed(double factor, ProducerKinds kinds = ProducerKinds.TamedAnimals) -> void` — The calling mod's speed factor for every producer of `kinds` (default: tamed animals): 2 is twice as fast (half the...
 - `static SetTemplateCycle(Guid template, TimeSpan cycle) -> void` — Sets the cycle of every producer of a template that has no cycle of its own, from each one's next cycle (the game...
 - `static SetTemplateItem(Guid template, int index, ItemId? item = null, int? perCycle = null, int? max = null) -> void` — Changes one item of a template's produce (the calling mod's layer): what it is, how many a cycle adds, the most a...
-- `static SetTimeLeft(EntityId entity, TimeSpan left) -> bool` — Sets the time to the producer's next refill, as the game counts it (the speed factor on it now is not applied to it...
-- `static Speed(EntityId entity) -> double` — The speed factor on a producer now: the product of every mod's (1 when none).
+- `static SetTimeLeft(EntityId entity, TimeSpan left) -> bool` — Sets the time to the producer's next refill, as the game counts it (the building block of a speed rule of your own...
 - `static Template(Guid template) -> ProduceTemplate?` — A template's produce (its cycle and items, as the game reads them now); null when the template has none.
 
 ## FeedStep `0.2.33` — Feed: `Count` of a plain-stack item from the slot the player selected (exact, no search).
@@ -104,7 +99,7 @@ enum: Wild, PursuingBait, EatingBait, Tamed, Dead
 - `PerCycle { get; init; } -> int` — How many the game adds at the end of a cycle (the template's refill count).
 - `Stored { get; init; } -> int?` — How many of it the producer holds now (all its inventory slots); null in a template's list and when its inventory...
 
-## ProducerKinds `upcoming` — Which producers `AnimalProduce.All` lists and a world-wide `AnimalProduce.SetSpeed` reaches.
+## ProducerKinds `upcoming` — Which producers `AnimalProduce.All` lists.
 enum: None, TamedAnimals, WildAnimals, Other, All, Animals
 
 ## ProduceState `upcoming` — One producer as the game has it now (`AnimalProduce.Read`).
@@ -121,10 +116,9 @@ enum: None, TamedAnimals, WildAnimals, Other, All, Animals
 - `Paused { get; init; } -> bool` — True while the game holds this producer's timer: an animal that is Unhappy or dead.
 - `Position { get; init; } -> WorldPosition?` — Where it is; null when unknown.
 - `ProducerKind { get; } -> ProducerKinds` — Which of `ProducerKinds` it is (exactly one flag).
-- `Speed { get; init; } -> double` — The speed factor on it now: the product of every mod's (1: the game's pace).
 - `Template { get; init; } -> Guid` — Its template (`Guid.Empty` when unknown).
 - `TemplateCycle { get; init; } -> TimeSpan?` — Its template's cycle; null when it cannot be read here (kiln.gamedata is off).
-- `TimeLeft { get; init; } -> TimeSpan` — Time to the next refill, as the game counts it now (after any speed factor).
+- `TimeLeft { get; init; } -> TimeSpan` — Time to the next refill, as the game counts it now (what `AnimalProduce.SetTimeLeft` wrote too).
 
 ## ProduceTemplate `upcoming` — A template's produce: what every producer of it yields and its cycle, as the game reads them now (with every mod's and pack's template edits).
 - `ProduceTemplate(Guid Template, TimeSpan Cycle, IReadOnlyList<ProduceItem> Items)`

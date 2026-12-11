@@ -53,9 +53,11 @@
  *    covers that many crafts (set_fill_answers); the refused fills with no answer yet are what the client asks the
  *    server about (fill_asks). The press is the game's own; the server's Kiln.Blocks runs it as Kiln's fill. Not
  *    authority. docs/re/stations.md section 10.3.
- *  - Per-base production speed (since 0.2.0-dev.32.37, capability stations.speed): set_base_speed() gives a base's
- *    stations a factor on top of the world's factoryProductionSpeedFactor, owned per caller and multiplied across
- *    callers; Kiln moves each cycle's recipeStart once so the game's own end and the clients' station rows follow.
+ *  - A cycle's time (since 0.2.0-dev.32.37, capability stations.time_left): KilnStation.left_ns reads the time left of the
+ *    cycle in progress as the game counts it; the action KILN_STATION_SET_TIME_LEFT gives it any time left (one write of
+ *    recipeStart, or recipePauseDuration while paused, as a player's station action: the game's own end, its station
+ *    rows to the clients and the save follow); the event KILN_STATION_EV_CYCLE_STARTED says when the game started a
+ *    cycle. A per-base speed is a mod's: on each start, set the time left to the game's divided by its factor.
  *  - A finished cycle is kiln.gameplay's KILN_GAMEPLAY_CRAFTED with actor == target == the station (once per cycle since
  *    0.2.0-dev.29). This table adds state, placed, removed and base-list events by polling (watch, events).
  *
@@ -177,19 +179,15 @@ typedef struct KilnStation {
     int64_t pause_ns;        /* FactoryStation.recipePauseDuration */
     int64_t now_ns;          /* the world's program time of the last step (0 before kiln_items_stations ran) */
     int64_t duration_ns;     /* the cycle in progress' duration (running_recipe != 0), else the selected recipe's; scaled by
-                                factoryProductionSpeedFactor and (since 0.2.0-dev.32.37) by `speed` */
+                                factoryProductionSpeedFactor */
     float progress;          /* 0..1 of the cycle in progress (while paused: where it paused), 0 when none runs */
     int32_t water, water_max; /* the station's water (Fuel units, 64 per charge; 0, 0 for a station without water) */
     uint32_t flags;          /* KILN_STATION_FLAG_* */
-    /* since 0.2.0-dev.32.37 (reserved[0] before, 0): the per-base production speed (set_base_speed) of the cycle in
-     * progress, the factor Kiln last gave it (1 when it runs at the game's own time), else of a cycle the station starts now
-     * (its base's factor). duration_ns and progress count it. 0 from an older kiln.stations. */
-    float speed;
-    uint32_t reserved[1];
-    /* since 0.2.0-dev.32.37 (reserved[1], reserved[2] before, 0), valid with KILN_STATION_FLAG_TIME_LEFT: the time to the end of
-     * the cycle in progress as the game counts it (Running: recipe_start_ns + the recipe's duration at the world's speed - now_ns,
-     * at least 0; Paused: that duration - pause_ns; OutputFull: 0). Right for every cycle, one Kiln scaled or not (one that was
-     * running when the world loaded too, where speed and progress know only the world's speed). */
+    uint32_t reserved[2];
+    /* since 0.2.0-dev.32.37 (reserved[2], reserved[3] before, 0), valid with KILN_STATION_FLAG_TIME_LEFT: the time to the end
+     * of the cycle in progress as the game counts it (Running: recipe_start_ns + the recipe's duration at the world's speed -
+     * now_ns, at least 0; Paused: that duration - pause_ns; OutputFull: 0). Right for every cycle, one moved by
+     * KILN_STATION_SET_TIME_LEFT or by an earlier session too (progress counts the world-speed duration only). */
     int64_t left_ns;
 } KilnStation;
 
@@ -230,6 +228,14 @@ enum {
     KILN_STATION_RESUME = 3, /* clears the stop (the station starts a new cycle) */
     KILN_STATION_SELECT = 4, /* the recipe the station repeats, with its category choices */
     KILN_STATION_COLLECT = 5, /* finished stacks into a container or the base's Magic chests (collect()) */
+    KILN_STATION_SET_TIME_LEFT = 6, /* since 0.2.0-dev.32.37 (capability stations.time_left; an older kiln.stations answers
+                                       INVALID_ARGUMENT): the cycle in progress ends `time_left_ns` from now (0: at the game's
+                                       next step), whatever it had left: one write of recipeStart (Running: now + left - the
+                                       recipe's duration at the world's speed) or recipePauseDuration (Paused: that duration -
+                                       left), after FactoryInfoInvalidate as a player's station action, so the game's own end,
+                                       its station rows to every client (vanilla too) and the save follow. The share done a
+                                       client shows counts the world-speed duration. KILN_STATION_REFUSED when no cycle is
+                                       running or paused (OutputFull: its time is up). No flags */
 };
 
 /* KilnStationRequest.flags */
@@ -290,7 +296,10 @@ typedef struct KilnStationRequest {
     const KilnStationStack* keep; /* FILL: leave at least this many of each item in the base's stock (copied by submit) */
     KilnItemId item;        /* FILL with KILN_STATION_FILL_ITEM: the item to move (since 0.2.0-dev.31.16; reserved[0]
                                before, so 0 everywhere else) */
-    uint32_t reserved[3];   /* 0 */
+    uint32_t reserved[1];   /* 0 */
+    /* since 0.2.0-dev.32.37 (reserved[1], reserved[2] before, 0; offset 80): SET_TIME_LEFT's time left, ns, 0 .. 2^61 (about
+       73 years); 0 on every other action */
+    int64_t time_left_ns;
     /* since ordinary chests (a request of KILN_STATION_REQUEST_V1 bytes has none of these; submit copies the list): */
     uint32_t chest_count;   /* FILL: 0..KILN_STATIONS_MAX_CHESTS. 0: the game's sources and station outputs only */
     uint32_t chest_reserved; /* 0 */
@@ -407,6 +416,9 @@ enum {
     KILN_STATION_EV_PLACED = 2,  /* a station appeared (placed, or loaded) */
     KILN_STATION_EV_REMOVED = 3, /* a station is gone */
     KILN_STATION_EV_BASES = 4,   /* the game rebuilt its bases (an altar placed, removed or upgraded) */
+    KILN_STATION_EV_CYCLE_STARTED = 5, /* since 0.2.0-dev.32.37: the game started a cycle (Running with recipeStart = the step's
+                                          time; running_after is its recipe), seen in the next Pre (one step late); a resume
+                                          after a pause is no start. Not for a cycle that was running at the first look */
 };
 
 typedef struct KilnStationEvent {
@@ -720,27 +732,6 @@ typedef struct KilnStationsApi {
      * the altar and flame upgrade recipes, at most KILN_STATIONS_MAX_ALTAR_STOCK; on 0 clears it (rows ignored). Any
      * thread. KILN_ERR_INVALID_ARGUMENT: on > 1, count over the limit, rows null with count > 0, or an item 0. */
     KilnResult(KILN_CALL* set_altar_stock)(uint32_t on, const KilnStationStack* rows, uint32_t count);
-    /* ---- per-base production speed, since 0.2.0-dev.32.37 (capability stations.speed; header.size tells whether these
-     * are here; docs/re/stations.md section 17) ---- */
-    /* The owner's factor for a base: `base` is a base's id or one of its altars' ids (KilnStationBase.altar_ids; an
-     * altar's id stays when an overlapping altar comes or goes). factor 1.0 removes the owner's value. A base's factor is,
-     * for each owner, the value of the first of the base's ids it keyed (the base's id, then its altars' in the base's
-     * order), every owner's multiplied; a production station of the base runs at that times the world's
-     * factoryProductionSpeedFactor (the game reads that one itself, unchanged). Kiln applies it through the station's own
-     * recipeStart (one write when the game starts a cycle, and one when the factor of a cycle Kiln scaled changes, the
-     * time left scaled; a paused cycle's recipePauseDuration the same way): the game's own completion, its station rows
-     * to every client (the time left; vanilla clients too) and the save follow. A cycle that was running when the world
-     * loaded keeps the time it has. The values are this session's (set them again when a world loads) and stay when the
-     * server world closes; kiln.items' cancel_owner(owner) and clear_base_speeds remove an owner's. Any thread.
-     * KILN_ERR_INVALID_ARGUMENT: base NULL or all zero, factor not finite or <= 0. KILN_ERR_UNAVAILABLE: stations.speed is
-     * off. KILN_ERR_BUFFER_TOO_SMALL: 4096 values are held. */
-    KilnResult(KILN_CALL* set_base_speed)(KilnOwner owner, const KilnBaseId* base, double factor);
-    /* Every value of the owner (none: KILN_OK too). Any thread. */
-    KilnResult(KILN_CALL* clear_base_speeds)(KilnOwner owner);
-    /* The factor Kiln gives the base with this id (a base's id or one of its altars' ids, as of the last server step that
-     * had a value set; a key that names no base now answers its own values): every owner's multiplied, 1.0 when none.
-     * Not the world's factor. Any thread. KILN_ERR_INVALID_ARGUMENT: a null pointer. */
-    KilnResult(KILN_CALL* base_speed)(const KilnBaseId* base, double* out_factor);
 } KilnStationsApi;
 
 #define KILN_STATIONS_MAX_BASE_STOCK 1024u /* templates per list of base_stock_lists / set_base_stock_lists */

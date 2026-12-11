@@ -430,7 +430,7 @@
       ]
     },
     "@stations/FactoryStationUpdate.pause_resume": {
-      "comment": "0.2.0-dev.32.37 (feature stations.speed): factory_station's Paused branch calls the resume (stations/FactoryResume) and the Running branch's water/energy test calls the pause (stations/FactoryPause), both with the program's iterator; docs/re/stations.md section 17.",
+      "comment": "0.2.0-dev.32.37 (feature stations.time_left): factory_station's Paused branch calls the resume (stations/FactoryResume) and the Running branch's water/energy test calls the pause (stations/FactoryPause), both with the program's iterator; docs/re/stations.md section 17.",
       "find": [
         {
           "scope": {
@@ -449,7 +449,7 @@
       ]
     },
     "@stations/FactoryStationUpdate.end": {
-      "comment": "0.2.0-dev.32.37 (feature stations.speed): the Running branch's end is TimeAdd(recipeStart, duration x speed) with no pause term, compared with the program clock (cmp [now], end; jge Complete): recipeStart alone places a running cycle's end. docs/re/stations.md section 17.",
+      "comment": "0.2.0-dev.32.37 (feature stations.time_left): the Running branch's end is TimeAdd(recipeStart, duration x speed) with no pause term, compared with the program clock (cmp [now], end; jge Complete): recipeStart alone places a running cycle's end. docs/re/stations.md section 17.",
       "find": [
         {
           "scope": {
@@ -461,7 +461,7 @@
       ]
     },
     "@stations/FactoryPause.elapsed": {
-      "comment": "0.2.0-dev.32.37 (feature stations.speed): the pause writes state 2 (Paused), clears isStoppedByPlayer and stores recipePauseDuration = now - recipeStart (the program clock, saturating sub): the time the cycle has run. docs/re/stations.md section 17.",
+      "comment": "0.2.0-dev.32.37 (feature stations.time_left): the pause writes state 2 (Paused), clears isStoppedByPlayer and stores recipePauseDuration = now - recipeStart (the program clock, saturating sub): the time the cycle has run. docs/re/stations.md section 17.",
       "find": [
         {
           "scope": {
@@ -473,7 +473,7 @@
       ]
     },
     "@stations/FactoryResume.restart": {
-      "comment": "0.2.0-dev.32.37 (feature stations.speed): the resume of a running recipe writes state 4 (Running) and recipeStart = now - recipePauseDuration: the cycle goes on with the time it had run. docs/re/stations.md section 17.",
+      "comment": "0.2.0-dev.32.37 (feature stations.time_left): the resume of a running recipe writes state 4 (Running) and recipeStart = now - recipePauseDuration: the cycle goes on with the time it had run. docs/re/stations.md section 17.",
       "find": [
         {
           "scope": {
@@ -801,7 +801,7 @@
         "stations/deposit.view_count"
       ]
     },
-      "stations.speed": {
+      "stations.time_left": {
         "comment": "0.2.0-dev.32.37 (netjunk's per-base production speed): Kiln moves a production station's recipeStart (and a paused cycle's recipePauseDuration) from kiln_items_stations, which runs after factory_station in the same step, so the game's own end, its ServerFactoryInfo rows (recipeStart is a row field: vanilla clients show the time left) and the save follow. Needs the game's end to be recipeStart + duration x speed with no pause term (@stations/FactoryStationUpdate.end), the pause to store now - recipeStart and the resume to set recipeStart = now - pause (@stations/FactoryPause.elapsed, @stations/FactoryResume.restart). docs/re/stations.md section 17.",
         "symbols": [
           "stations/FactoryStationUpdate",

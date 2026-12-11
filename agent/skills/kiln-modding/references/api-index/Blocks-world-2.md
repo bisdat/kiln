@@ -1,15 +1,5 @@
 # Blocks (Kiln.Blocks): world, part 2 of 2
 
-## MenuBlock — The crafting menu a station opens.
-- `Like { get; init; } -> StationKind?` — The station whose menu it opens.
-- `Tabs { get; init; } -> IReadOnlyList<StationMenuTabBlock>?` `0.2.17` — The menu in tabs of its own: each tab a name, the icon of a tab of the menu it is `MenuBlock.Like`, and sets of...
-
-## MenuDefinitionResult `0.2.17` — What `StationMenus.Define` answered.
-- `Generation { get; init; } -> ulong` — The generation of this game's station menus after the call.
-- `Ok { get; init; } -> bool` — The layout is stored and shows on the station's menu.
-- `Reason { get; init; } -> string` — Why not, a word first: `PendingContent` (a recipe it lists is not in the game yet: try again after the next content...
-- `Registration { get; init; } -> StationMenuRegistration?` — The layout, to take it off again.
-
 ## Place `0.2.32` — A named place of the game's world (`Places`): its name as players see it, its kind, and the space the game counts as being there (the range in which a player...
 - `Category { get; } -> string` — What it is, as the admin map's categories name it: "area" (a region), "village", "camp", "farm", "mine", "cave"...
 - `Contains(WorldPosition position) -> bool` — The position is in the space the game counts as this place: within a sphere's radius of its middle, or inside its...
@@ -147,7 +137,7 @@ enum: Bag, BaseChest, Link
 - `Facing { get; init; } -> double` — Degrees about the vertical, which way the player faces.
 
 ## StationAction `0.2.6` — Which station action.
-enum: Fill, Stop, Resume, Select, Collect
+enum: Fill, Stop, Resume, Select, Collect, SetTimeLeft `upcoming`
 
 ## StationActionStatus `0.2.6` — What a station action did.
 enum: Done, Partial, NotEnough, NoRoom, NotAStation, NoBase, NoRecipe, WrongWorkshop, Unchanged, Locked, Refused, Unavailable, Dropped, TimedOut, QueueFull, Canceled
@@ -174,6 +164,16 @@ enum: Done, Partial, NotEnough, NoRoom, NotAStation, NoBase, NoRecipe, WrongWork
 - `Station { get; } -> EntityId` — The station.
 - `Workshop { get; } -> uint` — The station's workshop: which recipes it runs.
 
+## StationCycleStartedEvent `upcoming` — The game started a cycle at a production station (since 0.2.0-dev.32.37, mod API 0.2.56): the station's next craft of `StationCycleStartedEvent.Recipe` began (a...
+- `Base { get; } -> BaseId` — The base it stands in; `BaseId.None` when none.
+- `BaseIndex { get; } -> int` — The record index this session of the base it stands in; -1 when none.
+- `Involves(EntityId entity) -> bool` — True when `entity` is the station.
+- `Position { get; } -> WorldPosition` — Where the station stands.
+- `Recipe { get; } -> uint` — The recipe of the cycle that started (`Stations.Recipe`).
+- `Station { get; } -> EntityId` — The station.
+- `TimeLeft { get; } -> TimeSpan?` — The cycle's time left when the event was made (`StationInfo.TimeLeft`: the recipe's duration at the world's speed...
+- `Workshop { get; } -> uint` — The station's workshop.
+
 ## StationInfo `0.2.6` — A production station now.
 - `StationInfo(EntityId Entity, uint Workshop, WorldPosition Position, BaseId Base, int BaseIndex, StationState State, bool StoppedByPlayer, bool UseAllOptions, StationNeeds Needs, uint RunningRecipe, uint SelectedRecipe, IReadOnlyList<CategoryChoice> SelectedChoices, int CraftsLoaded, TimeSpan Duration, double Progress, int? Water, int? WaterMax, IReadOnlyList<InventorySlot> Slots, IReadOnlyList<InventorySlot> Outputs, IReadOnlyList<InventorySlot> Leftovers, bool StopPending, string? Template)`
 - `Base { get; init; } -> BaseId` — The base it stands in; `BaseId.None` when none.
@@ -193,7 +193,6 @@ enum: Done, Partial, NotEnough, NoRoom, NotAStation, NoBase, NoRecipe, WrongWork
 - `SelectedChoices { get; init; } -> IReadOnlyList<CategoryChoice>` — The category choices of the selected recipe.
 - `SelectedRecipe { get; init; } -> uint` — The recipe it repeats; 0 when none.
 - `Slots { get; init; } -> IReadOnlyList<InventorySlot>` — Its inventory: inputs and outputs share it.
-- `SpeedFactor { get; init; } -> double` `upcoming` — The per-base production speed Kiln gives this station (`Bases.SetProductionSpeedFactor`, every mod's factor...
 - `State { get; init; } -> StationState` — The game's state.
 - `StoppedByPlayer { get; init; } -> bool` — The stop button's flag (set by a player or by Kiln's stop).
 - `StopPending { get; init; } -> bool` — A `StopWhen.AfterCurrentCraft` stop waits for the cycle's end (not saved: a restart forgets it).

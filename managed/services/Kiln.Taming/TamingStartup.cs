@@ -104,7 +104,6 @@ internal static class TamingStartup
         {
             GameTamingWorld.Advance(in t);
             TamingRuntime.Tick(t.Step);
-            ProduceRuntime.Tick(t.Step);
         });
     }
 }

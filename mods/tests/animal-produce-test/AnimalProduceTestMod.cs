@@ -7,16 +7,16 @@
 //   only player (a lab bot): the game's animal behaviour, which turns a farm animal Unhappy while it lacks a sheltered bed
 //   or food (the refill then stands still), pauses beyond 150 m of every player, so these goats stay happy and every
 //   timing check is deterministic: the countdown, SetTimeLeft ending in a refill and a whole new cycle, three short
-//   times left in a row, a speed factor on the running and the next cycle, a short own cycle refilling again and again
-//   with a speed factor on, a template's cycle and count (+2) refilling by itself;
-// - a player-planted date palm (no actor: never paused) next to the bot: a short template cycle with a world-wide speed
-//   factor and a count edit (+2) refilling again and again;
+//   times left in a row, a speed of the mod's own (Read + SetTimeLeft, the docs' recipe) on the next cycle, a short own
+//   cycle refilling again and again at that speed, a template's cycle and count (+2) refilling by itself;
+// - a player-planted date palm (no actor: never paused) next to the bot: a short template cycle at the mod's own speed
+//   and a count edit (+2) refilling again and again;
 // - a farm goat and a wild goat next to the bot: Unhappy, Paused, and no refill whatever Kiln writes;
 // - the save bits: the game's save and replication do not track DynamicInteractionLootRefill (kiln.world);
 // - the save probe: two palms, a goat and a refill chest placed with Kiln.Build next to a Flame Altar (the world's own
-//   base when a copied save has one near the ground spot) get distinctive times left (one through a speed factor); their
+//   base when a copied save has one near the ground spot) get distinctive times left; their
 //   template, place and time go to save-probe.json. The driver then stops the server (SIGINT: the game saves).
-// Phase 2 (the file is there): a world-wide factor 2 for Other producers is set in OnLoad; the probe looks for the
+// Phase 2 (the file is there): the probe looks for the
 // producers again and compares their time left with a whole new cycle. In the dev.32 labs the game saved none of them
 // (only a player's own placement in a real base is saved): phase 2 then says INCONCLUSIVE and checks nothing.
 // Lines "animal-produce: PASS/FAIL/OBS ...", "animal-produce phase 1 done: N PASS, M FAIL" and
@@ -42,7 +42,22 @@ public sealed class AnimalProduceTestMod : Mod
     private string SaveFile => Path.Combine(Context.DataDirectory, "save-probe.json");
     private bool _phase2;
 
-    private sealed record Saved(string Name, Guid Template, double X, double Y, double Z, double Left, double Cycle, double Speed);
+    private sealed record Saved(string Name, Guid Template, double X, double Y, double Z, double Left, double Cycle);
+
+    // a speed of the mod's own, built on Read + SetTimeLeft (docs/kiln/services/taming.md "A speed of your own"): a time left
+    // that went up since the last look is a new cycle, divided by the factor once
+    private readonly Dictionary<EntityId, double> _mySpeed = new();
+    private readonly Dictionary<EntityId, TimeSpan> _lastLeft = new();
+
+    private void ApplyMySpeed()
+    {
+        foreach (var (e, f) in _mySpeed)
+        {
+            if (AnimalProduce.Read(e) is not { } a) continue;
+            if (a.TimeLeft > _lastLeft.GetValueOrDefault(e, TimeSpan.MaxValue)) AnimalProduce.SetTimeLeft(e, a.TimeLeft / f);
+            _lastLeft[e] = AnimalProduce.Read(e)?.TimeLeft ?? a.TimeLeft;
+        }
+    }
     private sealed record SaveProbe(DateTime Utc, List<Saved> Producers);
 
     private double Now => _clock / 60.0;
@@ -81,11 +96,10 @@ public sealed class AnimalProduceTestMod : Mod
     public override void OnLoad()
     {
         _phase2 = File.Exists(SaveFile);
-        // phase 2: a world-wide factor in force when the world starts (docs/kiln/services/taming.md "Saves")
-        if (_phase2) AnimalProduce.SetSpeed(2, ProducerKinds.Other);
         Context.Tick.Pre += (in TickInfo t) =>
         {
             _clock += t.ClockDelta;
+            if (_mySpeed.Count > 0 && AnimalProduce.Available) ApplyMySpeed();
             if (_ran || t.Step % 25 != 0 || !Lifecycle.IsServerRunning || !Spawn.WorldRunning) return;
             _ran = true;
             _ = _phase2 ? Phase2() : Phase1();
@@ -94,7 +108,7 @@ public sealed class AnimalProduceTestMod : Mod
 
     private static string Show(ProduceState? s) => s is null ? "no producer" :
         $"{s.DisplayName} {s.ProducerKind} cycle {s.Cycle.TotalSeconds:0.###} s (own {s.OwnCycle}, template {s.TemplateCycle?.TotalSeconds:0.###}) " +
-        $"left {s.TimeLeft.TotalSeconds:0.###} s speed {s.Speed} paused {s.Paused} items [{string.Join(", ", s.Items.Select(i => $"{i.DisplayName} +{i.PerCycle}/{i.Max} holds {i.Stored}"))}]";
+        $"left {s.TimeLeft.TotalSeconds:0.###} s paused {s.Paused} items [{string.Join(", ", s.Items.Select(i => $"{i.DisplayName} +{i.PerCycle}/{i.Max} holds {i.Stored}"))}]";
 
     private static string Mood(EntityId e) =>
         $"Unhappy {PlayerStates.Check(e, PlayerStateId.Unhappy)?.ToString() ?? "?"}, Dead {PlayerStates.Check(e, PlayerStateId.Dead)?.ToString() ?? "?"}";
@@ -239,31 +253,25 @@ public sealed class AnimalProduceTestMod : Mod
             Check(Held(a) == milkR + 3, $"three short times left in a row: three refills ({milkR} -> {Held(a)})");
             Check(allWhole, "each of them followed by a whole 600 s cycle");
 
-            // B. a speed factor on the running and the next cycle
+            // B. a speed of the mod's own (Read + SetTimeLeft): the next cycle after a refill at half the time
             var c = await Put(FarmGoat, far with { Z = far.Z - 3 });
             Obs($"goat C (far): {Show(AnimalProduce.Read(c))}; {Mood(c)}");
-            AnimalProduce.SetSpeed(c, 2);
-            await Steps(10);
-            var s3 = AnimalProduce.Read(c);
-            Obs($"speed 2 on the running cycle: {Show(s3)}");
-            Check(s3 is not null && s3.TimeLeft < TimeSpan.FromSeconds(301) && s3.TimeLeft > TimeSpan.FromSeconds(290), "speed 2 halved the running cycle");
+            _mySpeed[c] = 2;
+            await Steps(5);
             var milkC = Held(c);
             AnimalProduce.SetTimeLeft(c, TimeSpan.FromSeconds(1));
             var s4 = await Until(c, 15, s => s.TimeLeft > TimeSpan.FromSeconds(100) && Held(c) > milkC);
-            Obs($"the next cycle at speed 2: {Show(s4)}; {Mood(c)}");
+            Obs($"the next cycle at the mod's speed 2: {Show(s4)}; {Mood(c)}");
             Check(s4 is not null && Held(c) == milkC + 1 && s4.TimeLeft > TimeSpan.FromSeconds(295) && s4.TimeLeft <= TimeSpan.FromSeconds(300),
-                "after the refill the new cycle started at 300 s, not 600 s (seen within a step of its start)");
-            AnimalProduce.ClearSpeed(c);
-            await Steps(10);
-            var s4b = AnimalProduce.Read(c);
-            Check(s4b?.TimeLeft > TimeSpan.FromSeconds(590), $"clearing the factor put the running cycle back at the game's pace ({s4b?.TimeLeft.TotalSeconds:0.###} s)");
+                "a speed of the mod's own (Read + SetTimeLeft): after the refill the new cycle started at 300 s, not 600 s");
+            _mySpeed.Remove(c);
 
-            // C. a short own cycle with a speed factor, refilling again and again
+            // C. a short own cycle with the mod's own speed, refilling again and again
             try
             {
                 var d = await Put(FarmGoat, far with { Z = far.Z - 6 });
                 AnimalProduce.SetCycle(d, TimeSpan.FromSeconds(4));
-                AnimalProduce.SetSpeed(d, 2);
+                _mySpeed[d] = 2;
                 AnimalProduce.SetTimeLeft(d, TimeSpan.FromSeconds(0.5));
                 var t0 = Sim;
                 var refills = await Watch(d, 13);
@@ -277,7 +285,7 @@ public sealed class AnimalProduceTestMod : Mod
                 Obs($"(first refill {(refills.Count > 0 ? refills[0].At - t0 : -1):0.00} s after SetTimeLeft(0.5 s))");
                 Check(AnimalProduce.Read(b)?.Cycle == TimeSpan.FromSeconds(600), "goat B keeps the template's 600 s");
                 AnimalProduce.ResetCycle(d);
-                AnimalProduce.ClearSpeed(d);
+                _mySpeed.Remove(d);
                 Check(AnimalProduce.Read(d) is { OwnCycle: false } rd && rd.Cycle == TimeSpan.FromSeconds(600), "ResetCycle: goat D reads the template's 600 s again");
             }
             catch (Exception x) { Check(false, $"own cycle: {x.GetType().Name}: {x.Message}"); }
@@ -302,7 +310,7 @@ public sealed class AnimalProduceTestMod : Mod
             }
             catch (Exception x) { Check(false, $"template edit: {x.GetType().Name}: {x.Message}"); }
 
-            // E. a player-planted date palm next to the player: a short template cycle with a world-wide factor, +2 a refill
+            // E. a player-planted date palm next to the player: a short template cycle with the mod's own speed, +2 a refill
             try
             {
                 var p = await Put(Palm, near with { Z = near.Z + 6 });
@@ -319,7 +327,7 @@ public sealed class AnimalProduceTestMod : Mod
                 }
                 AnimalProduce.SetTemplateCycle(ptpl, TimeSpan.FromSeconds(3));
                 AnimalProduce.SetTemplateItem(ptpl, 0, perCycle: 2, max: 40);
-                AnimalProduce.SetSpeed(3, ProducerKinds.Other);
+                _mySpeed[p] = 3;
                 AnimalProduce.SetTimeLeft(p, TimeSpan.FromSeconds(0.5));
                 var refills = await Watch(p, 8);
                 Obs($"palm, template 3 s at speed 3 (1 s), +2 up to 40, 8 s: {Show(refills)}; now {Show(AnimalProduce.Read(p))}");
@@ -333,7 +341,7 @@ public sealed class AnimalProduceTestMod : Mod
                 var before0 = Held(p);
                 var zero = await Watch(p, 4);
                 Obs($"palm with a maximum of 0, 4 s: {Show(zero)}; holds {before0} -> {Held(p)}; now {Show(AnimalProduce.Read(p))}");
-                AnimalProduce.SetSpeed(1, ProducerKinds.Other);
+                _mySpeed.Remove(p);
                 AnimalProduce.ResetTemplate(ptpl);
                 Check(AnimalProduce.Template(ptpl) is { } pt && pt.Cycle == TimeSpan.FromSeconds(120) && pt.Items[0].PerCycle == 4, "ResetTemplate restores the palm's 120 s and +4");
             }
@@ -404,14 +412,13 @@ public sealed class AnimalProduceTestMod : Mod
             if (!s2p.IsNone)
             {
                 AnimalProduce.SetTimeLeft(s2p, TimeSpan.FromSeconds(3000));
-                AnimalProduce.SetSpeed(s2p, 2);
             }
             if (!sg.IsNone) AnimalProduce.SetTimeLeft(sg, TimeSpan.FromSeconds(4000.25));
             if (!sc.IsNone) AnimalProduce.SetTimeLeft(sc, TimeSpan.FromSeconds(6000.75));
             DumpProps("save probe placed", sp0);
             await Seconds(3);   // the game counts them for a while (and an autosave may come)
             var list = new List<Saved>();
-            var probeSet = new List<(string, EntityId)> { ("palm 5000 s", s1p), ("palm 3000 s at speed 2", s2p), ("goat 4000 s", sg), ("chest 6000 s", sc) };
+            var probeSet = new List<(string, EntityId)> { ("palm 5000 s", s1p), ("palm 3000 s", s2p), ("goat 4000 s", sg), ("chest 6000 s", sc) };
             foreach (var (x, i) in pre.Take(3).Select((x, i) => (x, i)))
             {
                 AnimalProduce.SetTimeLeft(x.Entity, TimeSpan.FromSeconds(7000.5 + 100 * i));
@@ -422,7 +429,7 @@ public sealed class AnimalProduceTestMod : Mod
             {
                 var s = AnimalProduce.Read(ent);
                 Obs($"save probe {name}: {ent} {Show(s)}");
-                if (s?.Position is { } pos) list.Add(new Saved(name, s.Template, pos.X, pos.Y, pos.Z, s.TimeLeft.TotalSeconds, s.Cycle.TotalSeconds, s.Speed));
+                if (s?.Position is { } pos) list.Add(new Saved(name, s.Template, pos.X, pos.Y, pos.Z, s.TimeLeft.TotalSeconds, s.Cycle.TotalSeconds));
             }
             Check(list.Count >= 4 && list[1].Left is > 1490 and < 1500, $"the save probe's producers are set (palm at speed 2: {(list.Count > 1 ? list[1].Left : -1):0.###} s)");
             var json = JsonSerializer.Serialize(new SaveProbe(DateTime.UtcNow, list));
@@ -473,11 +480,11 @@ public sealed class AnimalProduceTestMod : Mod
                 _spawned.Add(s.Entity);   // tidy: removed at unload
                 var left = s.TimeLeft.TotalSeconds;
                 var kept = left <= r.Left + 0.5 && left > r.Left - elapsed - 5 && left > r.Cycle + 5;
-                // a whole cycle or less since the load (the palms at the world-wide factor 2 set in OnLoad)
-                var whole = left > 0 && left <= r.Cycle / s.Speed + 0.01;
+                // a whole cycle or less since the load
+                var whole = left > 0 && left <= r.Cycle + 0.01;
                 if (whole) fresh++;
                 Log.Info($"animal-produce: SAVE-RESULT {r.Name}: {(kept ? "kept" : whole ? "not kept: a whole new cycle" : "other")}: left {left:0.###} s now, " +
-                         $"{r.Left:0.###} s before the stop (cycle {r.Cycle} s, speed then {r.Speed}, now {s.Speed}); {Show(s)}; {Mood(s.Entity)}");
+                         $"{r.Left:0.###} s before the stop (cycle {r.Cycle} s); {Show(s)}; {Mood(s.Entity)}");
             }
             if (back == 0)
             {
@@ -486,9 +493,6 @@ public sealed class AnimalProduceTestMod : Mod
                 Obs("INCONCLUSIVE: none of the save probe's producers came back after the restart (the game saved none of them), so the time left could not be compared");
             }
             else Check(fresh == back, $"the save does not keep the time left: each producer that came back counts a whole new cycle or less ({fresh} of {back})");
-            var palms = all.Where(x => x.Template == probe.Producers[0].Template && probe.Producers.Any(r => Dist(x.Position!.Value, new WorldPosition(r.X, r.Y, r.Z)) < 2)).ToList();
-            if (palms.Count > 0) Check(palms.All(x => x.Speed == 2 && x.TimeLeft.TotalSeconds <= 60.01),
-                $"the world-wide factor set in OnLoad scaled the palms' first cycle after the load (speed 2: at most 60 s; {string.Join(", ", palms.Select(x => x.TimeLeft.TotalSeconds.ToString("0.###")))})");
             await Context.Tasks.Run("save-probe-delete", _ => File.Delete(file));
         }
         catch (Exception x)

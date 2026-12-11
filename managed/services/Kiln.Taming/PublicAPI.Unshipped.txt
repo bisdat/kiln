@@ -7,11 +7,6 @@ static Kiln.AnimalProduce.Read(Kiln.EntityId entity) -> Kiln.ProduceState?
 static Kiln.AnimalProduce.SetTimeLeft(Kiln.EntityId entity, System.TimeSpan left) -> bool
 static Kiln.AnimalProduce.SetCycle(Kiln.EntityId entity, System.TimeSpan cycle) -> void
 static Kiln.AnimalProduce.ResetCycle(Kiln.EntityId entity) -> void
-static Kiln.AnimalProduce.SetSpeed(double factor, Kiln.ProducerKinds kinds = Kiln.ProducerKinds.TamedAnimals) -> void
-static Kiln.AnimalProduce.SetSpeed(Kiln.EntityId entity, double factor) -> void
-static Kiln.AnimalProduce.ClearSpeed(Kiln.EntityId entity) -> void
-static Kiln.AnimalProduce.ClearSpeed() -> void
-static Kiln.AnimalProduce.Speed(Kiln.EntityId entity) -> double
 static Kiln.AnimalProduce.Template(System.Guid template) -> Kiln.ProduceTemplate?
 static Kiln.AnimalProduce.SetTemplateCycle(System.Guid template, System.TimeSpan cycle) -> void
 static Kiln.AnimalProduce.SetTemplateItem(System.Guid template, int index, Kiln.ItemId? item = null, int? perCycle = null, int? max = null) -> void
@@ -89,8 +84,6 @@ Kiln.ProduceState.OwnCycle.get -> bool
 Kiln.ProduceState.OwnCycle.init -> void
 Kiln.ProduceState.TemplateCycle.get -> System.TimeSpan?
 Kiln.ProduceState.TemplateCycle.init -> void
-Kiln.ProduceState.Speed.get -> double
-Kiln.ProduceState.Speed.init -> void
 Kiln.ProduceState.Position.get -> Kiln.WorldPosition?
 Kiln.ProduceState.Position.init -> void
 Kiln.ProduceState.DisplayName.get -> string!

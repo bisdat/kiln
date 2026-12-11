@@ -16,6 +16,8 @@ internal static unsafe class StationsNative
 
     // actions
     public const uint Fill = 1, Stop = 2, Resume = 3, Select = 4, CollectAction = 5;
+    /// <summary>KILN_STATION_SET_TIME_LEFT (0.2.0-dev.32.37).</summary>
+    public const uint SetTimeLeftAction = 6;
     public const uint CollectOutputs = 0x10000, CollectLeftovers = 0x20000, CollectToBase = 0x40000;  // native collect's own bits
     // request flags
     public const uint FillAdd = 0x1, FillExact = 0x2, DryRun = 0x4, NoWater = 0x8, AfterCraft = 0x10, KeepStopped = 0x20,
@@ -24,6 +26,8 @@ internal static unsafe class StationsNative
         FillIfSelected = 0x400, FillIfUseAll = 0x800;  // 0.2.0-dev.32.24: a recipe fill's guards, only where FillFlags names them
     // event kinds
     public const uint EvState = 1, EvPlaced = 2, EvRemoved = 3, EvBases = 4;
+    /// <summary>KILN_STATION_EV_CYCLE_STARTED (0.2.0-dev.32.37).</summary>
+    public const uint EvCycleStarted = 5;
     // KilnStation.flags
     public const uint FlagStopPending = 0x1;
     /// <summary>KILN_STATION_FLAG_TIME_LEFT (0.2.0-dev.32.37): <see cref="Station.LeftNs"/> holds the cycle's time left.</summary>
@@ -82,8 +86,7 @@ internal static unsafe class StationsNative
         public float Progress;
         public int Water, WaterMax;
         public uint Flags;
-        public float Speed;  // 0.2.0-dev.32.37: the per-base production speed (reserved[0] before: 0 from an older kiln.stations)
-        public fixed uint Reserved[1];
+        public fixed uint Reserved[2];
         public long LeftNs;  // 0.2.0-dev.32.37, with FlagTimeLeft: the cycle's time left as the game counts it (reserved before)
     }
 
@@ -113,7 +116,8 @@ internal static unsafe class StationsNative
         public uint Player, KeepCount;
         public Stack* Keep;
         public uint Item;  // FillItem's item (0.2.0-dev.31.16; reserved[0] before, so 0 everywhere else)
-        public fixed uint Reserved[3];
+        public fixed uint Reserved[1];
+        public long TimeLeftNs;  // SET_TIME_LEFT's time left (0.2.0-dev.32.37, offset 80; reserved[1..2] before, so 0 everywhere else)
         public uint ChestCount, ChestReserved;
         public uint* Chests;
     }
@@ -246,10 +250,6 @@ internal static unsafe class StationsNative
         public delegate* unmanaged[Cdecl]<uint, Stack*, uint, int> SetGemStock;
         // ---- Flame Altar and Flame upgrades from linked sources (GitHub #211). Header.Size tells whether it is here. ----
         public delegate* unmanaged[Cdecl]<uint, Stack*, uint, int> SetAltarStock;
-        // ---- the per-base production speed (0.2.0-dev.32.37). Header.Size tells whether they are here. ----
-        public delegate* unmanaged[Cdecl]<ulong, BaseId*, double, int> SetBaseSpeed;
-        public delegate* unmanaged[Cdecl]<ulong, int> ClearBaseSpeeds;
-        public delegate* unmanaged[Cdecl]<BaseId*, double*, int> BaseSpeed;
     }
 
     /// <summary>KilnRespecPayInfo (respec-apis, 32 bytes).</summary>
@@ -357,8 +357,6 @@ internal static unsafe class StationsNative
     public static readonly int TableGems = TableRespecSources + sizeof(nint);
     /// <summary>The table size through <see cref="Table.SetAltarStock"/>: Flame Altar and Flame upgrades from linked sources (GitHub #211).</summary>
     public static readonly int TableAltar = TableGems + sizeof(nint);
-    /// <summary>The table size through <see cref="Table.BaseSpeed"/>: the per-base production speed (0.2.0-dev.32.37).</summary>
-    public static readonly int TableSpeed = TableAltar + 3 * sizeof(nint);
     /// <summary>The plan's size before 0.2.0-dev.29.17 (no <see cref="Plan.Outputs"/>).</summary>
     public static readonly int PlanV1 = sizeof(Plan) - 3 * MaxInputs * sizeof(uint);
     /// <summary>The plan's size with outputs and without <see cref="Plan.Chests"/>.</summary>

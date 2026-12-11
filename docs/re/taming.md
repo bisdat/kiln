@@ -434,8 +434,9 @@ lists. Per entity, in this order:
   producer of the template from its next cycle; a private copy (kiln.creatures `Ai.Set("InteractionLootRefill.waitTime")`)
   reaches one producer. The `items` BlobArray of a private copy keeps pointing at the template's data
   (docs/kiln/services/creatures.md, "Arrays in the component"), so the produce itself is per template only.
-- A speed factor cannot change the step's time; Kiln divides the remaining time once when a cycle starts (the timer
-  jumped up) or the factor changes: one write per producer per cycle.
+- A speed factor cannot change the step's time; a mod divides the remaining time once when a cycle starts (the timer
+  jumped up): one write per producer per cycle (Kiln has no factor of its own since the owner's 12-11 rule, the API not
+  features: docs/kiln/services/taming.md "A speed of your own").
 - Save and replication: see "Saves" below. Clients take no part: the produce lands in the producer's inventory on the
   server and players see it through the game's own inventory replication when they interact (vanilla clients included).
 
@@ -463,7 +464,7 @@ bits from the running world (`registry+0x230` and `+0x190`, docs/re/world.md "Th
 has neither (lab, every run: `World.WriteInfo` save-tracked False, replicated False, its only game writer
 `interaction_loot_refill`), so no write of it, the program's own tracked ones included, is ever marked for the save, and
 a loaded producer comes back without a time left (0): the program then gives it a whole cycle at its first step
-(`refillTimer == 0`, above). Kiln's raw writes (`SetTimeLeft`, the speed factor) are server working state only. The
+(`refillTimer == 0`, above). Kiln's raw writes (`SetTimeLeft`) are server working state only. The
 two-phase probe (phase 1 sets distinctive times left, a SIGINT stop saves, phase 2 compares) could not show it end to
 end: the game saved none of the producers a lab can make. Farm goats, date palms and a refill chest, spawned with
 kiln.spawn or placed with `Build.PlaceProp` (the building helper's components) next to a spawned `Home_Base_FlameAltar`,
@@ -482,9 +483,9 @@ with a player that builds.
     counts down by the simulation's time (599.683 -> 595.683 s in 4 s simulated).
   - `SetTimeLeft(2 s)` ends in a refill of 1 Milk and a new 600 s cycle; three `SetTimeLeft(0.5 s)` in a row give three
     refills (1 -> 4), each followed by a whole 600 s cycle.
-  - Speed 2 halves the running cycle (299.775 s); after a refill the next cycle reads 300 s; clearing the factor puts the
-    running cycle back at 599.7 s.
-  - An own cycle of 4 s at speed 2 (kiln.creatures' private copy and a per-animal factor) refills every 2.00 s of
+  - Speed 2 (runs 12/13: Kiln's then factor; since the review the mod's own recipe on Read + SetTimeLeft, the same
+    write): after a refill the next cycle reads 300 s.
+  - An own cycle of 4 s at speed 2 (kiln.creatures' private copy and the speed write) refills every 2.00 s of
     simulation, 7 times in 13 s, each next cycle read at 2 s; another goat keeps 600 s; `ResetCycle` reads 600 s again.
   - A template edit through kiln.gamedata (6 s, +2 up to 16) reads back; a goat with no own cycle then refills +2 every
     6.0 s by itself (three refills); `ResetTemplate` restores 600 s and +1.

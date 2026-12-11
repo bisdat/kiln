@@ -5,8 +5,8 @@
 // each template item's refillCount (never above its maxCount) and starts the next cycle from the template's
 // InteractionLootRefill.waitTime, read again at every cycle. Kiln reads both, lets a mod set the time left (a raw store the
 // program carries on), an animal's own cycle (kiln.creatures' private template copy) and a template's defaults
-// (kiln.gamedata's layer), and turns a speed factor into one timer write per cycle (the remaining time divided by the
-// factor when a cycle starts or the factor changes). Every value a mod sets is that mod's and goes when it unloads.
+// (kiln.gamedata's layer). Mechanism only (owner 12-11: the API, not features): a speed rule is a mod's, built on Read and
+// SetTimeLeft (docs/kiln/services/taming.md "A speed of your own"). Every layer a mod sets is that mod's and goes when it unloads.
 // A tamed animal is Unhappy while one of its needs is unmet (animal_behavior: AnimalSaved.needs != 0); a wild one while
 // the wildlife program runs it (it marks every wild animal Unhappy): both stop the refill. Animals (Kiln.Creatures) reads
 // and repairs the needs; this file only reports the pause.
@@ -14,8 +14,7 @@ using System.Globalization;
 
 namespace Kiln;
 
-/// <summary>Which producers <see cref="AnimalProduce.All"/> lists and a world-wide <see cref="AnimalProduce.SetSpeed(double,
-/// ProducerKinds)"/> reaches. Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
+/// <summary>Which producers <see cref="AnimalProduce.All"/> lists. Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
 [Flags]
 public enum ProducerKinds
 {
@@ -25,7 +24,7 @@ public enum ProducerKinds
     /// shear or collect from. They produce while their needs are met (see <see cref="ProduceState.Paused"/>).</summary>
     TamedAnimals = 1,
     /// <summary>Wild animals of a producing kind. The game keeps their refill paused while its wildlife behaviour runs them
-    /// (it marks every wild animal Unhappy), so a factor on them matters once they are tamed (the same entity).</summary>
+    /// (it marks every wild animal Unhappy): their store fills once they are tamed (the same entity).</summary>
     WildAnimals = 2,
     /// <summary>Everything else with the game's refill: player-planted fruit trees and bushes (dates, coconuts, bananas,
     /// coffee, hazelnuts), some test chests. They have no needs and never pause.</summary>
@@ -72,8 +71,9 @@ public sealed record ProduceTemplate(Guid Template, TimeSpan Cycle, IReadOnlyLis
 /// <param name="Entity">The producer.</param>
 /// <param name="Template">Its template (<see cref="Guid.Empty"/> when unknown).</param>
 /// <param name="Cycle">The time between two refills this producer reads: its own cycle (<see cref="AnimalProduce.SetCycle"/>)
-/// or its template's. A speed factor shortens it further (<see cref="Speed"/>).</param>
-/// <param name="TimeLeft">Time to the next refill, as the game counts it now (after any speed factor). Zero or less: the
+/// or its template's.</param>
+/// <param name="TimeLeft">Time to the next refill, as the game counts it now (what <see cref="AnimalProduce.SetTimeLeft"/> wrote
+/// too). Zero or less: the
 /// refill is due (the game tops up at its next step) or waits (an item that does not fit the inventory keeps the whole
 /// refill back and the game tries again every step).</param>
 /// <param name="Items">What it yields at the end of a cycle (its template's list), with how many it holds now.</param>
@@ -92,7 +92,7 @@ public sealed record ProduceState(EntityId Entity, Guid Template, TimeSpan Cycle
     /// <summary>True while the game holds this producer's timer: an animal that is Unhappy or dead. A tamed animal is
     /// Unhappy while one of its needs is unmet (a sheltered bed, sleep, food; <c>Animals.Find(entity).Needs</c> in
     /// Kiln.Creatures names them), a wild one while the game's wildlife behaviour runs it. <see cref="TimeLeft"/> does not
-    /// go down and no refill comes until it is happy again; Kiln's speed factor waits with it. Never true for a fruit
+    /// go down and no refill comes until it is happy again. Never true for a fruit
     /// tree or a chest.</summary>
     public bool Paused { get; init; }
 
@@ -101,9 +101,6 @@ public sealed record ProduceState(EntityId Entity, Guid Template, TimeSpan Cycle
 
     /// <summary>Its template's cycle; null when it cannot be read here (kiln.gamedata is off).</summary>
     public TimeSpan? TemplateCycle { get; init; }
-
-    /// <summary>The speed factor on it now: the product of every mod's (1: the game's pace).</summary>
-    public double Speed { get; init; } = 1;
 
     /// <summary>Where it is; null when unknown.</summary>
     public WorldPosition? Position { get; init; }
@@ -121,22 +118,29 @@ public sealed record ProduceState(EntityId Entity, Guid Template, TimeSpan Cycle
 /// <summary>
 /// Farm-animal produce: the game's own refill of milk, wool, eggs and the like into a tamed animal's inventory (and of fruit
 /// into a player-planted fruit tree), as mechanism. Read who produces what and when; set the time left, an animal's own
-/// cycle or a template's defaults; and apply a speed factor ("farm animals produce 2 % faster per survivor"). The produce
+/// cycle or a template's defaults. A speed rule ("farm animals produce 2 % faster per survivor") is a mod's own, built on
+/// <see cref="Read"/> and <see cref="SetTimeLeft"/> (example below). The produce
 /// lands in the producer's own inventory on the server, where players collect it with the game's own interaction; vanilla
 /// clients see it as they see any inventory. Server only (the dedicated server, or the host of a local game).
 /// Since 0.2.0-dev.32.37 (mod API 0.2.56). Guide: docs/kiln/services/taming.md "Farm-animal produce"; evidence:
 /// docs/re/taming.md 10.
 /// </summary>
-/// <remarks>Everything a mod sets is its own: speed factors multiply across mods; a cycle or template edit is a layer
-/// over the game's value; all of it goes when the mod unloads. Kiln saves none of it, and the game's save does not keep a
+/// <remarks>A cycle or template edit is the calling mod's layer over the game's value and goes when the mod unloads. Kiln
+/// saves none of it, and the game's save does not keep a
 /// producer's time left either (every producer starts a whole cycle after a load): set your values again when the world
 /// loads, docs/kiln/services/taming.md "Saves". Kiln sets no limits of its own. A tamed animal produces only while its needs are met (<see
 /// cref="ProduceState.Paused"/>): its needs, feeders, bed and home are <c>Animals</c> in Kiln.Creatures
 /// (docs/kiln/services/animals.md), which also repairs an animal the game left hungry or bedless.</remarks>
 /// <example><code>
-/// // 2 % faster per survivor in each base (Bases.Of is Kiln.Blocks'):
+/// // a speed of your own: 2 % faster per survivor in each base (Bases.Of is Kiln.Blocks'). A new cycle shows as a time left
+/// // that went up since your last look; divide it by your factor once (keep what you wrote, so you never divide twice).
 /// foreach (var a in AnimalProduce.All())
-///     if (Bases.Of(a.Entity) is { } b) AnimalProduce.SetSpeed(a.Entity, 1 + 0.02 * SurvivorsIn(b.Id));
+/// {
+///     var last = lastSeen.GetValueOrDefault(a.Entity, TimeSpan.MaxValue);
+///     if (a.TimeLeft > last &amp;&amp; Bases.Of(a.Entity) is { } b)
+///         AnimalProduce.SetTimeLeft(a.Entity, a.TimeLeft / (1 + 0.02 * SurvivorsIn(b.Id)));
+///     lastSeen[a.Entity] = AnimalProduce.Read(a.Entity)?.TimeLeft ?? a.TimeLeft;
+/// }
 /// </code></example>
 [ServerOnly]
 public static class AnimalProduce
@@ -180,9 +184,8 @@ public static class AnimalProduce
         return ProduceRuntime.Read(entity, null);
     }
 
-    /// <summary>Sets the time to the producer's next refill, as the game counts it (the speed factor on it now is not
-    /// applied to it; a later change of the factor rescales it as any running cycle, and the factor applies whole again
-    /// from the next cycle). <see cref="TimeSpan.Zero"/> or less: the refill happens at the game's next step. The value is
+    /// <summary>Sets the time to the producer's next refill, as the game counts it (the building block of a speed rule of
+    /// your own: on a new cycle, the time left divided by your factor). <see cref="TimeSpan.Zero"/> or less: the refill happens at the game's next step. The value is
     /// the game's working state: written at once and carried on by the game (not while it is <see
     /// cref="ProduceState.Paused"/>: the refill then waits for the animal to be happy again), and not saved: after a load
     /// the producer starts a whole cycle.</summary>
@@ -230,68 +233,6 @@ public static class AnimalProduce
         Services.RequireTickThread("AnimalProduce.ResetCycle");
         ProduceRuntime.Require("AnimalProduce.ResetCycle");
         ProduceRuntime.World.ResetEntityCycle(entity);
-    }
-
-    /// <summary>The calling mod's speed factor for every producer of <paramref name="kinds"/> (default: tamed animals):
-    /// 2 is twice as fast (half the cycle), 0.5 half as fast. Factors of several mods multiply. A cycle that already runs
-    /// is rescaled at once; the factor stays on new and later-tamed producers of those kinds, and on every producer after a
-    /// load (the save does not keep the time left: each one starts a whole cycle, which the factor scales).</summary>
-    /// <param name="factor">More than zero; 1 takes the mod's world-wide factor for those kinds off.</param>
-    /// <param name="kinds">Which producers (<see cref="ProducerKinds.None"/>: none, nothing changes).</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="factor"/> is not a finite number above zero.</exception>
-    /// <exception cref="InvalidOperationException">Not on the tick thread, or the calling mod is unloading.</exception>
-    [TickThreadOnly]
-    [RequiresCapability(Capability)]
-    public static void SetSpeed(double factor, ProducerKinds kinds = ProducerKinds.TamedAnimals)
-    {
-        Services.RequireTickThread("AnimalProduce.SetSpeed");
-        ProduceRuntime.CheckFactor(factor, nameof(factor));
-        ProduceRuntime.SetKinds(ModContext.CurrentMod, kinds, factor == 1 ? null : factor);
-    }
-
-    /// <summary>The calling mod's speed factor for one producer; it replaces the mod's world-wide factor for it (other
-    /// mods' factors still multiply). Ends when the producer is gone, when the world it is in stops, or with <see
-    /// cref="ClearSpeed(EntityId)"/>.</summary>
-    /// <param name="entity">The producer.</param>
-    /// <param name="factor">More than zero.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="factor"/> is not a finite number above zero.</exception>
-    /// <exception cref="InvalidOperationException">Not on the tick thread, or the calling mod is unloading.</exception>
-    [TickThreadOnly]
-    [RequiresCapability(Capability)]
-    public static void SetSpeed(EntityId entity, double factor)
-    {
-        Services.RequireTickThread("AnimalProduce.SetSpeed");
-        ProduceRuntime.CheckFactor(factor, nameof(factor));
-        ProduceRuntime.SetEntity(ModContext.CurrentMod, entity, factor);
-    }
-
-    /// <summary>Takes the calling mod's factor for one producer off (its world-wide factor applies again).</summary>
-    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
-    [TickThreadOnly]
-    [RequiresCapability(Capability)]
-    public static void ClearSpeed(EntityId entity)
-    {
-        Services.RequireTickThread("AnimalProduce.ClearSpeed");
-        ProduceRuntime.SetEntity(ModContext.CurrentMod, entity, null);
-    }
-
-    /// <summary>Takes every speed factor of the calling mod off.</summary>
-    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
-    [TickThreadOnly]
-    [RequiresCapability(Capability)]
-    public static void ClearSpeed()
-    {
-        Services.RequireTickThread("AnimalProduce.ClearSpeed");
-        ProduceRuntime.ClearMod(ModContext.CurrentMod);
-    }
-
-    /// <summary>The speed factor on a producer now: the product of every mod's (1 when none).</summary>
-    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
-    [TickThreadOnly]
-    public static double Speed(EntityId entity)
-    {
-        Services.RequireTickThread("AnimalProduce.Speed");
-        return ProduceRuntime.Factor(entity, ProduceRuntime.KindOf(entity));
     }
 
     /// <summary>A template's produce (its cycle and items, as the game reads them now); null when the template has none.</summary>
@@ -522,7 +463,7 @@ internal sealed class GameProduceWorld : IProduceWorld
     }
 }
 
-/// <summary>The reads, the mods' speed factors and the watch behind AnimalProduce.</summary>
+/// <summary>The reads and writes behind AnimalProduce.</summary>
 internal static class ProduceRuntime
 {
     internal const string Component = "InteractionLootRefill";
@@ -555,12 +496,6 @@ internal static class ProduceRuntime
             throw new ArgumentOutOfRangeException(name, cycle, "AnimalProduce.SetCycle and SetTemplateCycle take a cycle of more than zero (the game takes a zero cycle as never refilling)");
     }
 
-    internal static void CheckFactor(double factor, string name)
-    {
-        if (!double.IsFinite(factor) || factor <= 0)
-            throw new ArgumentOutOfRangeException(name, factor, "AnimalProduce.SetSpeed takes a finite factor above zero (1 is the game's pace)");
-    }
-
     internal static ProducerKinds KindOf(EntityId e) =>
         World.Has(e, "IsTame") ? ProducerKinds.TamedAnimals : World.Has(e, "DynamicWildlife") ? ProducerKinds.WildAnimals : ProducerKinds.Other;
 
@@ -591,147 +526,10 @@ internal static class ProduceRuntime
             Paused = kind != ProducerKinds.Other && World.Paused(e),
             OwnCycle = own is { Own: true },
             TemplateCycle = tpl?.Cycle,
-            Speed = Factor(e, kind),
             Position = World.Position(e),
             DisplayName = name,
             DisplayNameSource = source,
         };
-    }
-
-    // ---- the mods' speed factors and the watch (tick thread; a mod's unload may retire its factors off it) ----
-
-    private sealed class ModFactors
-    {
-        public readonly Dictionary<ProducerKinds, double> Kinds = new();
-        public readonly Dictionary<EntityId, double> Entities = new();
-        public bool Empty => Kinds.Count == 0 && Entities.Count == 0;
-    }
-
-    private static readonly object Gate = new();
-    private static readonly object NoMod = new();   // factors set outside any mod's code
-    private static readonly Dictionary<object, ModFactors> ByMod = new(ReferenceEqualityComparer.Instance);
-    private static readonly HashSet<ModContext> Watched = new(ReferenceEqualityComparer.Instance);
-    private static readonly ProducerKinds[] Single = [ProducerKinds.TamedAnimals, ProducerKinds.WildAnimals, ProducerKinds.Other];
-
-    /// <summary>A product of factors is kept a finite number above zero (factors of several mods may over- or underflow).</summary>
-    internal static double Bounded(double f) => double.IsNaN(f) ? 1 : Math.Clamp(f, double.Epsilon, double.MaxValue);
-
-    /// <summary>The look's rhythm: every producer every <see cref="LookEvery"/> steps; those whose refill is near (time left
-    /// at most <see cref="NearNs"/>, or due) every step, so a new cycle is seen and scaled within one step of its start.</summary>
-    internal const int LookEvery = 5;
-    internal const long NearNs = 500_000_000;
-
-    // per producer: the factor its running cycle's remaining time was divided by, and the timer Kiln last saw or wrote
-    internal sealed class Scaled
-    {
-        public double Factor = 1;
-        public long Last;
-    }
-
-    internal static readonly Dictionary<EntityId, Scaled> Applied = new();
-    internal static readonly HashSet<EntityId> Near = new();
-    private static readonly Dictionary<EntityId, ProducerKinds> Kinds = new();
-    private static IReadOnlyList<EntityId> _all = [];
-    private static ulong _listed;
-    private static bool _anyKinds;
-
-    // the server world the entity state belongs to (entity ids are new at every load): a new one drops it
-    internal static Func<long> Session = () => Lifecycle.ServerSession;
-    private static long _session = long.MinValue;
-
-    private static ModFactors Of(ModContext? mod)
-    {
-        if (mod is not null)
-        {
-            // a retired mod's Retiring has run: a factor it set now would never be taken off
-            if (!mod.Alive) throw new InvalidOperationException("AnimalProduce.SetSpeed: the mod is unloading");
-            if (Watched.Add(mod)) mod.Retiring += () => ClearMod(mod);
-        }
-        var key = (object?)mod ?? NoMod;
-        if (!ByMod.TryGetValue(key, out var f)) ByMod[key] = f = new ModFactors();
-        return f;
-    }
-
-    private static void Prune(ModContext? mod)
-    {
-        var key = (object?)mod ?? NoMod;
-        if (ByMod.TryGetValue(key, out var f) && f.Empty) ByMod.Remove(key);
-        _anyKinds = ByMod.Values.Any(m => m.Kinds.Count > 0);
-        _listed = 0;   // list the producers again at the next look
-    }
-
-    /// <summary>Drops what belongs to an earlier server world: Kiln's per-producer state and every mod's per-producer
-    /// factors (their ids name other entities now); the world-wide factors stay. Under the gate.</summary>
-    private static void SyncSession()
-    {
-        var now = Session();
-        if (now == _session) return;
-        _session = now;
-        Applied.Clear();
-        Near.Clear();
-        Kinds.Clear();
-        _all = [];
-        _listed = 0;
-        foreach (var key in ByMod.Keys.ToArray())
-        {
-            var m = ByMod[key];
-            m.Entities.Clear();
-            if (m.Empty) ByMod.Remove(key);
-        }
-        _anyKinds = ByMod.Values.Any(m => m.Kinds.Count > 0);
-    }
-
-    internal static void SetKinds(ModContext? mod, ProducerKinds kinds, double? factor)
-    {
-        lock (Gate)
-        {
-            SyncSession();
-            var f = Of(mod);
-            foreach (var k in Single)
-                if ((kinds & k) != 0)
-                {
-                    if (factor is { } x) f.Kinds[k] = x;
-                    else f.Kinds.Remove(k);
-                }
-            Prune(mod);
-        }
-    }
-
-    internal static void SetEntity(ModContext? mod, EntityId e, double? factor)
-    {
-        lock (Gate)
-        {
-            SyncSession();
-            if (factor is null && !ByMod.ContainsKey((object?)mod ?? NoMod)) return;   // nothing to take off
-            var f = Of(mod);
-            if (factor is { } x) f.Entities[e] = x;
-            else f.Entities.Remove(e);
-            Prune(mod);
-        }
-    }
-
-    internal static void ClearMod(ModContext? mod)
-    {
-        lock (Gate)
-        {
-            var key = (object?)mod ?? NoMod;
-            if (mod is not null) Watched.Remove(mod);
-            ByMod.Remove(key);
-            _anyKinds = ByMod.Values.Any(m => m.Kinds.Count > 0);
-        }
-    }
-
-    /// <summary>The product of every mod's factor for a producer: its own for the entity, else its world-wide one for
-    /// the entity's kind, else 1.</summary>
-    internal static double Factor(EntityId e, ProducerKinds kind)
-    {
-        lock (Gate)
-        {
-            var f = 1.0;
-            foreach (var m in ByMod.Values)
-                f *= m.Entities.TryGetValue(e, out var own) ? own : m.Kinds.TryGetValue(kind, out var k) ? k : 1.0;
-            return Bounded(f);
-        }
     }
 
     internal static bool SetTimeLeft(EntityId e, TimeSpan left)
@@ -739,114 +537,13 @@ internal static class ProduceRuntime
         if (World.Timer(e) is null) return false;
         // a positive time: never 0, which the game takes as "no timer yet" and fills with a whole cycle
         var ns = left <= TimeSpan.Zero ? -1 : left >= TimeSpan.FromTicks(long.MaxValue / 200) ? long.MaxValue / 2 : Math.Max(1, left.Ticks * 100);
-        if (!World.SetTimer(e, ns)) return false;
-        // the time is the mod's as given: the speed factor applies again from the next cycle
-        var f = Factor(e, KindOf(e));
-        lock (Gate)
-        {
-            SyncSession();
-            Applied[e] = new Scaled { Factor = f, Last = ns };
-            if (ns <= NearNs) Near.Add(e);
-            else Near.Remove(e);
-        }
-        return true;
-    }
-
-    /// <summary>One look; the service tick calls it every step. Every producer is looked at every <see cref="LookEvery"/>
-    /// steps, those near their refill at every step. A new server world is noticed at once.</summary>
-    internal static void Tick(ulong step)
-    {
-        lock (Gate)
-        {
-            SyncSession();
-            if (step % LookEvery == 0) TickLocked(step);
-            else if (Near.Count > 0) NearLocked();
-        }
-    }
-
-    private static readonly HashSet<EntityId> Looked = new();
-
-    private static bool Ready() => Available() && TimerLayout().Why is null;
-
-    private static void TickLocked(ulong step)
-    {
-        if ((ByMod.Count == 0 && Applied.Count == 0) || !Ready()) return;
-        if (_anyKinds && (_listed == 0 || step >= _listed + 50))
-        {
-            _all = World.Producers();
-            _listed = Math.Max(step, 1);
-            Kinds.Clear();
-        }
-        Looked.Clear();
-        if (_anyKinds) foreach (var e in _all) Look(e);
-        foreach (var m in ByMod.Values.ToArray())
-            foreach (var e in m.Entities.Keys.ToArray()) Look(e);
-        foreach (var e in Applied.Keys.ToArray()) Look(e);
-    }
-
-    private static void NearLocked()
-    {
-        if (!Ready()) return;
-        Looked.Clear();
-        foreach (var e in Near.ToArray()) Look(e);
-    }
-
-    private static void Look(EntityId e)
-    {
-        if (!Looked.Add(e)) return;
-        if (World.Timer(e) is not { } t)
-        {
-            // gone (or no producer): its factors and state go with it (a later entity may get the same id)
-            Applied.Remove(e);
-            Near.Remove(e);
-            Kinds.Remove(e);
-            foreach (var m in ByMod.Values) m.Entities.Remove(e);
-            return;
-        }
-        if (!Kinds.TryGetValue(e, out var kind)) Kinds[e] = kind = KindOf(e);
-        var f = Factor(e, kind);
-        if (!Applied.TryGetValue(e, out var s)) s = new Scaled { Factor = 1, Last = t };
-        else if (t > s.Last) s.Factor = 1;   // the game started a new cycle: its whole wait, unscaled
-        if (t > 0 && s.Factor != f)
-        {
-            var r = t * (s.Factor / f);
-            var scaled = double.IsNaN(r) || r >= long.MaxValue / 2 ? long.MaxValue / 2 : Math.Max(1, (long)r);
-            if (World.SetTimer(e, scaled))
-            {
-                s.Factor = f;
-                t = scaled;
-            }
-        }
-        s.Last = t;   // what the game holds now (a failed write is tried again at the next look)
-        if (s.Factor == 1 && f == 1)
-        {
-            Applied.Remove(e);
-            Near.Remove(e);
-            return;
-        }
-        Applied[e] = s;
-        if (t <= NearNs) Near.Add(e);
-        else Near.Remove(e);
+        return World.SetTimer(e, ns);
     }
 
     internal static void Reset()
     {
-        lock (Gate)
-        {
-            ByMod.Clear();
-            Watched.Clear();
-            Applied.Clear();
-            Near.Clear();
-            Kinds.Clear();
-                Looked.Clear();
-            _all = [];
-            _listed = 0;
-            _anyKinds = false;
-            _session = long.MinValue;
-            TimerLayout = TimerShape.Get;
-            World = new GameProduceWorld();
-            Available = () => Capabilities.Is(AnimalProduce.Capability);
-            Session = () => Lifecycle.ServerSession;
-        }
+        TimerLayout = TimerShape.Get;
+        World = new GameProduceWorld();
+        Available = () => Capabilities.Is(AnimalProduce.Capability);
     }
 }

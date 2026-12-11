@@ -485,19 +485,6 @@ internal interface IStationsBackend
     bool HasFillUi { get; }
     int SetFillAnswers(StationsNative.FillAnswer[] rows);
     (int Rc, StationsNative.FillKey[] Keys) FillAsks();
-    /// <summary>The table has set_base_speed, clear_base_speeds and base_speed (the per-base production speed,
-    /// 0.2.0-dev.32.37).</summary>
-    bool HasBaseSpeed => false;
-    /// <summary>native set_base_speed: the owner's factor for a base id (1.0 removes it).</summary>
-    int SetBaseSpeed(ulong owner, Guid key, double factor) => StationsNative.Unavailable;
-    /// <summary>native clear_base_speeds: every value of the owner.</summary>
-    int ClearBaseSpeeds(ulong owner) => StationsNative.Unavailable;
-    /// <summary>native base_speed: the factor Kiln gives the base with this id (every owner's multiplied).</summary>
-    int BaseSpeed(Guid key, out double factor)
-    {
-        factor = 1.0;
-        return StationsNative.Unavailable;
-    }
 }
 
 /// <summary>Kiln.Stations' side of kiln.stations: requests, results, reads, the event pump.</summary>
@@ -778,28 +765,6 @@ internal static unsafe partial class StationsCore
             return (StationsNative.BufferTooSmall, []);
         }
 
-        public bool HasBaseSpeed => T is var t && t != null && t->Header.Size >= (uint)StationsNative.TableSpeed;
-
-        public int SetBaseSpeed(ulong owner, Guid key, double factor)
-        {
-            if (!HasBaseSpeed) return StationsNative.Unavailable;
-            var id = StationsNative.IdOf(key);
-            return T->SetBaseSpeed(owner, &id, factor);
-        }
-
-        public int ClearBaseSpeeds(ulong owner) => HasBaseSpeed ? T->ClearBaseSpeeds(owner) : StationsNative.Unavailable;
-
-        public int BaseSpeed(Guid key, out double factor)
-        {
-            factor = 1.0;
-            if (!HasBaseSpeed) return StationsNative.Unavailable;
-            var id = StationsNative.IdOf(key);
-            double f = 1.0;
-            var rc = T->BaseSpeed(&id, &f);
-            factor = f;
-            return rc;
-        }
-
         public int SetOutputSource(uint entity, bool on) =>
             HasOutputSources ? T->SetOutputSource(entity, on ? 1u : 0u) : StationsNative.Unavailable;
 
@@ -859,7 +824,7 @@ internal static unsafe partial class StationsCore
         try
         {
             if (Backend.Status() is null)
-                ServiceCaps.LowerFeatures(StationsNative.Name, Stations.ReadCapability, Stations.FillCapability, Stations.ControlCapability,
+                ServiceCaps.LowerFeatures(StationsNative.Name, Stations.ReadCapability, Stations.FillCapability, Stations.ControlCapability, Stations.TimeLeftCapability,
                     Stations.EventsCapability, Stations.OutputSourcesCapability, Stations.CraftSourcesCapability, Stations.CraftUiCapability,
                     CraftStock.FillUiCapability, CraftStock.StockUiCapability);
             else if (!Backend.HasOutputSources)
@@ -1046,7 +1011,6 @@ internal static unsafe partial class StationsCore
             (s.Flags & StationsNative.FlagStopPending) != 0, template)
         {
             DisplayName = NameOfWorkshop(s.Workshop),
-            SpeedFactor = s.Speed > 0 && float.IsFinite(s.Speed) ? s.Speed : 1.0,  // 0 from a kiln.stations before 0.2.0-dev.32.37
             TimeLeft = (s.Flags & StationsNative.FlagTimeLeft) != 0 ? TimeSpan.FromTicks(Math.Max(0, s.LeftNs) / 100) : null,
         };
     }

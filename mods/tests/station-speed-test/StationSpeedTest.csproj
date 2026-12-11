@@ -1,9 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- Lab test of the per-base production speed (Bases.SetProductionSpeedFactor, 0.2.0-dev.32.37): prints PASS / FAIL lines
+  <!-- Lab test of a station cycle's time (Stations.SetTimeLeft, StationInfo.TimeLeft, StationCycleStartedEvent; 0.2.0-dev.32.37): PASS / FAIL lines
        into kiln.log. Player-free: needs a world with a base (the standard lab save); places a charcoal kiln and a Magic
-       storage chest in it; three starts
-       (review 12-11) check the save round trip: an autosave then kill -9, then a SIGINT stop (driver:
-       dev32/out/small-apis-1210/review/scripts/speed-lab.sh). The kiln is removed at the end, the chest stays in the lab's save. docs/kiln/services/stations.md, docs/re/stations.md section 17. -->
+       storage chest in it and removes them at the end. docs/kiln/services/stations.md, docs/re/stations.md section 17. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
@@ -19,7 +17,7 @@
     <ProjectReference Include="../../../managed/services/Kiln.Client/Kiln.Client.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="../../../managed/services/Kiln.Content/Kiln.Content.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="../../../managed/services/Kiln.Items/Kiln.Items.csproj" Private="false" ExcludeAssets="runtime" />
-    <ProjectReference Include="../../../managed/services/Kiln.Saves/Kiln.Saves.csproj" Private="false" ExcludeAssets="runtime" />
+  
     <ProjectReference Include="../../../managed/services/Kiln.Spawn/Kiln.Spawn.csproj" Private="false" ExcludeAssets="runtime" />
     <ProjectReference Include="../../../managed/services/Kiln.World/Kiln.World.csproj" Private="false" ExcludeAssets="runtime" />
     <None Include="kiln.mod.json" CopyToOutputDirectory="PreserveNewest" />

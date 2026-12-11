@@ -80,18 +80,15 @@ Wiki [stations](https://frostdev.io/kiln/wiki/stations); page `docs/kiln/service
   game's counts (dev.29.19 to 30.7 they counted outputs). Their hooks go in only once the server's craft-stock snapshot
   is on; the server checks every press again. Not yet seen in a real game.
 - dev.29.14+: an automated station's craft fires `ItemCraftedEvent` once, at its end.
-- dev.32.37+ (mod API 0.2.56): per-base production speed. `Bases.SetProductionSpeedFactor(baseId, f)` (tick thread; key a
-  base's id or one of its altars' ids; f > 0 and finite, no other limit; 1.0 or `ClearProductionSpeedFactor` removes,
-  `ClearProductionSpeedFactors` all of the mod's) multiplies with the world's `factoryProductionSpeedFactor` (never
-  change the setting for this) and with other mods' factors; a mod's values go when it unloads; set them again per world
-  load. `Bases.ProductionSpeedFactor(baseId)` reads the product back (any thread; 1.0 = none), `StationInfo.SpeedFactor`
-  the factor of a station's cycle, `StationInfo.TimeLeft` its true time left (a reloaded cycle too). Kiln moves the
-  station's `recipeStart` once per cycle (a cycle running at world load keeps its time; a server stop gives scaled cycles
-  the world's speed back before the shutdown save), so vanilla clients' station screens show the cycle's time left. Row
-  `stations.speed`. Crops in soil are not covered by it and Kiln has no crop factor (API, not features): a mod moves a
-  crop root's `DynamicGrowth.nextLevelTime` once per stage itself (`World.Find("DynamicGrowth")`, `Bases.Of`,
-  `World.WriteAt` with `"writes": ["DynamicGrowth"]`; docs/kiln/services/stations.md "Crop growth per base: on the
-  existing API").
+- dev.32.37+ (mod API 0.2.56): a station cycle's time, as mechanism (no Kiln per-base speed: build it). `StationInfo.TimeLeft`
+  (the game's own time left, a moved or reloaded cycle too), `Stations.SetTimeLeft(station, left)` (tick thread, async
+  `StationResult`; the cycle ends `left` from now; one write of `recipeStart` / `recipePauseDuration` as Stop/Select write,
+  so the game ends it, vanilla clients' station screens show the time left and the save keeps it; Refused with no cycle),
+  `StationCycleStartedEvent` (`Station`, `Recipe`, `Base`, `TimeLeft`; one step after the game's start). Per-base speed
+  recipe: on the event, `SetTimeLeft(e.Station, e.TimeLeft / factor)`; on top of the world's `factoryProductionSpeedFactor`
+  (never change the setting for this). Row `stations.time_left`. Crops in soil: a mod moves a crop root's
+  `DynamicGrowth.nextLevelTime` once per stage itself (`World.Find("DynamicGrowth")`, `Bases.Of`, `World.WriteAt` with
+  `"writes": ["DynamicGrowth"]`; docs/kiln/services/stations.md "Crop growth per base: on the existing API").
   `StationKind.Loom` (`"loom"`) since dev.32.37.
 - dev.30.6+: `Crafting.AddSource(player, container, options)` makes a player's crafts (and dye tinting) pay from a linked
   container in any base: [api-items.md](api-items.md#crafting-from-linked-containers-306-mod-api-0215). Since 0.2.0-dev.32.30,

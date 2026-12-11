@@ -23,11 +23,10 @@
 //    shortfall: the game moves exactly that), then for the rest with the base's own stock as always. A FILL that names
 //    ordinary chests does the same for those chests in between: player and Magic chests first, then the chests, then
 //    the station outputs. docs/re/stations.md §8 and §9.
-//  - Per-base production speed (0.2.0-dev.32.37, stations.speed): each owner's factor per base id (set_base_speed); Pre
-//    lists the stations of the bases with a factor (and those whose cycle Kiln scaled), the program then moves each
-//    one's recipeStart once when the game starts a cycle there (and when the factor of a cycle Kiln scaled changes), so
-//    the game's own end, its station rows to the clients and the save follow (stations_logic.h speed_step;
-//    docs/re/stations.md section 17).
+//  - A cycle's time (0.2.0-dev.32.37, stations.time_left): station_read's left_ns (the game's own end), the action
+//    SET_TIME_LEFT (one write of recipeStart / recipePauseDuration from the program, as STOP and SELECT write) and the event
+//    KILN_STATION_EV_CYCLE_STARTED from the watch (stations_logic.h time_left_write, cycle_started; docs/re/stations.md
+//    section 17). A per-base speed is a mod's, built on these.
 #include "stations.h"
 #include "basestock.h"
 #include "dyes.h"
@@ -40,7 +39,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -180,6 +178,7 @@ struct Game {
     bool recipe_reads_ok = false;  // cached once at resolve(): ResolveRecipeInputs && RecipeFind
     bool read = false, fill_ok = false, control = false, events = false, outputs_ok = false, craft_ok = false;
     bool fill_items_ok = false;  // stations.fill_items: the per-ingredient transfer (KILN_STATION_FILL_ITEM)
+    bool time_left = false;      // stations.time_left (0.2.0-dev.32.37): KILN_STATION_SET_TIME_LEFT
     station_layout::Stock stock_layout;
     station_layout::Preview preview_layout;
     station_layout::Fill fill_layout;
@@ -282,34 +281,9 @@ struct Wrote {
     uint32_t selected = 0;
 };
 std::unordered_map<KilnEntity, Wrote> g_wrote;
-
-// ---- per-base production speed (0.2.0-dev.32.37): the owners' values, Pre's list for the program, the program's records ----
-std::mutex g_speed_mu;      // the three below; never held while calling the game
-BaseSpeeds g_speeds;        // the owners' values (any thread)
-struct SpeedTarget {
-    KilnEntity e;
-    double target;  // the factor of the station's base now (1.0: none)
-};
-std::vector<SpeedTarget> g_speed_targets;               // written by Pre, read by the program
-uint64_t g_speed_targets_gen = 0;                        // a new g_speed_targets (the program copies it only then)
-uint64_t g_speed_epoch = 0;                              // a world closed: the program's records go
-std::unordered_map<KilnEntity, double> g_speed_applied;  // the program's records as of its last change (readers' copy)
-std::vector<std::vector<KilnBaseId>> g_speed_bases;     // each base's ids at the last Pre with a value (base id first)
-uint64_t g_speed_seen_version = UINT64_MAX;  // tick thread: the values' version the list was made from
-uint64_t g_speed_seen_step = 0;              // tick thread: the scan the list was made from
-uint32_t g_speed_seen_bases = 0;             // tick thread: g_bases_version at the list
-std::atomic<uint64_t> g_speed_writes{0};     // writes made (diagnostics)
-std::atomic<bool> g_speed_fault_logged{false};
-std::atomic<bool> g_speed_on{false};         // stations.speed resolved and nothing faulted
-// The program's own (kiln_items_stations' step only, never another thread): its copy of the list and its records, the
-// factor of each cycle Kiln scaled; g_speed_applied is given a copy when a record changes. No allocation in a step where
-// nothing changes.
-struct SpeedProgram {
-    uint64_t gen = UINT64_MAX, epoch = 0;
-    std::vector<SpeedTarget> targets;
-    std::unordered_map<KilnEntity, double> applied;
-};
-SpeedProgram g_speed_prog;
+// 0.2.0-dev.32.37: recipeStart values SET_TIME_LEFT wrote in this program step (program thread only; reused, no allocation
+// once grown): a STOP waiting for the cycle's end takes them as the cycle's start, not as a new cycle (after_craft_due)
+std::vector<std::pair<KilnEntity, int64_t>> g_moved_starts;
 
 // ---- station outputs as crafting stock: the opted-in stations (g_mu), this session's ----
 constexpr uint32_t kMaxSources = 4096;
@@ -356,7 +330,7 @@ void switch_off(const char* why) {
         LOGE("stations: actions off until the server, or the hosting player's game, restarts: %s", why);
         lower("stations.fill", KILN_CAP_REASON_FAULTED, why);
         lower("stations.control", KILN_CAP_REASON_FAULTED, why);
-        if (g_speed_on.exchange(false)) lower("stations.speed", KILN_CAP_REASON_FAULTED, why);
+        if (G.time_left) lower("stations.time_left", KILN_CAP_REASON_FAULTED, why);
     }
 }
 
@@ -728,6 +702,7 @@ Snap snap_of(const FsBytes& fs, uint32_t workshop, int32_t base, const KilnVec3&
     s.stopped = fs.b[G.fs_stopped];
     s.selected = rd<uint32_t>(fs.b, G.fs_next);
     s.running = rd<uint32_t>(fs.b, G.fs_running);
+    if (G.fs_start > 0 && G.fs_start + 8 <= G.fs_size) s.start = rd<int64_t>(fs.b, G.fs_start);
     s.workshop = workshop;
     s.base = base;
     s.pos = pos;
@@ -3637,6 +3612,23 @@ void run_control(const Run& run, Req& q, KilnStationResult* res, bool* keep_wait
         }
     }
     if (r.action == KILN_STATION_RESUME && !now[G.fs_stopped]) return finish(res, KILN_STATION_UNCHANGED, "the station is not stopped");
+    TimeLeftWrite tl;
+    if (r.action == KILN_STATION_SET_TIME_LEFT) {  // 0.2.0-dev.32.37: one write of the field that holds the cycle's time
+        if (!G.time_left) return finish(res, KILN_STATION_UNAVAILABLE, "stations.time_left is off on this build");
+        CycleSeen seen;
+        seen.state = now[kFsState];
+        seen.running = rd<uint32_t>(now, G.fs_running);
+        seen.start = rd<int64_t>(now, G.fs_start);
+        seen.pause = rd<int64_t>(now, G.fs_pause);
+        seen.now = g_now.load(std::memory_order_relaxed);
+        if (seen.running) {
+            if (const void* recipe = find_recipe(seen.running, run.recipes)) seen.duration = scaled(rd<int64_t>(recipe, G.recipe_duration));
+        }
+        tl = time_left_write(seen, r.time_left_ns);
+        if (!tl.ok)
+            return finish(res, KILN_STATION_REFUSED, "no cycle is running or paused (state %u, recipe 0x%08x)", static_cast<unsigned>(seen.state),
+                          seen.running);
+    }
     const bool own_choices = r.action == KILN_STATION_SELECT && any_choice(r.choices);
     if (r.action == KILN_STATION_SELECT) {
         if (r.recipe) {
@@ -3664,6 +3656,10 @@ void run_control(const Run& run, Req& q, KilnStationResult* res, bool* keep_wait
     switch (r.action) {
     case KILN_STATION_STOP: w[G.fs_stopped] = 1; break;
     case KILN_STATION_RESUME: w[G.fs_stopped] = 0; break;
+    case KILN_STATION_SET_TIME_LEFT:
+        wr<int64_t>(w, tl.pause ? G.fs_pause : G.fs_start, tl.value);
+        if (!tl.pause) g_moved_starts.emplace_back(r.station, tl.value);  // a STOP waiting there takes it as the cycle's start
+        break;
     case KILN_STATION_SELECT:
         wr<uint32_t>(w, G.fs_next, r.recipe);
         if (own_choices) std::memcpy(w + G.fs_next_sel, r.choices, 32);
@@ -3928,125 +3924,12 @@ void tick_impl(void* p) {
     }
 }
 
-// ---- per-base production speed inside the program (0.2.0-dev.32.37) ----
-// After the game's programs in the same step (kiln_items_stations is registered after them), so a cycle the game started
-// in this step has recipeStart == now. Each listed station: one speed_step (stations_logic.h); a write goes through the
-// program's tracked FactoryStation write after ServerFactoryInfo is told, as a player's station action.
-struct SpeedCall {
-    const Run* run;
-    const std::vector<SpeedTarget>* targets;
-    std::unordered_map<KilnEntity, double>* applied;
-    int64_t now;
-    std::vector<std::pair<KilnEntity, int64_t>> starts;  // recipeStart Kiln wrote, per station (waiting stops follow it)
-    uint64_t writes;
-    bool faulted;
-    bool changed;  // a record came, went or changed
-};
-void speed_impl(void* p) {
-    auto* c = static_cast<SpeedCall*>(p);
-    const Run& run = *c->run;
-    auto forget = [&](KilnEntity e) { c->changed |= c->applied->erase(e) != 0; };
-    for (const SpeedTarget& t : *c->targets) {
-        const uint8_t* fs = other(run, run.acc_factory, t.e, static_cast<uint64_t>(G.fs_size));
-        if (!fs) {
-            forget(t.e);
-            continue;
-        }
-        SpeedSeen seen;
-        seen.state = fs[kFsState];
-        seen.running = rd<uint32_t>(fs, G.fs_running);
-        seen.start = rd<int64_t>(fs, G.fs_start);
-        seen.pause = rd<int64_t>(fs, G.fs_pause);
-        seen.now = c->now;
-        auto a = c->applied->find(t.e);
-        const double had = a == c->applied->end() ? 0.0 : a->second;
-        // the recipe is looked up only when a write is due: a cycle starts, or the factor of one Kiln scaled changes
-        const SpeedStep step = speed_step_with(seen, had, t.target, [&]() -> int64_t {
-            const void* recipe = find_recipe(seen.running, run.recipes);
-            return recipe ? scaled(rd<int64_t>(recipe, G.recipe_duration)) : 0;
-        });
-        if (step.write_start || step.write_pause) {
-            if (run.factory_info) {
-                const auto r = gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, t.e);
-                if (gf_check_fault(r)) {
-                    c->faulted = true;
-                    return;
-                }
-            }
-            uint8_t* w = write_factory(run, t.e);
-            if (!w) {
-                forget(t.e);
-                continue;
-            }
-            wr<int64_t>(w, step.write_start ? G.fs_start : G.fs_pause, step.value);
-            if (step.write_start) c->starts.emplace_back(t.e, step.value);
-            ++c->writes;
-        }
-        if (step.applied > 0.0) {
-            if (had != step.applied) {
-                (*c->applied)[t.e] = step.applied;
-                c->changed = true;
-            }
-        } else {
-            forget(t.e);
-        }
-    }
-}
-
-void speed_pass(KilnProgramCtx* ctx, uint64_t* it) {
-    if (!g_speed_on.load(std::memory_order_relaxed)) return;
-    SpeedProgram& P = g_speed_prog;
-    uint64_t epoch = 0;
-    {
-        std::lock_guard lock(g_speed_mu);
-        epoch = g_speed_epoch;
-        if (P.epoch != epoch) {  // a world closed: the records named its entities
-            P.epoch = epoch;
-            P.applied.clear();
-            P.gen = UINT64_MAX;
-        }
-        if (P.gen != g_speed_targets_gen) {  // Pre made a new list (the values, the stations or the bases changed)
-            P.targets = g_speed_targets;
-            P.gen = g_speed_targets_gen;
-        }
-    }
-    if (P.targets.empty()) return;
-    Run run{};
-    char why[160] = "";
-    if (!verify(ctx, it, &run, why)) {
-        if (!g_speed_fault_logged.exchange(true)) LOGW("stations: per-base speed skipped a step: %s", why[0] ? why : "the program's accessors");
-        return;
-    }
-    SpeedCall c{&run, &P.targets, &P.applied, g_now.load(std::memory_order_relaxed), {}, 0, false, false};
-    unsigned long code = 0;
-    if (!guard(&speed_impl, &c, &code) || c.faulted) {
-        char b[128];
-        std::snprintf(b, sizeof b, "the game faulted (0x%08lx) in the per-base speed's station write", code);
-        g_speed_on.store(false);
-        lower("stations.speed", KILN_CAP_REASON_FAULTED, b);
-        LOGE("stations: %s: per-base production speed is off", b);
-        return;
-    }
-    if (c.writes) g_speed_writes.fetch_add(c.writes, std::memory_order_relaxed);
-    if (c.changed) {
-        std::lock_guard lock(g_speed_mu);
-        if (g_speed_epoch == epoch) g_speed_applied = P.applied;  // the readers' copy (station_read, Pre's list)
-    }
-    if (!c.starts.empty()) {
-        // a STOP waiting for the cycle's end takes Kiln's own start as the cycle's (not a new cycle: stations_logic.h
-        // after_craft_due)
-        std::lock_guard lock(g_mu);
-        for (Req& q : g_after)
-            for (const auto& [e, start] : c.starts)
-                if (q.r.station == e && q.waiting) q.start0 = start;
-    }
-}
-
 const char* action_name(uint32_t a) {
     switch (a) {
     case KILN_STATION_FILL: return "fill";
     case KILN_STATION_STOP: return "stop";
     case KILN_STATION_RESUME: return "resume";
+    case KILN_STATION_SET_TIME_LEFT: return "set time left";
     case KILN_STATION_SELECT: return "select";
     case KILN_STATION_COLLECT: return "collect";
     default: return "?";
@@ -4070,10 +3953,7 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* it, KilnEntity, void*) {
             g_speed_bits.store(bits, std::memory_order_relaxed);
         }
     }
-    if (g_pending_n.load(std::memory_order_acquire) == 0) {
-        speed_pass(ctx, it);
-        return;
-    }
+    if (g_pending_n.load(std::memory_order_acquire) == 0) return;
     std::vector<Req> batch, after;
     {
         std::lock_guard lock(g_mu);
@@ -4082,10 +3962,7 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* it, KilnEntity, void*) {
         g_ready.erase(g_ready.begin(), g_ready.begin() + static_cast<ptrdiff_t>(take));
         after = g_after;  // the stops waiting for a cycle's end, every step (g_after keeps them listed: stop_pending)
     }
-    if (batch.empty() && after.empty()) {
-        speed_pass(ctx, it);
-        return;
-    }
+    if (batch.empty() && after.empty()) return;
     Run run{};
     char why[160] = "";
     const bool ok = verify(ctx, it, &run, why);
@@ -4118,14 +3995,15 @@ void KILN_CALL each(KilnProgramCtx* ctx, uint64_t* it, KilnEntity, void*) {
         x.step = current_step();
         done.push_back(x);
     };
+    g_moved_starts.clear();
     std::vector<Req> still = run_batch(batch, std::move(after), act, answer);
-    {
-        std::lock_guard lock(g_mu);
-        for (auto& r : done) g_done.push_back(r);
-        g_after = still;
-        g_pending_n.store(static_cast<uint32_t>(g_ready.size() + g_after.size() + g_incoming.size()), std::memory_order_release);
-    }
-    if (ok) speed_pass(ctx, it);  // after the actions: a waiting STOP sees the game's own start of a new cycle first
+    for (const auto& [e, start] : g_moved_starts)
+        for (Req& q : still)
+            if (q.r.station == e && q.waiting) q.start0 = start;
+    std::lock_guard lock(g_mu);
+    for (auto& r : done) g_done.push_back(r);
+    g_after = still;
+    g_pending_n.store(static_cast<uint32_t>(g_ready.size() + g_after.size() + g_incoming.size()), std::memory_order_release);
 }
 
 // ================================================================================ Pre ====
@@ -4144,7 +4022,7 @@ void poll_program() {
         std::snprintf(b, sizeof b, "kiln.world reports %s as state %u (see kiln.log)", kProgram, pi.state);
         lower("stations.fill", KILN_CAP_REASON_FAULTED, b);
         lower("stations.control", KILN_CAP_REASON_FAULTED, b);
-        if (g_speed_on.exchange(false)) lower("stations.speed", KILN_CAP_REASON_FAULTED, b);
+        if (G.time_left) lower("stations.time_left", KILN_CAP_REASON_FAULTED, b);
         LOGE("stations: %s", b);
     }
 }
@@ -4321,6 +4199,15 @@ void watch_pre(uint64_t step) {
         FsBytes fs{};
         if (!factory_of(e, &fs)) continue;  // gone: the next scan reports it
         Snap s = snap_of(fs, k.snap.workshop, k.snap.base, k.snap.pos);
+        // 0.2.0-dev.32.37: the game started a cycle in the last step (Running, recipeStart == that step's time)
+        if (cycle_started(s.state, s.running, k.snap.start, s.start, g_now.load(std::memory_order_relaxed))) {
+            KilnStationEvent ev = state_event(e, k.snap, s);
+            ev.kind = KILN_STATION_EV_CYCLE_STARTED;
+            ev.base = base_id_of(s.base);
+            ev.step = step;
+            push_event(ev);
+        }
+        k.snap.start = s.start;
         if (s == k.snap) continue;
         KilnStationEvent ev = state_event(e, k.snap, s);
         ev.base = base_id_of(s.base);
@@ -4342,81 +4229,6 @@ void watch_pre(uint64_t step) {
         push_event(ev);
         k.snap = s;
     }
-}
-
-// The per-base speed's list for the program (tick thread, Pre): the stations of every base with a factor, and every
-// station whose cycle Kiln scaled (its base may have none any more: the cycle goes back to 1.0). Made again when the
-// values change, after a scan of the stations (every kScanEvery steps) and when the bases are rebuilt.
-void speed_pre(uint64_t step) {
-    if (!g_speed_on.load(std::memory_order_relaxed)) return;
-    uint64_t version = 0;
-    bool any = false, scaled_any = false;
-    {
-        std::lock_guard lock(g_speed_mu);
-        version = g_speeds.version();
-        any = !g_speeds.empty();
-        scaled_any = !g_speed_applied.empty();
-        if (!any && !scaled_any) {
-            if (!g_speed_targets.empty()) ++g_speed_targets_gen;
-            g_speed_targets.clear();
-            g_speed_bases.clear();
-            g_speed_seen_version = version;
-            return;
-        }
-    }
-    RawBases rb{};
-    const bool have_bases = read_bases(&rb);
-    if (have_bases) {  // as watch_pre: a rebuild moves the stations' base indices (watch_pre may not run: no watch)
-        const uint32_t sig = bases_fingerprint(rb);
-        if (sig != g_bases_sig) {
-            g_bases_sig = sig;
-            ++g_bases_version;
-            g_altars_step = 0;
-        }
-    }
-    const bool rescan = scan_due(g_scanned, step, g_stations_step, kScanEvery, g_bases_version != g_speed_seen_bases);
-    if (rescan) {
-        scan_altars(step, have_bases ? rb.sys : nullptr);
-        scan_stations(step, have_bases ? rb.sys : nullptr, g_watchers.load() > 0);
-    }
-    if (!rescan && version == g_speed_seen_version && g_stations_step == g_speed_seen_step) return;
-    g_speed_seen_version = version;
-    g_speed_seen_step = g_stations_step;
-    g_speed_seen_bases = g_bases_version;
-    // each base's ids: its own (the smallest of its altars') first, then its altars' as the base lists them
-    std::vector<std::vector<KilnBaseId>> ids(have_bases ? rb.count : 0);
-    for (uint32_t i = 0; i < ids.size(); ++i) {
-        KilnStationBase b{};
-        b.size = sizeof b;
-        fill_base(rb, i, &b);
-        ids[i].push_back(b.id);
-        for (uint32_t k = 0; k < b.altar_count; ++k)
-            if (std::memcmp(b.altar_ids[k].guid, b.id.guid, 16) != 0) ids[i].push_back(b.altar_ids[k]);
-    }
-    std::lock_guard lock(g_speed_mu);
-    std::vector<double> factor(ids.size(), 1.0);
-    for (size_t i = 0; i < ids.size(); ++i) factor[i] = g_speeds.factor(ids[i].data(), static_cast<uint32_t>(ids[i].size()));
-    std::vector<SpeedTarget> targets;
-    for (KilnEntity e : g_stations) {
-        auto k = g_known.find(e);
-        const int32_t base = k != g_known.end() ? k->second.snap.base : -1;
-        const double f = base >= 0 && static_cast<size_t>(base) < factor.size() ? factor[static_cast<size_t>(base)] : 1.0;
-        if (f != 1.0 || g_speed_applied.count(e)) targets.push_back({e, f});
-    }
-    if (targets.size() != g_speed_targets.size() ||
-        !std::equal(targets.begin(), targets.end(), g_speed_targets.begin(),
-                    [](const SpeedTarget& x, const SpeedTarget& y) { return x.e == y.e && x.target == y.target; }))
-        ++g_speed_targets_gen;
-    g_speed_targets.swap(targets);
-    g_speed_bases.swap(ids);
-}
-
-// The factor of the base keyed by `key` as of the last list (g_speed_mu held).
-double speed_of_key(const KilnBaseId& key) {
-    for (const auto& ids : g_speed_bases)
-        for (const KilnBaseId& id : ids)
-            if (std::memcmp(id.guid, key.guid, 16) == 0) return g_speeds.factor(ids.data(), static_cast<uint32_t>(ids.size()));
-    return g_speeds.factor(&key, 1);
 }
 
 // ================================================================================ the table ====
@@ -4615,49 +4427,24 @@ KilnResult KILN_CALL t_station_read(KilnEntity e, KilnStation* out) {
             out->crafts_loaded = crafts_loaded(in);
         }
     }
-    // the duration and progress of the cycle in progress (its own recipe), else the selected recipe's duration; with the
-    // per-base speed (0.2.0-dev.32.37): the factor of the cycle in progress Kiln scaled, else the base's factor now
+    // the duration and progress of the cycle in progress (its own recipe), else the selected recipe's duration
     const uint32_t shown = out->running_recipe ? out->running_recipe : out->selected_recipe;
-    const int64_t world_d = [&]() -> int64_t {
-        const void* recipe = shown ? find_recipe(shown, reg) : nullptr;
-        return recipe ? scaled(rd<int64_t>(recipe, G.recipe_duration)) : 0;
-    }();
-    const bool in_progress = cycle_in_progress(out->state, out->running_recipe);
-    double speed = 1.0;
-    KilnBaseId ids[1 + KILN_STATIONS_MAX_ALTARS];  // the base's id, then its altars' (the base's order)
-    uint32_t nids = 0;
-    if (!in_progress && out->base_index >= 0) {
-        ids[nids++] = out->base;
-        RawBases rb2{};
-        if (read_bases(&rb2) && static_cast<uint32_t>(out->base_index) < rb2.count) {
-            KilnStationBase b{};
-            b.size = sizeof b;
-            fill_base(rb2, static_cast<uint32_t>(out->base_index), &b);
-            for (uint32_t k = 0; k < b.altar_count && nids < 1 + KILN_STATIONS_MAX_ALTARS; ++k) ids[nids++] = b.altar_ids[k];
-        }
-    }
-    {
-        std::lock_guard lock(g_speed_mu);
-        if (in_progress) {
-            auto a = g_speed_applied.find(e);
-            if (a != g_speed_applied.end()) speed = a->second;
-        } else if (nids && !g_speeds.empty()) {
-            speed = g_speeds.factor(ids, nids);
-        }
-    }
-    out->speed = static_cast<float>(std::clamp(speed, static_cast<double>(FLT_MIN), static_cast<double>(FLT_MAX)));  // a float
-    out->duration_ns = speed_duration(world_d, speed);
-    if (in_progress && world_d > 0) {
-        SpeedSeen seen;
+    if (const void* recipe = shown ? find_recipe(shown, reg) : nullptr) out->duration_ns = scaled(rd<int64_t>(recipe, G.recipe_duration));
+    if (cycle_in_progress(out->state, out->running_recipe) && out->duration_ns > 0) {
+        double f = 0.0;
+        if (out->state == KILN_STATION_STATE_PAUSED) f = static_cast<double>(out->pause_ns) / static_cast<double>(out->duration_ns);
+        else if (out->now_ns > 0 && out->recipe_start_ns > 0)
+            f = static_cast<double>(out->now_ns - out->recipe_start_ns) / static_cast<double>(out->duration_ns);
+        out->progress = static_cast<float>(std::clamp(f, 0.0, 1.0));
+        // 0.2.0-dev.32.37: the time left as the game counts it (its own end; a SET_TIME_LEFT write or an earlier session's too)
+        CycleSeen seen;
         seen.state = out->state;
         seen.running = out->running_recipe;
         seen.start = out->recipe_start_ns;
         seen.pause = out->pause_ns;
         seen.now = out->now_ns;
-        seen.duration = world_d;
-        // OutputFull: its time is up (the game's end passed); Running: the time left over the cycle's length
-        out->progress = out->state == KILN_STATION_STATE_OUTPUT_FULL ? 1.0f : speed_progress(seen, speed);
-        if (const int64_t left = speed_time_left(seen); left >= 0) {  // the game's own end, whatever Kiln recorded
+        seen.duration = out->duration_ns;
+        if (const int64_t left = cycle_time_left(seen); left >= 0) {
             out->left_ns = left;
             out->flags |= KILN_STATION_FLAG_TIME_LEFT;
         }
@@ -4922,6 +4709,7 @@ KilnResult KILN_CALL t_submit(KilnOwner owner, const KilnStationRequest* r, Kiln
     const bool fill = r->action == KILN_STATION_FILL;
     if (g_off.load() || (fill ? !G.fill_ok : !G.control)) return refuse(fill ? "stations.fill is off" : "stations.control is off");
     if (fill && (r->flags & KILN_STATION_FILL_ITEM) && !G.fill_items_ok) return refuse("stations.fill_items is off");
+    if (r->action == KILN_STATION_SET_TIME_LEFT && !G.time_left) return refuse("stations.time_left is off");
     const int state = g_state.load();
     if (!g_w || !g_tx || state == KILN_ITEMS_PROGRAM_NONE || state == KILN_ITEMS_PROGRAM_BROKEN)
         return refuse("the program kiln_items_stations is not registered or broke");
@@ -6778,45 +6566,6 @@ KilnResult KILN_CALL t_respec_sources(KilnEntity player, KilnRespecPayInfo* info
     return KILN_OK;
 }
 
-// ---- per-base production speed (0.2.0-dev.32.37; any thread) ----
-std::string guid_text(const KilnBaseId& id) {
-    char b[40];
-    const uint8_t* g = id.guid;
-    std::snprintf(b, sizeof b, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", g[3], g[2], g[1], g[0], g[5],
-                  g[4], g[7], g[6], g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15]);
-    return b;
-}
-KilnResult KILN_CALL t_set_base_speed(KilnOwner owner, const KilnBaseId* base, double factor) {
-    if (!base || !speed_factor_ok(factor)) return KILN_ERR_INVALID_ARGUMENT;
-    if (!g_speed_on.load(std::memory_order_relaxed)) return KILN_ERR_UNAVAILABLE;
-    KilnResult rc;
-    double before = 1.0;
-    {
-        std::lock_guard lock(g_speed_mu);
-        before = g_speeds.value_of(owner, *base);  // the owner's own value: the log says when it changes
-        rc = g_speeds.set(owner, *base, factor);
-    }
-    if (rc == KILN_OK && before != factor)
-        LOGI("stations: owner %llu gives base %s a production speed of %g (1 = none)", static_cast<unsigned long long>(owner),
-             guid_text(*base).c_str(), factor);
-    return rc;
-}
-KilnResult KILN_CALL t_clear_base_speeds(KilnOwner owner) {
-    bool had = false;
-    {
-        std::lock_guard lock(g_speed_mu);
-        had = g_speeds.clear_owner(owner);
-    }
-    if (had) LOGI("stations: owner %llu's per-base production speeds are off", static_cast<unsigned long long>(owner));
-    return KILN_OK;
-}
-KilnResult KILN_CALL t_base_speed(const KilnBaseId* base, double* out) {
-    if (!base || !out) return KILN_ERR_INVALID_ARGUMENT;
-    std::lock_guard lock(g_speed_mu);
-    *out = g_speeds.empty() ? 1.0 : speed_of_key(*base);
-    return KILN_OK;
-}
-
 const KilnStationsApi kTable = {
     {sizeof(KilnStationsApi), KILN_STATIONS_VERSION},
     &t_status, &t_base_count, &t_base_at, &t_base_of, &t_base_at_position, &t_base_storage, &t_base_water, &t_base_stock,
@@ -6831,7 +6580,6 @@ const KilnStationsApi kTable = {
     &t_respec_sources,   // respec-apis (0.2.0-dev.32.11)
     &t_set_gem_stock,    // GitHub #210
     &t_set_altar_stock,  // GitHub #211
-    &t_set_base_speed, &t_clear_base_speeds, &t_base_speed,  // per-base production speed (0.2.0-dev.32.37)
 };
 
 bool sym(const char* name, uintptr_t* out) {
@@ -7761,16 +7509,13 @@ void stations_resolve() {
                 E.setup_operator + 4 <= static_cast<int64_t>(kSetupBlock);
     station_layout::fill(G.fill_ok && E.op_layout_ok, cst, kSetupBlock, &G.fill_layout);
     G.control = G.read && feat("stations.control") && gf::stations::factoryInfoInvalidate::is_resolved();
-    // 0.2.0-dev.32.37: the per-base production speed writes recipeStart / recipePauseDuration from the program; sigdb's
-    // stations.speed pins the game's own end (start + D, no pause term), the pause (pause = now - start) and the resume
+    // 0.2.0-dev.32.37: SET_TIME_LEFT writes recipeStart / recipePauseDuration as the control actions write; sigdb's
+    // stations.time_left pins the game's own end (start + D, no pause term), the pause (pause = now - start) and the resume
     // (start = now - pause) on this build (docs/re/stations.md section 17)
-    {  // the feature's constants (recipeStart, recipePauseDuration) are the ones the layout above read
-        const bool speed = G.control && feat("stations.speed") && G.fs_pause > 0 && G.fs_start > 0 &&
-                           G.fs_pause + 8 <= G.fs_size && G.fs_start + 8 <= G.fs_size;
-        g_speed_on.store(speed);
-        if (!speed && feat("stations.speed"))
-            lower("stations.speed", KILN_CAP_REASON_SYMBOL_MISSING, "the station controls or FactoryStation's time fields did not resolve");
-    }
+    G.time_left = G.control && feat("stations.time_left") && G.fs_pause > 0 && G.fs_start > 0 && G.fs_pause + 8 <= G.fs_size &&
+                  G.fs_start + 8 <= G.fs_size;
+    if (!G.time_left && G.control && feat("stations.time_left"))
+        lower("stations.time_left", KILN_CAP_REASON_SYMBOL_MISSING, "FactoryStation's time fields did not fit the layout");
     // GitHub #132 (0.2.0-dev.31.16): the per-ingredient transfer's own function, pinned by sigdb at the press's call
     // (@stations/AutoTransferAction.item: tx, list A, item, station, u16 amount, player)
     G.fill_items_ok = G.fill_ok && feat("stations.fill_items") && gf::stations::autoTransferItem::is_resolved();
@@ -7854,8 +7599,7 @@ void stations_register(const KilnWorldApi* w) {
     if (!G.read) return;
     if (!w || w->header.size < sizeof(KilnWorldApi)) {
         lower("stations.read", KILN_CAP_REASON_SERVICE_MISSING, "kiln.stations needs kiln.world (entity reads and its program)");
-        G.read = G.fill_ok = G.control = G.events = G.fill_items_ok = false;
-        g_speed_on.store(false);
+        G.read = G.fill_ok = G.control = G.events = G.fill_items_ok = G.time_left = false;
         return;
     }
     g_w = w;
@@ -7863,8 +7607,7 @@ void stations_register(const KilnWorldApi* w) {
     g_tx = static_cast<uint8_t*>(VirtualAlloc(nullptr, static_cast<SIZE_T>(E.tx_size), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!g_tx) {
         set_detail("no memory for the stations' transaction");
-        G.fill_ok = G.control = G.fill_items_ok = false;
-        g_speed_on.store(false);
+        G.fill_ok = G.control = G.fill_items_ok = G.time_left = false;
         return;
     }
     std::vector<KilnStr> sr, sw, orr, ow, eo;
@@ -7890,8 +7633,7 @@ void stations_register(const KilnWorldApi* w) {
     if (w->register_program(items_owner(), &d, &g_prog) != KILN_OK) {
         lower("stations.fill", KILN_CAP_REASON_FAULTED, "kiln.world refused the program kiln_items_stations (see kiln.log)");
         lower("stations.control", KILN_CAP_REASON_FAULTED, "kiln.world refused the program kiln_items_stations (see kiln.log)");
-        G.fill_ok = G.control = G.fill_items_ok = false;
-        g_speed_on.store(false);
+        G.fill_ok = G.control = G.fill_items_ok = G.time_left = false;
         return;
     }
     g_state.store(KILN_ITEMS_PROGRAM_PENDING);
@@ -7957,7 +7699,6 @@ void stations_pre(uint64_t step) {
     }
     deliver();
     if (G.events && items_server_world()) watch_pre(step);
-    if (items_server_world()) speed_pre(step);
 }
 
 void stations_world_closed() {
@@ -7998,17 +7739,6 @@ void stations_world_closed() {
     t_set_gem_stock(0, nullptr, 0);
     t_set_altar_stock(0, nullptr, 0);
     fill_clear();
-    {
-        std::lock_guard lock(g_speed_mu);  // the owners' values stay (their mods set them); the cycles named this world's entities
-        g_speed_targets.clear();
-        ++g_speed_targets_gen;
-        ++g_speed_epoch;  // the program drops its records at its next step
-        g_speed_applied.clear();
-        g_speed_bases.clear();
-    }
-    g_speed_seen_version = UINT64_MAX;
-    g_speed_seen_step = 0;
-    g_speed_seen_bases = 0;
     g_known.clear();
     g_stations.clear();
     g_altars.clear();
@@ -8049,11 +7779,7 @@ std::vector<CraftSource> craft_sources_copy(uint32_t player) {
 }
 bool craft_source_access(void* bases, uint32_t player, uint32_t container) { return !storage_contains(container)&&source_access(bases,player,container); }
 bool craft_source_access(uint32_t player, uint32_t container) { return !storage_contains(container)&&source_access(g_srv_bases.load(std::memory_order_acquire),player,container); }
-void craft_sources_cancel_owner(KilnOwner owner) {
-    g_registered.cancel_owner(owner);
-    std::lock_guard lock(g_speed_mu);  // kiln.items' cancel_owner: the owner's per-base speeds go too (0.2.0-dev.32.37)
-    g_speeds.clear_owner(owner);
-}
+void craft_sources_cancel_owner(KilnOwner owner) { g_registered.cancel_owner(owner); }
 
 KilnResult stations_publish(const KilnApi* api, KilnOwner owner) {
     return api->register_service(owner, str(KILN_STATIONS_SERVICE), &kTable);

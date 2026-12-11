@@ -75,11 +75,14 @@ inline FillGuard fill_guard(uint32_t flags, uint32_t asked, uint32_t selected, b
     return FillGuard::Pass;
 }
 
+constexpr int64_t kMaxTimeLeft = int64_t{1} << 61;  // ~73 years: the furthest SET_TIME_LEFT puts a cycle's end
 inline bool request_valid(const KilnStationRequest& r) {
     if (r.size < KILN_STATION_REQUEST_V1 || r.size > sizeof(KilnStationRequest) || r.station == 0) return false;
     if (r.size != KILN_STATION_REQUEST_V1 && r.size < sizeof(KilnStationRequest)) return false;
     for (uint32_t x : r.reserved)
         if (x) return false;
+    // 0.2.0-dev.32.37: time_left_ns (reserved[1..2] before) is SET_TIME_LEFT's only
+    if (r.action != KILN_STATION_SET_TIME_LEFT && r.time_left_ns != 0) return false;
     for (const auto& c : r.choices)
         if (c.reserved[0] || c.reserved[1] || c.reserved[2]) return false;
     constexpr uint32_t all = KILN_STATION_FILL_ADD | KILN_STATION_FILL_EXACT | KILN_STATION_DRY_RUN | KILN_STATION_NO_WATER |
@@ -110,6 +113,9 @@ inline bool request_valid(const KilnStationRequest& r) {
     case KILN_STATION_SELECT:
         return (r.flags & ~(KILN_STATION_KEEP_STOPPED | KILN_STATION_ALLOW_LOCKED)) == 0 && r.crafts == 0 && r.keep_count == 0 &&
                r.player == 0 && fill_chests_ok(r) && (!request_names_chests(r) || r.chest_count == 0);  // recipe 0 clears
+    case KILN_STATION_SET_TIME_LEFT:  // 0.2.0-dev.32.37
+        return r.flags == 0 && r.crafts == 0 && r.recipe == 0 && !any_choice(r.choices) && r.keep_count == 0 && r.player == 0 &&
+               r.time_left_ns >= 0 && r.time_left_ns <= kMaxTimeLeft && fill_chests_ok(r) && (!request_names_chests(r) || r.chest_count == 0);
     default:
         return false;
     }
@@ -1139,6 +1145,7 @@ inline KilnBaseId smallest_id(const KilnBaseId* ids, uint32_t n) {
 struct Snap {
     uint8_t state = 0, stopped = 0;
     uint32_t selected = 0, running = 0, workshop = 0;
+    int64_t start = 0;  // recipeStart at the last look (KILN_STATION_EV_CYCLE_STARTED; not part of ==)
     int32_t base = -1;
     KilnVec3 pos{};
     bool operator==(const Snap& o) const {
@@ -1345,185 +1352,60 @@ inline std::string craft_trace_text(const CraftTrace& t, uint32_t op, uint32_t r
     return std::string(head) + body + end;
 }
 
-// ---- per-base production speed (since 0.2.0-dev.32.37; docs/re/stations.md section 17) ----
-// Each owner's factor per key (a base's id or one of its altars' ids). A base's factor: for each owner, the value of the
-// first of the base's ids that owner keyed (the base's own id first, then its altars' ids in the base's order), all
-// owners multiplied. The station's speed is that times the world's factoryProductionSpeedFactor (the game's own read).
-inline bool speed_factor_ok(double f) { return std::isfinite(f) && f > 0.0; }  // any finite factor over 0 (no Kiln limit)
-
-class BaseSpeeds {
-public:
-    // factor 1.0 removes the owner's value for the key. KILN_ERR_INVALID_ARGUMENT: not finite or <= 0, a zero key.
-    // KILN_ERR_BUFFER_TOO_SMALL: kMax values are held already.
-    static constexpr size_t kMax = 4096;
-    KilnResult set(KilnOwner owner, const KilnBaseId& key, double factor) {
-        if (!speed_factor_ok(factor) || is_zero(key)) return KILN_ERR_INVALID_ARGUMENT;
-        for (auto i = rows_.begin(); i != rows_.end(); ++i) {
-            if (i->owner != owner || std::memcmp(i->key.guid, key.guid, 16) != 0) continue;
-            if (factor == 1.0) rows_.erase(i);
-            else i->factor = factor;
-            ++version_;
-            return KILN_OK;
-        }
-        if (factor == 1.0) return KILN_OK;
-        if (rows_.size() >= kMax) return KILN_ERR_BUFFER_TOO_SMALL;
-        rows_.push_back({owner, key, factor});
-        ++version_;
-        return KILN_OK;
-    }
-    // Every value of the owner; true when there was one.
-    bool clear_owner(KilnOwner owner) {
-        const size_t n = rows_.size();
-        rows_.erase(std::remove_if(rows_.begin(), rows_.end(), [&](const Row& r) { return r.owner == owner; }), rows_.end());
-        if (rows_.size() == n) return false;
-        ++version_;
-        return true;
-    }
-    // The base's factor (1.0 when no owner keyed any of its ids). ids[0] is the base's own id.
-    double factor(const KilnBaseId* ids, uint32_t n) const {
-        double f = 1.0;
-        std::vector<KilnOwner> seen;
-        for (uint32_t k = 0; k < n; ++k) {
-            if (is_zero(ids[k])) continue;
-            for (const Row& r : rows_) {
-                if (std::memcmp(r.key.guid, ids[k].guid, 16) != 0) continue;
-                if (std::find(seen.begin(), seen.end(), r.owner) != seen.end()) continue;  // the owner's first key counts
-                seen.push_back(r.owner);
-                f *= r.factor;
-            }
-        }
-        // a product that overflows or underflows (each factor finite and > 0) stays a usable factor at the extreme it went to
-        return speed_factor_ok(f) ? f : (f > 1.0 ? std::numeric_limits<double>::max() : std::numeric_limits<double>::denorm_min());
-    }
-    // The owner's own value for the key (1.0 when it has none).
-    double value_of(KilnOwner owner, const KilnBaseId& key) const {
-        for (const Row& r : rows_)
-            if (r.owner == owner && std::memcmp(r.key.guid, key.guid, 16) == 0) return r.factor;
-        return 1.0;
-    }
-    bool empty() const { return rows_.empty(); }
-    size_t size() const { return rows_.size(); }
-    uint64_t version() const { return version_; }
-    void clear() {
-        if (!rows_.empty()) ++version_;
-        rows_.clear();
-    }
-
-private:
-    struct Row {
-        KilnOwner owner;
-        KilnBaseId key;
-        double factor;
-    };
-    static bool is_zero(const KilnBaseId& id) {
-        static const KilnBaseId z{};
-        return std::memcmp(id.guid, z.guid, 16) == 0;
-    }
-    std::vector<Row> rows_;
-    uint64_t version_ = 0;
-};
-
-// What Kiln writes into a station's FactoryStation for the per-base speed, each step, for one station (stations.cpp's
-// program, after the game's factory_station in the same step). The game's own code (docs/re/stations.md section 17):
-// Running completes when now >= recipeStart + D (D = the recipe's duration x the world's speed, no pause term); a start
-// sets recipeStart = now; a pause stores recipePauseDuration = now - recipeStart and a resume sets recipeStart = now -
-// recipePauseDuration. So the time left of a cycle is recipeStart + D - now while Running and D - recipePauseDuration while
-// Paused, and one write of the one field that holds it gives the cycle any remaining time: the game's own completion,
-// replication (the client's row carries recipeStart) and save then follow.
-//   applied: the factor the cycle in progress runs at, as Kiln last wrote it (0: Kiln has no record of the cycle).
-//   target: the base's factor now (1.0 when none).
-// A cycle the game started in this step (Running, recipeStart == now) runs at 1.0. Kiln never touches a cycle it has no
-// record of otherwise (one that was running when the world loaded keeps the time the save gave it).
-constexpr int64_t kSpeedMaxLeft = int64_t{1} << 61;  // ~73 years: the furthest a slowed cycle's end is put
-struct SpeedSeen {
+// ---- a cycle's time (since 0.2.0-dev.32.37, stations.time_left; docs/re/stations.md section 17) ----
+// The game's own code: Running completes when now >= recipeStart + D (D = the recipe's duration x the world's speed, no pause
+// term); a start sets recipeStart = now; a pause stores recipePauseDuration = now - recipeStart and a resume sets recipeStart =
+// now - recipePauseDuration. So the time left of a cycle is recipeStart + D - now while Running and D - recipePauseDuration
+// while Paused, and one write of the one field that holds it gives the cycle any time left: the game's own completion,
+// replication (the client's row carries recipeStart) and the save then follow.
+struct CycleSeen {
     uint8_t state = 0;
     uint32_t running = 0;
     int64_t start = 0, pause = 0, now = 0;
     int64_t duration = 0;  // D: the running recipe's duration at the world's speed, as factory_station computes it
 };
-struct SpeedStep {
-    bool write_start = false, write_pause = false;
-    int64_t value = 0;      // the new recipeStart or recipePauseDuration
-    double applied = 0.0;   // the record to keep afterwards (0: none)
-};
-inline bool speed_time_ok(int64_t t) { return t != INT64_MAX && t != INT64_MIN; }
-// The time left, scaled from running at `from` to running at `to`: left x from / to, kept in [0, kSpeedMaxLeft].
-inline int64_t speed_left(int64_t left, double from, double to) {
-    const double v = static_cast<double>(left) * (from / to);
-    if (!(v > 0.0)) return 0;
-    if (v >= static_cast<double>(kSpeedMaxLeft)) return kSpeedMaxLeft;
-    return static_cast<int64_t>(v + 0.5);
-}
-// speed_step with the cycle's duration asked for only when a write is due (`duration_of()`, D as SpeedSeen.duration): the
-// program reads one FactoryStation per listed station each step and looks the recipe up only for the write (once per cycle).
-template <class DurationOf>
-inline SpeedStep speed_step_with(const SpeedSeen& s, double applied, double target, DurationOf duration_of) {
-    SpeedStep out;
-    if (s.running == 0 || !speed_time_ok(s.now) || !speed_time_ok(s.start) || !speed_time_ok(s.pause)) return out;
-    const bool running = s.state == KILN_STATION_STATE_RUNNING, paused = s.state == KILN_STATION_STATE_PAUSED;
-    if (!running && !paused) return out;  // no cycle whose time is still counting (OutputFull: its time is up)
-    double from = applied;
-    if (running && s.start == s.now) from = 1.0;  // the game started this cycle in this step
-    if (!(from > 0.0)) return out;               // a cycle Kiln has no record of: left as the game has it
-    out.applied = target == 1.0 ? 0.0 : target;
-    if (from == target) {
-        out.applied = from == 1.0 ? 0.0 : from;
-        return out;
-    }
-    const int64_t d = duration_of();
-    if (d <= 0) return SpeedStep{};  // the recipe is not there: nothing to scale, no record
-    if (running) {
-        if (s.start > INT64_MAX - d) return SpeedStep{};  // an end the game saturates: left alone
-        const int64_t left = s.start + d - s.now;  // the game's own end minus now
-        if (left <= 0) return SpeedStep{};          // ends in this step: nothing to scale, no record
-        const int64_t left2 = speed_left(left, from, target);
-        out.write_start = true;
-        out.value = s.now + left2 - d;
-    } else {
-        const int64_t left = d - s.pause;
-        if (left <= 0) return SpeedStep{};
-        const int64_t left2 = speed_left(left, from, target);
-        out.write_pause = true;
-        out.value = d - left2;
-    }
-    return out;
-}
-inline SpeedStep speed_step(const SpeedSeen& s, double applied, double target) {
-    if (s.duration <= 0) return SpeedStep{};
-    return speed_step_with(s, applied, target, [&] { return s.duration; });
-}
-// The share of the cycle in progress done, 0..1, for station_read: the time left over the cycle's own length at the factor
-// it runs at (applied, 0 or 1.0 when Kiln did not scale it).
-inline float speed_progress(const SpeedSeen& s, double applied) {
-    if (s.duration <= 0) return 0.0f;
-    const double f = applied > 0.0 ? applied : 1.0;
-    // the cycle's own length; at most kSpeedMaxLeft, the furthest speed_step puts an end (a factor near 0 overflows D / f)
-    const double own = std::min(static_cast<double>(s.duration) / f, static_cast<double>(kSpeedMaxLeft));
-    double left;
-    if (s.state == KILN_STATION_STATE_PAUSED) left = static_cast<double>(s.duration - s.pause);
-    else if (s.now > 0 && s.start != 0) left = static_cast<double>(s.start) + static_cast<double>(s.duration) - static_cast<double>(s.now);
-    else return 0.0f;
-    const double done = 1.0 - left / own;
-    return static_cast<float>(std::clamp(done, 0.0, 1.0));
-}
+inline bool cycle_time_ok(int64_t t) { return t != INT64_MAX && t != INT64_MIN; }
 // The time to the end of the cycle in progress as the game counts it, for station_read's left_ns: Running start + D - now (at
 // least 0: the game ends it in its next step), Paused D - pause, OutputFull 0; -1 when it cannot be told (no cycle, no clock
-// yet, a saturated time). D is the recipe's duration at the world's speed: the game's own end, whatever Kiln wrote.
-inline int64_t speed_time_left(const SpeedSeen& s) {
-    if (s.running == 0 || s.duration <= 0 || !speed_time_ok(s.start) || !speed_time_ok(s.pause)) return -1;
+// yet, a saturated time).
+inline int64_t cycle_time_left(const CycleSeen& s) {
+    if (s.running == 0 || s.duration <= 0 || !cycle_time_ok(s.start) || !cycle_time_ok(s.pause)) return -1;
     if (s.state == KILN_STATION_STATE_OUTPUT_FULL) return 0;
     if (s.state == KILN_STATION_STATE_PAUSED) return std::max<int64_t>(0, s.duration - s.pause);
-    if (s.state != KILN_STATION_STATE_RUNNING || s.now <= 0 || !speed_time_ok(s.now)) return -1;
+    if (s.state != KILN_STATION_STATE_RUNNING || s.now <= 0 || !cycle_time_ok(s.now)) return -1;
     if (s.start > INT64_MAX - s.duration) return -1;
     const int64_t end = s.start + s.duration;
     return end <= s.now ? 0 : end - s.now;  // now > 0: no overflow
 }
-// The cycle's length at a factor: D / f, as nanoseconds (D when f is not a usable factor).
-inline int64_t speed_duration(int64_t d, double f) {
-    if (d <= 0 || !(f > 0.0) || f == 1.0) return d;
-    const double v = static_cast<double>(d) / f;
-    if (v >= static_cast<double>(kSpeedMaxLeft)) return kSpeedMaxLeft;
-    return static_cast<int64_t>(v + 0.5);
+// What KILN_STATION_SET_TIME_LEFT writes: recipeStart' = now + left - D (Running) or recipePauseDuration' = D - left (Paused),
+// left in [0, kMaxTimeLeft]. ok false: no cycle whose time counts (OutputFull: its time is up), no clock, a saturated time.
+struct TimeLeftWrite {
+    bool ok = false;
+    bool pause = false;  // the field: recipePauseDuration (else recipeStart)
+    int64_t value = 0;
+};
+inline TimeLeftWrite time_left_write(const CycleSeen& s, int64_t left) {
+    TimeLeftWrite w;
+    if (s.running == 0 || s.duration <= 0 || !cycle_time_ok(s.start) || !cycle_time_ok(s.pause)) return w;
+    left = std::clamp<int64_t>(left, 0, kMaxTimeLeft);
+    if (s.state == KILN_STATION_STATE_RUNNING) {
+        if (s.now <= 0 || !cycle_time_ok(s.now) || s.now > INT64_MAX - kMaxTimeLeft) return w;
+        w.value = s.now + left - s.duration;
+        if (w.value == s.now) --w.value;  // never the step's time: that is how a game start reads (cycle_started)
+    } else if (s.state == KILN_STATION_STATE_PAUSED) {
+        w.pause = true;
+        w.value = s.duration - left;
+    } else {
+        return w;
+    }
+    w.ok = true;
+    return w;
+}
+// KILN_STATION_EV_CYCLE_STARTED, seen in the Pre after the step (now = that step's program time): Running with recipeStart ==
+// now, a start the last look did not see. A resume sets recipeStart = now - recipePauseDuration (not now, unless it had not
+// run at all); a SET_TIME_LEFT write is never the step's time (time_left_write moves it 1 ns).
+inline bool cycle_started(uint8_t state, uint32_t running, int64_t start_before, int64_t start, int64_t now) {
+    return state == KILN_STATION_STATE_RUNNING && running != 0 && now > 0 && start == now && start != start_before;
 }
 
 }  // namespace kitems::stations

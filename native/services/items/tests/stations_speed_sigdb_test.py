@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""0.2.0-dev.32.37 (per-base production speed): qualify stations.speed (sigdb server.d/stations.json, shared by the client)
+"""0.2.0-dev.32.37 (a station cycle's time, Stations.SetTimeLeft): qualify stations.time_left (sigdb server.d/stations.json, shared by the client)
 on static copies of the game's executables: the files are read, never run. Give any number of --exe; each must be a build
 this test knows (its sha256), every one given is checked.
 
@@ -48,7 +48,7 @@ def doc_for(side):
     parts = {name: doc for name, doc, _ in compose(side)}
     st, gp = parts['stations.json'], parts['gameplay.json']
     doc = {'symbols': copy.deepcopy(st['symbols']), 'constants': copy.deepcopy(st['constants']),
-           'features': {'speed': copy.deepcopy(st['features']['stations.speed'])}}
+           'features': {'speed': copy.deepcopy(st['features']['stations.time_left'])}}
     for k in ('gameplay/ProgramTime',):
         if k in gp['symbols']:
             doc['symbols'][k] = copy.deepcopy(gp['symbols'][k])
@@ -89,7 +89,7 @@ def main():
         image = Image(path)
         doc, gp = doc_for(side)
         found, consts, features = Resolver(image, doc).run()
-        check(features['speed'], f'{tag}: stations.speed resolves')
+        check(features['speed'], f'{tag}: stations.time_left resolves')
         check(found['stations/FactoryStationUpdate']['rva'] == update, f'{tag}: factory_station = {update:#x}')
         check(found['stations/FactoryPause']['rva'] == pause, f'{tag}: its pause = {pause:#x}')
         check(found['stations/FactoryResume']['rva'] == resume, f'{tag}: its resume = {resume:#x}')
@@ -120,7 +120,7 @@ def main():
         bad[store + 3] = 0x50
         image.img = bytes(bad)
         _, _, off = Resolver(image, doc).run()
-        check(not off['speed'], f'{tag}: a pause that stores elsewhere leaves stations.speed off')
+        check(not off['speed'], f'{tag}: a pause that stores elsewhere leaves stations.time_left off')
     print(f'{checks} checks passed')
 
 

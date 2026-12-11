@@ -1,41 +1,29 @@
 // SPDX-License-Identifier: MIT
-// Per-base production speed lab test (0.2.0-dev.32.37), player-free (a dedicated server with a save that has a base, such as
-// labs/dev29-sc2/savegame (the plain lab2 save has none): one
-// base). Places a charcoal kiln and a Magic chest in the base, loads the kiln, and times its cycles (StationCraftedEvent,
-// wall clock) against the recipe's duration at the world's speed (StationRecipe.Duration x the world's factor, as
-// StationInfo.Duration reports it with no base factor):
-//   S1 at a base factor of 4 a cycle takes a quarter;
-//   S2 the factor goes 4 -> 2 halfway through a cycle: the time left doubles (the cycle takes 3/8 of the world's);
-//   S3 at 0.5 a cycle reports twice the time and starts at 0 % (not waited out);
-//   S4 the read-back (by the base's id and by its altar's id) and StationInfo.SpeedFactor; clearing goes back to 1;
-//   S5 (review 12-11) StationInfo.TimeLeft; then a cycle at 0.25 is left running with the factor set; at the next autosave its
-//      position and time left go to save-phase.json in the mod's data folder ("AUTOSAVED") and the driver kills the server
-//      (kill -9: no shutdown save);
-//   P2 (the next start, stage "crash"): the same kiln after the load has the autosave's time left (the save keeps Kiln's moved
-//      recipeStart); then a fresh cycle at 0.25 ("SIGINT-READY"), its time left at the mods' unload goes to the file, and the
-//      driver stops the server (SIGINT: the mods unload, then the game's shutdown save);
-//   P3 (stage "sigint"): the kiln's time left is the unload's at the world's speed (Kiln gave the cycle back its world-speed
-//      time, share done kept, before the shutdown save), and the cycle ends when TimeLeft said.
+// Lab test of a station cycle's time (0.2.0-dev.32.37): Stations.SetTimeLeft, StationInfo.TimeLeft and StationCycleStartedEvent,
+// and a per-base speed built on them as a mod would (docs/kiln/services/stations.md "A cycle's time"). Player-free: a dedicated
+// server with a save that has a base (labs/dev29-sc2/savegame). Places a charcoal kiln and a Magic chest in the base, loads the
+// kiln, and times its cycles (StationCraftedEvent, wall clock) against the recipe's duration at the world's speed:
+//   T1 the game starts a cycle: StationCycleStartedEvent with the recipe, the base and a time left of about the whole cycle;
+//   T2 SetTimeLeft(10 s) on that running cycle: TimeLeft reads 10 s and the cycle ends 10 s later;
+//   T3 a per-base speed of 4, the mod's own: on each start SetTimeLeft(TimeLeft / 4): a whole cycle takes a quarter;
+//   T4 SetTimeLeft on a stopped kiln is refused (no cycle), a negative time throws.
 using System.Diagnostics;
-using System.Text.Json;
 using Kiln;
 
 namespace StationSpeedTest;
 
 public sealed class StationSpeedTestMod : Mod
 {
-    private const string Logs = "Material_T1_Wood_Logs", Charcoal = "Material_T1_Charcoal";
+    private const string Charcoal = "Material_T1_Charcoal";
     private const string KilnTemplate = "T1_Charcoal_Kiln_Factory", MagicChest = "Prop_Decoration_T1_Storage_24_Magic";
     private static readonly BuildOptions InBases = new() { Flags = BuildFlags.InBases };
     private int _pass, _fail;
     private readonly List<EntityId> _placed = new();
     private readonly List<double> _crafted = new();  // wall-clock seconds of each cycle's end
+    private readonly List<(double At, StationCycleStartedEvent Event)> _started = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private EntityId _kiln;
-    private bool _keep;  // S5 leaves the kiln and the chest for the restart
-    private string PhaseFile => Path.Combine(Context.DataDirectory, "save-phase.json");
-
-    private sealed record SavePhase(string Stage, double X, double Y, double Z, double LeftSeconds, double WorldSeconds, double Factor);
+    private double _factor = 1;  // the mod's own per-base speed (T3)
 
     private void Info(string s) => Log.Info($"station-speed-test: INFO {s}");
 
@@ -68,8 +56,6 @@ public sealed class StationSpeedTestMod : Mod
         return true;
     }
 
-    private static ItemId Id(string item) => new(Content.Items.Get(item)?.Id ?? throw new InvalidOperationException($"no item {item}"));
-
     private async Task<EntityId> Place(string template, WorldPosition at)
     {
         EntityId e;
@@ -91,19 +77,13 @@ public sealed class StationSpeedTestMod : Mod
             var sw = Stopwatch.StartNew();
             while (!(Spawn.WorldRunning && Build.Available && Stations.Available) && sw.Elapsed.TotalSeconds < 240) await Context.Scheduler.NextTick();
             await Steps(150);
-            if (File.Exists(PhaseFile)) await AfterRestart();
-            else await Suite();
+            await Suite();
         }
         catch (Exception e)
         {
             Check(false, $"exception: {e}");
         }
-        if (_keep)
-        {
-            Log.Info($"station-speed-test done: {_pass} PASS, {_fail} FAIL (phase 1; the kiln runs on for the restart)");
-            return;
-        }
-        try { Bases.ClearProductionSpeedFactors(); } catch (Exception e) { Info($"clear: {e.Message}"); }
+        _factor = 1;
         foreach (var e in _placed)
             try { if (World.Exists(e)) Build.RemoveProp(e, InBases); }
             catch (Exception x) { Info($"remove {e}: {x.Message}"); }
@@ -119,8 +99,17 @@ public sealed class StationSpeedTestMod : Mod
 
     private async Task Suite()
     {
-        if (!Check(Capabilities.Is(Stations.SpeedCapability), $"{Stations.SpeedCapability} is available ({Capabilities.Why(Stations.SpeedCapability)})")) return;
-        Events.On<StationCraftedEvent>(e => { if (e.Station == _kiln) { _crafted.Add(_clock.Elapsed.TotalSeconds); Info($"event at {_clock.Elapsed.TotalSeconds:F2} s: {e}"); } });
+        if (!Check(Capabilities.Is(Stations.TimeLeftCapability), $"{Stations.TimeLeftCapability} is available ({Capabilities.Why(Stations.TimeLeftCapability)})")) return;
+        Events.On<StationCraftedEvent>(e => { if (e.Station == _kiln) { _crafted.Add(_clock.Elapsed.TotalSeconds); Info($"crafted at {_clock.Elapsed.TotalSeconds:F2} s"); } });
+        // the mod's per-base speed, built on the primitives: on each start, the time left divided by the factor
+        Events.On<StationCycleStartedEvent>(e =>
+        {
+            if (e.Station != _kiln) return;
+            _started.Add((_clock.Elapsed.TotalSeconds, e));
+            Info($"started at {_clock.Elapsed.TotalSeconds:F2} s: {e}");
+            if (_factor != 1 && e.TimeLeft is { } left) _ = Stations.SetTimeLeft(e.Station, left / _factor);
+        });
+        await Until(() => Bases.All.Count > 0, 90);  // the game's bases come a moment after the world runs
         var home = Bases.All.FirstOrDefault();
         if (!Check(home is not null, "a base in the lab save")) return;
         WorldPosition? spot = null;
@@ -135,172 +124,53 @@ public sealed class StationSpeedTestMod : Mod
         await Steps(40);
         var b = Bases.Of(_kiln);
         if (!Check(b is not null, $"the kiln stands in base {b?.Id}")) return;
-        var id = b!.Id;
-        var charcoal = Id(Charcoal);
-        var logs = Id(Logs);
+        var charcoal = new ItemId(Content.Items.Get(Charcoal)?.Id ?? 0);
         var recipe = Stations.RecipesOf(_kiln).Select(Stations.Recipe).FirstOrDefault(r => r is not null && r.Outputs.Any(o => o.Item == charcoal));
-        if (!Check(recipe is not null, $"the kiln's charcoal recipe: {recipe}")) return;
+        if (!Check(recipe is not null, $"the kiln's charcoal recipe 0x{recipe?.Id:x8}")) return;
         foreach (var i in Stations.ResolveInputs(recipe!.Id)) await Items.Give(magic, i.Item, i.Count * 20);
         await Stations.Stop(_kiln);
-        var sel = await Stations.Select(_kiln, recipe.Id, keepStopped: true, allowLocked: true);
-        var fill = await Stations.Fill(_kiln, new FillOptions { Crafts = 12 });
+        await Stations.Select(_kiln, recipe.Id, keepStopped: true, allowLocked: true);
+        await Stations.Fill(_kiln, new FillOptions { Crafts = 12 });
         await Steps(8);
-        var world = Stations.Read(_kiln)!;
-        var d = world.Duration.TotalSeconds;  // the world's speed, no base factor yet
-        Info($"select {sel.Status}, fill {fill.Status}: {world}; a cycle at the world's speed: {d:F2} s");
-        Check(world.SpeedFactor == 1.0 && d > 0, $"no base factor yet: SpeedFactor {world.SpeedFactor}, duration {d:F2} s");
+        var d = Stations.Read(_kiln)!.Duration.TotalSeconds;  // the world's speed
+        Info($"a cycle at the world's speed: {d:F2} s");
 
-        // S1: factor 4 for every cycle the kiln starts from now on
-        Bases.SetProductionSpeedFactor(id, 4.0);
-        Check(Math.Abs(Bases.ProductionSpeedFactor(id) - 4.0) < 1e-9, $"read back by the base's id: {Bases.ProductionSpeedFactor(id)}");
-        await Steps(40);  // the next Pre lists the kiln
-        Check(Math.Abs(Bases.ProductionSpeedFactor(b.Altars[0].Id) - 4.0) < 1e-9, $"read back by its altar's id: {Bases.ProductionSpeedFactor(b.Altars[0].Id)}");
+        // T4 first: a stopped kiln has no cycle; a negative time throws
+        var refused = await Stations.SetTimeLeft(_kiln, TimeSpan.FromSeconds(5));
+        Check(refused.Status == StationActionStatus.Refused, $"SetTimeLeft on a stopped kiln: {refused.Status} ({refused.Message})");
+        Check(Stations.Read(_kiln)!.TimeLeft is null, "a stopped kiln has no TimeLeft");
+        try { _ = Stations.SetTimeLeft(_kiln, TimeSpan.FromSeconds(-1)); Check(false, "a negative time left was taken"); }
+        catch (ArgumentOutOfRangeException) { Check(true, "a negative time left throws"); }
+
+        // T1: the game's start is an event
         await Stations.Resume(_kiln);
-        await Steps(5);
-        var s1 = Stations.Read(_kiln)!;
-        Info($"after resume: {s1} speed {s1.SpeedFactor} duration {s1.Duration.TotalSeconds:F2} s");
-        Check(s1.IsRunning && s1.SpeedFactor == 4.0 && Math.Abs(s1.Duration.TotalSeconds - d / 4) < 0.05 && s1.Progress < 0.1,
-            $"the new cycle runs at 4: SpeedFactor {s1.SpeedFactor}, Duration {s1.Duration.TotalSeconds:F2} s, Progress {s1.Progress:P1}");
-        var t0 = await NextCraft(0, d);  // the first cycle (started at 4) ends
-        var t1 = await NextCraft(1, d);  // and a whole cycle at 4
+        await Until(() => _started.Count > 0, 10);
+        var s1 = _started.Count > 0 ? _started[^1].Event : null;  // the resume's start (a fill may start one the stop then ends)
+        Check(s1 is not null && s1.Recipe == recipe.Id && s1.Base == b.Id && s1.TimeLeft is { } l1 && Math.Abs(l1.TotalSeconds - d) < 1.0,
+            $"StationCycleStartedEvent: recipe 0x{s1?.Recipe:x8}, base {s1?.Base}, TimeLeft {s1?.TimeLeft?.TotalSeconds:F2} s (cycle {d:F2} s)");
+
+        // T2: SetTimeLeft on the running cycle
+        await Steps(25);
+        var nStarted = _started.Count;
+        var set = await Stations.SetTimeLeft(_kiln, TimeSpan.FromSeconds(10));
+        var tSet = _clock.Elapsed.TotalSeconds;
+        var r2 = Stations.Read(_kiln)!;
+        Check(set.Status == StationActionStatus.Done && r2.TimeLeft is { } l2 && Math.Abs(l2.TotalSeconds - 10) < 0.5,
+            $"SetTimeLeft(10 s): {set.Status}, TimeLeft {r2.TimeLeft?.TotalSeconds:F2} s, Progress {r2.Progress:P1}");
+        var end2 = await NextCraft(0, 30);
+        Check(!double.IsNaN(end2) && Math.Abs(end2 - tSet - 10) < 1.0, $"the cycle ended {end2 - tSet:F2} s after the write (10 s)");
+        await Until(() => _started.Count > nStarted, 5);  // the event comes in the step after the game's start
+        Check(_started.Count == nStarted + 1 && _started[^1].At >= end2 - 0.5 && _started[^1].At - end2 < 1,
+            $"the next cycle's start is an event too, {(_started.Count > nStarted ? _started[^1].At - end2 : double.NaN):F2} s after the craft; the write was not taken for a start ({_started.Count - nStarted} event(s) since the write)");
+
+        // T3: a per-base speed of 4, the mod's own: on each start, TimeLeft / 4
+        _factor = 4;
+        var n0 = _crafted.Count;
+        var t0 = await NextCraft(n0, d + 5);       // the cycle running now ends at its own time
+        var t1 = await NextCraft(n0 + 1, d / 4 + 5);  // the next one started at 4
         var c1 = t1 - t0;
-        Check(!double.IsNaN(c1) && Math.Abs(c1 - d / 4) < Math.Max(1.0, d / 4 * 0.1), $"a whole cycle at 4 took {c1:F2} s (world {d:F2} s, expected {d / 4:F2} s)");
-
-        // S2: halfway through the next cycle the factor goes to 2: the time left doubles
-        await Until(() => _clock.Elapsed.TotalSeconds >= t1 + d / 8, d);
-        var mid = Stations.Read(_kiln)!;
-        Info($"halfway: progress {mid.Progress:P1}");
-        Bases.SetProductionSpeedFactor(id, 2.0);
-        await Steps(40);
-        var after2 = Stations.Read(_kiln)!;
-        Check(after2.SpeedFactor == 2.0 && Math.Abs(after2.Progress - mid.Progress) < 0.1,
-            $"the running cycle now runs at 2, its share done kept: {mid.Progress:P1} -> {after2.Progress:P1}");
-        var t2 = await NextCraft(2, d);
-        var c2 = t2 - t1;
-        Check(!double.IsNaN(c2) && Math.Abs(c2 - 3 * d / 8) < Math.Max(1.0, 3 * d / 8 * 0.1), $"that cycle took {c2:F2} s (expected 1/8 + 2/8 of {d:F2} s = {3 * d / 8:F2} s)");
-
-        // S3: slower than the world, right after a cycle began at 2: it reports twice the world's time and stays near 0 %
-        await Steps(5);
-        var s2b = Stations.Read(_kiln)!;
-        Bases.SetProductionSpeedFactor(id, 0.5);
-        await Steps(40);
-        var s3 = Stations.Read(_kiln)!;
-        Info($"at 0.5: {s3} speed {s3.SpeedFactor} duration {s3.Duration.TotalSeconds:F2} s progress {s2b.Progress:P1} -> {s3.Progress:P1}");
-        Check(s3.IsRunning && s3.SpeedFactor == 0.5 && Math.Abs(s3.Duration.TotalSeconds - 2 * d) < 0.05 && Math.Abs(s3.Progress - s2b.Progress) < 0.05,
-            $"a cycle at 0.5: Duration {s3.Duration.TotalSeconds:F2} s (2 x {d:F2}), its share done kept ({s2b.Progress:P1} -> {s3.Progress:P1})");
-
-        // S4: clearing the mod's value gives the cycle back the world's time left
-        Bases.ClearProductionSpeedFactor(id);
-        await Steps(40);
-        var s4 = Stations.Read(_kiln)!;
-        Check(Bases.ProductionSpeedFactor(id) == 1.0 && s4.SpeedFactor == 1.0 && Math.Abs(s4.Duration.TotalSeconds - d) < 0.05,
-            $"cleared: read back {Bases.ProductionSpeedFactor(id)}, the cycle at {s4.SpeedFactor}, Duration {s4.Duration.TotalSeconds:F2} s");
-        Check(s4.TimeLeft is { } l4 && Math.Abs(l4.TotalSeconds - s4.Duration.TotalSeconds * (1 - s4.Progress)) < 0.5,
-            $"TimeLeft {s4.TimeLeft?.TotalSeconds:F2} s = Duration x (1 - Progress) at the game's own speed");
-        await Stations.Stop(_kiln);
-        await Steps(5);
-        Check(Stations.Read(_kiln)!.TimeLeft is null, $"a stopped kiln has no TimeLeft ({Stations.Read(_kiln)!.TimeLeft})");
-
-        // S5: a cycle at 0.25 runs on; the next autosave keeps it; the driver then kills the server (no shutdown save)
-        await StartSlowCycle(id, d, "S5");
-        _stage = "crash";
-        Log.Info("station-speed-test: SAVE-READY (waiting for an autosave)");
-    }
-
-    // A fresh cycle at 0.25 (the factor stays set): its time left is checked against the time since the resume.
-    private async Task StartSlowCycle(BaseId id, double d, string tag)
-    {
-        await Stations.Stop(_kiln);
-        Bases.SetProductionSpeedFactor(id, 0.25);
-        await Steps(40);
-        await Stations.Resume(_kiln);
-        var since = Stopwatch.StartNew();
-        await Steps(25 * 10);
-        var s5 = Stations.Read(_kiln)!;
-        var expect = 4 * d - since.Elapsed.TotalSeconds;
-        Check(s5.IsRunning && s5.SpeedFactor == 0.25 && s5.TimeLeft is { } l5 && Math.Abs(l5.TotalSeconds - expect) < 1.5,
-            $"{tag}: a cycle at 0.25 {since.Elapsed.TotalSeconds:F1} s in: TimeLeft {s5.TimeLeft?.TotalSeconds:F2} s (expected {expect:F1} s), Progress {s5.Progress:P1}");
-        _world = d;
-        _keep = true;
-        Events.On<WorldSavedEvent>(OnSaved);
-    }
-
-    private double _world;
-    private string _stage = "";   // what the next start checks: "crash" (an autosave, then kill -9) or "sigint" (lab.sh stop)
-    private bool _autosaved;
-
-    private void OnSaved(WorldSavedEvent e)
-    {
-        if (_stage != "crash" || _autosaved || !e.Success || e.Reason != SaveReason.Autosave || Stations.Read(_kiln) is not { } k) return;
-        _autosaved = true;
-        WritePhase(k, k.TimeLeft?.TotalSeconds ?? -1);
-        Log.Info($"station-speed-test: AUTOSAVED revision {e.Revision}: the kiln had {k.TimeLeft?.TotalSeconds:F2} s left at 0.25 (kill the server now)");
-    }
-
-    public override void OnUnload()
-    {
-        // a server stop (SIGINT): the time left at the mods' unload, before Kiln gives the cycle back its world-speed time
-        if (_stage == "sigint" && !_kiln.IsNone && Stations.Read(_kiln) is { } k)
-        {
-            WritePhase(k, k.TimeLeft?.TotalSeconds ?? -1);
-            Log.Info($"station-speed-test: UNLOAD the kiln had {k.TimeLeft?.TotalSeconds:F2} s left at 0.25");
-        }
-    }
-
-    private void WritePhase(StationInfo k, double left)
-    {
-        var phase = new SavePhase(_stage, k.Position.X, k.Position.Y, k.Position.Z, left, _world, 0.25);
-        Directory.CreateDirectory(Context.DataDirectory);
-        File.WriteAllText(PhaseFile, JsonSerializer.Serialize(phase));
-    }
-
-    // After a restart: "crash" (kill -9 after an autosave: the autosave has Kiln's moved start) or "sigint" (a server stop: the
-    // mods unload first, Kiln gives the cycle back the world's speed with its share done kept, then the game's shutdown save)
-    private async Task AfterRestart()
-    {
-        var phase = JsonSerializer.Deserialize<SavePhase>(File.ReadAllText(PhaseFile))!;
-        File.Delete(PhaseFile);
-        Info($"after the restart: {JsonSerializer.Serialize(phase)}");
-        StationInfo? kiln = null;
-        await Until(() =>
-        {
-            foreach (var e in Stations.All())
-                if (Stations.Read(e) is { } i && i.Template == KilnTemplate && Math.Abs(i.Position.X - phase.X) < 0.5 &&
-                    Math.Abs(i.Position.Y - phase.Y) < 0.5 && Math.Abs(i.Position.Z - phase.Z) < 0.5)
-                {
-                    kiln = i;
-                    return true;
-                }
-            return false;
-        }, 60);
-        if (!Check(kiln is not null, $"{phase.Stage}: the kiln is back after the restart")) return;
-        _kiln = kiln!.Entity;
-        _placed.Add(_kiln);  // removed at the end (the Magic chest S5 left stays in the lab's save)
-        var t0 = _clock.Elapsed.TotalSeconds;
-        Info($"the kiln after the load: {kiln} speed {kiln.SpeedFactor} duration {kiln.Duration.TotalSeconds:F2} s progress {kiln.Progress:P1} left {kiln.TimeLeft?.TotalSeconds:F2} s");
-        var left = kiln.TimeLeft?.TotalSeconds ?? double.NaN;
-        // the world's clock runs from the load to this read (some seconds), not while the server is down
-        var expect = phase.Stage == "crash" ? phase.LeftSeconds : phase.LeftSeconds * phase.Factor;
-        Check(kiln.IsRunning && left <= expect + 1 && left >= expect - 45,
-            phase.Stage == "crash"
-                ? $"crash: the autosave kept Kiln's moved start: {left:F1} s left after the load, {expect:F1} s at the autosave (the world's whole cycle is {phase.WorldSeconds:F0} s)"
-                : $"sigint: the mods' unload gave the cycle the world's speed before the shutdown save: {left:F1} s left after the load, {phase.LeftSeconds:F1} s at 0.25 = {expect:F1} s at 1 at the unload");
-        Check(kiln.SpeedFactor == 1.0, $"{phase.Stage}: Kiln has no record of it this session: SpeedFactor {kiln.SpeedFactor} (TimeLeft is the true time)");
-        if (phase.Stage == "crash")
-        {
-            // and now a server stop: a fresh cycle at 0.25, then the driver stops the server (SIGINT)
-            var b = Bases.Of(_kiln);
-            if (!Check(b is not null, "the kiln is still in its base")) return;
-            await StartSlowCycle(b!.Id, phase.WorldSeconds, "P2");
-            _stage = "sigint";
-            Log.Info("station-speed-test: SIGINT-READY");
-            return;
-        }
-        Events.On<StationCraftedEvent>(e => { if (e.Station == _kiln) { _crafted.Add(_clock.Elapsed.TotalSeconds); Info($"event at {_clock.Elapsed.TotalSeconds:F2} s: {e}"); } });
-        if (double.IsNaN(left)) return;
-        var end = await NextCraft(0, left + 30);
-        Check(!double.IsNaN(end) && Math.Abs(end - t0 - left) < Math.Max(2.0, left * 0.03),
-            $"sigint: the cycle ended {end - t0:F1} s after the load's read (TimeLeft said {left:F1} s)");
+        Check(!double.IsNaN(c1) && Math.Abs(c1 - d / 4) < Math.Max(1.0, d / 4 * 0.1), $"a cycle at the mod's factor 4 took {c1:F2} s (world {d:F2} s, expected {d / 4:F2} s)");
+        _factor = 1;
         await Stations.Stop(_kiln);
     }
 }
