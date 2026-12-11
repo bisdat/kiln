@@ -171,6 +171,9 @@ public sealed class TablesTests
         ["P:Kiln.Map.GameMarkersAvailable"] = "kiln.map's state read (its hover flag, map.hover in its reason), no row lookup",
         ["P:Kiln.Map.LayersAvailable"] = "a client check and the kiln.ui table's version (MapLayersRuntime.Available), no row the scan can show",
         ["P:Kiln.Vfx.MoveAvailable"] = "one answer on each side: the relay's listeners on the server, kiln.vfx's move on a client",
+        // 0.2.0-dev.32.37's (rel3237: pad-rumble-251): service and library checks; the APIs they answer carry no capability row
+        ["P:Kiln.PadRumble.Available"] = "a client check, kiln.ui.input's rumble slots and a loaded XInput library, no row lookup",
+        ["P:Kiln.Audio.GamepadVibrationAvailable"] = "a client check, kiln.audio's vibration report and the game's call found (its own status), no row lookup",
     };
 
     [Fact]
