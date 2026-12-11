@@ -372,6 +372,38 @@ public sealed class GearStatsTests
         }
     }
 
+    [Fact]
+    public void A_bow_block_s_extra_arrows_go_to_its_shots_through_the_release_hook_while_one_has_some()
+    {
+        var was = (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SubscribeRelease);
+        var subscribed = new List<ReleaseHandler>();
+        var disposed = 0;
+        try
+        {
+            BlockRuntime.Host = new RowsHost();
+            GearRuntime.ServerHere = () => true;
+            GearRuntime.SubscribeRelease = h => { subscribed.Add(h); return new Off(() => disposed++); };
+            var mod = NewMod();
+            GearRuntime.AddExtraArrows(mod, "gear-test.it", 2);
+            GearRuntime.Ready(mod, new JsonObject(), p => Assert.Fail(p));
+            GearRuntime.Ready(mod, new JsonObject(), p => Assert.Fail(p));
+            Assert.Single(subscribed);   // once, while some bow has extra arrows
+            GearRuntime.Forget(mod);
+            Assert.Equal(1, disposed);   // and off with the last of them
+            GearRuntime.ServerHere = () => false;   // a game that only joined: the server shoots them
+            GearRuntime.AddExtraArrows(mod, "gear-test.it", 2);
+            GearRuntime.Ready(mod, new JsonObject(), p => Assert.Fail(p));
+            Assert.Single(subscribed);
+            GearRuntime.Forget(mod);
+        }
+        finally
+        {
+            (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SubscribeRelease) = was;
+        }
+    }
+
+    private sealed class Off(Action off) : IDisposable { public void Dispose() => off(); }
+
     // ---- the items registry --------------------------------------------------------------------------------------------
 
 #pragma warning disable KILNX031

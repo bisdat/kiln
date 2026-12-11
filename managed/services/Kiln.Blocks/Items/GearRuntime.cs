@@ -5,7 +5,9 @@
 //    own list and makes the same one again.
 //  - attackSpeed: the item's factor of Kiln.ActionSpeed (ActionSpeed.SetItem), as the mod's own value, where a server world runs (a dedicated
 //    server, a host); a game that only joined gets the server's rates through ActionSpeed's relay.
-//  - extraArrows: the bow's extra arrows, kept by item id for the release hook that shoots them (Combat.OnRelease, lane attr-custom).
+//  - extraArrows: the bow's extra arrows, by item id: one Combat.OnRelease handler (server worlds: a dedicated server, a host) adds them to the
+//    shot's own arrow, free and fanned out, while any bow block has some. The handler reads an immutable snapshot (no lock, no allocation on
+//    the game's worker threads).
 using System.Text.Json.Nodes;
 
 namespace Kiln;
@@ -21,6 +23,12 @@ internal static class GearRuntime
     private static readonly List<Speed> Speeds = new();
     private static readonly Dictionary<string, (ModBlocks Mod, int Count)> ExtraByName = new(StringComparer.Ordinal);
     private static readonly Dictionary<uint, (ModBlocks Mod, int Count)> ExtraById = new();
+    private static volatile Dictionary<uint, int> _extraSnapshot = new();   // what the release handler reads (replaced whole)
+    private static IDisposable? _release;
+    /// <summary>The extra arrows' yaw step in degrees (ReleaseEvent.Spread): each extra a little to either side of the shot.</summary>
+    internal const float ExtraArrowSpread = 4f;
+    /// <summary>Subscribes the release handler (tests replace it; null: none).</summary>
+    internal static Func<ReleaseHandler, IDisposable?> SubscribeRelease = handler => Combat.OnRelease(handler);
 
     /// <summary>A server world may run in this process: a dedicated server, or a game that hosts (tests set it).</summary>
     internal static Func<bool> ServerHere = () => !BlocksBridge.IsClient || Client.IsHosting;
@@ -55,7 +63,7 @@ internal static class GearRuntime
     /// <summary>The extra arrows a bow block gives its shots, by the bow's item id (0: none). Any thread.</summary>
     internal static int ExtraArrowsOf(uint item)
     {
-        lock (Gate) return ExtraById.TryGetValue(item, out var n) ? n.Count : 0;
+        return _extraSnapshot.TryGetValue(item, out var n) ? n : 0;
     }
 
     /// <summary>The mod reloads or is gone: its values go.</summary>
@@ -69,7 +77,9 @@ internal static class GearRuntime
             foreach (var name in ExtraByName.Where(e => ReferenceEquals(e.Value.Mod, mod)).Select(e => e.Key).ToList()) ExtraByName.Remove(name);
             // only this mod's bows: another mod's keep their extra arrows until its own next pass
             foreach (var id in ExtraById.Where(e => ReferenceEquals(e.Value.Mod, mod)).Select(e => e.Key).ToList()) ExtraById.Remove(id);
+            Publish();
         }
+        Release(_ => { });   // the release handler goes with the last bow that had extra arrows
         foreach (var s in gone)
             if (s.Applied != 0)
             {
@@ -90,7 +100,9 @@ internal static class GearRuntime
             speeds = Speeds.Where(s => ReferenceEquals(s.Mod, mod)).ToList();
             foreach (var (name, (owner, count)) in ExtraByName)
                 if (ReferenceEquals(owner, mod) && BlockRuntime.Host.ItemId(name) is { } id) ExtraById[id] = (owner, count);
+            Publish();
         }
+        Release(problem);
         foreach (var (item, rows) in merges)
         {
             if (BlockRuntime.Host.ItemRows(item) is not { } have) continue;   // not there yet: the next pass
@@ -111,6 +123,42 @@ internal static class GearRuntime
                 problem($"{s.Item}: attackSpeed: {e.Message}");
             }
         }
+    }
+
+    // the handler's snapshot (under Gate)
+    private static void Publish() => _extraSnapshot = ExtraById.Where(e => e.Value.Count > 0).ToDictionary(e => e.Key, e => e.Value.Count);
+
+    /// <summary>The release handler on while some bow has extra arrows and a server world may run here; off when none is left.</summary>
+    private static void Release(Action<string> problem)
+    {
+        IDisposable? off = null;
+        bool subscribe;
+        var want = _extraSnapshot.Count > 0 && ServerHere();
+        lock (Gate)
+        {
+            if (!want && _release != null) (off, _release) = (_release, null);
+            subscribe = want && _release == null;
+        }
+        off?.Dispose();
+        if (!subscribe) return;
+        try
+        {
+            var sub = SubscribeRelease(OnRelease);
+            lock (Gate) _release = sub;
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+        {
+            problem($"extraArrows: the bows shoot as the game's do: {e.Message}");
+        }
+    }
+
+    /// <summary>A bow block's shot: its own arrow (not a Multi Shot skill's, not a template's) gets the bow's extra arrows, free.</summary>
+    internal static void OnRelease(ref ReleaseEvent e)
+    {
+        if (!e.IsOwnProjectile || e.IsSkillGated || !e.IsProjectile) return;
+        if (!_extraSnapshot.TryGetValue(e.Weapon.Value, out var extra) || extra <= 0) return;
+        e.Count += extra;
+        e.Spread = ExtraArrowSpread;
     }
 
     /// <summary>The item's rows with the block's: a row of the same id takes the block's value (and format and sign), the others stay in their

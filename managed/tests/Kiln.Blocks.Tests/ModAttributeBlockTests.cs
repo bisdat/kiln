@@ -128,6 +128,65 @@ public sealed class ModAttributeBlockTests : IDisposable
         Assert.True(Holds(mod, _echo.Guid), listing);
     }
 
+    // attr-gear review: a weapon's bonus (WeaponStats.Bonus, the shared Bonuses()) routes a mod attribute the same way: the wielder's
+    // program applies it while the weapon is held, no empty config, its game bonuses still configs with their rows
+    [Fact]
+    public void A_weapon_with_a_mod_attribute_bonus_runs_a_worn_program_and_keeps_its_game_bonuses()
+    {
+        var mod = new ModBlocks(Mod, 1) { ManifestClients = "mod" };
+        var j = Compiler.Lower(mod, "echo-sword", new WeaponBlock
+        {
+            Name = "Echo Sword", Class = WeaponClass.Sword,
+            Stats = new WeaponStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08, [EquipBonus.Of(_echo)] = 0.1 } },
+        }).Low.Json;
+        var text = j.ToJsonString();
+        Assert.Contains("impactValues.0x7a1297c6", text);
+        Assert.DoesNotContain("\"impactValues.\"", text);
+        Assert.NotNull(j["onHitProgram"]);
+        var listing = Listing(mod);
+        Assert.Contains("applyAttributeValue(", listing);
+        Assert.Contains("revertApplyAttributeValue(", listing);
+        Assert.True(Holds(mod, _echo.Guid), listing);
+        Assert.DoesNotContain(_echo.Guid.ToString(), j["rowMerge"]?.ToJsonString() ?? "");   // no tooltip row: the line is Kiln's
+    }
+
+    [Fact]
+    public void A_wand_with_a_mod_attribute_bonus_runs_a_worn_program()
+    {
+        var mod = new ModBlocks(Mod, 1) { ManifestClients = "mod" };
+        var j = Compiler.Lower(mod, "echo-wand", new WandBlock
+        {
+            Name = "Echo Wand",
+            Stats = new WeaponStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(_rage)] = 3 } },
+            Primary = new WandAttack { Cast = new CastBlock { ManaCost = 5 }, Delivery = new ProjectileBlock { Speed = 40, OnHit = [new EffectBlock { Damage = Damage.Fire(10) }] } },
+        }).Low.Json;
+        Assert.DoesNotContain("\"impactValues.\"", j.ToJsonString());
+        Assert.NotNull(j["onHitProgram"]);
+        Assert.True(Holds(mod, _rage.Guid), Listing(mod));
+    }
+
+    // the items registry sets the game's item configs: a mod attribute on a game item is refused in words, never an empty config
+#pragma warning disable KILNX031
+    [Fact]
+    public void The_items_registry_refuses_a_mod_attribute_in_words()
+    {
+        var item = new Kiln.Registry.ItemEntry(new Kiln.Registry.RegistryId("game:weapon_t1_1h_sword_01"), new NoCells());
+        var e = Assert.Throws<ArgumentException>(() => item.Bonus(EquipBonus.Of(_echo), 0.1));
+        Assert.Contains("mod's own attribute", e.Message);
+        Assert.Null(item.Bonus(EquipBonus.Of(_echo)));
+    }
+
+    private sealed class NoCells : Kiln.Registry.IRegistryCells
+    {
+        public bool TryGet(int field, int index, out object? value) { value = null; return false; }
+        public void Set(int field, int index, object? value) => throw new InvalidOperationException("no write expected");
+        public int Count(int listField) => 0;
+        public void ListOp(int listField, Kiln.Registry.RegistryListOp op, IReadOnlyList<object?> values) { }
+        public IReadOnlyList<Kiln.Registry.RegistryRawValue> MapCells(int mapField) => [];
+        public void SetKey(int mapField, string key, object? value) => throw new InvalidOperationException("no write expected");
+    }
+#pragma warning restore KILNX031
+
     [Fact]
     public void A_whole_attribute_refuses_a_fraction()
     {

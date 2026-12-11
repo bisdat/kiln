@@ -223,9 +223,10 @@ public sealed record WeaponStats : IBlock
     /// Null: the class's own speed. Since 0.2.0-dev.32.37.</summary>
     public double? AttackSpeed { get; init; }
 
-    /// <summary>A bow's extra arrows per shot, at no arrow cost: the game's own "Multishot" row shows it. Not a mechanism yet: Kiln keeps the
-    /// number by the bow's item, but no bow shoots more arrows for it until a per-weapon release hook reads it; for the game's bows raise a
-    /// release's count on the shot ability (the abilities registry's <c>releases[].count</c>). Since 0.2.0-dev.32.37.</summary>
+    /// <summary>A bow's extra arrows per shot, at no arrow cost, fanned out a little: the game's own "Multishot" row shows it. Kiln adds them to
+    /// the shot's own arrow through <see cref="Combat.OnRelease"/> where a server world runs (a dedicated server, a host); the arrows are the
+    /// server's, so every player sees them. A Multi Shot skill's arrows keep their own count. For the game's bows, raise a release's count on
+    /// the shot ability (the abilities registry's <c>releases[].count</c>). Since 0.2.0-dev.32.37.</summary>
     public int? ExtraArrows { get; init; }
 }
 

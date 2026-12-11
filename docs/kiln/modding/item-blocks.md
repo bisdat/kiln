@@ -141,6 +141,10 @@ unload puts the game's back ([Weapon numbers](#weapon-numbers) has the whole exa
 - **Sprint speed** is a share of the player's base of 8 metres per second (0.1: 10% faster); Kiln writes the game's sprint config (`Movement_Sprint`,
   in metres per second: 0.8) and the "Sprint Speed" row (10%). Before 0.2.0-dev.32.37 `SprintSpeed` wrote only the row's number and the speed
   stayed the starter's.
+- **A mod's own attribute** (`EquipBonus.Of(myAttribute)`, [attributes.md](../services/attributes.md)) has no config of the game's: on a
+  weapon or a piece of armour, Kiln's worn program for the item applies it to the wielder or wearer while it is held or worn and takes it
+  back when it is put away, and Kiln clients show a line for it in the tooltip. The items registry (`item.Bonus` on the game's own items)
+  sets the game's configs only: it refuses a mod attribute in words; give it with a block.
 - **When it applies**: at the next equip or hotbar switch, as for the game's gear. The effect is the server's; a Kiln player's tooltip follows
   through the content sync, a vanilla player's shows the starter's.
 
@@ -169,9 +173,9 @@ has takes the new number in its place, a new one goes after); a wand block says 
   run at the kind's multiplier times the weapon class's times the item's, clamped to 0.5..10. Kiln sets it as the mod's value where the world
   runs (a dedicated server, a host); players with Kiln get the rates from the server. The game's own "Attack Speed" number on a weapon is only
   shown (nothing reads it); the row follows this field.
-- **ExtraArrows** is not a mechanism yet: Kiln keeps the number by the bow's item and shows the Multishot row, but no bow shoots more arrows
-  for it until a per-weapon release hook reads it. Until then a bow shoots as the
-  game's do. For the game's bows today, raise a release's count or chance on the shot ability (below).
+- **ExtraArrows**: each shot of the bow's own arrow sends that many more, free and a few degrees apart, through Kiln's release hook
+  (`Combat.OnRelease`) where the world runs (a dedicated server, a host): the arrows are the server's, so every player sees them. A Multi
+  Shot skill's arrows keep their own count. For the game's bows, raise a release's count or chance on the shot ability (below).
 - **Wand multishot.** `WandMoves.Spread` (`"spread"`) is the game's spread shot, `Attack_Player_Wand_IceChain_spread_slow`: two bolts a little
   apart, each with half the attack's damage, as the game's spread wands do (their projectiles' AttackMod 0.5), and the Multishot row (+1).
   `WandAttack.Multishot` (`multishot`, 1..255) sends that many projectiles from each of the motion's shots, fanned out (up to 5 degrees a
