@@ -141,10 +141,13 @@ unload puts the game's back ([Weapon numbers](#weapon-numbers) has the whole exa
 - **Sprint speed** is a share of the player's base of 8 metres per second (0.1: 10% faster); Kiln writes the game's sprint config (`Movement_Sprint`,
   in metres per second: 0.8) and the "Sprint Speed" row (10%). Before 0.2.0-dev.32.37 `SprintSpeed` wrote only the row's number and the speed
   stayed the starter's.
-- **A mod's own attribute** (`EquipBonus.Of(myAttribute)`, [attributes.md](../services/attributes.md)) has no config of the game's: on a
-  weapon or a piece of armour, Kiln's worn program for the item applies it to the wielder or wearer while it is held or worn and takes it
-  back when it is put away, and Kiln clients show a line for it in the tooltip. The items registry (`item.Bonus` on the game's own items)
-  sets the game's configs only: it refuses a mod attribute in words; give it with a block.
+- **A mod's own attribute** (`EquipBonus.Of(myAttribute)`, [attributes.md](../services/attributes.md#item-bonuses-any-item-the-games-own-too))
+  is data on the item, as the game's configs are: on a weapon, a wand or a piece of armour, Kiln gives it to whoever has the item active,
+  exactly while the game's own bonuses of the item count (the weapon in hand, the armour worn, the arrows its weapon takes; not while broken
+  or disabled by a two-handed weapon), and Kiln clients show a line for it in the tooltip ("+15% Spell Echo"). The game's own items take it
+  the same way through the items registry: `item.Bonus(EquipBonus.Of(echo), 0.1)` sets it, `item.AddBonus(EquipBonus.Of(echo), 0.05)` adds
+  (two mods' adds stack); a data pack names it `configs.0x<the attribute's id>` ([items registry](registries/items.md)). Your mod's unload
+  takes its bonuses back. (Before the item bonuses of 0.2.0-dev.32.37 a block ran a small program for this; the API is the same.)
 - **When it applies**: at the next equip or hotbar switch, as for the game's gear. The effect is the server's; a Kiln player's tooltip follows
   through the content sync, a vanilla player's shows the starter's.
 

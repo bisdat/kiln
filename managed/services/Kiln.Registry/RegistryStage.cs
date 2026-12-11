@@ -515,6 +515,25 @@ public sealed class RegistryStage
                     stage._view[(registry, id, named)] = node?.DeepClone();
             }
         }
+        // 0.2.0-dev.32.37 (lane modattr-equip): a relative edit of one key ({"add": amount}), composed as a data pack's: over the key's
+        // value below (a game config's own; a mod attribute's bonus counts from 0); a key the entry lacks takes none (composition says so)
+        public void AddKey(int mapField, string key, double amount)
+        {
+            var spec = Field(mapField);
+            if (spec.Type != RegistryFieldType.Map || spec.ReadOnly) throw new ArgumentException("the registry field is not a writable raw map");
+            if (!RegistryRawMap.TryParseKey(key, out var k)) throw new ArgumentException("a raw map key is 0x and 8 hex digits", nameof(key));
+            if (!double.IsFinite(amount)) throw new ArgumentException("a registry number is finite", nameof(amount));
+            if (!stage.Writable(phase)) return;
+            if (stage._added.ContainsKey((registry, id))) throw new ArgumentException("an entry this callback adds has no raw map of its own yet");
+            key = RegistryRawMap.KeyText(k);
+            stage.Record(new JsonObject { ["registry"] = registry, ["select"] = id, ["field"] = spec.Path + "." + key, ["op"] = new JsonObject { ["add"] = amount } });
+            // its own later reads: the value this callback reads plus the amount (a key it has not read or set reads as before)
+            if (stage.Read(registry, id, spec.Path) is JsonObject map)
+            {
+                if (map[key] is JsonObject cell && cell["value"] is JsonValue v && v.TryGetValue<double>(out var was)) cell["value"] = was + amount;
+                else if (map[key] is null && spec.AddsKeys) map[key] = new JsonObject { ["kind"] = "float", ["value"] = amount };
+            }
+        }
         // A named field's value as the cell of each raw map key that is its place on this entry (the read marks the cell "field"),
         // in the maps this callback has read, so it reads one value through both names (raw maps: dev.32 R2d, review); a map read
         // later takes it in MapCells. Never a read of its own: a map that is not available leaves the field's edit as it was.

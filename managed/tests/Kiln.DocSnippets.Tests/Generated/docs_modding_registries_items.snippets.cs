@@ -4,7 +4,30 @@
 
 namespace DocSnippets.docs_modding_registries_items_1
 {
-#line 210 "docs/kiln/modding/registries/items.md"
+    using static DocSnippets.docs_modding_registries_items_1.Stubs;
+    internal static class Stubs
+    {
+        public static Kiln.Registry.RegistryStage registry => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 212 "docs/kiln/modding/registries/items.md"
+var echo = Attributes.Define("spell-echo", new() { DisplayName = "Spell Echo", Format = AttributeFormat.Percent });
+registry.Alter(stage =>
+{
+    stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(echo), 0.1);   // the game's sword: +10% Spell Echo in hand
+    stage.Items["game:armor_t2_warrior_tank_chest"].AddBonus(EquipBonus.Of(echo), 0.05);  // adds to what other mods gave the chest
+});
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_modding_registries_items_2
+{
+#line 236 "docs/kiln/modding/registries/items.md"
 [RegistryEntryPoints(RegistryEntryPoint.GameStart | RegistryEntryPoint.WorldLoad)]
 public sealed class Stacks : Mod
 {
@@ -25,9 +48,9 @@ public sealed class Stacks : Mod
 #line default
 }
 
-namespace DocSnippets.docs_modding_registries_items_2
+namespace DocSnippets.docs_modding_registries_items_3
 {
-    using static DocSnippets.docs_modding_registries_items_2.Stubs;
+    using static DocSnippets.docs_modding_registries_items_3.Stubs;
     internal static class Stubs
     {
         public static Kiln.Registry.RegistryStage stage => default!;
@@ -36,7 +59,7 @@ namespace DocSnippets.docs_modding_registries_items_2
     {
         public async Task Run()
         {
-#line 232 "docs/kiln/modding/registries/items.md"
+#line 258 "docs/kiln/modding/registries/items.md"
 stage.Items["game:weapon_t5_1h_wand_01_ice"].Overcharge = 0.4;
 stage.Items["game:weapon_t2_2h_bow_02"].DrawTime = 0.6;              // seconds; ChargeTime is the same value for staffs and spells
 stage.Items["game:weapon_t1_2h_greatsword_01"].AttackSpeed = 1.25;   // 25 % faster swings (kiln.combat's action speed)

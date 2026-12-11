@@ -3,6 +3,9 @@
 // (host-tested); this file is the glue: the service table, the six Before attachments on the game's attribute natives
 // (kiln.abilities native_attach, the way the shelter attaches to applyBuff), players leaving, and the Pre housekeeping.
 // Decision and evidence: /dev32/out/attr-custom/SPIKE.md (route H); docs: docs/kiln/services/attributes.md.
+// Item bonuses (lane modattr-equip): the table and the applier are modattr_equip.h (host-tested); here the players'
+// Equipment components are read each Pre (kiln.world, the layout from kiln.types) and kiln.internal.modbonus is published
+// for the items registry. Evidence: /dev32/out/modattr-equip/RE.md.
 #include <windows.h>
 
 #include <atomic>
@@ -16,8 +19,11 @@
 #include <string>
 #include <vector>
 
+#include "../owner_retire.h"
 #include "kiln_api.h"
 #include "modattr_core.h"
+#include "modattr_equip.h"
+#include "modbonus_internal.h"
 #include "services/kiln_abilities.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_combat_modattr.h"
@@ -30,6 +36,7 @@ void boot(const KilnApi* api, KilnOwner owner);
 void on_ready();
 void pre(uintptr_t world);
 void world_reset();
+void release_owner(KilnOwner owner);
 }  // namespace kc::modattr
 
 namespace {
@@ -62,6 +69,24 @@ constexpr uint64_t kSweepEvery = 64;       // about 2.5 s on a dedicated server
 
 std::mutex g_left_mu;
 std::vector<uint32_t> g_left;  // g_left_mu: players who left, cleared in the next Pre
+
+// ---- item bonuses (lane modattr-equip) ----
+equip::Items g_items;            // tick (copy(): any thread)
+equip::Applier g_applier;        // tick, under g_eq_mu (equipped() reads it from any thread)
+std::mutex g_eq_mu;
+equip::Layout g_eq;              // Equipment.equipmentImpacts as kiln.types reflects it (on_ready)
+bool g_eq_ok = false;            // on_ready: reflected and sane; without it nothing is applied
+uint32_t g_eq_hash = 0, g_sel_hash = 0;  // component hashes of Equipment, SlotSelection
+const KilnPlayersApi* g_players = nullptr;
+uint32_t g_player_slots = 16;    // player entities are slot + 1 (kiln.players status.slots, at most 64)
+std::vector<uint32_t> g_extra;   // tick: other holders (a SlotSelection outside the player slots), found every kFindEvery Pre
+constexpr uint64_t kFindEvery = 64;
+constexpr uint64_t kRegistryOwner = 0;  // the items registry's layer of the table (a mod's owner is never 0)
+std::mutex g_eq_detail_mu;
+std::string g_eq_detail = "no server world yet";  // g_eq_detail_mu
+std::atomic<bool> g_eq_on{false};
+std::mutex g_retired_mu;
+std::vector<KilnOwner> g_retired;  // g_retired_mu: owners the core revoked (a mod unloaded): their item bonuses go in the next Pre
 
 void logf(int32_t level, const char* fmt, ...) {
     char buf[512];
@@ -176,7 +201,11 @@ void drop_left() {
         std::lock_guard l(g_left_mu);
         left.swap(g_left);
     }
-    for (uint32_t e : left) g_store->clear(e);
+    for (uint32_t e : left) {
+        g_store->clear(e);
+        std::lock_guard l(g_eq_mu);
+        g_applier.forget(e);  // whoever has the id next is computed afresh (the row's generation moved too)
+    }
 }
 
 void KILN_CALL on_player(const KilnPlayerEvent* ev, void*) {
@@ -261,7 +290,7 @@ KilnResult KILN_CALL t_slots(KilnEntity e, uint32_t index, KilnModAttrValue* out
     const Table* t = g_table.load(std::memory_order_acquire);
     if (!t || index >= t->count) return KILN_ERR_NOT_FOUND;
     const Row* r = g_store->find(e);
-    out->own = r && r->active.load(std::memory_order_acquire) ? 1u : 0u;
+    out->own = r && r->holds() ? 1u : 0u;
     out->base = read_value(*t, r, index, kBase);
     out->multiplier = read_value(*t, r, index, kMult);
     out->adder = read_value(*t, r, index, kAdder);
@@ -311,7 +340,7 @@ uint32_t KILN_CALL t_changes(KilnModAttrChange* out, uint32_t capacity) {
 uint32_t KILN_CALL t_entities(KilnEntity* out, uint32_t capacity) {
     uint32_t n = 0;
     g_store->each([&](Row& r) {
-        if (!r.active.load(std::memory_order_acquire)) return;
+        if (!r.holds()) return;
         if (out && n < capacity) out[n] = r.entity.load(std::memory_order_acquire);
         ++n;
     });
@@ -339,6 +368,55 @@ KilnResult KILN_CALL t_status(KilnModAttrStatus* out) {
     return KILN_OK;
 }
 
+// ---- item bonuses ----
+KilnResult KILN_CALL t_item_bonus(KilnOwner owner, uint32_t item, uint32_t attribute, double value) {
+    if (!on_tick()) return KILN_ERR_WRONG_THREAD;
+    if (owner == kRegistryOwner || !item || !attribute || !std::isfinite(value)) return KILN_ERR_INVALID_ARGUMENT;
+    if (kiln::retire::gone(owner)) return KILN_ERR_REVOKED;  // a mod that unloaded gives no more (its queued bonuses arrive late)
+    return g_items.put(owner, item, attribute, value) ? KILN_OK : KILN_ERR_BUFFER_TOO_SMALL;
+}
+
+KilnResult KILN_CALL t_item_bonus_clear(KilnOwner owner) {
+    if (!on_tick()) return KILN_ERR_WRONG_THREAD;
+    if (owner == kRegistryOwner) return KILN_ERR_INVALID_ARGUMENT;
+    g_items.clear(owner);
+    return KILN_OK;
+}
+
+uint32_t KILN_CALL t_item_bonuses(uint32_t item, KilnModAttrItemBonus* out, uint32_t capacity, uint64_t* out_generation) {
+    if (on_tick() && g_items.dirty()) g_items.publish();  // the tick's own changes since the last step, at once
+    static_assert(sizeof(equip::Bonus) == sizeof(KilnModAttrItemBonus) && offsetof(equip::Bonus, value) == offsetof(KilnModAttrItemBonus, value),
+                  "equip::Bonus is KilnModAttrItemBonus");
+    return g_items.copy(item, reinterpret_cast<equip::Bonus*>(out), out ? capacity : 0, out_generation);
+}
+
+KilnResult KILN_CALL t_equipped(KilnEntity e, KilnModAttrEquipped* out) {
+    if (!out || out->size < sizeof(KilnModAttrEquipped)) return KILN_ERR_INVALID_ARGUMENT;
+    std::lock_guard l(g_eq_mu);
+    const equip::Holder* h = g_applier.find(e);
+    if (!h || !h->set) return KILN_ERR_NOT_FOUND;
+    std::memcpy(out->items, h->items, sizeof out->items);
+    out->step = h->step;
+    out->generation = h->items_gen;
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_equip_status(KilnModAttrEquipStatus* out) {
+    if (!out || out->size < sizeof(KilnModAttrEquipStatus)) return KILN_ERR_INVALID_ARGUMENT;
+    out->on = g_eq_on.load() ? 1u : 0u;
+    {
+        std::lock_guard l(g_eq_mu);
+        out->holders = static_cast<uint32_t>(g_applier.holders());
+        out->applied = g_applier.applied();
+        out->refused = g_applier.refused();
+    }
+    out->items = g_items.items();
+    out->generation = g_items.generation();
+    std::lock_guard l(g_eq_detail_mu);
+    std::snprintf(out->detail, sizeof out->detail, "%s", out->on ? "" : g_eq_detail.c_str());
+    return KILN_OK;
+}
+
 const KilnCombatModAttrApi kTable = {
     {sizeof(KilnCombatModAttrApi), KILN_COMBAT_MODATTR_VERSION},
     &t_define,
@@ -350,7 +428,88 @@ const KilnCombatModAttrApi kTable = {
     &t_entities,
     &t_clear,
     &t_status,
+    &t_item_bonus,
+    &t_item_bonus_clear,
+    &t_item_bonuses,
+    &t_equipped,
+    &t_equip_status,
 };
+
+// ---- kiln.internal.modbonus: the items registry's layer ----
+uint32_t KILN_CALL i_is_mod_attribute(uint32_t id) {
+    const Table* t = g_table.load(std::memory_order_acquire);
+    uint32_t index = 0, slot = 0;
+    return t && t->find(id, &index, &slot) ? 1u : 0u;
+}
+
+KilnResult KILN_CALL i_set_registry_item_bonus(uint32_t item, uint32_t attribute, double value) {
+    if (!on_tick()) return KILN_ERR_WRONG_THREAD;
+    if (!item || !attribute || !std::isfinite(value)) return KILN_ERR_INVALID_ARGUMENT;
+    return g_items.put(kRegistryOwner, item, attribute, value) ? KILN_OK : KILN_ERR_BUFFER_TOO_SMALL;
+}
+
+KilnResult KILN_CALL i_clear_registry() {
+    if (!on_tick()) return KILN_ERR_WRONG_THREAD;
+    g_items.clear(kRegistryOwner);
+    return KILN_OK;
+}
+
+const KilnModBonusInternalApi kModBonus = {
+    {sizeof(KilnModBonusInternalApi), KILN_MODBONUS_INTERNAL_VERSION},
+    &i_is_mod_attribute,
+    &i_set_registry_item_bonus,
+    &i_clear_registry,
+};
+
+void set_eq_detail(const char* s) {
+    std::lock_guard l(g_eq_detail_mu);
+    g_eq_detail = s;
+}
+
+// Each Pre (tick, between steps, a server world): the players' (and other holders') active items, and the equipment layer of
+// whoever's moved. No item carrying a bonus and nobody holding one: nothing is read.
+void equip_pump() {
+    {
+        std::vector<KilnOwner> gone;
+        {
+            std::lock_guard l(g_retired_mu);
+            gone.swap(g_retired);
+        }
+        for (KilnOwner o : gone) g_items.clear(o);  // its gear blocks' bonuses go with it
+    }
+    if (g_items.dirty()) g_items.publish();
+    const Table* t = g_table.load();
+    if (!g_eq_ok || !g_world || !g_world->component || !t || !t->count) return;
+    if (!g_items.entries() && !g_applier.nonzero()) return;
+    if (g_pres % kFindEvery == 1 || g_pres == 1) {
+        if (g_players && g_players->status) {
+            KilnPlayersStatus st{};
+            st.size = sizeof st;
+            if (g_players->status(&st) == KILN_OK && st.slots) g_player_slots = st.slots < KILN_PLAYERS_MAX_SLOTS ? st.slots : KILN_PLAYERS_MAX_SLOTS;
+        }
+        if (g_world->find && g_sel_hash) {
+            KilnEntity found[256];
+            uint32_t n = 0;
+            const KilnResult rc = g_world->find(g_sel_hash, found, 256, &n);
+            if (rc == KILN_OK || rc == KILN_ERR_BUFFER_TOO_SMALL) {
+                if (n > 256) n = 256;
+                g_extra.clear();
+                for (uint32_t i = 0; i < n; ++i)
+                    if (found[i] > g_player_slots) g_extra.push_back(found[i]);
+            }
+        }
+    }
+    std::lock_guard l(g_eq_mu);
+    auto one = [&](uint32_t e) {
+        uint32_t size = 0;
+        const void* eq = g_world->component(e, g_eq_hash, &size);
+        uint32_t items[equip::kSlots];
+        equip::read_active(static_cast<const uint8_t*>(eq), eq ? size : 0, g_eq, items);
+        g_applier.update(*t, *g_store, g_items, e, items, g_pres);
+    };
+    for (uint32_t e = 1; e <= g_player_slots; ++e) one(e);
+    for (uint32_t e : g_extra) one(e);
+}
 
 }  // namespace
 
@@ -361,6 +520,8 @@ void boot(const KilnApi* api, KilnOwner owner) {
     g_owner = owner;
     g_store = std::make_unique<Store>();
     api->register_service(owner, ks(KILN_COMBAT_MODATTR_SERVICE), &kTable);
+    if (api->register_service(owner, ks(KILN_MODBONUS_INTERNAL_SERVICE), &kModBonus) != KILN_OK)
+        LOGW("kiln.internal.modbonus was not published: the items registry cannot give mod attribute bonuses (gear blocks still can)");
 }
 
 // keen::ImpactVariable from kiln.types: its size and the offsets of type (its value), size and offsetInBytes.
@@ -389,6 +550,58 @@ bool reflect_layout() {
     return true;
 }
 
+// Equipment.equipmentImpacts from kiln.types: the array's offset and element (ItemImpact) size and count, and in an element
+// itemInstance.itemId and entityId (docs: RE.md "The 11 slots"). false: a member is missing on this build.
+bool reflect_equipment(equip::Layout* out, std::string* why) {
+    const auto* types = static_cast<const KilnTypesApi*>(g_api->service(ks(KILN_TYPES_SERVICE), 1));
+    if (!types || types->header.size < offsetof(KilnTypesApi, type_field) + sizeof(void*) || !types->type_by_name ||
+        !types->type_info || !types->type_field)
+        return *why = "kiln.types is not here", false;
+    auto info_of = [&](const KilnType* t, KilnTypeInfo* info) {
+        *info = KilnTypeInfo{};
+        info->size = sizeof *info;
+        return t && types->type_info(t, info) == KILN_OK;
+    };
+    auto field = [&](const KilnType* t, const char* name, uint64_t* offset, const KilnType** of) {
+        for (const KilnType* s = t; s;) {
+            KilnTypeInfo info;
+            if (!info_of(s, &info)) return false;
+            for (uint32_t i = 0; i < info.field_count; ++i) {
+                KilnTypeField f{};
+                if (types->type_field(s, i, &f) != KILN_OK) continue;
+                if (std::strlen(name) == f.name.len && std::memcmp(f.name.ptr, name, f.name.len) == 0) {
+                    *offset = f.offset;
+                    if (of) *of = f.type;
+                    return true;
+                }
+            }
+            if (info.kind != KILN_TYPE_STRUCT) return false;
+            s = info.inner;  // a base class
+        }
+        return false;
+    };
+    const KilnType* eq = types->type_by_name(ks("keen::ecs::Equipment"));
+    if (!eq) return *why = "the game's reflection has no keen::ecs::Equipment", false;
+    uint64_t impacts = 0, inst = 0, item = 0, entity = 0;
+    const KilnType *arr = nullptr, *ii = nullptr;
+    if (!field(eq, "equipmentImpacts", &impacts, &arr)) return *why = "Equipment has no equipmentImpacts on this build", false;
+    // the array (through any typedef) and its element
+    KilnTypeInfo ai;
+    for (int hops = 0; hops < 4 && info_of(arr, &ai) && ai.kind == KILN_TYPE_TYPEDEF; ++hops) arr = ai.inner;
+    if (!info_of(arr, &ai) || ai.kind != KILN_TYPE_STATIC_ARRAY || !ai.inner) return *why = "Equipment.equipmentImpacts is no fixed array on this build", false;
+    KilnTypeInfo ei;
+    if (!info_of(ai.inner, &ei) || !ei.type_size || ai.type_size % ei.type_size) return *why = "Equipment.equipmentImpacts' elements have no size", false;
+    if (!field(ai.inner, "itemInstance", &inst, &ii) || !field(ii, "itemId", &item, nullptr) || !field(ai.inner, "entityId", &entity, nullptr))
+        return *why = "ItemImpact has no itemInstance.itemId or entityId on this build", false;
+    equip::Layout l;
+    l.impacts = static_cast<uint32_t>(impacts), l.stride = ei.type_size, l.count = ai.type_size / ei.type_size;
+    l.item = static_cast<uint32_t>(inst + item), l.entity = static_cast<uint32_t>(entity);
+    if (!l.ok()) return *why = "Equipment.equipmentImpacts' layout is not what Kiln reads", false;
+    if (l.count != equip::kSlots) LOGW("Equipment.equipmentImpacts has %u slots on this build (Kiln knows 11): the first 11 count", l.count);
+    *out = l;
+    return true;
+}
+
 void on_ready() {
     g_vl_ok = reflect_layout();
     if (g_vl_ok)
@@ -404,11 +617,26 @@ void on_ready() {
     }
     g_world = static_cast<const KilnWorldApi*>(g_api->service(ks(KILN_WORLD_SERVICE), 1));
     if (g_world && (g_world->header.size < sizeof(KilnWorldApi) || !g_world->exists)) g_world = nullptr;
+    {
+        std::string why;
+        g_eq_ok = g_world && g_world->component && g_world->component_hash && reflect_equipment(&g_eq, &why);
+        if (g_eq_ok) {
+            g_eq_hash = g_world->component_hash(ks("Equipment"));
+            g_sel_hash = g_world->component_hash(ks("SlotSelection"));
+            LOGI("Equipment.equipmentImpacts +0x%x, %u x 0x%x bytes (itemId +0x%x, entityId +0x%x): item bonuses follow the game's equipment",
+                 g_eq.impacts, g_eq.count, g_eq.stride, g_eq.item, g_eq.entity);
+        } else {
+            if (why.empty()) why = "kiln.world's component reads are not here";
+            set_eq_detail(("item bonuses are off: " + why).c_str());
+            LOGW("item bonuses are off: %s", why.c_str());
+        }
+    }
     g_caps = static_cast<const KilnCapsApi*>(g_api->service(ks(KILN_CAPS_SERVICE), 1));
     if (!g_ab) set_detail("kiln.abilities' native attachments are not here on this build: gear, buffs and skills cannot grant mod "
                           "attributes");
     else report_row();
     const auto* players = static_cast<const KilnPlayersApi*>(g_api->service(ks(KILN_PLAYERS_SERVICE), 1));
+    g_players = players && players->header.size >= offsetof(KilnPlayersApi, status) + sizeof(void*) ? players : nullptr;
     KilnHandle h = 0;
     if (!players || players->subscribe(g_owner, &on_player, nullptr, &h) != KILN_OK)
         LOGW("kiln.players is not here: a player's mod attribute values are dropped when the sweep finds them gone");
@@ -419,13 +647,16 @@ void pre(uintptr_t world) {
     if (!world) return;
     sync_attach();
     drop_left();
-    if (++g_pres % kSweepEvery != 0 || !g_store->count()) return;
+    ++g_pres;
+    if (g_eq_ok && !g_eq_on.exchange(true)) set_eq_detail("");
+    equip_pump();  // item bonuses: the players' active items, between steps
+    if (g_pres % kSweepEvery != 0 || !g_store->count()) return;
     // entities that are gone (a creature that died with a mod attribute's buff on it) and rows with nothing left
     if (g_world) {
         std::vector<uint32_t> gone;
         g_store->each([&](Row& r) {
             const uint32_t e = r.entity.load();
-            if (e && r.active.load() && !g_world->exists(e)) gone.push_back(e);
+            if (e && r.holds() && !g_world->exists(e)) gone.push_back(e);
         });
         for (uint32_t e : gone) g_store->clear(e);
     }
@@ -436,8 +667,21 @@ void pre(uintptr_t world) {
     g_store->sweep();
 }
 
+// The core revoked `owner` (combat.cpp release_held, any thread): its item bonuses go in the next Pre.
+void release_owner(KilnOwner owner) {
+    if (owner == kRegistryOwner) return;
+    std::lock_guard l(g_retired_mu);
+    g_retired.push_back(owner);
+}
+
 void world_reset() {
     if (g_store) g_store->reset();
+    {
+        std::lock_guard l(g_eq_mu);
+        g_applier.reset();  // the layers went with the store: the next world's equipment sets them again
+        g_extra.clear();
+    }
+    if (g_eq_on.exchange(false)) set_eq_detail("no server world");
     std::lock_guard l(g_left_mu);
     g_left.clear();
 }

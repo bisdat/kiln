@@ -35,6 +35,12 @@
 
 namespace kc::registry {
 
+// lane modattr-equip: whether a raw map key that no entry of the registry carries is Kiln's own number rather than one of the game's
+// configs: items.configs keyed by an id no game program declares and no C++ reads (a mod attribute's bonus on an item: Attributes.Define's
+// ids). Such a key counts from 0 below the registry, so relative edits ({"add": ...}) compose and stack over it; a key of the game's keeps
+// "no number to change here". Set by the live back-end (kiln.gamedata's config vocabulary); null in host tests (every key is the game's).
+extern bool (*g_kiln_valued_key)(const std::string& registry, const std::string& map, const std::string& key);
+
 struct EntryRef {
     std::string registry, id;
     auto operator<=>(const EntryRef&) const = default;

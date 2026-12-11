@@ -15,6 +15,7 @@ the game's gear, buffs and skills grant them like the game's, and `AttributeId` 
 | Native | service `kiln.attributes` in `kiln-combat.dll` (`native/core/abi/services/kiln_attributes.h`); `kiln.playerstate`'s `attributes_field` / `attributes_bytes` in `kiln-players.dll` |
 | Generator | `tools/typegen/attributes.py`, its snapshot `tools/typegen/data/attributes.json` |
 | Mods' own | `managed/services/Kiln.Combat/ModAttributes.cs` (`Attributes.Define`, `ModAttribute`), service `kiln.combat.modattr` (`native/core/abi/services/kiln_combat_modattr.h`, `native/services/combat/modattr_core.h`) |
+| Item bonuses | `managed/services/Kiln.Combat/ModAttributeItems.cs` (`Attributes.ItemBonuses`, `Attributes.BonusItems`, `ModAttributeBonus`), `native/services/combat/modattr_equip.h` (the table, the applier), the items registry's `configs` (`native/services/content/registry_live.cpp` `bind_mod_bonus`), tooltips `managed/services/Kiln.Ui/ModAttributeItemLines.cs` |
 | Evidence | `dev32/out/attr-research/` (catalog.md, magic-melee.md, ranged.md); `docs/re/combat.md` "Attributes" |
 
 ## What an attribute is
@@ -298,7 +299,8 @@ if (Capabilities.Is("combat.damage_calc"))
 | `ModAttributeValues` | one entity's `Base`, `Multiplier`, `Adder`, `Slots`, `Value`, `Own` |
 | `AttributeFormula`, `AttributeFormulaInput` | a formula over other attributes (below) |
 | `ModAttributeChangedEvent` | `Entity`, `Attribute`, `Value`: an effective value changed |
-| `Stat.Of(attr, slot)`, `EquipBonus.Of(attr, slot)` (Kiln.Blocks) | the attribute in a block's `Modifies` and in armour's `Bonus` |
+| `Stat.Of(attr, slot)`, `EquipBonus.Of(attr, slot)` (Kiln.Blocks) | the attribute in a block's `Modifies`; as an item bonus in gear's `Bonus` and the items registry's `item.Bonus` ([Item bonuses](#item-bonuses-any-item-the-games-own-too)) |
+| `Attributes.ItemBonuses(item)`, `Attributes.BonusItems(entity)`, `ModAttributeBonus` | an item's mod attribute bonuses (as the world that runs has them), the items whose bonuses count for an entity now |
 
 ### Names and ids
 - The key is `<your mod's id>:<name>` (`"mymod:spell-echo"`; Kiln's own: `"kiln:..."`), so two mods never clash. A name is
@@ -343,7 +345,7 @@ Everything that grants the game's attributes grants a mod attribute, through the
 | Source | How |
 |---|---|
 | A perk (gear enhancement), a status (buff, debuff, food), a talent, an affix | `Modifies = { [Stat.Of(attr)] = 0.1 }`; JSON `"modifies": { "mymod:spell-echo": 0.1 }` (`"mymod:spell-echo:base"` for a slot) |
-| Kiln armour | `Bonus = { [EquipBonus.Of(attr)] = 0.15 }`; JSON `"bonus": { "mymod:spell-echo": 0.15 }`. The game's equipment program has no slot for a mod attribute, so Kiln runs a small program for the wearer while the piece is worn (the one that runs a weapon's `OnHit`): it applies the bonus when the piece is put on and takes it back when it is taken off (checked every 6 steps, about 0.25 s). The piece's rarity and enhancement slots do not change |
+| Any item: a gear block's `Bonus`, the items registry on the game's own items | data on the item, applied while the item is active (in hand, worn, its ammunition with its weapon in hand): [Item bonuses](#item-bonuses-any-item-the-games-own-too) |
 | The game's own items, skill nodes, buffs | game data that names the attribute by its GUID: the game's generic attribute perk (`937e39f4`, AttributeReference config `0x36f0ee47` = `attr.Guid`, value `0x0a0c87e7`) on an item's perk slot, a skill node's configs, a buff's impact values |
 | Code | `attr.Add(player, 5)` (Adder), `attr.Set(player, 10)` (Base), on the server's tick thread: lasts while the entity is in the world |
 
@@ -424,10 +426,78 @@ Events.On<ModAttributeChangedEvent>(e =>
   Kiln shows the local player's mod attributes in a panel in the game's look, docked beside the backpack and character slots
   (`Ui.Inventory.AddPanel`): each shown attribute's name, its value in its format, its description and mod on hover. Only
   while at least one shown mod attribute is defined. `Shown = false` leaves one out.
-- **Item tooltips**: armour with `EquipBonus.Of` shows a line per bonus after its stats ("+15% Spell Echo"), on a Kiln
-  client that has the mod (`Ui.Tooltip.AddLines`).
+- **Item tooltips**: any item with a mod attribute bonus, the game's and mods', shows a line per bonus after its stats
+  ("+15% Spell Echo", "+3 Rage", "+20% Rage (base)" for a Multiplier slot) on a Kiln client, from the bonuses the world that
+  runs has: a host its own, a joined client its server's ([Item bonuses](#item-bonuses-any-item-the-games-own-too)).
 - **Perk tooltips**: a perk that modifies one attribute shows its value in front of its name; one that modifies several says
   them in its description, by the attribute's display name.
+
+### Item bonuses: any item, the game's own too
+A mod attribute's bonus on an item is data, as the game's own gear bonuses are (an item carries configs; the game's equipment
+program adds them to whoever has the item active): the item carries (attribute, value) pairs, and whoever has it active gets
+their sum. There is no program per item and no lifecycle to manage: give the data, Kiln applies it.
+
+```csharp
+// a gear block of your own (weapons, wands, armour); JSON "bonus": { "mymod:spell-echo": 0.15 }
+var ring = Blocks.Define("echo-ring", new ArmorBlock { Name = "Echo Ring", Slot = ArmorSlot.Ring,
+    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } } });
+
+// the game's own items, through the items registry (Kiln.Registry; GameStart, WorldLoad, Registries.Change...)
+registry.Alter(stage =>
+{
+    stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(echo), 0.1);        // sets it
+    foreach (var chest in stage.Items.Select("game:armor_t2_*_chest"))
+        chest.AddBonus(EquipBonus.Of(echo, ModAttributeSlot.Base), 1);                  // adds: another mod's add stacks
+});
+```
+
+A data pack names the bonus as the item's `configs` key of the attribute's id (`attr.Id`, or `attr.IdOf(slot)` for a slot;
+`EquipBonusRegistry.KeyOf(EquipBonus.Of(attr))` gives it, and kiln.log names the ids when the attribute is first defined):
+
+```json
+{ "registry": "items", "select": { "id": "game:weapon_t1_1h_sword_01" }, "field": "configs.0x1a2b3c4d", "op": 0.1 },
+{ "registry": "items", "select": { "id": "game:armor_t2_*" }, "field": "configs.0x1a2b3c4d", "op": { "add": 0.05 } }
+```
+
+- **Composes like any registry number**, over 0: an absolute value replaces what is below it, relative edits (`add`, `mul`,
+  `min`, `max`) work on it, so two mods' adds stack and one mod can change another's (`{"mul": 2}`); Conflicts names both.
+  Any item takes it, the game's and mods' (an added item, a block's), and a pattern reaches every item it selects. No game
+  config and no tooltip row is added to the item's data: the key is Kiln's own value (no game program reads it), held by
+  kiln.combat. A mod's unload, a `Revert()`, a hot reload or a world's end takes its edits back as for any field.
+- **A gear block's** `Bonus = { [EquipBonus.Of(attr)] = v }` is the same data, under the block's mod: the item table sums it
+  with the registry's, and the mod's unload takes only its own.
+- **When it counts.** Exactly while the game's own config bonuses of that item count, read from the game: kiln.combat reads
+  each player's `Equipment.equipmentImpacts` (the 11 slots the game's equipment program runs for) once per step, between
+  steps, and gives the player the sum of the bonuses of the items there. The game fills them (server 27235125,
+  `equipment_impacts`, evidence `/dev32/out/modattr-equip/RE.md`):
+
+  | Slot | What is there |
+  |---|---|
+  | Main hand | the item the current action holds (a glider while gliding, a hook, a consumable in use), else the selected action bar slot's: a weapon only while it is the one selected |
+  | Shield | the shield, unless the item in hand disables it (a two-handed weapon, a bow, a staff: the item's `disableMask`) |
+  | Head, chest, arms, legs, feet; two rings | the armour and rings worn |
+  | Arrow / Spell | the equipped arrows only while the weapon in hand shoots arrows; the equipped spell only while it casts spells |
+
+  Never: cosmetic (vanity) slots, the backpack, the glider and the grappling hook in their slots, fishing bait, materials,
+  anything in the backpack, storage or an unselected action bar slot. The game also leaves an item out while it is
+  **broken**, while the player lacks a permission or the DLC it needs, and while its water usability refuses where the
+  player is (swimming, diving, in a build zone). Kiln reads the result, so all of these hold for mod bonuses too.
+- **Exact.** The sum is made in the store's fixed point and set whole as the player's equipment layer (a slot's value is its
+  own plus that layer), never as a chain of adds and takes: a thousand swaps leave exactly what the last one says, and a grant
+  of the game's (a buff's Mul of the slot, a revert) sees the whole slot as it would with the game's gear.
+- **Cheap.** No item with a bonus and nobody holding one: nothing is read. Otherwise each step reads 11 pairs of numbers per
+  player and compares them; only a player whose items (or the table, or the definitions) moved is summed again, with no
+  allocation.
+- **Derived, never saved.** A join, a world load, a respawn, a player who leaves and another who takes the entity id, a
+  `clear`: the layer is computed again from what the game has active, so nothing is applied twice.
+- **Server-authoritative**: a dedicated server or a host applies it; joined clients get the values through `kiln:attributes`
+  as for every grant. `Attributes.ItemBonuses(item)` is the table where the world runs (a joined client: its server's,
+  sent on `kiln:attributes` and kept for its tooltips, never its own registry's); `Attributes.BonusItems(entity)` the 11
+  items Kiln last applied for an entity (server, host).
+- A whole (`Points`) attribute takes whole numbers. An id no loaded mod defines grants nothing until one does (its value is
+  kept: a mod that defines the attribute later gets it at once).
+- **Before 0.2.0-dev.32.37's item bonuses** (attr-custom), a gear block's mod attribute bonus ran a small program for the
+  wearer; it is data now, the same API: `EquipBonus.Of` on blocks needs no change.
 
 ### How it works
 The game cannot gain attributes from data: its registry is built once from one resource, and a hard-coded switch maps each
@@ -447,7 +517,9 @@ the game's native untouched; a mod attribute is answered from Kiln's store with 
 
 ### Native: kiln.combat.modattr v1
 `native/core/abi/services/kiln_combat_modattr.h`, published by kiln-combat.dll: `define`, `get`, `slots`, `change`,
-`set_effective`, `changes`, `entities`, `clear`, `status` (threads in the header). The rules and the store are
+`set_effective`, `changes`, `entities`, `clear`, `status` (threads in the header); appended in 0.2.0-dev.32.37 (check
+`header.size`): `item_bonus(owner, item, attribute, value)`, `item_bonus_clear(owner)`, `item_bonuses`, `equipped(entity)`,
+`equip_status`. The items registry hands its values over through `kiln.internal.modbonus` (Kiln-internal). The rules and the store are
 `native/services/combat/modattr_core.h` (host-tested), the glue `modattr.cpp`. It reads `keen::ImpactVariable` as kiln.types
 reflects it and stays detached without it. Capability row `combat.mod_attributes`: available when the game's grant paths
 reach mod attributes; code reads and writes work either way.
@@ -456,7 +528,12 @@ reach mod attributes; code reads and writes work either way.
 - `native/services/combat/tests/modattr_test.sh`: the six natives' answers with the game's semantics, game ids passed on,
   the store, changes, clear and sweep, formulas, capacity (ASan+UBSan), and the handler on 8 threads with lock-free readers
   (TSan).
-- `managed/tests/Kiln.Contract.Tests/ModAttributeTests.cs`, `managed/tests/Kiln.Blocks.Tests/ModAttributeBlockTests.cs`,
-  `managed/tests/Kiln.Ui.Tests/ModAttributePanelTests.cs`.
+- `native/services/combat/tests/modattr_equip_test.cpp` (in `modattr_test.sh`): the item table, the equipment layer exact
+  over 10,000 equip/unequip cycles with the game's grants in between, two mods stacking, an owner's unload mid-equip, a
+  registry edit and an equip in one step, a player leaving and another taking the id (with a late revert), swap spam, no
+  work and no allocation while nothing moves; TSan with the natives on job threads. `native/services/content/tests/
+  registry_live_test.cpp` `item_mod_bonuses`: the registry's side (Kiln's value, adds stack, no game config added).
+- `managed/tests/Kiln.Contract.Tests/ModAttributeTests.cs`, `ModAttributeItemTests.cs`,
+  `managed/tests/Kiln.Blocks.Tests/ModAttributeBlockTests.cs`, `managed/tests/Kiln.Ui.Tests/ModAttributePanelTests.cs`.
 - Not yet seen in a running game: a gear perk and a status granting a mod attribute on a dedicated server (the lab check:
   define one, equip, read `Get`, unequip, read again), the panel and the tooltip line on a client.

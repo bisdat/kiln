@@ -19,6 +19,12 @@
 
 namespace kc::registry {
 
+bool (*g_kiln_valued_key)(const std::string& registry, const std::string& map, const std::string& key) = nullptr;
+namespace {
+// key_kinds' marker (in its value names) of a key that is Kiln's own number (g_kiln_valued_key): never a game enum's value name
+const std::string kKilnValued = "\x01kiln-valued";
+}  // namespace
+
 std::string report_value_text(const Value& v) {
     if (v.kind != Value::List) return v.text_of();
     return "list (" + std::to_string(v.list.size()) + " entries)";
@@ -983,12 +989,23 @@ bool map_target(Ctx& c, State& s, const Edit& e, const std::string& id, Target* 
         auto kk = c.key_kinds.find(ck);
         if (kk == c.key_kinds.end()) {
             std::pair<std::string, std::vector<std::string>> found{"float", {}};
+            bool carried = false;
             if (const auto rr = s.root()->regs.find(e.registry); rr != s.root()->regs.end())
                 for (const EntryState& other : rr->second)
-                    if (const auto om = other.base.find(map); om != other.base.end() && map_cell(om->second, key, &found.first, nullptr, &found.second)) break;
+                    if (const auto om = other.base.find(map); om != other.base.end() && map_cell(om->second, key, &found.first, nullptr, &found.second)) {
+                        carried = true;
+                        break;
+                    }
+            // lane modattr-equip: a key no entry carries and no game program declares is Kiln's own number (a mod attribute's bonus)
+            if (!carried && g_kiln_valued_key && g_kiln_valued_key(e.registry, map, key)) found.second = {kKilnValued};
             kk = c.key_kinds.emplace(ck, std::move(found)).first;
         }
         kind = kk->second.first, values = kk->second.second, cur = Value{};
+        if (values.size() == 1 && values[0] == kKilnValued) {
+            values.clear();
+            // it counts from 0 below the registry: relative edits compose over it, as over any number the entry has
+            if (EntryState* own = s.entry(e.registry, id)) own->base.try_emplace(e.field, Value::number(0));
+        }
     }
     t->raw_map = e.field;
     t->own = true;

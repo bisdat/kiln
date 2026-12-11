@@ -822,6 +822,13 @@ std::vector<uint32_t> config_ids(const std::string& alias) {
     return {};
 }
 
+// lane modattr-equip: a game program declares a variable of this config id, or the game's C++ reads it (the config vocabulary).
+bool config_declared(uint32_t id) {
+    configs_build();
+    std::lock_guard lock(g_cfg_mu);
+    return g_var_type.count(id) || g_programs.count(id) || g_cpp_ids.count(id);
+}
+
 std::string config_name(uint32_t id) {
     configs_build();
     std::lock_guard lock(g_cfg_mu);
@@ -982,7 +989,9 @@ bool config_exemplar(uint32_t id, Exemplar* out, std::string* err) {
         }
     }
     *err = "config " + config_name(id) + " (" + hex8(id) + ") is not set anywhere in the game data" +
-           (vt ? " and no config has its program variable's type" : " and no program declares it") + ", so Kiln cannot build one";
+           (vt ? " and no config has its program variable's type" : " and no program declares it (nor is it a loaded mod's attribute: a mod "
+                                                                    "attribute's id is its bonus on the item once its mod defines it)") +
+           ", so Kiln cannot build one";
     return false;
 }
 

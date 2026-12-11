@@ -546,12 +546,14 @@ public sealed partial record EquipBonus(string Key, string Config, uint Row, str
     /// equipment program (<see cref="Config"/>). Since 0.2.0-dev.32.37.</summary>
     public Guid Attribute { get; init; }
 
-    /// <summary>A mod's own attribute as a gear bonus (<see cref="Attributes.Define"/>): <c>Bonus = { [EquipBonus.Of(echo)] =
-    /// 0.15 }</c> on armour gives the attribute to whoever wears it, from the moment it is worn until it is taken off (the
-    /// game's equipment program has no slot for a mod's attribute, so Kiln runs a small program for the wearer, as it runs
-    /// a weapon's <c>OnHit</c>). Kiln clients show it as a line in the item's tooltip ("+15% Spell Echo"); a vanilla client
-    /// shows nothing, and the bonus still counts on the server. <paramref name="slot"/> as in <see cref="Stat.Of(ModAttribute, ModAttributeSlot)"/>.
-    /// Since 0.2.0-dev.32.37.</summary>
+    /// <summary>A mod's own attribute as a gear bonus (<see cref="Attributes.Define"/>): data on the item, as the game's own
+    /// bonuses are. <c>Bonus = { [EquipBonus.Of(echo)] = 0.15 }</c> on a weapon, a wand or armour, or
+    /// <c>item.Bonus(EquipBonus.Of(echo), 0.15)</c> on any item of the items registry (the game's own included), gives the
+    /// attribute to whoever has the item active (the weapon in hand, the armour worn, the arrows or spell the weapon in hand
+    /// takes), exactly while the game's own bonuses of that item count, from the next step (kiln.combat reads the game's
+    /// equipment; nothing runs per item). Kiln clients show it as a line in the item's tooltip ("+15% Spell Echo"); a vanilla
+    /// client shows nothing, and the bonus still counts on the server. <paramref name="slot"/> as in
+    /// <see cref="Stat.Of(ModAttribute, ModAttributeSlot)"/>. Since 0.2.0-dev.32.37.</summary>
     /// <exception cref="ArgumentNullException"><paramref name="attribute"/> is null.</exception>
     public static EquipBonus Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value)
     {

@@ -8,7 +8,7 @@ namespace DocSnippets.docs_services_attributes_1
     {
         public async Task Run()
         {
-#line 51 "docs/kiln/services/attributes.md"
+#line 52 "docs/kiln/services/attributes.md"
 AttributeId crit = GameAttributes.CritChance_Adder_Melee;     // every attribute by its debug name
 uint id = GameAttributes.Ids.CritChance_Adder_Melee;           // 0xaca624c1, a constant (switch cases)
 string guid = GameAttributes.Guids.CritChance_Adder_Melee;     // its GUID (a stand-in for the 142 without one)
@@ -28,7 +28,7 @@ namespace DocSnippets.docs_services_attributes_2
     {
         public async Task Run()
         {
-#line 89 "docs/kiln/services/attributes.md"
+#line 90 "docs/kiln/services/attributes.md"
 var swift = Blocks.Define("swift", new StatusBlock
 {
     Name = "Swift", Seconds = 30,
@@ -57,7 +57,7 @@ namespace DocSnippets.docs_services_attributes_3
     {
         public async Task Run()
         {
-#line 151 "docs/kiln/services/attributes.md"
+#line 152 "docs/kiln/services/attributes.md"
 // the server world's thread (a dedicated server or a host)
 var crit = player.Attribute(GameAttributes.CritChance);          // AttributeValue?: the effective value, after formulas
 Log.Info($"{crit}");                                              // "Critical Strike Chance: 12%"
@@ -79,7 +79,7 @@ namespace DocSnippets.docs_services_attributes_4
     {
         public async Task Run()
         {
-#line 174 "docs/kiln/services/attributes.md"
+#line 175 "docs/kiln/services/attributes.md"
 var sheet = player.Attributes();                       // PlayerAttributeSheet?: every row, any side
 Log.Info($"{sheet!.CritChanceMelee}");                 // "Melee Critical Strike Chance: 6%"
 double armour = sheet.PhysicalArmor.Value;             // the number, in game units
@@ -96,7 +96,7 @@ namespace DocSnippets.docs_services_attributes_5
     {
         public async Task Run()
         {
-#line 265 "docs/kiln/services/attributes.md"
+#line 266 "docs/kiln/services/attributes.md"
 // Kiln.Combat (namespace Kiln), when your mod loads
 var echo = Attributes.Define("spell-echo", new()
 {
@@ -131,7 +131,7 @@ namespace DocSnippets.docs_services_attributes_6
     {
         public async Task Run()
         {
-#line 386 "docs/kiln/services/attributes.md"
+#line 388 "docs/kiln/services/attributes.md"
 var ward = Attributes.Define("ward", new()
 {
     Format = AttributeFormat.Points, Min = 0,
@@ -148,13 +148,42 @@ namespace DocSnippets.docs_services_attributes_7
     {
         public async Task Run()
         {
-#line 413 "docs/kiln/services/attributes.md"
+#line 415 "docs/kiln/services/attributes.md"
 var haste = Attributes.Define("haste", new() { Format = AttributeFormat.Share, Min = -0.5, Max = 2 });
 Events.On<ModAttributeChangedEvent>(e =>
 {
     if (e.Attribute != haste || !e.Entity.IsPlayer) return;
     ActionSpeed.Set(e.Entity, ActionKind.Staff, 1 + e.Value);
     ActionSpeed.Set(e.Entity, ActionKind.Wand, 1 + e.Value);
+});
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_attributes_8
+{
+    using static DocSnippets.docs_services_attributes_8.Stubs;
+    internal static class Stubs
+    {
+        public static ModAttribute echo => default!;
+        public static Kiln.Registry.RegistryStage registry => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 441 "docs/kiln/services/attributes.md"
+// a gear block of your own (weapons, wands, armour); JSON "bonus": { "mymod:spell-echo": 0.15 }
+var ring = Blocks.Define("echo-ring", new ArmorBlock { Name = "Echo Ring", Slot = ArmorSlot.Ring,
+    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(echo)] = 0.15 } } });
+
+// the game's own items, through the items registry (Kiln.Registry; GameStart, WorldLoad, Registries.Change...)
+registry.Alter(stage =>
+{
+    stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(echo), 0.1);        // sets it
+    foreach (var chest in stage.Items.Select("game:armor_t2_*_chest"))
+        chest.AddBonus(EquipBonus.Of(echo, ModAttributeSlot.Base), 1);                  // adds: another mod's add stacks
 });
 #line default
         }

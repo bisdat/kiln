@@ -524,6 +524,12 @@ internal sealed class Lowered(ModBlocks mod)
 
     public void AfterCommit(Action a) => _after.Add(a);
 
+    /// <summary>Tests: runs what <see cref="AfterCommit"/> queued (and nothing else of the commit).</summary>
+    internal void RunAfterCommitForTests()
+    {
+        foreach (var a in _after) a();
+    }
+
     /// <summary>Where a commit's registrations go: the services. Tests count them and make one fail (Kinds: a plan that is
     /// refused part way is revoked whole).</summary>
     internal static ILoweredSink Sink => _sinkOverride ?? Services;

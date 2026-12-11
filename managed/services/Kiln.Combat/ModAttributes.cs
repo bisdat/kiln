@@ -551,8 +551,13 @@ internal static unsafe class ModAttributeRegistry
                         (a.Options.Replicated ? ModAttributeNative.FlagReplicated : 0),
             };
             uint index = 0;
+            var first = a.NativeIndex < 0;
             var rc = t->Define(0, &d, &index);
             if (rc == ModAttributeNative.ErrWrongThread) return;  // the next tick
+            // the ids a data pack names (an item bonus is items.configs.0x<id>, lane modattr-equip), once per attribute and process
+            if (rc == ModAttributeNative.Ok && first)
+                ModAttributeLog.Info($"{a.Key}: ids 0x{d.Root:x8} (value; an item bonus is the items registry's configs.0x{d.Root:x8}), " +
+                                     $"0x{d.Base:x8} (base), 0x{d.Multiplier:x8} (multiplier), 0x{d.Adder:x8} (adder)");
             lock (Lock)
             {
                 Pending.Remove(a);

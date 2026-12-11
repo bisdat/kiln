@@ -35,9 +35,10 @@ internal static partial class Compiler
     }
 
     /// <summary>The bonuses: each config (added where the starter lacks it), and its row where the game has one. A mod's own attribute
-    /// (<see cref="EquipBonus.Of"/>) has no config: it goes into <paramref name="worn"/>, which the item's worn program applies to the
-    /// wearer or wielder while the item is worn or held (Hosted), with its tooltip line (ModAttributeTooltips).</summary>
-    private static void Bonuses(Draft d, IDictionary<EquipBonus, double>? bonus, string path, List<JsonObject> rows, Dictionary<Stat, double> worn)
+    /// (<see cref="EquipBonus.Of"/>) is no config of the game's: it goes into <paramref name="mod"/>, the item's mod attribute bonuses, which
+    /// kiln.combat applies to whoever has the item active, as the game applies its configs (ModBonuses: the same data path as the items
+    /// registry's item.Bonus, no program).</summary>
+    private static void Bonuses(Draft d, IDictionary<EquipBonus, double>? bonus, string path, List<JsonObject> rows, Dictionary<Stat, double> mod)
     {
         if (bonus == null) return;
         foreach (var (b, value) in bonus)
@@ -47,13 +48,26 @@ internal static partial class Compiler
             if (b.Whole && value != Math.Floor(value)) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", $"{value}: this bonus is a whole number");
             if (b.ModStat is { } modStat)
             {
-                worn[modStat] = value;  // the worn program, not the equipment program's config
+                mod[modStat] = value;  // the item's mod attribute bonus (kiln.combat's item table), not the equipment program's config
                 continue;
             }
             if (b.ConfigId == 0) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", "this bonus is no item config of the game's equipment program and no mod attribute");
             d.Rules[$"impactValues.{b.Config}"] = value * b.Scale;
             if (b.Row != 0) rows.Add(Row(b.Row, b.Format, value, b.Signed));
         }
+    }
+
+    /// <summary>A gear item's mod attribute bonuses (<see cref="EquipBonus.Of"/>): after the commit, the mod's bonuses of the item in kiln.combat's
+    /// item table (under the mod's owner, so its unload takes them back), which applies them to whoever has the item active (in hand, worn,
+    /// the arrows its weapon takes) exactly while the game runs the item's equipment program, and which Kiln clients' tooltips read.</summary>
+    private static void ModBonuses(BlockContext ctx, Lowered low, Guid item, IReadOnlyDictionary<Stat, double> mod)
+    {
+        if (mod.Count == 0) return;
+        var id = BlockIds.Fnv(item);
+        var list = mod.Select(x => (Attribute: BlockIds.Fnv(x.Key.Attribute), x.Value)).ToArray();
+        var owner = ctx.Mod;
+        low.AfterCommit(() => GearRuntime.AddModBonuses(owner, id, list));
+        low.Json["modBonuses"] = new JsonObject(list.Select(x => KeyValuePair.Create($"0x{x.Attribute:x8}", (JsonNode?)x.Value)));
     }
 
     /// <summary>The class's own attack time in seconds, the tooltip's "Attack Speed" row of the game's weapons of the class (daggers 0.4, one-handed
@@ -67,11 +81,11 @@ internal static partial class Compiler
     };
 
     /// <summary>A weapon's numbers past the basics: their configs and fields go on the draft, their rows into <paramref name="rows"/>.</summary>
-    private static void WeaponNumbers(Draft d, WeaponClass cls, WeaponStats s, List<JsonObject> rows, bool wand, Dictionary<Stat, double> worn)
+    private static void WeaponNumbers(Draft d, WeaponClass cls, WeaponStats s, List<JsonObject> rows, bool wand, Dictionary<Stat, double> mod)
     {
         var block = d.Ctx.Block;
         static bool Bad(double? v, double min) => v is { } x && (!double.IsFinite(x) || x < min);
-        Bonuses(d, s.Bonus, "stats.bonus", rows, worn);
+        Bonuses(d, s.Bonus, "stats.bonus", rows, mod);
         if (Bad(s.Overcharge, 0)) throw new BlockError(block, "stats.overcharge", $"{s.Overcharge} is less than 0");
         if (Bad(s.DrawTime, 0)) throw new BlockError(block, "stats.drawTime", $"{s.DrawTime} is less than 0");
         if (Bad(s.ChargeTime, 0)) throw new BlockError(block, "stats.chargeTime", $"{s.ChargeTime} is less than 0");

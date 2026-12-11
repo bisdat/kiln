@@ -34,8 +34,10 @@ static Kiln.EquipBonus.Find(string! key) -> Kiln.EquipBonus?
 static Kiln.EquipBonus.Values.get -> System.Collections.Generic.IReadOnlyList<Kiln.EquipBonus!>!
 static readonly Kiln.WandMoves.Spread -> Kiln.WandMoves!
 [KILNX031]Kiln.EquipBonusRegistry
+[KILNX031]static Kiln.EquipBonusRegistry.AddBonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus, double amount) -> void
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus) -> double?
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus, double value) -> void
+[KILNX031]static Kiln.EquipBonusRegistry.KeyOf(Kiln.EquipBonus! bonus) -> uint
 static readonly Kiln.EquipBonus.MagicalArmor -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.PhysicalArmor -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.MagicalBlowthrough -> Kiln.EquipBonus!

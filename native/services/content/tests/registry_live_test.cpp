@@ -1332,6 +1332,98 @@ void item_weapon_fields() {
     g_action_speed_cell = &heap_action_speed_cell;
 }
 
+// lane modattr-equip: items.configs keyed by a mod attribute's id is that attribute's bonus on the item: Kiln's value (no game config is
+// added, no row), composed over 0 (two mods' adds stack, one mod's mul changes another's value), handed to kiln.combat after the flush
+// (kiln.internal.modbonus), read back by its key, and taken back when the edits go or the world ends; a key no item carries and no
+// program declares counts from 0 too (a mod attribute not defined when the pass composes), a declared game config keeps "no number"
+constexpr uint32_t kEchoId = 0xa0d0a001u, kWardId = 0xa0d0a002u, kStrayId = 0xbadbad01u;
+std::map<std::pair<uint32_t, uint32_t>, double> g_mb_set;
+int g_mb_clears = 0;
+uint32_t KILN_CALL mb_is(uint32_t id) { return id == kEchoId || id == kWardId ? 1u : 0u; }
+KilnResult KILN_CALL mb_set(uint32_t item, uint32_t attr, double v) {
+    if (v == 0) g_mb_set.erase({item, attr});
+    else g_mb_set[{item, attr}] = v;
+    return KILN_OK;
+}
+KilnResult KILN_CALL mb_clear() {
+    g_mb_set.clear();
+    ++g_mb_clears;
+    return KILN_OK;
+}
+const KilnModBonusInternalApi kFakeModBonus = {{sizeof(KilnModBonusInternalApi), KILN_MODBONUS_INTERNAL_VERSION}, &mb_is, &mb_set, &mb_clear};
+size_t g_mb_cells = 0;
+double* arena_mod_bonus_cell() { return reinterpret_cast<double*>(g_arena + 0x7FC00 + 8 * g_mb_cells++); }
+bool fake_declared(uint32_t id) { return id == 0x7a1297c6u; }  // a config the equipment program declares
+void item_mod_bonuses() {
+    auto run = [](const std::vector<std::pair<std::string, std::string>>& mods) {
+        world();
+        g_mod_bonus.clear(), g_mb_set.clear(), g_mb_cells = 0;
+        g_mod_bonus_api = [] { return &kFakeModBonus; };
+        g_mod_bonus_cell = &arena_mod_bonus_cell;
+        gd_config_declared_hook() = &fake_declared;
+        g_stage_extra = [](RegistryLive& in) {
+            // the model gives every item its configs map (the wood carries one config of its own: world())
+            for (auto& e : in.base.registries["items"])
+                e.fields["configs"] = e.id == "game:material_t1_wood_logs"
+                    ? make_struct({{"0xc0ffee01", make_struct({{"kind", registry::Value::text("sint32")}, {"value", registry::Value::integer(7)}})}})
+                    : make_struct({});
+        };
+        g_files.clear();
+        std::vector<std::pair<std::string, std::string>> owners;
+        for (const auto& [mod, text] : mods) {
+            g_files[mod + "/content/a.json"] = text;
+            owners.push_back({mod, mod + "/content/a.json"});
+        }
+        const auto files = files_of(owners);
+        stage(files);
+        registry_live_world_begin();
+        apply_registry_files(files);
+        for (const auto& r : g_last_report.refused) std::fprintf(stderr, "  refused: %s\n", r.reason.c_str());
+    };
+    auto edit = [](const std::string& id, const std::string& field, const std::string& op) {
+        return R"({"registry": {"alter": [{"registry": "items", "select": {"id": "game:)" + id + R"("}, "field": ")" + field + R"(", "op": )" + op + "}]}}";
+    };
+    const std::vector<ListEl> configs0 = [] { world(); return wood_configs(); }();
+    char key[32];
+    std::snprintf(key, sizeof key, "configs.0x%08x", kEchoId);
+    // an absolute value: kiln.combat holds it after the flush; the item's game data is untouched (no config, no row)
+    run({{"m", edit("material_t1_wood_logs", key, "0.25")}});
+    check(g_mb_set.size() == 1 && g_mb_set[{WOOD, kEchoId}] == 0.25, "kiln.combat holds the wood's echo bonus 0.25");
+    check(wood_configs() == configs0 && wood_rows() == std::vector<ListEl>{{0x00aaaa01, 7}}, "no game config and no row added: " + list_text(wood_configs()));
+    std::string text;
+    check(registry_live_read("items", "game:material_t1_wood_logs", key, &text) == KILN_OK && text != "null" && std::stod(text) == 0.25,
+          "the key reads its value: " + text);
+    // two mods' adds stack over 0; a third mod's mul changes the sum
+    run({{"m1", edit("material_t1_wood_logs", key, R"({"add": 0.1})")}, {"m2", edit("material_t1_wood_logs", key, R"({"add": 0.05})")}});
+    check(std::fabs(g_mb_set[{WOOD, kEchoId}] - 0.15) < 1e-12, "two mods' adds stack: 0.15");
+    run({{"m1", edit("material_t1_wood_logs", key, "0.2")}, {"m2", edit("material_t1_wood_logs", key, R"({"mul": 2})")}});
+    check(std::fabs(g_mb_set[{WOOD, kEchoId}] - 0.4) < 1e-12, "one mod's mul over another's value: 0.4");
+    // every item a pattern selects: a relative edit of a mod attribute's bonus reaches the items that lack it (Kiln's value, from 0)
+    run({{"m", R"({"registry": {"alter": [{"registry": "items", "select": {"id": "game:material_*"}, "field": ")" + std::string(key) + R"(", "op": {"add": 1}}]}})"}});
+    check(g_mb_set.count({WOOD, kEchoId}) && g_mb_set.count({STONE, kEchoId}) && g_mb_set[{STONE, kEchoId}] == 1, "the pattern's items each hold 1");
+    // the edits go: kiln.combat forgets them (0 removes)
+    run({{"m", R"({"registry": {"alter": []}})"}});
+    check(g_mb_set.empty(), "the edits gone: kiln.combat holds none");
+    // a key no item carries and no program declares counts from 0 at composition (its mod attribute may be defined later), but no
+    // mod attribute has it at binding: refused for the item, nothing handed over, nothing added
+    char stray[32];
+    std::snprintf(stray, sizeof stray, "configs.0x%08x", kStrayId);
+    run({{"m", edit("material_t1_wood_logs", stray, R"({"add": 1})")}});
+    check(g_mb_set.empty() && wood_configs() == configs0 && !g_last_report.refused.empty(), "a stray id: refused at binding, nothing added");
+    // a declared config of the game's the item lacks keeps attr-gear's rule: a relative edit has no number to change
+    run({{"m", edit("material_t1_wood_logs", "configs.0x7a1297c6", R"({"add": 0.1})")}});
+    check(reported("has no number to change here") && wood_configs() == configs0, "a game config the wood lacks: no relative edit");
+    // the world ends: kiln.combat forgets the registry's bonuses
+    run({{"m", edit("material_t1_wood_logs", key, "0.5")}});
+    const int clears = g_mb_clears;
+    registry_live_world_stop();
+    check(g_mb_clears == clears + 1 && g_mb_set.empty(), "the world ends: the registry's bonuses go");
+    g_mod_bonus_api = &mod_bonus_service;
+    g_mod_bonus_cell = &heap_mod_bonus_cell;
+    gd_config_declared_hook() = nullptr;
+    g_stage_extra = nullptr;
+}
+
 // fields the live back-end does not take are refused loudly; restart fields are not touched and not refused
 void refusals_and_restart_fields() {
     world();
@@ -4024,6 +4116,7 @@ int main() {
         {"item_config_adds", item_config_adds},
         {"item_config_add_bands_and_exact", item_config_add_bands_and_exact},
         {"item_weapon_fields", item_weapon_fields},
+        {"item_mod_bonuses", item_mod_bonuses},
         {"refusals_and_restart_fields", refusals_and_restart_fields},
         {"hot_reload", hot_reload},
         {"restart_required_on_reload", restart_required_on_reload},

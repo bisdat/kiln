@@ -31,6 +31,10 @@ internal interface IRegistryCells
 
     /// <summary>Records an absolute edit of one key of a raw map field (key: "0x" and 8 lower-case hex digits).</summary>
     void SetKey(int mapField, string key, object? value);
+
+    /// <summary>Records a relative edit of one key of a raw map field: <paramref name="amount"/> added to its value (since
+    /// 0.2.0-dev.32.37: a mod attribute's bonus on an item, which counts from 0, stacks this way).</summary>
+    void AddKey(int mapField, string key, double amount) => throw new NotSupportedException("this registry view takes no relative edit of a raw map key");
 }
 
 internal static class RegistryCells

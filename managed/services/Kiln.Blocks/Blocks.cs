@@ -398,4 +398,6 @@ internal sealed class ModBlocks(string id, ulong owner)
     public readonly List<(string Section, string Entry, JsonObject Rules)> ReadyRules = new();
     /// <summary>Weapon blocks' tooltip rows, merged into their items' rows when content is ready (GearRuntime).</summary>
     public readonly List<(string Item, JsonArray Rows)> RowMerges = new();
+    /// <summary>The items whose mod attribute bonuses this mod's gear blocks gave (kiln.combat's item table, under <see cref="Owner"/>).</summary>
+    public readonly HashSet<uint> ModBonusItems = new();
 }

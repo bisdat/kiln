@@ -28,6 +28,7 @@
 #include "../items/toolwear_internal.h"  // G11b: items.toolWear's back-end (kiln.internal.toolwear, lane G10)
 #include "../items/basestock_logic.h"   // cstock-live step 2: storage.craftingStock after the start (kiln.internal.basestock)
 #include "../combat/actionspeed_internal.h"  // attr-gear: items.attackSpeed's back-end (kiln.internal.actionspeed)
+#include "../combat/modbonus_internal.h"     // lane modattr-equip: a mod attribute's bonus on an item (kiln.internal.modbonus)
 #include "registry/drift.h"
 #include "registry/live_conv.h"
 #include "registry/live_table.h"
@@ -3236,6 +3237,124 @@ void action_speed_world_stop() {
     }
 }
 
+// ---- items.configs keyed by a mod attribute's id (lane modattr-equip): Kiln's own value, held by kiln.combat (kiln.internal.modbonus) ----
+// A mod attribute's bonus on an item is data, as the game's config bonuses are: the item's `configs` key of the attribute's id (any of its four
+// ids). No game config holds it (the game's programs never read it): its store slot is one Kiln-memory double cell per (item, attribute), kept
+// for the process, NaN while no registry layer is on it. Composition gives such a key a 0 below the registry (registry::g_kiln_map_key), so
+// relative edits stack; a layer evaluates over 0 in either band. After each flush mod_bonus_written() hands every changed cell to
+// kiln.combat's item table (0 when the layers went), which sums it with the gear blocks' bonuses and applies it to whoever has the item active,
+// from the next step. Its value is the same on every side, but only a server world applies it: a joined client's tooltip shows its server's
+// (kiln.combat's relay), never its own registry's.
+struct ModBonusCell {
+    double* cell = nullptr;
+    double sent = 0;
+    registry::FieldRef ref;
+};
+std::map<std::pair<uint32_t, uint32_t>, ModBonusCell> g_mod_bonus;  // (item id, attribute id) -> its cell (store_mutex)
+bool g_mod_bonus_due = false;                                        // a hand-over waits for the tick thread (registry_live_publish)
+double* heap_mod_bonus_cell() {
+    static std::deque<double> cells;  // a deque keeps every cell's address
+    cells.push_back(std::nan(""));
+    return &cells.back();
+}
+double* (*g_mod_bonus_cell)() = &heap_mod_bonus_cell;  // host tests: cells in their made-up memory
+const KilnModBonusInternalApi* mod_bonus_service() {
+    if (!g_api) return nullptr;
+    const auto* t = static_cast<const KilnModBonusInternalApi*>(
+        g_api->service(KilnStr{KILN_MODBONUS_INTERNAL_SERVICE, sizeof KILN_MODBONUS_INTERNAL_SERVICE - 1}, KILN_MODBONUS_INTERNAL_VERSION));
+    return t && t->header.version == KILN_MODBONUS_INTERNAL_VERSION && t->header.size >= sizeof(KilnModBonusInternalApi) ? t : nullptr;
+}
+const KilnModBonusInternalApi* (*g_mod_bonus_api)() = &mod_bonus_service;
+
+// The attribute id of an items.configs key that is a mod attribute's (0: a game config's, or no mod attribute here).
+uint32_t mod_bonus_key(const std::string& registry, const std::string& map, const std::string& key) {
+    if (registry != "items" || map != "configs" || key.size() != 10 || key[0] != '0' || (key[1] != 'x' && key[1] != 'X')) return 0;
+    char* end = nullptr;
+    const unsigned long id = std::strtoul(key.c_str() + 2, &end, 16);
+    if (!end || *end || !id || id > 0xffffffffUL) return 0;
+    const auto* t = g_mod_bonus_api();
+    return t && t->is_mod_attribute(static_cast<uint32_t>(id)) ? static_cast<uint32_t>(id) : 0;
+}
+
+// registry::g_kiln_valued_key: an items.configs key no game program declares (compose checks that no item carries it): Kiln's own
+// number, a mod attribute's bonus whether or not its mod has defined it yet (a dedicated server composes GameStart before OnLoad).
+bool kiln_valued_key(const std::string& registry, const std::string& map, const std::string& key) {
+    if (registry != "items" || map != "configs" || key.size() != 10 || key[0] != '0' || (key[1] != 'x' && key[1] != 'X')) return false;
+    char* end = nullptr;
+    const unsigned long id = std::strtoul(key.c_str() + 2, &end, 16);
+    if (!end || *end || !id || id > 0xffffffffUL) return false;
+    if (const auto* t = g_mod_bonus_api(); t && t->is_mod_attribute(static_cast<uint32_t>(id))) return true;
+    const GdConfigDeclaredFn declared = gd_config_declared_hook();
+    return declared && !declared(static_cast<uint32_t>(id));
+}
+const bool g_kiln_valued_key_set = (registry::g_kiln_valued_key = &kiln_valued_key, true);
+
+void bind_mod_bonus(const std::shared_ptr<Binding>& b, uint32_t attribute) {
+    const uint32_t item = b->entry.id;
+    if ((!g.reading || g.initializing_entry) && !g_mod_bonus_api())
+        return void(fail(b, "a mod attribute's bonus on an item is not available here (kiln.combat's item bonuses are not running)"));
+    ModBonusCell& c = g_mod_bonus[{item, attribute}];
+    if (!c.cell) c.cell = g_mod_bonus_cell();
+    if (!c.cell) return void(fail(b, "Kiln has no memory left for the value"));
+    const uintptr_t addr = reinterpret_cast<uintptr_t>(c.cell);
+    if (!store_has(addr)) *c.cell = std::nan("");
+    c.ref = b->ref;
+    LayerEval ev = [b](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+        double v = 0;
+        std::memcpy(&v, below, 8);
+        Value r;
+        if (!evaluate_binding(b, Value::number(std::isnan(v) ? 0.0 : v), &r, why)) return false;
+        if (!r.numeric()) return fail(b, *why = "the result is not a number");
+        if (!std::isfinite(r.as_double())) return fail(b, *why = "the result is no finite number");
+        if (!in_range(b->spec, r, why)) return fail(b, *why);
+        const double x = r.as_double();
+        std::memcpy(out, &x, 8);
+        return true;
+    };
+    if (!put(b, -1, -1, addr, 8, std::move(ev))) return void(fail(b, "the field is not readable"));
+    fields_target().insert_or_assign(b->ref, LiveField{b->spec, {{addr, 8}}, [](const std::vector<SlotBytes>& bytes, std::vector<double>*) {
+        double v = 0;
+        std::memcpy(&v, bytes[0].data(), 8);
+        return std::optional<Value>(Value::number(std::isnan(v) ? 0.0 : v));
+    }});
+}
+// After a flush: every cell whose value changed goes to kiln.combat. Tick thread only (set_registry_item_bonus's rule): elsewhere it
+// waits for registry_live_publish on the tick.
+void mod_bonus_written() {
+    if (g_mod_bonus.empty()) return;
+    const auto* t = g_mod_bonus_api();
+    if (!t) return;
+    if (g_api && g_api->on_tick_thread && !g_api->on_tick_thread()) return void(g_mod_bonus_due = true);
+    g_mod_bonus_due = false;
+    for (auto& [k, c] : g_mod_bonus) {
+        const uintptr_t addr = reinterpret_cast<uintptr_t>(c.cell);
+        if (!store_has(addr)) *c.cell = std::nan("");  // a slot the store forgot: no registry value
+        const double v = std::isnan(*c.cell) ? 0.0 : *c.cell;
+        if (v == c.sent) continue;
+        const KilnResult rc = t->set_registry_item_bonus(k.first, k.second, v);
+        if (rc == KILN_OK) {
+            c.sent = v;
+            continue;
+        }
+        if (rc == KILN_ERR_WRONG_THREAD) {
+            g_mod_bonus_due = true;
+            continue;
+        }
+        const std::string why = rc == KILN_ERR_BUFFER_TOO_SMALL ? "kiln.combat's table of item bonuses is full: this item keeps the bonus it had"
+                                                                : "kiln.combat did not take the value (" + std::to_string(rc) + ")";
+        if (g.in)
+            if (const auto fo = g.in->result.fields.find(c.ref); fo != g.in->result.fields.end()) refuse(c.ref, registry_rows(fo->second), why);
+    }
+}
+// A world ends: kiln.combat forgets the registry's bonuses (the next world's bindings give them again).
+void mod_bonus_world_stop() {
+    const auto* t = g_mod_bonus_api();
+    if (!t) return;
+    if (g_api && g_api->on_tick_thread && !g_api->on_tick_thread()) return void(g_mod_bonus_due = true);
+    if (t->clear_registry() == KILN_OK)
+        for (auto& [k, c] : g_mod_bonus) c.sent = 0;
+}
+
 // ---- storage.craftingStock after the start (0.2.0-dev.32.3, cstock-live step 2): kiln-items' live crafting-stock overlay ----
 // Whether a placed container is crafting stock is fixed when the world creates it, from the template it loaded at its first
 // step (out/research/rcstock/ANSWER.md): the boot back-end writes the start's values into the templates (as before; the join
@@ -3603,6 +3722,8 @@ void bind_band(const registry::FieldRef& fr, const registry::FieldOutcome& fo, c
         std::string map, key;
         if (!registry::map_key_of(fr.field, &map, &key)) return refuse(fr, rows, "a raw map is edited one key at a time");
         if (b->spec.read_only) return refuse(fr, rows, "this config is read, never written, in the raw map");
+        // lane modattr-equip: a mod attribute's id is that attribute's bonus on the item (Kiln's value, applied from equipment), no game config
+        if (const uint32_t attribute = mod_bonus_key(fr.registry, map, key)) return bind_mod_bonus(b, attribute);
         return bind_impact(b, rw.paths[0] + "." + key, gear_row_spec(key));
     }
     if (conv == "tooltipRow" && b->kind == KILN_CONTENT_ITEMS) {  // attr-gear: a tooltip row alone (items.attackSpeedShown)
@@ -4667,6 +4788,7 @@ ApplyOutcome apply_changes(const std::set<uint64_t>& candidates, bool keep_refus
         gd_section_written();  // kiln.gamedata's slots: events re-sorted, the buff mirror follows (dev.32 buffs, abilities)
         tool_wear_written();   // G11b: items.toolWear's cells to kiln.items
         action_speed_written();  // attr-gear: items.attackSpeed's cells to kiln.combat
+        mod_bonus_written();     // lane modattr-equip: mod attribute bonuses on items to kiln.combat
         base_stock_written();  // cstock-live step 2: storage.craftingStock's cells to kiln-items' crafting stock overlay
         unwritten = {missed.begin(), missed.end()};
         if (refuse_removals(failed_drop_exclusions(true))) continue;
@@ -5204,6 +5326,7 @@ void registry_live_publish() {
         late_check();  // writes made after the last report (registry-followups 1): a look every 2-10 s, a batch of slots a tick
         if (g_tool_wear_due) tool_wear_written();  // G11b: a hand-over to kiln.items that waited for the tick thread
         if (g_action_speed_due) action_speed_written();  // attr-gear: a hand-over to kiln.combat that waited for the tick thread
+        if (g_mod_bonus_due) mod_bonus_written();        // lane modattr-equip: the same for mod attribute bonuses
         if (!g.in || !g.pending_set) return;
         r = std::move(g.pending);
         seq = g.pending_seq;
@@ -6326,6 +6449,7 @@ KilnResult registry_live_install_turn(uint64_t ticket, uint32_t flags, std::vect
     tool_wear_written();  // G11b: items.toolWear's cells to kiln.items, as after apply_changes' flush
     base_stock_written();  // storage.craftingStock's cells must reach kiln-items on prepared turns too
     action_speed_written();  // attr-gear: items.attackSpeed's cells, as above
+    mod_bonus_written();     // lane modattr-equip: mod attribute bonuses on items, as above
     const auto foreign = store_skipped_since(skipped_before);
     bool own = false;  // a call's own slot not written, or another writer's (registry_live_replace rolls such a turn back)
     for (const PlanCall& c : p->calls)
@@ -6557,6 +6681,7 @@ void registry_live_world_stop() {
     g.world = 0; g.world_kind = KILN_WORLD_KINDS; ++g.epoch, ++g.bind_epoch;
     tool_wear_world_stop();  // G11b: kiln.items forgets the ended world's items.toolWear values
     action_speed_world_stop();  // attr-gear: kiln.combat forgets the ended world's items.attackSpeed values
+    mod_bonus_world_stop();     // lane modattr-equip: kiln.combat forgets the ended world's mod attribute bonuses
     base_stock_world_stop();  // cstock-live step 2: kiln-items' crafting stock overlay forgets the ended world's values
     std::erase_if(g.changes, [](const auto& item) { return item.second.world != 0; });
     g.fields.clear(); g.pending_tables.clear(); g.table_addrs.clear(); g.table_fields.clear();
