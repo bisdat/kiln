@@ -149,7 +149,9 @@ public sealed class AimCacheTests : IDisposable
             start = next;
         }
         Assert.Equal(5, seen.Count);
-        Assert.Equal(([0, 1, 2], 0), (AimCache.Turn(3, 0, 5).Picks, AimCache.Turn(3, 0, 5).Next));  // all fit: from the first again
+        var all = AimCache.Turn(3, 1, 5);                // all fit: every one, and the next step from the first again
+        Assert.Equal([1, 2, 0], all.Picks);
+        Assert.Equal(0, all.Next);
         Assert.Empty(AimCache.Turn(0, 4, 2).Picks);
         Assert.Equal([4, 0], AimCache.Turn(5, 4, 2).Picks);
     }
