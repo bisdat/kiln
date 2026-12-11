@@ -539,6 +539,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `combat.impactPrepareHelper` | Combat: Impact Prepare Helper | both | jobWorker | internal | taps only | `combat.melee_sampling` | `speed/ImpactContacts` | impactContacts |
 | `combat.fallDamageInfliction` | Combat: Fall Damage Infliction | both | jobWorker | internal | taps only | `combat.falls` | `combat/FallCheck` | fallCheck, fallStore |
 | `combat.regenProgram` | Combat: Regen Program | both | jobWorker | service | taps only | `combat.regen` | `combat/RegenProgram` | regenAdd |
+| `combat.costReader` | Combat: Usage Cost Reader | both | jobWorker | internal | taps only | `combat.cost` | `combat/CostReader` | costResult |
+| `combat.regenRamp` | Combat: Regeneration Ramp | both | jobWorker | internal | taps only | `combat.regen_rate` | `combat/RegenRamp` | regenRate |
 | `combat.changeAttributeValue` | Combat: Change Attribute Value | both | jobWorker | internal | taps only | `combat.attr_heals` | `combat/AttrChangeRecord` | attrChangeRecord |
 | `rules.cursorFlags` | Rules: Cursor Flags | both | jobWorker | service | taps only | `-` | `rules/CursorFlags` | cursorFlagsStored, cursorFlagsOccupied, altarPlacementFinal |
 | `rules.altarCursorMain` | Rules: Altar Cursor Main | both | jobWorker | service | taps only | `rules.active_altar_placement` | `rules/AltarCursorMain` | altarPlacementCapture |
@@ -6229,6 +6231,34 @@ Scope anchor for health_recharge mid-function tap(s).
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
 | `regenAdd` | `combat/RegenAdd` | modify | no | `combat.regen` | regenPoints:s32 (eax), programCtx:opaquePtr (r13) | regenPoints:s32 (eax) |
+
+### `combat.costReader`
+
+Scope anchor for the usage-cost reader's exit tap: one Sint32 cost (stamina, mana, fuel, fuel charges, special ability) read from an item's and a sequence event's impactValues, ManaCost already times ManaCostMod. Called by the payer (actor_pay_usage_cost) and the can-afford check of player sequences.
+
+- Stable id: `0x00360240`
+- Symbol: `combat/CostReader` (both, jobWorker, win64)
+- Stability: internal; capability: `combat.cost`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `costResult` | `combat/CostResult` | observe (mutates memory) | yes | `combat.cost` | result:opaquePtr (rax), frameBase:opaquePtr (rbp) | - |
+
+### `combat.regenRamp`
+
+Scope anchor for the shared regeneration ramp's rate tap (health_recharge, stamina_recharge, mana_regeneration and bodyheat_recharge call it: acc += Recharge x smootherstep x RechargeMod x rechargeModifier x dt).
+
+- Stable id: `0x00360241`
+- Symbol: `combat/RegenRamp` (both, jobWorker, win64)
+- Stability: internal; capability: `combat.regen_rate`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `regenRate` | `combat/RegenRate` | modify | yes | `combat.regen_rate` | ratePerSecond:f32 (xmm2), deltaSeconds:f32 (xmm1), programCtx:opaquePtr (rdi), stackPtr:opaquePtr (rsp) | ratePerSecond:f32 (xmm2) |
 
 ### `combat.changeAttributeValue`
 

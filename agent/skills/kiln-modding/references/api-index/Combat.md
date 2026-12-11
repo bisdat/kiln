@@ -1,6 +1,6 @@
 # Combat (Kiln.Combat)
 
-## ActionSpeed `0.2.28` — Per-player speed multipliers for melee, bow, tool, staff and wand actions.
+## ActionSpeed `0.2.28` — Per-player speed multipliers for melee, bow and tool actions.
 - `static Available { get; } -> bool` — The sequence and graph scaling work in this game (server, host or joined client).
 - `static Changed -> Action<ActionSpeedChanged>?` — An effective value changed (any side).
 - `static Clear(EntityId player) -> void` — Removes all of this mod's values for one player.
@@ -33,8 +33,7 @@
 
 ## ActionSpeedStatus `0.2.28` — Which parts of `ActionSpeed` work in this game.
 - `ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming, bool MeleeSampling, bool Prediction, string? Reason)`
-- `BowTiming { get; init; } -> bool` — Bow charge and fire durations are scaled (staffs and wands: `ActionSpeedStatus.CastTiming`).
-- `CastTiming { get; init; } -> bool` `upcoming` — Staff and wand charge and fire durations are scaled (`ActionKind.Staff`, `ActionKind.Wand`; capability...
+- `BowTiming { get; init; } -> bool` — Bow charge and fire durations are scaled.
 - `Graph { get; init; } -> bool` — The animation graph delta is scaled (visible and collision poses).
 - `MeleeSampling { get; init; } -> bool` — Melee contacts are sampled between frames above `ActionSpeed.MeleeSamplingAbove`.
 - `Prediction { get; init; } -> bool` — A joined client applies the rates to its own actor's prediction and presentation.
@@ -88,8 +87,9 @@
 - `static IsInvulnerable(EntityId entity) -> bool` — Kiln god mode is on for the entity (`Combat.SetInvulnerable`, any mod).
 - `static IsSheltered(EntityId entity) -> bool` `0.2.34` — The player is sheltered now (`Combat.Shelter`, any mod).
 - `static Kill(EntityId target, EntityId attacker = default(EntityId), DamageOptions? options = null) -> Task<HitResult>` — Kills `target` with a hit of exactly its current health (a killing blow; kill credit for `attacker`).
+- `static OnCost(CostHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` on every usage cost the game reads (stamina, mana, fuel, special ability) for an action: it may...
 - `static OnDamageCalculated(DamageCalculationHandler handler, int priority = 0) -> IDisposable` `0.2.37` — Runs `handler` once for every hit that lands, with the parts the game's damage computation built it from...
-- `static OnRelease(ReleaseHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` once for every spawn event of a shot that fires (a bow's arrow, a wand's bolt, a staff's spell, a...
+- `static OnRegen(RegenHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` on every regeneration step of health, stamina, mana and body heat: it may change the...
 - `static RaiseMaxHealth(EntityId entity, int atLeast) -> MaxHealthResult` `0.2.39` — Raises `entity`'s maximum health to at least `atLeast`, server side, through the game's own max-health modifier (the...
 - `static ReleaseMaxHealth(EntityId entity) -> MaxHealthResult` `0.2.39` — Ends the calling mod's `Combat.RaiseMaxHealth` of `entity`: its maximum falls back to another mod's raise or to its...
 - `static SetHealth(EntityId entity, int value) -> int` — Sets current health (clamped to 0..max) silently.
@@ -145,13 +145,34 @@ enum: Game, Kiln, Other
 - `RegenSeen { get; init; } -> ulong` — Natural regeneration events kiln.combat saw (see `EntityHealEvent`).
 - `RepeatHits { get; init; } -> ulong` — Held hits not reported because they repeat an impact on a target that the engine skips.
 
+## CostEvent `upcoming` — One usage cost as the game reads it (`Combat.OnCost`): who pays, from which pool, the game's amount, and the `CostEvent.Amount` the game pays or checks.
+- `Amount { get; set; } -> int` — What the game pays or checks: starts at `CostEvent.GameAmount`, or at what the handler before this one left.
+- `ConfigId { get; } -> uint` — The game's config id of the cost (the impactValues entry: ManaCost 0xaf236ece, StaminaCost 0x727d7f78, ...): what...
+- `Entity { get; } -> EntityId` — Who pays: the payer's entity on a payment; on a check, the player whose pools the game checks (among the world's...
+- `GameAmount { get; } -> int` — What the game read, in its own unit (whole points; ManaCost already times ManaCostMod).
+- `HasItem { get; } -> bool` — True when `CostEvent.Item` names the cost item.
+- `IsPayment { get; } -> bool` — True on the payment: the pool is lowered by `CostEvent.Amount` right after.
+- `Item { get; } -> ItemId` — The cost item on a payment (the spell a staff casts, the wand, an ability's cost item); default when the sequence...
+- `Resource { get; } -> CostResource` — The pool the cost takes from.
+
+## CostHandler `upcoming` — A handler of `Combat.OnCost`: reads one usage cost the game is about to pay or check and may change its `CostEvent.Amount`.
+- `Invoke(ref CostEvent cost) -> void`
+
+## CostResource `upcoming` — Which pool a usage cost takes from (`CostEvent.Resource`).
+enum: Other, Stamina, Mana, Fuel, FuelCharges, SpecialAbility
+
+## CostResources `upcoming` — The `CostResource` values and their names.
+Extension members (C# 14): call them on the receiver (`CostResource.X`), not on `CostResources`.
+- `static All { get; } -> IReadOnlyList<CostResource>` — Every cost resource.
+- `CostResource.DisplayName { get; } -> string`
+- `static DisplayNameOf(CostResource resource) -> string` — The resource's readable name ("Stamina", "Mana", "Special ability"); never null: a value outside the enum reads...
+
 ## DamageAmounts `0.2.37` — Read-only whole health points per damage type, after mitigation and handler edits.
 - `this[DamageType type] { get; } -> int` — Points of one type; 0 for a value outside the enum.
 - `Total { get; } -> int` — The sum of all types and `DamageAmounts.Unattributed`; exactly the current amount, or 0 when canceled.
 - `Unattributed { get; } -> int` — Points without known type proportions (Kiln true damage, an older runtime, or a zero engine vector changed to a...
 
 ## DamageCalculation `0.2.37` — One hit at the end of the game's damage computation (`Combat.OnDamageCalculated`): every part the game built it from, and the two things a handler may change...
-- `Ammunition { get; } -> ItemId` `upcoming` — The ammunition the hit came from: the arrow of a bow shot, the spell of a staff's cast (the item that says the element).
 - `Amount { get; set; } -> int` — The health points the hit changes, positive: damage, or health restored for a healing hit.
 - `AttackCategoryMask { get; } -> uint` — The game's attack category mask after its own adjustments: bit n is the game's AttackCategory n (Melee 0, Ranged 1...
 - `Attacker { get; } -> EntityId` — The hit's root attacker: the player behind a swing, a projectile or a spell's zone; the creature for a creature's...
@@ -182,13 +203,11 @@ enum: Game, Kiln, Other
 - `ProgramId { get; } -> uint` — The Impact program that made the hit (FNV-1a-32 of its GUID).
 - `Raw { get; } -> DamageVector` — The call's damage config: the weapon's or spell's power times its type distribution.
 - `RawAmount { get; } -> int` — The game's amount of `DamageCalculation.Raw` (health points, positive).
-- `Source { get; } -> EntityId` `upcoming` — The hit's direct source: the swing's impact entity, the arrow or spell projectile, the explosion or zone it spawned...
 - `StatScale { get; } -> float` — 1 + the hit's damage-scale attribute (Strength, Intelligence, ...) times the balancing table's damage per point; 1...
 - `Susceptible { get; } -> DamageVector` — PreTarget times the target's damage susceptibility per type.
 - `Target { get; } -> EntityId` — The entity hit.
 - `TargetFactor(DamageType type) -> float` — What the target did to one type: `DamageCalculation.Final` / `DamageCalculation.PreTarget` (its susceptibility and...
 - `TargetImmune { get; } -> bool` — The game makes the target immune to this hit: it takes 0 whatever `DamageCalculation.Amount` says.
-- `Weapon { get; } -> ItemId` `upcoming` — The item the hit came from, as the game made `DamageCalculation.Source`: the held weapon of a melee swing, the bow...
 - `WeaponScale { get; } -> float` — The attacker's attribute the hit's weapon category names; 1 without.
 
 ## DamageCalculationHandler `0.2.37` — A handler of `Combat.OnDamageCalculated`: reads the parts of one hit and may change its `DamageCalculation.Amount` and `DamageCalculation.Crit`.
@@ -443,30 +462,24 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `Position { get; } -> WorldPosition` — Where the player is (metres).
 - `Step { get; } -> ulong` — The sim step the respawn was reported for.
 
-## ReleaseEvent `upcoming` — One spawn event of a shot (`Combat.OnRelease`): who fires, with which weapon and ammunition, from which sequence and event, how many projectiles the game rolled, and...
-- `Ammo { get; } -> ItemId` — The ammunition: the arrow, or the staff's spell.
-- `Chance { get; } -> float` — The event's chance (1: it always fires; the Multi Shot events' 0.2 and 0.25).
-- `Consume { get; set; } -> bool` — Whether the extra projectiles spend the used item as the game's own do.
-- `Count { get; set; } -> int` — How many projectiles the event fires.
-- `const DefaultSpread = 5 -> float` — The `ReleaseEvent.Spread` a release starts with: 5 degrees between extra projectiles.
-- `EventConsumes { get; } -> bool` — The game's own projectiles of this event spend the used item (one arrow each): regular and special arrows.
-- `EventIndex { get; } -> int` — This event among the playing sequence part's spawn events, in their order (0-based): the `k` of the registry's...
-- `GameCount { get; } -> int` — The count the game rolled for this event (1 for every vanilla projectile).
-- `IsOwnProjectile { get; } -> bool` — The event spawns the used item's own projectile (its template is empty): an arrow, a spell, a wand's bolt, a thrown...
-- `IsProjectile { get; } -> bool` — The event is a projectile (the game wears the weapon once after it fires).
-- `IsSequence(Guid sequence) -> bool` — True when the playing sequence is the one with this ActorSequenceResource GUID.
-- `IsSkillGated { get; } -> bool` — The event needs a skill: an extra a skill adds (the Multi Shot events), not the shot's own projectile.
-- `const MaxCount = 255 -> int` — The most projectiles one event can fire (the game's own count fields are 8-bit): 255.
-- `RequiredSkill { get; } -> uint` — The skill node the event needs (the game's node id: FNV-1a-32 of the node's GUID), 0 for none.
-- `SequenceId { get; } -> uint` — The playing action sequence: FNV-1a-32 of its ActorSequenceResource GUID (the id `Abilities.PlaySequence`'s...
-- `static SequenceIdOf(Guid sequence) -> uint` — The game's id of an action sequence: FNV-1a-32 of its GUID's 16 bytes (the GUID's own byte order).
-- `Shooter { get; } -> EntityId` — The actor whose sequence fires: the player (or a creature, whose ranged attacks are spawn events too).
-- `ShotItem { get; } -> ItemId` — The item whose projectile the shot fires when `ReleaseEvent.IsOwnProjectile`: `ReleaseEvent.Ammo` when there is one...
-- `Spread { get; set; } -> float` — Degrees of yaw between the extra projectiles: the first extra turns by +Spread, the second by -Spread, the third by...
-- `Weapon { get; } -> ItemId` — The weapon the shot is made with: the held bow, wand or staff, or the thrown item (the game's used item).
+## RegenEvent `upcoming` — One step of a pool's regeneration (`Combat.OnRegen`): whose pool, the game's rate now, and the `RegenEvent.Rate` the game applies.
+- `DeltaSeconds { get; } -> float` — The step's length in seconds (the game multiplies `RegenEvent.Rate` by it).
+- `Entity { get; } -> EntityId` — Whose pool regenerates.
+- `GameRate { get; } -> float` — The game's rate this step, in points per second (the ramp, the pool's RechargeMod and the balancing factor included).
+- `Pool { get; } -> RegenPool` — Which pool.
+- `Rate { get; set; } -> float` — The rate the game applies this step, in points per second: starts at `RegenEvent.GameRate`, or at what the handler...
 
-## ReleaseHandler `upcoming` — A handler of `Combat.OnRelease`: reads one shot's spawn event and may change its `ReleaseEvent.Count`, `ReleaseEvent.Spread` and `ReleaseEvent.Consume`.
-- `Invoke(ref ReleaseEvent release) -> void`
+## RegenHandler `upcoming` — A handler of `Combat.OnRegen`: reads one regeneration step and may change its `RegenEvent.Rate`.
+- `Invoke(ref RegenEvent step) -> void`
+
+## RegenPool `upcoming` — A pool the game regenerates (`RegenEvent.Pool`).
+enum: Health, Stamina, Mana, BodyHeat
+
+## RegenPools `upcoming` — The `RegenPool` values and their names.
+Extension members (C# 14): call them on the receiver (`RegenPool.X`), not on `RegenPools`.
+- `static All { get; } -> IReadOnlyList<RegenPool>` — Every pool `Combat.OnRegen` sees.
+- `RegenPool.DisplayName { get; } -> string`
+- `static DisplayNameOf(RegenPool pool) -> string` — The pool's readable name ("Health", "Body heat"); never null: a value outside the enum reads "Pool n".
 
 ## WeaponCategory `0.2.37` — One of the game's weapon classes, which the game calls weapon categories: one-handed swords, greatswords, daggers, bows and the others the game's data has...
 - `WeaponCategory()` — A class by the game's name of it (`"GreatSword"`).

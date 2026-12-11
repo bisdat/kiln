@@ -19982,6 +19982,94 @@
       ]
     },
     {
+      "id": "combat.costReader",
+      "displayName": "Combat: Usage Cost Reader",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "combat/CostReader",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "combat.cost",
+      "doc": "Scope anchor for the usage-cost reader's exit tap: one Sint32 cost (stamina, mana, fuel, fuel charges, special ability) read from an item's and a sequence event's impactValues, ManaCost already times ManaCostMod. Called by the payer (actor_pay_usage_cost) and the can-afford check of player sequences.",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "costResult",
+          "symbol": "combat/CostResult",
+          "mode": "observe",
+          "checked": true,
+          "reads": [
+            {
+              "name": "result",
+              "reg": "rax",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            }
+          ],
+          "notes": "The reader's common exit (every path, error or not, sets rax = the result {u8 err; u32; s32 value @+8}). No register is modified; kiln.combat.resources writes the decided cost into the result's value when err is 0. The frame base gives the reader's entry stack (rbp - combat/cost.rbp + 5 pushes): the config id (r9 home), the attribute view (5th argument), and the caller's saved rdi and r12 (the payer's program context and cost item). Uses install_checked when mid2_checked is present.",
+          "mutatesMemory": true
+        }
+      ]
+    },
+    {
+      "id": "combat.regenRamp",
+      "displayName": "Combat: Regeneration Ramp",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "combat/RegenRamp",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "combat.regen_rate",
+      "doc": "Scope anchor for the shared regeneration ramp's rate tap (health_recharge, stamina_recharge, mana_regeneration and bodyheat_recharge call it: acc += Recharge x smootherstep x RechargeMod x rechargeModifier x dt).",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "regenRate",
+          "symbol": "combat/RegenRate",
+          "mode": "modify",
+          "checked": true,
+          "reads": [
+            {
+              "name": "ratePerSecond",
+              "reg": "xmm2",
+              "type": "f32"
+            },
+            {
+              "name": "deltaSeconds",
+              "reg": "xmm1",
+              "type": "f32"
+            },
+            {
+              "name": "programCtx",
+              "reg": "rdi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "stackPtr",
+              "reg": "rsp",
+              "type": "opaquePtr"
+            }
+          ],
+          "writes": [
+            {
+              "name": "ratePerSecond",
+              "reg": "xmm2",
+              "type": "f32"
+            }
+          ],
+          "notes": "Before mulss xmm2, xmm1 (x dt) and the accumulator add: xmm2 is this step's rate in points per second (Recharge x smootherstep x RechargeMod x rechargeModifier), xmm1 the step's seconds. Replaces xmm2.f32[0] with the decided rate. The calling program (the pool) is the return address at rsp + combat/regen.frame + combat/regen.pushes, compared with combat/RegenRet*. A 14-byte patch here ends before the ramp's exit label (the site after the add would cover it). Uses install_checked when mid2_checked is present."
+        }
+      ]
+    },
+    {
       "id": "combat.changeAttributeValue",
       "displayName": "Combat: Change Attribute Value",
       "side": "both",

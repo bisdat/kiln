@@ -116,6 +116,13 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../
 "$out/damage-test"
 # EntityDamagedEvent program_id and post-armour type-weight capture across unheld, held, weakspot and Kiln hits
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/damaged_events_test.cpp" -o "$out/damaged-events-test"
+# kiln.combat.resources (0.2.0-dev.32.37, Combat.OnCost / Combat.OnRegen): the cost reader's exit and the regeneration
+# ramp's rate site over fake frames (the payer's reads, the check's view matched to a player, the dispatch decisions), and
+# the player table under concurrent publishes; ASan/UBSan, then TSan
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/costregen_test.cpp" -o "$out/costregen-test"
+"$out/costregen-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/costregen_test.cpp" -o "$out/costregen-test-tsan"
+setarch "$(uname -m)" -R "$out/costregen-test-tsan"
 "$out/damaged-events-test"
 # kiln.combat.release (Combat.OnRelease, 0.2.0-dev.32.37): the shot's count, the event the dispatcher sees, the extra
 # projectiles' yaw and consume over fake memory; ASan/UBSan, then TSan (each worker's shot is its own)
