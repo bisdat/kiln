@@ -40,12 +40,15 @@ public sealed class ModAttrEquipEditsMod : Mod
         var echo = _echo;
         Registries.For(context).Alter(stage =>
         {
-            stage.Items["game:weapon_t1_1h_sword_01"].AddBonus(EquipBonus.Of(focus), 3);
-            stage.Items["game:weapon_t1_2h_greataxe_01"].Bonus(EquipBonus.Of(focus), 10);
-            stage.Items["game:shield_t1_dps"].Bonus(EquipBonus.Of(focus), 1);
-            var chest = stage.Items["game:armor_t2_warrior_tank_chest"];
-            chest.Bonus(EquipBonus.Of(echo), 0.1);
-            chest.Bonus(EquipBonus.Of(focus, ModAttributeSlot.Base), 2);
+            // Select (a pattern of one id): an id this game build lacks edits nothing instead of failing the callback
+            foreach (var sword in stage.Items.Select("game:weapon_t1_1h_sword_01")) sword.AddBonus(EquipBonus.Of(focus), 3);
+            foreach (var axe in stage.Items.Select("game:weapon_t1_2h_greataxe_01")) axe.Bonus(EquipBonus.Of(focus), 10);
+            foreach (var shield in stage.Items.Select("game:shield_t1_dps")) shield.Bonus(EquipBonus.Of(focus), 1);
+            foreach (var chest in stage.Items.Select("game:armor_t2_warrior_tank_chest"))
+            {
+                chest.Bonus(EquipBonus.Of(echo), 0.1);
+                chest.Bonus(EquipBonus.Of(focus, ModAttributeSlot.Base), 2);
+            }
         });
     }
 }

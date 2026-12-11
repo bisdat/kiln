@@ -18,6 +18,9 @@ public sealed class ModAttrEquipMoreMod : Mod
     public override void OnRegistry(RegistryContext context)
     {
         if (!Enabled || !Registries.Available || Attributes.FindMod("modattr-equip-edits:focus") is not { } focus) return;
-        Registries.For(context).Alter(stage => stage.Items["game:weapon_t1_1h_sword_01"].AddBonus(EquipBonus.Of(focus), 2));
+        Registries.For(context).Alter(stage =>
+        {
+            foreach (var sword in stage.Items.Select("game:weapon_t1_1h_sword_01")) sword.AddBonus(EquipBonus.Of(focus), 2);
+        });
     }
 }

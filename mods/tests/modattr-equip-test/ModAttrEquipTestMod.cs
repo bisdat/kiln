@@ -140,7 +140,7 @@ public sealed class ModAttrEquipTestMod : Mod
         var off = await Hold(bot, empty);
         Check(off == 0, $"empty hand: Focus {Show(off)}; active [{Active(bot)}]");
         var on = await Hold(bot, sword!.Slot.Index);
-        Check(on == 5 && Attributes.BonusItems(bot)[0] == Id(Sword), $"the game's sword in hand: Focus {Show(on)} (5); active [{Active(bot)}]");
+        Check(on == 5 && Attributes.BonusItems(bot).ElementAtOrDefault(0) == Id(Sword), $"the game's sword in hand: Focus {Show(on)} (5); active [{Active(bot)}]");
         var away = await Hold(bot, empty);
         Check(away == 0, $"put away: Focus {Show(away)}");
         var b = await Hold(bot, blade!.Slot.Index);
@@ -181,9 +181,9 @@ public sealed class ModAttrEquipTestMod : Mod
         var empty = EmptyBeside(bot, sword!);
         if (!Check(await Wear(bot, Shield, EquipmentSlot.Shield), "the shield worn")) return;
         var s = await Hold(bot, sword!.Slot.Index);
-        Check(s == 6 && Attributes.BonusItems(bot)[1] == Id(Shield), $"the sword in hand and the shield: Focus {Show(s)} (5 + 1); active [{Active(bot)}]");
+        Check(s == 6 && Attributes.BonusItems(bot).ElementAtOrDefault(1) == Id(Shield), $"the sword in hand and the shield: Focus {Show(s)} (5 + 1); active [{Active(bot)}]");
         var a = await Hold(bot, axe!.Slot.Index);
-        Check(a == 10 && Attributes.BonusItems(bot)[1].Value == 0,
+        Check(a == 10 && Attributes.BonusItems(bot).ElementAtOrDefault(1).Value == 0,
               $"the greataxe (two-handed) in hand: the game leaves the shield out, Focus {Show(a)} (10); active [{Active(bot)}]");
         var e = await Hold(bot, empty);
         Check(e == 1, $"empty hand, the shield on: Focus {Show(e)} (1)");
