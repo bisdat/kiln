@@ -16,6 +16,9 @@ public enum AimTargetKind
     /// <summary>The view ray met nothing within the range and there is no ground within 100 m below its end: the point is
     /// the ray's end, in the air.</summary>
     Air = 2,
+    /// <summary>The ground ring the player's game shows for the spell in hand (a spell with <c>cast.aim</c> ground): the
+    /// point the player's game marks, as the server judged it. Since 0.2.0-dev.32.37.</summary>
+    Reticle = 3,
 }
 
 /// <summary>The point a player aims at (<see cref="Players.AimPoint"/>). Since 0.2.0-dev.32.37.</summary>
@@ -27,7 +30,7 @@ public enum AimTargetKind
 /// <param name="From">The player's chest: where the ray was measured from.</param>
 public sealed record AimTarget(WorldPosition Position, AimTargetKind Kind, double Distance, PlayerAim Aim, WorldPosition From)
 {
-    /// <summary>True when the point is on something: a surface the ray met or the ground below its end
+    /// <summary>True when the point is on something: a surface the ray met, the ground below its end or the ground ring
     /// (<see cref="AimTargetKind.Air"/> is not).</summary>
     public bool OnGround => Kind != AimTargetKind.Air;
 
@@ -37,6 +40,7 @@ public sealed record AimTarget(WorldPosition Position, AimTargetKind Kind, doubl
         AimTargetKind.Surface => "Surface",
         AimTargetKind.Ground => "Ground",
         AimTargetKind.Air => "Air",
+        AimTargetKind.Reticle => "Ground ring",
         _ => "Aim point",
     }}, {Distance:0.0} m away");
 
@@ -71,7 +75,11 @@ public static partial class Players
     /// the air when there is no ground within 100 m below it (<see cref="AimTargetKind.Air"/>). The camera is third person
     /// (<see cref="PlayerAim"/>): the ray starts where it passes the player's chest, so a wall behind the player is never
     /// the point, and the range is counted from there. Voxel rays see no creatures, props or players. One ray, two when it
-    /// meets nothing (the step's shared ray budget, docs/kiln/services/queries.md). Server, tick thread.</summary>
+    /// meets nothing (the step's shared ray budget, docs/kiln/services/queries.md). Server, tick thread.
+    /// <para>While the player holds a staff with a ground-aimed spell (Kiln.Blocks' <c>cast.aim</c> ground, since
+    /// 0.2.0-dev.32.37), the point is the ground ring their game shows (<see cref="AimTargetKind.Reticle"/>): the cursor
+    /// their client sends, when the server's own check of it passes and it is within <paramref name="maxRange"/> (2 m of
+    /// slack); no ray. Otherwise the view ray as above.</para></summary>
     /// <param name="player">The player.</param>
     /// <param name="maxRange">How far the view reaches, in metres: more than 0, at most <see cref="MaxAimRange"/>.</param>
     /// <returns>The point; null when it is not known now: the entity is no player in game, its client sent no camera
@@ -99,6 +107,8 @@ public static partial class Players
         if (PlayerStates.AimOf(player) is not { } aim) return null;
         if (PositionOf(player) is not { } at) return null;
         var chest = at with { Y = at.Y + ChestHeight };
+        if (GroundCursor.PointOf(player) is { } ring && GroundCursor.Within(chest, ring, maxRange))
+            return new AimTarget(ring, AimTargetKind.Reticle, AimMath.Distance(chest, ring), aim, chest);
         var start = AimMath.RayStart(aim, chest);
         var end = AimMath.Along(start, aim.Direction, maxRange);
         var ray = Queries.RaycastVoxels(start, end);

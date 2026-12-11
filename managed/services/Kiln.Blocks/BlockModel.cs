@@ -675,6 +675,27 @@ public sealed record CastBlock
     /// player holds the cast, and the game takes mana while it is held. A spell only; its delivery is a <see cref="BeamBlock"/>. Null: one cast, one delivery.
     /// Since 0.2.0-dev.32.37.</summary>
     public ChannelBlock? Channel { get; init; }
+    /// <summary>How the player aims it (a spell only). <see cref="CastAim.Ground"/>: the spell's item shows the game's ground ring while the staff aims, the
+    /// one its Pillar of Flames shows, <see cref="AimRadius"/> across and reaching <see cref="AimRange"/>; and the spell's aim (<c>at: aim</c>, a teleport to
+    /// the aim, <c>Players.AimPoint</c>) is the ring's point while the staff holds it. Null or <see cref="CastAim.View"/>: no ring, the view ray's point.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public CastAim? Aim { get; init; }
+    /// <summary>With <see cref="Aim"/> = ground: the ring's radius in metres (more than 0, at most 50). Null: the radius of what the spell puts at the
+    /// aim (a zone's, an area's or a dig's), else the ring's own size. Since 0.2.0-dev.32.37.</summary>
+    public float? AimRadius { get; init; }
+    /// <summary>With <see cref="Aim"/> = ground: how far the ring reaches, in metres (more than 0, at most 200; the game's cursor reaches 31 m at most).
+    /// Null: the longest <c>aimRange</c> of what the spell puts at the aim, else 50 (a spell <see cref="SpellBlock.Like"/> a game spell: that spell's).
+    /// Since 0.2.0-dev.32.37.</summary>
+    public float? AimRange { get; init; }
+}
+
+/// <summary>How a spell is aimed (<see cref="CastBlock.Aim"/>). Since 0.2.0-dev.32.37.</summary>
+public enum CastAim
+{
+    /// <summary>Along the player's view: no ring; an aim point is where the view ray meets the ground.</summary>
+    View = 0,
+    /// <summary>At the ground, with the game's ring (Pillar of Flames'): the aim point is the ring's.</summary>
+    Ground = 1,
 }
 
 /// <summary>A held cast (<see cref="CastBlock.Channel"/>): the game's own channel, as its Shroud Beam's. Since 0.2.0-dev.32.37.</summary>

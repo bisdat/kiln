@@ -13,6 +13,15 @@ Kiln.AreaShape
 Kiln.AreaShape.Circle = 0 -> Kiln.AreaShape
 Kiln.AreaShape.Line = 1 -> Kiln.AreaShape
 Kiln.AreaShape.Ring = 2 -> Kiln.AreaShape
+Kiln.CastBlock.Aim.get -> Kiln.CastAim?
+Kiln.CastBlock.Aim.init -> void
+Kiln.CastBlock.AimRadius.get -> float?
+Kiln.CastBlock.AimRadius.init -> void
+Kiln.CastBlock.AimRange.get -> float?
+Kiln.CastBlock.AimRange.init -> void
+Kiln.CastAim
+Kiln.CastAim.Ground = 1 -> Kiln.CastAim
+Kiln.CastAim.View = 0 -> Kiln.CastAim
 Kiln.CastBlock.Channel.get -> Kiln.ChannelBlock?
 Kiln.CastBlock.Channel.init -> void
 Kiln.CastBlock.ChargeSeconds.get -> double?

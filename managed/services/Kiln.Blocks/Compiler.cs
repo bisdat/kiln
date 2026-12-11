@@ -324,6 +324,7 @@ internal static partial class Compiler
         var delivery = keeps ? null : LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast, channel: channel != null, volley: (BlockIds.Derive(mod, "item", key), null));
         if (delivery == null && onCast is { Count: > 0 }) throw new BlockError(ctx.Block, "onCast", "onCast runs in Kiln's delivery: a spell that keeps its game spell's delivery has none");
         var em = delivery?.Emitter;
+        var ring = RingOf(ctx, cast, keeps ? null : s.Delivery, s.OnCast, s.Like != null);
 
         // the item: the game spell it is like, else the look's own spell item, with the rows this spell has. A held cast's is the game's channel spell:
         // the staff's state machine holds a cast only for an item that says it is channelled (its config 0xd2a76272), and that config is the starter's.
@@ -352,6 +353,7 @@ internal static partial class Compiler
         // a bonus is read by the game's equipment program, which the spell slot runs only for an item that names it (a spell item names none);
         // a mod's own attribute (EquipBonus.Of) is the item's mod bonus (ModBonuses: applied while the spell is in its slot, as arrows are)
         if (GameConfigs(s.Bonus)) refs["equipment.impactEntity"] = SpellEquipmentImpact;
+        if (ring != null) RingItem(ring, fields, refs);
         var perks = SpellPerks(ctx, s.Perks, s.Rarity ?? Rarity.Common, 0, "perks", "rarity", out var perkRules);
         low.Item(new ItemDefinition
         {
@@ -369,6 +371,7 @@ internal static partial class Compiler
         rules["impactValues.ManaCost"] = channel != null ? firstHalf : cast.ManaCost;
         if (charge is { } chargeSeconds) rules["impactValues.0x579b2657"] = chargeSeconds;
         if (cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = cast.StaminaCost;
+        if (ring != null) RingRules(ring, rules);
         var rows = new List<JsonObject>();
         var modBonus = new Dictionary<Stat, double>();
         if (s.Bonus != null) SpellBonus(ctx, s.Bonus, "bonus", rules, rows, modBonus);
@@ -427,6 +430,13 @@ internal static partial class Compiler
         ModBonuses(ctx, low, itemGuid, modBonus);
         if (s.Recipe != null) DefineRecipe(ctx, low, key, game, s.Recipe);
         var eternal = s.Eternal == null ? null : DefineEternal(ctx, low, key, name, s, cast, delivery, main, sequence, charge);
+        // while a player holds it, Kiln's aim is the ring's point (Kiln.Abilities' aim cache, Players.AimPoint)
+        if (ring != null)
+        {
+            uint[] ids = eternal == null ? [BlockIds.Fnv(itemGuid)] : [BlockIds.Fnv(itemGuid), eternal.Id];
+            low.Json["groundRing"] = new JsonObject { ["range"] = ring.Range, ["radius"] = ring.Radius };
+            low.AfterCommit(() => { foreach (var id in ids) AimCache.FollowRing(id); });
+        }
         return new SpellHandle(mod, name, itemGuid, game, s, eternal);
     }
 
@@ -500,6 +510,8 @@ internal static partial class Compiler
             throw new BlockError(ctx.Block, field, "this spell keeps its game spell's delivery, which Kiln does not build: its twin's can't be changed. Give the spell a delivery of Kiln's to change it");
         }
         var eDelivery = delivery;
+        IDeliveryBlock? eBlock = delivery == null ? null : s.Delivery;
+        IReadOnlyList<EffectRef>? eOnCast = s.OnCast;
         // the spell's volley (ProjectileBlock.Count) is the spell item's: the twin's shot is its own item's, so it gets the same (or its own count)
         var volley = low.Json["volley"]?.DeepClone();
         low.Json.Remove("volley");
@@ -507,6 +519,7 @@ internal static partial class Compiler
         {
             var block = EternalDelivery(ctx, s.Delivery, e);
             IReadOnlyList<EffectRef>? onCast = [.. s.OnCast ?? [], .. e.OnCast ?? []];
+            (eBlock, eOnCast) = (block, onCast);
             // the spell's main hit stays the main hit (an extra onStart or onImpact damage runs before it, and would take the item's power)
             var mainAt = delivery!.Emitter.PrimaryPath is { } at ? "eternal." + at : null;
             try
@@ -551,6 +564,9 @@ internal static partial class Compiler
             if (s.Like == null) refs["equipment.visualEntity"] = "item:" + eDelivery.HandItem;
         }
         if (GameConfigs(e.Bonus ?? s.Bonus)) refs["equipment.impactEntity"] = SpellEquipmentImpact;
+        // the spell's ring, sized by the twin's own delivery when it has one (a game eternal shows none of its own)
+        var ring = RingOf(ctx, cast, eBlock, eOnCast, s.Like != null);
+        if (ring != null) RingItem(ring, fields, refs);
         // a game eternal starts with five enhancements (its legendary's); the twin's own replace them
         var perks = SpellPerks(ctx, e.Perks, e.Rarity, 5, "eternal.perks", "eternal.rarity", out var perkRules);
         // its cast's numbers: the spell's, or its own (a game spell's own charge time is the game's: a factor of it has nothing to multiply)
@@ -564,6 +580,7 @@ internal static partial class Compiler
         rules["impactValues.ManaCost"] = manaCost;
         if (eCharge is { } c) rules["impactValues.0x579b2657"] = c;
         if (stamina > 0) rules["impactValues.StaminaCost"] = stamina;
+        if (ring != null) RingRules(ring, rules);
         var rows = new List<JsonObject>();
         var modBonus = new Dictionary<Stat, double>();
         if ((e.Bonus ?? s.Bonus) is { } bonus) SpellBonus(ctx, bonus, e.Bonus != null ? "eternal.bonus" : "bonus", rules, rows, modBonus);
