@@ -2566,6 +2566,13 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
                 if mm.key == "slot" && obj.iter().any(|x| x.key == "look") {
                     continue;
                 }
+                // a dig's strength is how hard it digs (meteor, soft, ...: Kiln.Blocks' DigStrength), not a strength block
+                if mm.key == "dig" {
+                    for x in mm.value.as_object().into_iter().flatten().filter(|x| x.key != "strength") {
+                        walk(&x.value, Some(x.key.as_str()), out);
+                    }
+                    continue;
+                }
                 // a terrain material's like and look are game materials (world_tables checks them), not blocks
                 if mm.key == "terrainMaterials" {
                     for b in mm.value.as_object().into_iter().flatten() {
