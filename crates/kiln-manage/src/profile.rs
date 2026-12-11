@@ -1228,7 +1228,7 @@ fn preview_with(dirs: &DataDirs, profile: &Profile, side: RunSide, hosted: bool,
     // and Play adds the runtime parts a switched-on mod needs: both provide dependencies, so both are candidates here,
     // and neither is a row of the preview (taken out again below)
     let (extra, runtime_parts) = match game {
-        Some(g) => game_candidates(dirs, profile, side, g, &candidates),
+        Some(g) => game_candidates(dirs, profile, side, hosted, g, &candidates),
         None => (Vec::new(), Vec::new()),
     };
     let extra_dirs: std::collections::BTreeSet<String> = extra.iter().map(|c| c.dir.clone()).collect();
@@ -1374,24 +1374,33 @@ fn preview_with(dirs: &DataDirs, profile: &Profile, side: RunSide, hosted: bool,
 }
 
 /// The preview's candidates from the game folder: the Kiln mods of the runtime parts Play adds
-/// ([`crate::runtime_parts::needed`]), as the bundle holds them, and the `kiln/mods/<folder>` drop-ins Kiln.Host loads
-/// with this profile (Kiln drop-ins on; a folder with kiln.mod.json, no `.disabled`, an id the profile does not list;
-/// BootCandidates in Kiln.Host/BootPhase.cs). A drop-in with the id of a part's mod is left out: the part's install
-/// replaces it. `.kiln` packages in kiln/mods are not read here (their manifest is inside the zip). Also the parts.
-fn game_candidates(dirs: &DataDirs, profile: &Profile, side: RunSide, game: &Path, listed: &[Candidate]) -> (Vec<Candidate>, Vec<String>) {
-    let on: Vec<&crate::manifest::KilnManifest> = listed.iter().filter_map(|c| c.manifest.as_ref()).collect();
+/// ([`crate::runtime_parts::needed`]), as the bundle holds them, and the `kiln/mods/<folder>` mods Kiln.Host loads
+/// with this profile (Kiln.Host's Mods.DropinFolders: a folder with kiln.mod.json, no `.disabled`, an id the profile
+/// does not list; every such folder while the profile has Kiln drop-ins on, else only the runtime's own, the folders the
+/// install receipt lists: [`crate::runtime_parts::owned`]). A folder with the id of a part's mod being added is left out:
+/// the part's install replaces it. `.kiln` packages in kiln/mods are not read here (their manifest is inside the zip).
+/// A client whose server mods do not start with its world (`hosted` false) needs no part for them. Also the parts.
+fn game_candidates(dirs: &DataDirs, profile: &Profile, side: RunSide, hosted: bool, game: &Path, listed: &[Candidate]) -> (Vec<Candidate>, Vec<String>) {
+    use crate::manifest::Side;
+    let on: Vec<&crate::manifest::KilnManifest> = listed.iter().filter_map(|c| c.manifest.as_ref())
+        .filter(|m| side == RunSide::Server || hosted || m.side != Side::Server)
+        .collect();
     let absent = crate::runtime_parts::absent(dirs, game, side);
     let needed = crate::runtime_parts::needed(&on, &absent);
     let parts = crate::runtime_parts::parts_of(&needed);
     let mut out: Vec<Candidate> = needed.iter()
         .map(|p| Candidate { dir: game.join(&p.folder).display().to_string(), manifest: Some(p.manifest.clone()), error: None })
         .collect();
-    if profile.dropins_file().names(ModKind::Kiln) {
+    let all = profile.dropins_file().names(ModKind::Kiln);
+    let owned = crate::runtime_parts::owned(game);
+    if all || !owned.is_empty() {
         let ids: std::collections::BTreeSet<&str> = profile.mods.kiln.iter().map(|m| m.id.as_str())
             .chain(needed.iter().map(|p| p.manifest.id.as_str())).collect();
         let mods = game.join(crate::paths::game::KILN).join("mods");
         let mut dirs_in: Vec<PathBuf> = std::fs::read_dir(&mods).into_iter().flatten().flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| all || owned.contains(&e.file_name().to_string_lossy().to_ascii_lowercase()))
+            .map(|e| e.path()).collect();
         dirs_in.sort();
         for d in dirs_in {
             if !d.join(crate::manifest::KILN_MANIFEST).is_file() || d.join(".disabled").exists() {

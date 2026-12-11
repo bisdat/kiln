@@ -489,7 +489,8 @@ export interface BundlePart {
   name: string;
   sides: RunSide[];
   default: boolean;
-  /** (0.2.0-dev.32.37) A default only on these sides (admin: the server); absent: on all of `sides`. */
+  /** (0.2.0-dev.32.37) A default only on these sides (admin: the server); absent: on all of `sides`. The backend sets it
+   *  for a component with `optionalSides` in its manifest: `sides` here is both lists, this is the manifest's `sides`. */
   defaultSides?: RunSide[];
   requires?: string[];
   description?: string;

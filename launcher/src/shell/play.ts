@@ -29,7 +29,7 @@ import { blockedLine } from "./RuntimeFailure";
 import { isAlreadyStarting, isVanillaStart, quietIsKiln, quietText, seededLaunch, showsProgress, STEAM_WAIT_MS } from "./startProgress";
 import { t } from "../i18n";
 // the warning before Play
-import { confirmProfileChoice, isCanceledStart, launchWithPreflight } from "./sfiWarnings";
+import { canceledStart, confirmProfileChoice, isCanceledStart, launchWithPreflight } from "./sfiWarnings";
 
 // A shared monotonic clock: changing the system clock while a start is pending cannot restart its grace period.
 const epoch = Date.now(), tick = performance.now();
@@ -343,8 +343,10 @@ export async function switchBackFirst(gameId: string, req: api.LaunchRequest): P
 /** (0.2.0-dev.32.37) The runtime parts a switched-on mod of the start's profile needs and the game lacks
  *  (ResolvePreview.runtimeParts: the admin part, Kiln.Admin, for Kilnwarden on a game client that hosts its world) go in
  *  first, through the ordinary install of the game's own Kiln version with InstallOptions.add (its receipt, backup and
- *  refusals; a hand copy of the part's folder is backed up and replaced). When that cannot be done, the start goes on
- *  and says why. Resolves true when it installed. */
+ *  refusals; a hand copy of the part's own mod is backed up and replaced, a player's own mod in its folder refuses).
+ *  The install reads only the runtime zip already in the launcher's data folder (no download, offline as well). The
+ *  player sees it: a notice while it runs, one when it is done. When it cannot be done, the start stops and says why
+ *  (a game started without the part would run the mods that need it half set up). Resolves true when it installed. */
 export async function partsFirst(gameId: string, req: api.LaunchRequest): Promise<boolean> {
   if (req.mode !== "profile" && req.mode !== "once") return false;
   const s = await api.gameStatus(gameId).catch(() => null);
@@ -354,17 +356,22 @@ export async function partsFirst(gameId: string, req: api.LaunchRequest): Promis
   const pre = await api.profileResolve(profileId, receipt.side, gameId).catch(() => null);
   const parts = pre?.runtimeParts ?? [];
   if (!parts.length) return false;
+  const names = parts.join(", ");
   const version = receipt.runtime.version;
+  const notice = toast.info(t("shell.play.partsAdding", { parts: names }), t("shell.play.partsAddedDetail"), { ms: 0 });
   try {
     const r = await runTask<api.InstallResult>(() => api.runtimeInstall(gameId, version, { add: parts }), {
-      done: t("shell.play.partsAdded", { parts: parts.join(", ") }), detail: () => t("shell.play.partsAddedDetail"), quiet: true,
+      done: t("shell.play.partsAdded", { parts: names }), detail: () => t("shell.play.partsAddedDetail"), quiet: true,
     });
     notifyInstall(r);
     return true;
   } catch (e) {
     const err = api.toKilnError(e), blocked = blockedLine(err, undefined);
-    toast.error(blocked ? { ...err, message: `${blocked} ${err.message}` } : e, t("shell.play.partsFailed", { parts: parts.join(", ") }));
-    return false;
+    toast.error(blocked ? { ...err, message: `${blocked} ${err.message}` } : e, t("shell.play.partsFailed", { parts: names }));
+    // the start ends here, said once (the canceled start is not toasted again)
+    throw canceledStart();
+  } finally {
+    toast.dismiss(notice);
   }
 }
 

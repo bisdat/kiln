@@ -213,21 +213,29 @@ pub struct InstallState {
 /// kiln-core.dll, relative to the game.
 pub const CORE: &str = "kiln/kiln-core.dll";
 
-/// [`InstallState::core_version`].
+/// [`InstallState::core_version`]. The receipt's version is a bundle version (`0.2.0-dev.32.36+20261210.8d4bccf`):
+/// its build metadata is left out, as the DLLs' markers have none.
 pub fn core_version(game_dir: &Path, receipt: Option<&InstallReceipt>, modified: &[String]) -> Option<String> {
     let path = game_dir.join(CORE);
     if let Some(v) = crate::pe::core_version(&path) {
         return Some(v);
     }
     let r = receipt?;
-    (path.is_file() && r.files.iter().any(|f| f.path == CORE) && !modified.iter().any(|m| m == CORE)).then(|| r.runtime.version.clone())
+    (path.is_file() && r.files.iter().any(|f| f.path == CORE) && !modified.iter().any(|m| m == CORE))
+        .then(|| without_build(&r.runtime.version).to_owned())
 }
 
-/// The proxy and the core in the game say different Kiln versions (both known): one of them was not replaced, or was
-/// put back by hand. Runtime says so and offers Repair; a start would run a core with a proxy of another build.
+/// A version without its `+build` metadata.
+pub fn without_build(v: &str) -> &str {
+    v.split_once('+').map_or(v, |(a, _)| a)
+}
+
+/// The proxy and the core in the game say different Kiln versions (both known; build metadata does not count): one of
+/// them was not replaced, or was put back by hand. Runtime says so and offers Repair; a start would run a core with a
+/// proxy of another build.
 pub fn versions_differ(st: &InstallState) -> bool {
     match (st.proxy.as_ref().and_then(|p| p.version.as_deref()), st.core_version.as_deref()) {
-        (Some(p), Some(c)) => p != c,
+        (Some(p), Some(c)) => without_build(p) != without_build(c),
         _ => false,
     }
 }
@@ -409,7 +417,7 @@ pub fn select_components(manifest: &RuntimeManifest, side: RunSide, requested: O
         Some(list) => {
             for c in list {
                 let comp = manifest.components.get(c).ok_or_else(|| Error::invalid(format!("the bundle has no component {c}")))?;
-                if !comp.sides.contains(&side) {
+                if !comp.is_for(side) {
                     return Err(Error::invalid(format!("component {c} is not for the {} side", side_name(side))));
                 }
             }
@@ -428,7 +436,7 @@ pub fn select_components(manifest: &RuntimeManifest, side: RunSide, requested: O
         for r in &c.requires {
             if !want.contains(r) {
                 let rc = manifest.components.get(r).ok_or_else(|| Error::invalid(format!("component {} requires unknown {r}", want[i])))?;
-                if !rc.sides.contains(&side) {
+                if !rc.is_for(side) {
                     return Err(Error::invalid(format!("component {} requires {r}, which is not for the {} side", want[i], side_name(side))));
                 }
                 want.push(r.clone());
@@ -473,7 +481,7 @@ pub fn resolve_choice(manifest: &RuntimeManifest, side: RunSide, old: Option<&In
                       without: &[String]) -> Result<ComponentChoice> {
     for c in without {
         let comp = manifest.components.get(c).ok_or_else(|| Error::invalid(format!("the bundle has no component {c}")))?;
-        if !comp.sides.contains(&side) {
+        if !comp.is_for(side) {
             return Err(Error::invalid(format!("component {c} is not for the {} side", side_name(side))));
         }
     }
@@ -504,7 +512,7 @@ pub fn resolve_choice(manifest: &RuntimeManifest, side: RunSide, old: Option<&In
         (Some(list), _) => {
             let mut chosen = select_components(manifest, side, Some(list))?;
             let named = |c: &str| list.iter().chain(without).chain(&before).any(|x| x == c);
-            if manifest.components.get(GREENEYE_PART).is_some_and(|c| c.sides.contains(&side))
+            if manifest.components.get(GREENEYE_PART).is_some_and(|c| c.is_for(side))
                 && chosen.iter().any(|c| c == "core") && !named(GREENEYE_PART)
             {
                 chosen.push(GREENEYE_PART.into());
@@ -518,7 +526,7 @@ pub fn resolve_choice(manifest: &RuntimeManifest, side: RunSide, old: Option<&In
                 .runtime
                 .components
                 .iter()
-                .filter(|c| !before.contains(c) && manifest.components.get(*c).is_some_and(|m| m.sides.contains(&side)))
+                .filter(|c| !before.contains(c) && manifest.components.get(*c).is_some_and(|m| m.is_for(side)))
                 .cloned()
                 .collect();
             for d in &defaults {
@@ -1172,6 +1180,9 @@ fn install_report_adding(dirs: &DataDirs, install: &GameInstall, bundle: &Path, 
         choice.deselected.retain(|c| !additions.contains(c));
     }
     let files = plan(&manifest, side, Some(&choice.components))?;
+    // a part's Kiln mod folder the receipt does not own yet (kiln/mods/kiln-admin on a client): only a copy of that same
+    // mod is taken over; a player's own mod that happens to use the folder name is never overwritten (0.2.0-dev.32.37)
+    crate::runtime_parts::refuse_foreign_folders(game_dir, bundle, &manifest, &files, old.as_ref())?;
     for f in &files {
         let low = f.path.to_ascii_lowercase();
         if (crate::engines::is_proxy_name(&low) && low != PROXY)

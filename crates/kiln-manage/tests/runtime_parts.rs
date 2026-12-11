@@ -1,8 +1,9 @@
 //! Runtime parts that install Kiln mods (0.2.0-dev.32.37; JaceTheGrayOne's report on 32.36): the `admin` part
 //! (Kiln.Admin, `kiln/mods/kiln-admin`) is a default on a server and optional on a game client
-//! (`defaultSides: ["server"]`); a client whose switched-on Kilnwarden needs `kiln-admin` gets the part from Play
-//! (`InstallOptions::add`), the preview counts it (and the game folder's drop-ins) as a dependency's provider, and a
-//! hand copy of the part's folder says what it is. Also the core's version in the load chain (`core_version`).
+//! (`sides: ["server"]`, `optionalSides: ["client"]`); a client whose switched-on Kilnwarden needs `kiln-admin` gets
+//! the part from Play (`InstallOptions::add`), the preview counts it (and the game folder's drop-ins) as a dependency's
+//! provider, a hand copy of the part's folder says what it is, and a player's own mod in that folder is never
+//! overwritten. Also the core's version in the load chain (`core_version`).
 #![cfg(feature = "zip")]
 
 use kiln_manage::bundle::{self, CreateOptions};
@@ -40,17 +41,17 @@ fn put(root: &Path, rel: &str, data: &[u8]) {
 
 const ADMIN_MANIFEST: &str = r#"{ "id": "kiln-admin", "name": "Kiln Admin (file bridge + KAP/1)", "version": "0.2.0", "apiVersion": "0.2", "entryAssembly": "Kiln.Admin.dll", "side": "server" }"#;
 
-/// A stage as tools/package/stage.sh writes it since 32.37: `admin` on both sides, a default on the server only.
+/// A stage as tools/package/stage.sh writes it since 32.37: `admin` a default on the server, optional on a client.
 /// `core_marker`: the core carries "KilnCore/1 <version>" (since 32.37).
 fn stage(root: &Path, tag: &str, core_marker: bool) -> PathBuf {
     let s = root.join(format!("stage-{tag}"));
     put(&s, "kiln-runtime.json", br#"{
-  "format": 1, "kiln": "0.2.0-dev", "abi": 2, "api": "0.2.0", "dotnet": "10.0.14",
+  "format": 1, "kiln": "0.2.0-dev.32.37", "abi": 2, "api": "0.2.0", "dotnet": "10.0.14",
   "components": {
     "core": { "sides": ["server", "client"], "default": true },
     "sigdb-server": { "sides": ["server"], "default": true, "requires": ["core"] },
     "sigdb-client": { "sides": ["client"], "default": true, "requires": ["core"] },
-    "admin": { "sides": ["server", "client"], "default": true, "defaultSides": ["server"], "requires": ["core"],
+    "admin": { "sides": ["server"], "optionalSides": ["client"], "default": true, "requires": ["core"],
                "description": "Kiln.Admin" }
   },
   "builds": {},
@@ -121,8 +122,13 @@ fn admin_is_a_default_on_a_server_and_optional_on_a_client() {
     let m = bundle::read(&b).unwrap();
     assert!(m.components["admin"].is_default_for(RunSide::Server));
     assert!(!m.components["admin"].is_default_for(RunSide::Client));
+    assert!(m.components["admin"].is_for(RunSide::Client));
+    // the launcher's view: offered on both sides, a default on the server only
     let part = bundle::list(&dirs).unwrap()[0].parts.iter().find(|p| p.name == "admin").cloned().unwrap();
+    assert_eq!(part.sides, [RunSide::Server, RunSide::Client]);
     assert_eq!(part.default_sides, Some(vec![RunSide::Server]));
+    let core = bundle::list(&dirs).unwrap()[0].parts.iter().find(|p| p.name == "core").cloned().unwrap();
+    assert_eq!(core.default_sides, None);
 
     let client = game(&t.0, GameKind::Client);
     let r = install::install(&dirs, &client, &b, &InstallOptions::default(), &mut NoProgress).unwrap();
@@ -145,14 +151,33 @@ fn admin_is_a_default_on_a_server_and_optional_on_a_client() {
 }
 
 #[test]
-fn default_sides_must_be_sides_of_the_part() {
+fn optional_sides_must_not_repeat_its_sides() {
     let t = tmp("valid");
     let s = stage(&t.0, "v", true);
-    let text = std::fs::read_to_string(s.join("kiln-runtime.json")).unwrap().replace(r#""sides": ["server", "client"], "default": true, "defaultSides": ["server"]"#,
-        r#""sides": ["client"], "default": true, "defaultSides": ["server"]"#);
+    let text = std::fs::read_to_string(s.join("kiln-runtime.json")).unwrap().replace(r#""sides": ["server"], "optionalSides": ["client"]"#,
+        r#""sides": ["server"], "optionalSides": ["server"]"#);
     std::fs::write(s.join("kiln-runtime.json"), text).unwrap();
     let e = bundle::create(&s, &t.0.join("out"), &CreateOptions { source_date_epoch: 1_793_880_000, git: "bbbbbbb".into() }).unwrap_err();
-    assert!(e.message.contains("component admin: defaultSides names server"), "{}", e.message);
+    assert!(e.message.contains("component admin: optionalSides names server, which is one of its sides"), "{}", e.message);
+}
+
+/// A launcher, kilnctl or Kiln.Admin of 32.36 or older reads only `sides`: given the 32.37 runtime it must still see
+/// the admin part as a server part, never a client default. The manifest as such a reader parses it (no
+/// `optionalSides` field) says exactly that.
+#[test]
+fn an_older_reader_never_installs_admin_on_a_client() {
+    let t = tmp("older");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let b = bundle_in(&t.0, &dirs, true);
+    let mut old = serde_json::to_value(bundle::read(&b).unwrap()).unwrap();
+    assert_eq!(old["components"]["admin"]["optionalSides"], serde_json::json!(["client"]));
+    let admin = old["components"]["admin"].as_object_mut().unwrap();
+    assert_eq!(admin["sides"], serde_json::json!(["server"]), "the field older readers know names the server only");
+    admin.remove("optionalSides");
+    let m: bundle::RuntimeManifest = serde_json::from_value(old).unwrap();
+    assert!(!m.components["admin"].is_for(RunSide::Client));
+    assert!(install::select_components(&m, RunSide::Client, None).unwrap().iter().all(|c| c != "admin"));
+    assert!(install::select_components(&m, RunSide::Server, None).unwrap().iter().any(|c| c == "admin"));
 }
 
 /// Jace's case: Kilnwarden on a game client that hosts its world. Without the admin part it said "Needs kiln-admin *";
@@ -306,9 +331,92 @@ fn a_core_without_the_marker_is_the_receipts_while_unchanged() {
     let client = game(&t.0, GameKind::Client);
     let r = install::install(&dirs, &client, &b, &InstallOptions::default(), &mut NoProgress).unwrap();
     let st = install::status(&dirs, &client).unwrap();
-    assert_eq!(st.core_version.as_deref(), Some(r.runtime.version.as_str()));
+    // the receipt's bundle version less its +build metadata, as the proxy's marker says it: no false alarm
+    assert!(r.runtime.version.starts_with("0.2.0-dev.32.37+"), "{}", r.runtime.version);
+    assert_eq!(st.core_version.as_deref(), Some("0.2.0-dev.32.37"));
+    assert!(!install::versions_differ(&st), "a 32.36-style core without the marker is no mismatch");
     put(&client.path, install::CORE, b"MZ another core");
     assert_eq!(install::status(&dirs, &client).unwrap().core_version, None, "changed and unmarked: unknown");
     assert_eq!(kiln_manage::pe::core_version_bytes(b"..KilnCore/1 0.2.0-dev.32.37+20261211.abc\0.."), Some("0.2.0-dev.32.37+20261211.abc".into()));
     assert_eq!(kiln_manage::pe::core_version_bytes(b"KilnCore/1 \0"), None);
+    assert_eq!(install::without_build("0.2.0-dev+20261106.0f0a3f6"), "0.2.0-dev");
+}
+
+/// A player's own mod that happens to live in `kiln/mods/kiln-admin` (another id) is never a "copy" of the part, and
+/// adding the part refuses rather than overwrite it; nothing in the folder changes.
+#[test]
+fn a_players_own_mod_in_the_parts_folder_is_never_replaced() {
+    let t = tmp("foreign");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let b = bundle_in(&t.0, &dirs, true);
+    let client = game(&t.0, GameKind::Client);
+    install::install(&dirs, &client, &b, &InstallOptions::default(), &mut NoProgress).unwrap();
+    let own = br#"{ "id": "my-admin-tools", "version": "3.0.0", "apiVersion": "0.2", "entryAssembly": "Kiln.Admin.dll", "side": "server" }"#;
+    put(&client.path, "kiln/mods/kiln-admin/kiln.mod.json", own);
+    put(&client.path, "kiln/mods/kiln-admin/Kiln.Admin.dll", b"the player's own");
+    let p = profile_with(&dirs, &[kiln_mod(&t.0, "kilnwarden", "server", KILNWARDEN_DEPS)]);
+    let scan = found::scan(&dirs, &client, &p);
+    let row = scan.mods.iter().find(|m| m.path == "kiln/mods/kiln-admin").expect("listed");
+    assert_eq!(row.part_copy, None, "another id: not a copy of the part");
+
+    let e = install::install(&dirs, &client, &b, &InstallOptions { add: vec!["admin".into()], ..Default::default() }, &mut NoProgress).unwrap_err();
+    assert_eq!(e.code, kiln_manage::ErrorCode::Conflict);
+    assert!(e.message.contains("kiln/mods/kiln-admin holds another mod (my-admin-tools)"), "{}", e.message);
+    assert_eq!(std::fs::read(client.path.join("kiln/mods/kiln-admin/Kiln.Admin.dll")).unwrap(), b"the player's own");
+    assert_eq!(std::fs::read(client.path.join("kiln/mods/kiln-admin/kiln.mod.json")).unwrap(), own);
+    assert!(!install::read_receipt(&client.path).unwrap().unwrap().runtime.components.contains(&"admin".to_string()));
+
+    // files with no readable id are the player's too; an empty folder is not
+    std::fs::remove_file(client.path.join("kiln/mods/kiln-admin/kiln.mod.json")).unwrap();
+    let e = install::install(&dirs, &client, &b, &InstallOptions { add: vec!["admin".into()], ..Default::default() }, &mut NoProgress).unwrap_err();
+    assert!(e.message.contains("holds files that are not Kiln's"), "{}", e.message);
+    std::fs::remove_file(client.path.join("kiln/mods/kiln-admin/Kiln.Admin.dll")).unwrap();
+    install::install(&dirs, &client, &b, &InstallOptions { add: vec!["admin".into()], ..Default::default() }, &mut NoProgress).unwrap();
+    assert!(client.path.join("kiln/mods/kiln-admin/Kiln.Admin.dll").is_file());
+    // once the receipt owns it, updates and Repair go on as for any Kiln file
+    install::install(&dirs, &client, &b, &InstallOptions::default(), &mut NoProgress).unwrap();
+}
+
+/// Most profiles have Kiln drop-ins off (the default). Kiln.Host still loads the runtime's own part mods, the folders
+/// the receipt lists (Mods.DropinFolders), so the preview counts the installed part there too, the found scan does not
+/// list it as a stray mod, and a player's other drop-ins stay off.
+#[test]
+fn the_installed_part_counts_with_kiln_drop_ins_off() {
+    let t = tmp("dropinsoff");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let b = bundle_in(&t.0, &dirs, true);
+    let client = game(&t.0, GameKind::Client);
+    install::install(&dirs, &client, &b, &InstallOptions::default(), &mut NoProgress).unwrap();
+    let mut p = profile_with(&dirs, &[kiln_mod(&t.0, "kilnwarden", "server", KILNWARDEN_DEPS),
+        kiln_mod(&t.0, "fancy-hud", "client", r#", "dependencies": { "ui-lib": "^1" }"#)]);
+    p.dropins = vec![];
+    put(&client.path, "kiln/mods/ui-lib/kiln.mod.json",
+        br#"{ "id": "ui-lib", "version": "1.2.0", "apiVersion": "0.2", "entryAssembly": "U.dll", "side": "both" }"#);
+    let pre = profile::resolve_preview_in(&dirs, &p, RunSide::Client, Some(&client.path)).unwrap();
+    assert_eq!(pre.runtime_parts, ["admin"], "Play adds it with drop-ins off too");
+    assert!(why(&pre, "fancy-hud").is_some_and(|w| w.1 == "missing dependency ui-lib ^1"), "the player's drop-in stays off");
+
+    install::install(&dirs, &client, &b, &InstallOptions { add: pre.runtime_parts.clone(), ..Default::default() }, &mut NoProgress).unwrap();
+    assert_eq!(kiln_manage::runtime_parts::owned(&client.path).into_iter().collect::<Vec<_>>(), ["kiln-admin"]);
+    let pre = profile::resolve_preview_in(&dirs, &p, RunSide::Client, Some(&client.path)).unwrap();
+    assert!(pre.runtime_parts.is_empty(), "{:?}", pre.runtime_parts);
+    assert_eq!(pre.with_world, ["kilnwarden"], "the receipt's kiln/mods/kiln-admin provides it with drop-ins off");
+    let scan = found::scan(&dirs, &client, &p);
+    assert!(scan.mods.iter().all(|m| m.path != "kiln/mods/kiln-admin"), "Kiln put it there: no found mod");
+    assert!(scan.mods.iter().any(|m| m.path == "kiln/mods/ui-lib"));
+}
+
+/// A client whose server mods do not start with its world (kiln.json `mods.hosted: false`) runs no Kilnwarden, so
+/// Play adds no part for it.
+#[test]
+fn no_part_when_server_mods_do_not_start_with_the_world() {
+    let t = tmp("nohosted");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let b = bundle_in(&t.0, &dirs, true);
+    let client = game(&t.0, GameKind::Client);
+    install::install(&dirs, &client, &b, &InstallOptions::default(), &mut NoProgress).unwrap();
+    let p = profile_with(&dirs, &[kiln_mod(&t.0, "kilnwarden", "server", KILNWARDEN_DEPS)]);
+    assert_eq!(profile::resolve_preview_in(&dirs, &p, RunSide::Client, Some(&client.path)).unwrap().runtime_parts, ["admin"]);
+    put(&client.path, "kiln/kiln.json", br#"{ "mods": { "hosted": false } }"#);
+    assert!(profile::resolve_preview_in(&dirs, &p, RunSide::Client, Some(&client.path)).unwrap().runtime_parts.is_empty());
 }

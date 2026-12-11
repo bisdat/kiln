@@ -96,6 +96,37 @@ public sealed class ProfileTests : ModsFixture
         Assert.Contains("the profile lists sample-lib too", (string)clash["reason"]!);
     }
 
+    /// <summary>(0.2.0-dev.32.37) A runtime part's Kiln mod (the admin part's kiln/mods/kiln-admin, which the launcher adds
+    /// to a game client for Kilnwarden) is Kiln's, not a drop-in: it loads with the profile's drop-ins off, as the install
+    /// receipt next to the mods folder lists it. The player's own drop-ins stay off.</summary>
+    [Fact]
+    public void Dropins_false_still_loads_the_runtimes_own_part_mods()
+    {
+        InstallHello();  // stands in for the part's mod
+        Install("SampleLib", "sample-lib");  // the player's own drop-in
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(ModsDir)!, ".install.json"),
+            """{"format": 1, "files": [{"path": "dinput8.dll", "sha256": "00"}, {"path": "mods/x.json", "sha256": "00"},""" +
+            """ {"path": "kiln\\mods\\hello\\kiln.mod.json", "sha256": "00"}, {"path": "kiln/mods/hello/Hello.dll", "sha256": "00"}]}""");
+        using (var mods = Manager(new FakeHost(), Active(false)))
+        {
+            Assert.Equal(["hello"], mods.RuntimeModFolders().Order());
+            mods.LoadAll();
+            Assert.Equal(["hello"], mods.Mods.Select(m => m.Id));
+            Assert.Null(Kiln.Mods.Get("sample-lib"));
+        }
+        // a .disabled file still switches it off
+        File.WriteAllText(Path.Combine(ModsDir, "hello", ".disabled"), "");
+        using (var off = Manager(new FakeHost(), Active(false)))
+        {
+            off.LoadAll();
+            Assert.Empty(off.Mods);
+        }
+        // no receipt Kiln can read: the drop-in switch alone decides, as before
+        Assert.Empty(ModManager.ReadRuntimeModFolders(Path.Combine(Root, "none.json")));
+        File.WriteAllText(Path.Combine(Root, "bad.json"), "{ not json");
+        Assert.Empty(ModManager.ReadRuntimeModFolders(Path.Combine(Root, "bad.json")));
+    }
+
     [Fact]
     public void Disabled_entries_are_skipped_and_their_dependents_fail()
     {

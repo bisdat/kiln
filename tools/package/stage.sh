@@ -487,9 +487,10 @@ known = {
                      "description": "symbol definitions and verified builds of the dedicated server"},
     "sigdb-client": {"sides": ["client"], "default": True, "requires": ["core"],
                      "description": "symbol definitions (composed client.d) and verified builds of the game client"},
-    # a default on a server; optional on a game client, where Kiln.Admin loads only while it hosts a world: the
-    # launcher adds it when a switched-on mod needs kiln-admin (Kilnwarden; kiln_manage::runtime_parts, 0.2.0-dev.32.37)
-    "admin": {"sides": ["server", "client"], "default": True, "defaultSides": ["server"], "requires": ["core"],
+    # a default on a server; optional on a game client (optionalSides, 0.2.0-dev.32.37), where Kiln.Admin loads only
+    # while it hosts a world: the launcher adds it when a switched-on mod needs kiln-admin (Kilnwarden;
+    # kiln_manage::runtime_parts). Not in `sides`, so a launcher of 32.36 or older never installs it on a client
+    "admin": {"sides": ["server"], "optionalSides": ["client"], "default": True, "requires": ["core"],
               "description": "Kiln.Admin: the file bridge and KAP/1 admin transport"},
     "emf": {"sides": ["server", "client"], "default": True, "requires": ["core"],
             "description": "kiln-emf and the Lua host: run EMF DLL and Lua mods on Kiln's services"},

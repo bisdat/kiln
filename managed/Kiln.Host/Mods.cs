@@ -262,14 +262,53 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
     /// <summary>No test auto-run on (re)load while set (a reload stress test would start a run per reload).</summary>
     public bool SuppressAutoTests { get; set; }
 
-    /// <summary>The drop-in folders (kiln/mods/&lt;folder&gt; with a kiln.mod.json), in name order; none when the
-    /// profile turns drop-ins off.</summary>
+    /// <summary>The drop-in folders (kiln/mods/&lt;folder&gt; with a kiln.mod.json), in name order. With the profile's
+    /// drop-ins off, only the runtime's own (0.2.0-dev.32.37): the folders Kiln's install receipt lists
+    /// (<see cref="RuntimeModFolders"/>), a runtime part's Kiln mod such as the admin part's kiln-admin, which the launcher
+    /// installed for a mod that needs it. They are Kiln's, not the player's drop-ins.</summary>
     public IEnumerable<string> DropinFolders()
     {
-        if (!_options.Profile.Dropins || _options.Profile.LoadsNothing || !System.IO.Directory.Exists(_modsDirectory)) yield break;
+        if (_options.Profile.LoadsNothing || !System.IO.Directory.Exists(_modsDirectory)) yield break;
+        var own = _options.Profile.Dropins ? null : RuntimeModFolders();
+        if (own is { Count: 0 }) yield break;
         foreach (var dir in System.IO.Directory.EnumerateDirectories(_modsDirectory).Order(StringComparer.Ordinal))
-            if (File.Exists(System.IO.Path.Combine(dir, Manifest.FileName)))
+            if (File.Exists(System.IO.Path.Combine(dir, Manifest.FileName)) && (own is null || own.Contains(System.IO.Path.GetFileName(dir))))
                 yield return dir;
+    }
+
+    private HashSet<string>? _runtimeModFolders;
+
+    /// <summary>The kiln/mods folders whose kiln.mod.json Kiln's install receipt (kiln/.install.json, next to the mods
+    /// folder) lists: the runtime parts' Kiln mods. Read once (the receipt changes only while the game is not running).</summary>
+    internal HashSet<string> RuntimeModFolders() => _runtimeModFolders ??= ReadRuntimeModFolders(
+        System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(_modsDirectory)) ?? _modsDirectory, ".install.json"));
+
+    /// <summary>The <c>kiln/mods/&lt;folder&gt;/kiln.mod.json</c> paths of a receipt's files, as folder names; empty
+    /// without a readable receipt.</summary>
+    internal static HashSet<string> ReadRuntimeModFolders(string receipt)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            if (!File.Exists(receipt)) return set;
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(receipt));
+            if (!doc.RootElement.TryGetProperty("files", out var files) || files.ValueKind != System.Text.Json.JsonValueKind.Array) return set;
+            foreach (var f in files.EnumerateArray())
+            {
+                if (f.ValueKind != System.Text.Json.JsonValueKind.Object || !f.TryGetProperty("path", out var p)
+                    || p.ValueKind != System.Text.Json.JsonValueKind.String) continue;
+                var parts = p.GetString()!.Replace('\\', '/').Split('/');
+                const StringComparison ic = StringComparison.OrdinalIgnoreCase;
+                if (parts.Length == 4 && parts[0].Equals("kiln", ic) && parts[1].Equals("mods", ic) && parts[2].Length > 0
+                    && parts[3].Equals(Manifest.FileName, ic))
+                    set.Add(parts[2]);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            // no receipt Kiln can read: no runtime mod folders (the drop-in switch alone decides, as before)
+        }
+        return set;
     }
 
     /// <summary>Drop-in folders and .kiln packages only (.kilnpack belongs to Crucible modpacks).</summary>

@@ -50,12 +50,13 @@ pub struct RuntimeComponent {
     pub sides: Vec<RunSide>,
     #[serde(default = "yes")]
     pub default: bool,
-    /// (0.2.0-dev.32.37) The sides on which a `default` component is installed unless turned off; on its other sides
-    /// it is offered, not installed by itself (`admin`: a default on a server, optional on a game client, where a mod
-    /// that needs Kiln.Admin brings it). None: every side in `sides`. A reader from before the field takes the
-    /// component as a default on every side.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_sides: Option<Vec<RunSide>>,
+    /// (0.2.0-dev.32.37) More sides the component is offered on but never installed by itself: the player or the
+    /// launcher picks it there (`admin`: `sides: ["server"]`, `optionalSides: ["client"]`, so a game client gets it
+    /// when a mod that needs Kiln.Admin is switched on). Kept apart from `sides` so that a reader from before the field
+    /// (a launcher, kilnctl or Kiln.Admin of 32.36 or older given a newer bundle) sees the component exactly as before:
+    /// only on `sides`, never installed on a client by default. Must not repeat a side of `sides`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_sides: Vec<RunSide>,
     #[serde(default)]
     pub requires: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,9 +64,21 @@ pub struct RuntimeComponent {
 }
 
 impl RuntimeComponent {
-    /// Installed on `side` unless turned off: `default`, for that side, and in `default_sides` when it has one.
+    /// The component can be installed on `side`: one of its `sides`, or of its `optional_sides`.
+    pub fn is_for(&self, side: RunSide) -> bool {
+        self.sides.contains(&side) || self.optional_sides.contains(&side)
+    }
+
+    /// Installed on `side` unless turned off: `default`, and one of its `sides` (never an `optional_sides` one).
     pub fn is_default_for(&self, side: RunSide) -> bool {
-        self.default && self.sides.contains(&side) && self.default_sides.as_ref().is_none_or(|d| d.contains(&side))
+        self.default && self.sides.contains(&side)
+    }
+
+    /// Every side the component is offered on (`sides`, then `optional_sides`).
+    pub fn all_sides(&self) -> Vec<RunSide> {
+        let mut v = self.sides.clone();
+        v.extend(self.optional_sides.iter().filter(|s| !self.sides.contains(s)));
+        v
     }
 }
 
@@ -126,7 +139,8 @@ pub struct BundlePart {
     pub name: String,
     pub sides: Vec<RunSide>,
     pub default: bool,
-    /// [`RuntimeComponent::default_sides`]: a default only on these sides (None: on all of `sides`).
+    /// (0.2.0-dev.32.37) A default only on these sides (None: on all of `sides`): the component's own `sides` when it
+    /// also has [`RuntimeComponent::optional_sides`], which `sides` here includes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_sides: Option<Vec<RunSide>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -152,7 +166,7 @@ pub fn file_name(version: &str) -> String {
 pub fn sides(m: &RuntimeManifest) -> Vec<RunSide> {
     let mut v: Vec<RunSide> = Vec::new();
     for c in m.components.values() {
-        for s in &c.sides {
+        for s in c.all_sides().iter() {
             if !v.contains(s) {
                 v.push(*s);
             }
@@ -247,10 +261,8 @@ pub fn validate(m: &RuntimeManifest) -> Result<()> {
         if c.sides.is_empty() {
             problems.push(format!("component {name} has no sides"));
         }
-        if let Some(d) = &c.default_sides
-            && let Some(s) = d.iter().find(|s| !c.sides.contains(s))
-        {
-            problems.push(format!("component {name}: defaultSides names {}, which is not one of its sides", if *s == RunSide::Server { "server" } else { "client" }));
+        if let Some(s) = c.optional_sides.iter().find(|s| c.sides.contains(s)) {
+            problems.push(format!("component {name}: optionalSides names {}, which is one of its sides", if *s == RunSide::Server { "server" } else { "client" }));
         }
     }
     if !problems.is_empty() {
@@ -903,9 +915,9 @@ fn describe(zip: &Path, m: &RuntimeManifest) -> Result<RuntimeBundle> {
             .iter()
             .map(|(name, c)| BundlePart {
                 name: name.clone(),
-                sides: c.sides.clone(),
+                sides: c.all_sides(),
                 default: c.default,
-                default_sides: c.default_sides.clone(),
+                default_sides: (!c.optional_sides.is_empty()).then(|| c.sides.clone()),
                 requires: c.requires.clone(),
                 description: c.description.clone(),
             })

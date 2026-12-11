@@ -1,7 +1,8 @@
 // JaceTheGrayOne's 32.36 report: Kilnwarden on a game client said "Needs kiln-admin *" (the admin part was server-only),
 // a hand copy of kiln/mods/kiln-admin said "Loads from the game folder", and Runtime's load chain showed the proxy's
-// version next to the last start's core version. 32.37: the admin part is optional on a client (defaultSides), a hand
-// copy says what it is, and the chain's core step is the core file's version.
+// version next to the last start's core version. 32.37: the admin part is optional on a client (the bundle's
+// optionalSides, which the backend's BundlePart gives as sides + defaultSides), a hand copy says what it is, and the
+// chain's core step is the core file's version.
 import { expect, test } from "bun:test";
 import type { BootJson, FoundMod, InstallReceipt, InstallState, RuntimeBundle } from "../src/api/commands";
 import { coreStep } from "../src/shell/chainCore";
@@ -75,4 +76,8 @@ test("the chain's core step is the core file's version; the last start's only wh
   // an older backend (no coreVersion): the last start's, as before, and nothing said to differ
   expect(coreStep(state("0.2.0-dev.32.36", undefined), boot("0.2.0-dev.32.32"))).toEqual({ what: "Kiln 0.2.0-dev.32.32", differs: false });
   expect(coreStep(undefined, null)).toEqual({ what: "Kiln", differs: false });
+  // build metadata never counts: a dev build's receipt version against the markers, a boot.json with it
+  expect(coreStep(state("0.2.0-dev", "0.2.0-dev+20261106.0f0a3f6"), boot("0.2.0-dev+20261106.0f0a3f6")))
+    .toEqual({ what: "Kiln 0.2.0-dev+20261106.0f0a3f6", differs: false });
+  expect(coreStep(state("0.2.0-dev.32.37", "0.2.0-dev.32.36+20261210.8d4bccf"), null).differs).toBe(true);
 });

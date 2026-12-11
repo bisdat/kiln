@@ -18,10 +18,13 @@ The expected list comes from the source tree, so a new plugin is expected as soo
 Each must be in the runtime's manifest (kiln-runtime.json files[], or a staged component folder), non-empty, in the
 expected component, and that component must be default and for both sides.
 
-The same check holds the proxy and the core to the runtime's version (0.2.0-dev.32.37): `dinput8.dll`'s
-"KilnProxy/<abi> <version>" and `kiln/kiln-core.dll`'s "KilnCore/1 <version>" (native/core/src/common.h) must both say
-the manifest's `version`, so a stale core or proxy from an earlier build can never ship beside a new one (32.36's
-Runtime page showed proxy 32.36 next to core 32.32; that was the last start's record, but nothing checked the files).
+The same check holds the proxy and the core of a runtime zip to the runtime's Kiln version (0.2.0-dev.32.37):
+`dinput8.dll`'s "KilnProxy/<abi> <version>" and `kiln/kiln-core.dll`'s "KilnCore/1 <version>" (native/core/src/common.h)
+must both say the manifest's `kiln` (the bundle's `version` without its +build metadata), so a stale core or proxy from
+an earlier build can never ship beside a new one (32.36's Runtime page showed proxy 32.36 next to core 32.32; that was
+the last start's record, but nothing checked the files). A stage folder (no `version` yet: kilnctl bundle create adds
+it) is not held to it; release.sh and checks.sh check the zip, and the server pack and the Docker images are built from
+that zip's bytes (serverpack.py checks each file's sha256 against its manifest).
 
   plugins.py check --src <tree> <runtime.zip | stage dir>
   plugins.py list --src <tree>
@@ -103,12 +106,20 @@ CORE_MARKER = re.compile(rb"KilnCore/1 ([0-9A-Za-z.+-]{1,64})")
 
 
 def manifest_version(runtime):
-    """The runtime's `version` (kiln-runtime.json of the zip or the stage), None when it has none."""
+    """The Kiln version a runtime zip's DLLs must carry: its manifest's `kiln`, else its `version` without +build
+    metadata. None for a stage folder or a manifest without `version` (not a built bundle yet)."""
     if os.path.isdir(runtime):
-        with open(os.path.join(runtime, MANIFEST), encoding="utf-8") as f:
-            return json.load(f).get("version")
+        return None
     with zipfile.ZipFile(runtime) as z:
-        return json.loads(z.read(MANIFEST)).get("version")
+        m = json.loads(z.read(MANIFEST))
+    if not m.get("version"):
+        return None
+    return m.get("kiln") or m["version"].split("+", 1)[0]
+
+
+def shroudforge_source_present(src):
+    """third_party/shroudforge is initialized in the source tree (its build script is there)."""
+    return os.path.isfile(os.path.join(src, "third_party", "shroudforge", "kiln", "build.sh"))
 
 
 def read_file(runtime, path, files):
@@ -155,12 +166,12 @@ def problems(exp, components, files):
             continue
         if not c.get("default", True):
             out.append(f"{path}: component {got[0]} is not installed by default")
-        elif c.get("defaultSides") is not None and any(s not in c["defaultSides"] for s in SIDES):
-            out.append(f"{path}: component {got[0]} is not installed by default on "
-                       f"{', '.join(s for s in SIDES if s not in c['defaultSides'])}")
         missing_sides = [s for s in SIDES if s not in (c.get("sides") or [])]
-        if missing_sides:
-            out.append(f"{path}: component {got[0]} is not for {', '.join(missing_sides)}")
+        optional = [s for s in missing_sides if s in (c.get("optionalSides") or [])]
+        if optional:  # offered there, never installed by itself (0.2.0-dev.32.37)
+            out.append(f"{path}: component {got[0]} is only optional on {', '.join(optional)}")
+        if len(optional) < len(missing_sides):
+            out.append(f"{path}: component {got[0]} is not for {', '.join(s for s in missing_sides if s not in optional)}")
     return out
 
 
@@ -186,8 +197,7 @@ def main(argv=None):
     version = manifest_version(a.runtime)
     if version:  # every real runtime has one (stage.sh, kilnctl bundle create)
         bad += version_problems(version, read_file(a.runtime, PROXY, files), read_file(a.runtime, CORE, files))
-    if (any(comp == "shroudforge" for _, comp in exp)
-            and not os.path.isfile(os.path.join(a.src, "third_party", "shroudforge", "kiln", "build.sh"))):
+    if any(comp == "shroudforge" for _, comp in exp) and not shroudforge_source_present(a.src):
         bad.append("ShroudForge source is missing: initialize third_party/shroudforge (git submodule update --init --recursive)")
     for p in bad:
         print(f"plugins: {p}", file=sys.stderr)

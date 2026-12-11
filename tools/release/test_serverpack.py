@@ -130,12 +130,13 @@ class FixtureTests(Base):
         self.rewrite(rt, manifest=lambda m: m["components"]["admin"].pop("default"))
         _, result = self.build(rt)
         self.assertEqual(result["components"], ["admin", "core", "emf", "sigdb-server"])
-        # defaultSides (32.37): admin is a default on the server only, offered on a client
-        self.rewrite(rt, manifest=lambda m: m["components"]["admin"].update(sides=["server", "client"], defaultSides=["server"]))
+        # optionalSides (32.37): admin stays a server default with the client optional; a part only optional on the
+        # server is not in the pack
+        self.rewrite(rt, manifest=lambda m: m["components"]["admin"].update(sides=["server"], optionalSides=["client"]))
         self.assertEqual(self.build(rt)[1]["components"], ["admin", "core", "emf", "sigdb-server"])
-        self.rewrite(rt, manifest=lambda m: m["components"]["emf"].update(defaultSides=["client"]))
+        self.rewrite(rt, manifest=lambda m: m["components"]["emf"].update(sides=["client"], optionalSides=["server"]))
         self.assertEqual(self.build(rt)[1]["components"], ["admin", "core", "sigdb-server"])
-        self.rewrite(rt, manifest=lambda m: m["components"]["emf"].pop("defaultSides"))
+        self.rewrite(rt, manifest=lambda m: (m["components"]["emf"].pop("optionalSides"), m["components"]["emf"].update(sides=["server", "client"])))
         self.rewrite(rt, manifest=lambda m: m["builds"]["server"][0].pop("verified"))
         out, _ = self.build(rt)
         with zipfile.ZipFile(out) as z:
@@ -472,7 +473,7 @@ class DocumentationTests(unittest.TestCase):
         guide = (root / "docs/kiln/dedicated-servers.md").read_text()
         boot = (root / "native/core/src/boot.cpp").read_text()
         console = (root / "managed/services/Kiln.Chat/Console.cs").read_text()
-        self.assertIn('"build %s: %s%s%s"', boot)
+        self.assertIn('"build %s: %s%s"', boot)
         self.assertIn('"safe idle: no symbol definitions (%s)"', boot)
         max_lines = re.search(r"MaxLines = (\d+)", console)[1]
         wait = re.search(r"WaitForRunning = TimeSpan.FromSeconds\((\d+)\)", console)[1]

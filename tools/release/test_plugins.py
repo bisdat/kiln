@@ -106,7 +106,10 @@ class CheckTests(unittest.TestCase):
         self.exp = pl.expected(str(ROOT))
 
     def check(self, rt):
-        return pl.main(["check", "--src", str(ROOT), rt])
+        # the real tree's plugin list, whether or not this checkout has third_party/shroudforge initialized (CI runners
+        # and lane worktrees often do not): ExpectedTests covers the uninitialized submodule's refusal
+        with patch.object(pl, "shroudforge_source_present", return_value=True):
+            return pl.main(["check", "--src", str(ROOT), rt])
 
     def test_complete_runtime_passes(self):
         self.assertEqual(self.check(runtime(self.dir / "rt.zip", self.exp)), 0)
@@ -153,21 +156,29 @@ class CheckTests(unittest.TestCase):
         (stage / "greeneye" / "kiln/plugins/kiln-greeneye.dll").unlink()
         self.assertEqual(self.check(str(stage)), 1)
 
-    def test_a_plugin_part_that_is_default_on_one_side_only_fails(self):
+    def test_a_plugin_part_that_is_only_optional_on_one_side_fails(self):
         comps = json.loads(json.dumps(COMPONENTS))
-        comps["eml"]["defaultSides"] = ["server"]
+        comps["eml"]["sides"] = ["server"]
+        comps["eml"]["optionalSides"] = ["client"]
         components, files = pl.from_zip(runtime(self.dir / "rt.zip", self.exp, components=comps))
-        self.assertIn("kiln/plugins/kiln-eml.dll: component eml is not installed by default on client",
-                      pl.problems(self.exp, components, files))
+        bad = pl.problems(self.exp, components, files)
+        self.assertIn("kiln/plugins/kiln-eml.dll: component eml is only optional on client", bad)
+        self.assertNotIn("kiln/plugins/kiln-eml.dll: component eml is not for client", bad)
 
-    def versioned(self, name, version, proxy, core):
-        """A runtime zip with a version, dinput8.dll and kiln/kiln-core.dll (None: left out)."""
+    def versioned(self, name, version, proxy, core, kiln=None):
+        """A runtime zip as kilnctl bundle create writes it (`version` with +build metadata, `kiln` without), with
+        dinput8.dll and kiln/kiln-core.dll (None: left out)."""
         extra = {p: b for p, b in ((pl.PROXY, proxy), (pl.CORE, core)) if b is not None}
         files = [{"path": p, "component": c, "size": 4, "sha256": "0" * 64} for p, c in self.exp]
         files += [{"path": p, "component": "core", "size": len(b), "sha256": "0" * 64} for p, b in extra.items()]
+        m = {"format": 1, "version": version + "+20261211.abcdef1", "components": COMPONENTS, "files": files}
+        if kiln is not False:
+            m["kiln"] = kiln or version
         path = self.dir / name
         with zipfile.ZipFile(path, "w") as z:
-            z.writestr("kiln-runtime.json", json.dumps({"format": 1, "version": version, "components": COMPONENTS, "files": files}))
+            z.writestr("kiln-runtime.json", json.dumps(m))
+            for p in self.exp:
+                z.writestr(p[0], b"MZ..")
             for p, b in extra.items():
                 z.writestr(p, b)
         return str(path)
@@ -178,7 +189,16 @@ class CheckTests(unittest.TestCase):
         good = self.versioned("good.zip", v, b"MZ..KilnProxy/2 " + v.encode() + b"\0", b"MZ..KilnCore/1 " + v.encode() + b"\0")
         _, files = pl.from_zip(good)
         self.assertEqual(pl.version_problems(v, pl.read_file(good, pl.PROXY, files), pl.read_file(good, pl.CORE, files)), [])
+        # the bundle's version carries +build metadata; the DLLs' markers do not: `kiln` is what they must say
         self.assertEqual(pl.manifest_version(good), v)
+        self.assertEqual(self.check(good), 0)
+        # a manifest without `kiln`: the version less its metadata
+        self.assertEqual(pl.manifest_version(self.versioned("nokiln.zip", v, None, None, kiln=False)), v)
+        # a stage folder (no version yet) is not held to it
+        stage = self.dir / "stage"
+        stage.mkdir()
+        (stage / "kiln-runtime.json").write_text(json.dumps({"format": 1, "kiln": v, "components": COMPONENTS}))
+        self.assertIsNone(pl.manifest_version(str(stage)))
         stale = self.versioned("stale.zip", v, b"KilnProxy/2 " + v.encode() + b"\0", b"KilnCore/1 0.2.0-dev.32.32\0")
         self.assertEqual(self.check(stale), 1)
         _, files = pl.from_zip(stale)

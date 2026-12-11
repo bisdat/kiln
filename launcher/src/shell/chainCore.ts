@@ -12,12 +12,19 @@ export interface CoreStep {
   differs: boolean;
 }
 
+/** A version without its "+build" metadata: the DLLs' markers carry none, a bundle's version (a receipt's) does. */
+export function withoutBuild(v: string): string {
+  const i = v.indexOf("+");
+  return i < 0 ? v : v.slice(0, i);
+}
+
 export function coreStep(st: InstallState | undefined, boot: BootJson | null): CoreStep {
   const file = st?.coreVersion ?? null;
   const proxy = st?.proxy?.version ?? null;
-  const differs = !!file && !!proxy && file !== proxy;
+  // kiln_manage::install::versions_differ: build metadata does not count (a dev build's receipt has it)
+  const differs = !!file && !!proxy && withoutBuild(file) !== withoutBuild(proxy);
   // an older backend has no coreVersion: the last start's, as before
   if (!file) return { what: boot ? `Kiln ${boot.kiln}` : "Kiln", differs };
-  if (boot && boot.kiln !== file) return { what: t("runtime.chain.coreLastStart", { version: file, last: boot.kiln }), differs };
+  if (boot && withoutBuild(boot.kiln) !== withoutBuild(file)) return { what: t("runtime.chain.coreLastStart", { version: file, last: boot.kiln }), differs };
   return { what: `Kiln ${file}`, differs };
 }

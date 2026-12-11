@@ -5840,9 +5840,10 @@
       "switchBackDetail": "This game had Kiln {from} from the beta; the release's goes with this launcher.",
       "profileNotReady": "The game did not start. Check your profile in Settings and try again. {reason}",
       "switchBackFailed": "Kiln {to} could not be installed: the game starts with Kiln {from} from the beta",
+      "partsAdding": "Adding Kiln's {parts} part before the game starts",
       "partsAdded": "Kiln's {parts} part added",
       "partsAddedDetail": "A mod you switched on needs it.",
-      "partsFailed": "Kiln's {parts} part could not be added: the game starts without it, and the mods that need it stay off",
+      "partsFailed": "Kiln's {parts} part could not be added, so the game did not start. Switch off the mods that need it, or fix this and press Play again",
       "directly": "Started directly."
     },
     "startProgress": {

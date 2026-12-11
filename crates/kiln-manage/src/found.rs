@@ -657,7 +657,9 @@ pub fn scan(dirs: &DataDirs, install: &GameInstall, profile: &Profile) -> FoundR
     };
     let mut seen: Vec<PathBuf> = Vec::new();
     // the Kiln mod folders of the installed runtime's parts, read once, only when a Kiln mod folder is found
-    let part_folders: OnceCell<Vec<(crate::runtime_parts::PartFolder, bool)>> = OnceCell::new();
+    let part_folders: OnceCell<Vec<crate::runtime_parts::GamePart>> = OnceCell::new();
+    // the receipt's own Kiln mod folders (a part's, kiln/mods/kiln-admin): Kiln put them there, so they are no found mod
+    let owned_mods = receipt.as_ref().map(crate::runtime_parts::owned_in).unwrap_or_default();
     for root in roots(game, &route) {
         let rd = match std::fs::read_dir(&root.abs) {
             Ok(rd) => rd,
@@ -704,6 +706,9 @@ pub fn scan(dirs: &DataDirs, install: &GameInstall, profile: &Profile) -> FoundR
                 if !root.folders || kiln_owned(&abs) {
                     continue;
                 }
+                if root.kinds.contains(&ModKind::Kiln) && rel.to_ascii_lowercase().strip_prefix("kiln/mods/").is_some_and(|f| owned_mods.contains(f)) {
+                    continue;
+                }
                 // Enshwick's loader keeps its own files in mods/enshwick/: never a mod
                 if root.kinds.contains(&ModKind::Enshwick) && lower == crate::engine_mods::ENSHWICK_LOADER_FOLDER {
                     continue;
@@ -729,8 +734,11 @@ pub fn scan(dirs: &DataDirs, install: &GameInstall, profile: &Profile) -> FoundR
             seen.push(abs.clone());
             let mut m = entry(&cx, &root, &abs, &name, is_zip);
             if t.is_dir() && m.kind == Some(ModKind::Kiln) {
+                // a copy of the part's own mod: the folder and the id both match (another mod in that folder is not one)
                 let parts = part_folders.get_or_init(|| crate::runtime_parts::of_game(dirs, game));
-                m.part_copy = parts.iter().find(|(f, has)| !has && f.folder.eq_ignore_ascii_case(&rel)).map(|(f, _)| f.part.clone());
+                m.part_copy = parts.iter()
+                    .find(|p| !p.installed && p.folder.folder.eq_ignore_ascii_case(&rel) && p.id.is_some() && p.id == m.id)
+                    .map(|p| p.folder.part.clone());
             }
             rep.mods.push(m);
         }
