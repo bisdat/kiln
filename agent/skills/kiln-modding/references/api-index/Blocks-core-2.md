@@ -1,14 +1,5 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
-## ProjectileLook — What a projectile and its impact look and sound like.
-- `ProjectileLook(string Key, string Projectile, string Impact, string HandItem)`
-- `static readonly Fireball -> ProjectileLook` — The Fireball staff spell's projectile, impact and hand item.
-- `HandItem { get; init; } -> string` — The game's own spell item that shows in the hand, by name.
-- `static readonly IceBolt -> ProjectileLook` — The Ice Bolt staff spell's projectile, impact and hand item.
-- `Impact { get; init; } -> string` — The game's own template that plays where it stops, by name.
-- `Key { get; init; } -> string` — The name JSON gives this look (`"ice-bolt"`, `"fireball"`).
-- `Projectile { get; init; } -> string` — The game's own projectile template it flies as, by name.
-
 ## `ResolvedBlock<T>` `0.2.3` — What a `BlockRef` stands for: the identity of the block, copied.
 - `GameName { get; init; } -> string` — The debug name the block has in the game: what `Content.Items.Get`, `Items.Give` and data packs take.
 - `Guid { get; init; } -> Guid` — The GUID of what the block became in the game.
@@ -92,16 +83,38 @@
 - `Value { get; init; } -> string` — A cue's name or `"other-mod:name"`, or a cue's GUID as text.
 
 ## SpellBlock — A staff spell: an item in the stack per charge.
+- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` `upcoming` — What having it selected adds, as `WeaponStats.Bonus`: `{ [EquipBonus.MagicDamage] = 0.05 }`, with the game's tooltip...
 - `Cast { get; init; } -> CastBlock` — How it is cast: animation, timing, costs.
+- `Damage { get; init; } -> DamageBlock?` `upcoming` — The kinds of damage a `SpellBlock.Like` spell's own hit deals (its power follows from `SpellBlock.Level`), when it...
 - `Delivery { get; init; } -> IDeliveryBlock` — How it gets there, and what it does when it does.
 - `Description { get; init; } -> string?` — What the spell does, as players read it on its item.
+- `Eternal { get; init; } -> EternalSpell?` `upcoming` — Its eternal twin: `<name>-eternal`, a spell that is never used up, has one item of its own (its rolled attributes...
 - `Level { get; init; } -> int` — The spell's item level.
+- `Like { get; init; } -> string?` `upcoming` — The game spell it starts from, by item name (`"Ammo_T5_Spell_Fog_Beam_Channel_lvl30"`, a `GameItems` constant) or...
 - `MaxCharges { get; init; } -> int` — Charges in one stack.
 - `Name { get; init; } -> string` — The spell's name, as players read it on its item.
 - `OnCast { get; init; } -> IReadOnlyList<EffectRef>?` — What happens to the caster the moment it leaves the staff.
+- `Perks { get; init; } -> IReadOnlyList<PerkRef>?` `upcoming` — Its enhancements, as `WeaponBlock.Perks`: a game perk by name or GUID, a `PerkBlock` of this mod, `none`.
+- `Rarity { get; init; } -> Rarity?` `upcoming` — Its rarity: the colour and how many enhancements it has (one more than the rank).
 - `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes: `Tweak = { { GameFields.Items.MaxStackSize, 5 } }`.
 - `Was { get; init; } -> string?` — The name this block had before a rename.
+
+## SpellHandle `upcoming` — What `Spells.Define` (or `Blocks.Define` with a `SpellBlock`) made: the spell's item, as any block handle names it (`BlockHandle.Id` is its item id), and its eternal...
+- `DisplayName { get; } -> string` — The spell's name as players read it on its item (`SpellBlock.Name`).
+- `Eternal { get; } -> SpellItem?` — The eternal twin's item (`SpellBlock.Eternal`); null for a spell without one.
+
+## SpellItem `upcoming` — One item a spell made (its eternal twin): its GUID, the game's debug name, its registry id and the name players read.
+- `SpellItem(Guid Guid, string GameName, string RegistryId, string DisplayName)`
+- `DisplayName { get; init; } -> string` — Its name as players read it (`EternalSpell.Name`, by default "Eternal " and the spell's name).
+- `GameName { get; init; } -> string` — The item's debug name in the game (`<mod>.<name>-eternal`): what an `ItemRef` takes.
+- `Guid { get; init; } -> Guid` — The item's GUID.
+- `Id { get; } -> uint` — The item's 32-bit id, as the game names it.
+- `static implicit operator ItemRef(SpellItem item) -> ItemRef` — The item, for a recipe's or a loot table's `ItemRef`.
+- `RegistryId { get; init; } -> string` — Its id in the items registry (`<mod>:<name>-eternal`).
+
+## Spells `upcoming` — Spells as one definition: `Spells.Define("ember", new SpellBlock { ... })` makes the spell's item, its cast, what it launches and what that does, its perks and...
+- `static Define(string name, SpellBlock spell) -> SpellHandle` — Defines a spell as the calling mod's (see `SpellBlock`).
 
 ## Stat — A stat of a character: one of the game's attributes, and how a modifier of it applies.
 - `Stat(string Key, Guid Attribute, bool Whole = false, bool Subtract = false)`

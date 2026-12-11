@@ -214,6 +214,7 @@ enum: Item, Weapon, Spell, Status, Effect
 - `Animation { get; init; } -> CastAnimation?` — The motion.
 - `Channel { get; init; } -> ChannelBlock?` `upcoming` — Hold to cast: the spell plays the game's channel motion (`CastAnimation.Channel`), its delivery lasts for as long as...
 - `Charges { get; init; } -> int?` — How many a cast takes of the spell's stack, or of an ability's item.
+- `ChargeSeconds { get; init; } -> double?` `upcoming` — A spell's charge time in seconds (its tooltip's Charge Time, the time the staff charges before it casts).
 - `ManaCost { get; init; } -> int` — Mana one cast takes.
 - `ReleaseAt { get; init; } -> double?` — Seconds into the animation the spell leaves the staff (cost, sound and effects move with it).
 - `StaminaCost { get; init; } -> int` — Stamina one cast takes.
@@ -300,8 +301,25 @@ enum: Target, Caster
 - `Inline { get; } -> EffectBlock?` — The effect itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The effect's name: `mod:name` when made from a handle.
 
+## EternalSpell `upcoming` — The eternal twin of a `SpellBlock`: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity upgrades and perks stay with...
+- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What having it selected adds, as `SpellBlock.Bonus`.
+- `Damage { get; init; } -> DamageBlock?` — The kinds and amount of its main damage, at its own level.
+- `const DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal" -> string` — The eternal a twin starts from when it names none: the Fireball's (a projectile spell with an item of its own).
+- `Description { get; init; } -> string?` — What it does, as players read it.
+- `Level { get; init; } -> int?` — Its one item level.
+- `Like { get; init; } -> string?` — The game's eternal spell it starts from, by item name or GUID (it brings the item of its own and the flags of an...
+- `ManaCost { get; init; } -> int?` — Mana one cast takes.
+- `Name { get; init; } -> string?` — Its name as players read it.
+- `Perks { get; init; } -> IReadOnlyList<PerkRef>?` — Its enhancements (5 at most): a game perk, a `PerkBlock` of this mod, `none`.
+- `Rarity { get; init; } -> Rarity` — Its rarity.
+- `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
+- `const RecipeCount = 20 -> int` — How many of the spell the default recipe takes, as the game's eternal recipes do.
+
 ## Flinch — How hard a hit makes its target flinch: the game's hit reaction, by its number.
 enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming`, TrapStun `upcoming`, ThrowIntoAir `upcoming`
+
+## GameDelivery `upcoming` — A spell's delivery that is the game's own: the projectile, beam or meteor of the game spell the spell is `SpellBlock.Like`, with its own hit (its damage kinds from...
+- `static readonly Keep -> GameDelivery` — The one value: keep the game spell's delivery.
 
 ## GiveBlock `upcoming` — Items an effect gives (`EffectBlock.Gives`): to the target, or with `EffectBlock.On` = caster to the caster.
 - `Count { get; init; } -> int` — How many, 1 to 65535.
@@ -356,3 +374,12 @@ enum: Here, Aim
 - `Spread { get; init; } -> float` `upcoming` — Degrees between the extra ones (`ProjectileBlock.Count`): the first turns by +Spread, the second by -Spread, the...
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the template it flies as...
 - `Vfx { get; init; } -> VfxRef?` — A VFX on the projectile while it flies, in place of the `ProjectileBlock.Look`'s.
+
+## ProjectileLook — What a projectile and its impact look and sound like.
+- `ProjectileLook(string Key, string Projectile, string Impact, string HandItem)`
+- `static readonly Fireball -> ProjectileLook` — The Fireball staff spell's projectile, impact and hand item.
+- `HandItem { get; init; } -> string` — The game's own spell item that shows in the hand, by name.
+- `static readonly IceBolt -> ProjectileLook` — The Ice Bolt staff spell's projectile, impact and hand item.
+- `Impact { get; init; } -> string` — The game's own template that plays where it stops, by name.
+- `Key { get; init; } -> string` — The name JSON gives this look (`"ice-bolt"`, `"fireball"`).
+- `Projectile { get; init; } -> string` — The game's own projectile template it flies as, by name.
