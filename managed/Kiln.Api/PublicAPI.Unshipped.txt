@@ -35,7 +35,6 @@ static Kiln.BuffId.operator ==(Kiln.BuffId left, Kiln.BuffId right) -> bool
 static Kiln.BuffId.operator ==(uint a, Kiln.BuffId b) -> bool
 static readonly Kiln.BuffId.None -> Kiln.BuffId
 ~override Kiln.BuffId.Equals(object obj) -> bool
-||||||| 634a896d
 Kiln.ConfigEntry.Personal.get -> string?
 Kiln.ConfigEntry.Personal.init -> void
 Kiln.PersonalAttribute
