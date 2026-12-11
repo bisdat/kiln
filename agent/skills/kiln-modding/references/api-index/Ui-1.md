@@ -63,29 +63,6 @@ enum: None, Closed, GameMenu, Death, World, Unloaded, Fault
 - `Target { get; } -> WorldPosition?` — The target's world position while one is set; null otherwise (the game's own hit is used).
 - `TargetNormal { get; } -> Vector3?` — The target's surface normal (unit length) while one is set; null otherwise.
 
-## Color — An RGBA colour.
-- `Color()`
-- `Color(byte R, byte G, byte B, byte A = 255)`
-- `A { get; init; } -> byte` — Alpha (opacity), 0 to 255.
-- `B { get; init; } -> byte` — Blue, 0 to 255.
-- `static readonly Black -> Color` — Black.
-- `static readonly Cyan -> Color` — A light cyan.
-- `Deconstruct(out byte R, out byte G, out byte B, out byte A) -> void`
-- `Equals(Color other) -> bool`
-- `static FromRgba(uint rgba) -> Color` — The colour from a value packed as `0xRRGGBBAA` (`Color.Rgba`).
-- `G { get; init; } -> byte` — Green, 0 to 255.
-- `static readonly Gray -> Color` — A light grey.
-- `static readonly Green -> Color` — A soft green.
-- `static operator !=(Color left, Color right) -> bool`
-- `static operator ==(Color left, Color right) -> bool`
-- `static readonly Orange -> Color` — An orange.
-- `R { get; init; } -> byte` — Red, 0 to 255.
-- `static readonly Red -> Color` — A soft red.
-- `Rgba { get; } -> uint` — The colour packed as `0xRRGGBBAA`.
-- `static readonly White -> Color` — White.
-- `WithAlpha(byte a) -> Color` — The same colour with alpha `a` (0 to 255).
-- `static readonly Yellow -> Color` — A soft yellow.
-
 ## CraftingMenuAddition — A tab or subcategory Kiln added to the game's crafting menu.
 - `Dispose() -> void` — Takes it out of the menu (the menu shows the change when it next rebuilds its lists: reopen it).
 - `IsTab { get; } -> bool` — True for a tab, false for a subcategory.
@@ -494,3 +471,14 @@ enum: Backpack, Chest, All
 ## KeyInput `0.2.11` — Key and mouse presses as they come, for a mod that reads them itself (its own "press a key" field, a key it handles by state, a shortcut layer of its own).
 - `static Listen(Func<KeyPress, bool> onKey, KeyListenFlags flags = KeyListenFlags.Mouse) -> KeyListener` — Calls `onKey` for every key press and release Kiln's overlay gets, and with `KeyListenFlags.Mouse` (the default) for...
 - `static PressCode(uint virtualKey, uint scanCode) -> uint` — The code a binding stores for a press of `virtualKey` with `scanCode`, as the Kiln menu's Keys page saves it: a...
+
+## KeyListener `0.2.11` — A listener made by `KeyInput.Listen`.
+- `Disown(uint virtualKey = 0, int controller = 0) -> int` `0.2.22` — Gives up the press of `virtualKey` (0: every press the listener owns), without a call: its repeats and release reach...
+- `Dispose() -> void` — Stops the listener: once it returns, no new press reaches it.
+- `Mouse { get; } -> bool` — It gets the mouse inputs of `KeyListenFlags.Mouse` as well.
+- `Ok { get; } -> bool` — True when the listener gets presses.
+- `Own { get; } -> bool` `0.2.22` — It owns the presses it keeps (`KeyListenFlags.Own`).
+- `Owns(uint virtualKey, int controller = 0) -> bool` `0.2.22` — It owns the press of `virtualKey` (on `controller`, for a controller's button) now: pressed, kept, not yet released.
+- `Pad { get; } -> bool` `0.2.14` — It gets a game controller's buttons (`KeyListenFlags.Pad`) as well.
+- `Pointer { get; } -> bool` `0.2.22` — It gets the left and right mouse buttons (`KeyListenFlags.Pointer`).
+- `Reason { get; } -> string?` — Why it gets none (no Kiln overlay here: a dedicated server, or kiln-ui.dll did not load); null when `KeyListener.Ok`.

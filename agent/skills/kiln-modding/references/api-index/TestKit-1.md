@@ -343,6 +343,16 @@ enum: EntityGone, ImpactGone, Replaced
 - `Status { get; } -> ItemsStatus` — The result's status.
 - `Step { get; } -> ulong` — The step whose start ran the transaction (the step after the request).
 
+## TestKit.FakeNativeContext `upcoming` — A `NativeContext` with fields the test sets, for calling an `[ImpactNative]` method directly in a unit test, with no harness and no game...
+- `FakeNativeContext(EntityId self = default(EntityId), uint impactId = 0, uint program = 0, uint site = 0)` — A context with these fields (each can be changed later).
+- `Context { get; } -> NativeContext` — The context an `[ImpactNative]` method takes as its first parameter (`in NativeContext ctx`).
+- `Dispose() -> void` — Frees the record the context reads.
+- `ImpactId { get; set; } -> uint` — The program instance's id.
+- `Owner { get; set; } -> ModContext?` — The mod whose scheduler `NativeContext.Post` uses (a harness's mod: `ModHandle.Context`); null: a post is dropped.
+- `Program { get; set; } -> uint` — The calling program's id (FNV-1a-32 of its GUID).
+- `Self { get; set; } -> EntityId` — The instance's own entity.
+- `Site { get; set; } -> uint` — The ECALL's call-site id.
+
 ## TestKit.FakeOutline `0.2.13` — An outline request as the kit's kiln.render holds it (`HarnessOutlines`).
 - `FakeOutline(EntityId Entity, Color Color, bool Pulse, int Priority, TimeSpan? Duration, OutlineState State, OutlineReason Reason, int Group, bool ColorShared, string Owner)`
 - `Color { get; init; } -> Color` — The colour asked for.
@@ -582,14 +592,3 @@ enum: Entity, Item, Destroy, Cleanup
 - `ServerEntity { get; init; } -> uint` `0.2.54` — The server's entity of the item (0: none), as the game proves it for the detail view of an item in the local...
 - `SlotIndex { get; init; } -> byte` — The slot's index on its page; valid with flag 4.
 - `UnitsPerCharge { get; init; } -> uint` — The detail view's divisor for fuel (at least 1; default 1).
-
-## TestKit.FakeVisualsCall `0.2.51` — One call recorded by the fake `kiln.visuals` service.
-- `FakeVisualsCall()`
-- `FakeVisualsCall(ulong Step, TestKit.FakeVisualsCallKind Kind, ulong Owner, EntityId Entity, VisualSlot? Slot, VisualOverride? Override, bool LocalPreview)`
-- `Entity { get; init; } -> EntityId` — Target entity id, or `EntityId.None` for owner-wide clears.
-- `Kind { get; init; } -> TestKit.FakeVisualsCallKind` — Which native operation was called.
-- `LocalPreview { get; init; } -> bool` — True when the call targeted the client-only local preview layer.
-- `Override { get; init; } -> VisualOverride?` — Override payload for set operations, or null for clear operations.
-- `Owner { get; init; } -> ulong` — Native owner id of the caller.
-- `Slot { get; init; } -> VisualSlot?` — Target visual slot, or null for entity-wide or owner-wide clears.
-- `Step { get; init; } -> ulong` — Harness step when the call was made.

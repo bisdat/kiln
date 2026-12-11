@@ -394,3 +394,14 @@ enum: Default, Game, GameBold
 - `Ok { get; init; } -> bool` — True when a panel was captured.
 - `Reason { get; init; } -> string?` — Why not; null when `UiItemDetailResult.Ok`.
 - `Snapshot { get; init; } -> UiItemDetailSnapshot?` — The captured panel; null when not `UiItemDetailResult.Ok`.
+
+## UiItemDetailSnapshot `0.2.14` — An owned copy of the last completed panel for this item/variant.
+- `UiItemDetailSnapshot(ItemId Item, EntityId Entity, int Level, ItemRarity? Rarity, ulong Session, ulong Frame, ulong CaptureMs, IReadOnlyList<UiItemDetailLine> Lines)`
+- `CaptureMs { get; init; } -> ulong` — When it was captured, on the `Environment.TickCount64` clock.
+- `Entity { get; init; } -> EntityId` — The client entity of the item the panel was captured for.
+- `Frame { get; init; } -> ulong` — The game UI frame of the capture.
+- `Item { get; init; } -> ItemId` — The item's id.
+- `Level { get; init; } -> int` — The item's level.
+- `Lines { get; init; } -> IReadOnlyList<UiItemDetailLine>` — The panel's text lines in display order.
+- `Rarity { get; init; } -> ItemRarity?` — The item's rarity, when known.
+- `Session { get; init; } -> ulong` — The client session of the capture.
