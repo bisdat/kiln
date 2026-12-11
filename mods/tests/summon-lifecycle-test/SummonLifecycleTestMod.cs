@@ -5,6 +5,8 @@
 //  - a cap of 2 that replaces the oldest keeps 2 after three casts: the first is gone, the newest two are there;
 //  - a cap of 1 that refuses summons once, and the refused cast spawns nothing;
 //  - a styled summon with a scale of one of the game's player totems (no ScaleComponent of their own) loads, spawns and has the scale;
+//  - what an allied summon (side playerAlly) leaves when it is killed: by an enemy, by the bot, and a plain spawned Vukah killed by
+//    the bot as the control (new entities near the body, the bot's experience): INFO lines, the answer for blocks.md;
 //  - the bot logs out (drive.py, on "leave now": the game's own logout): every summon linked to it is gone, and the one that never
 //    goes with its caster is still there.
 using System.Diagnostics;
@@ -17,6 +19,7 @@ public sealed class SummonLifecycleTestMod : Mod
     private const string Me = "summon-lifecycle-test";
     private const string Bunny = "Animal_Bunny";
     // one of the game's player totems: its template has no ScaleComponent (the styled copy is given one)
+    private const string Vukah = "Enemy_Vukah_Melee";
     private const string Totem = "Prop_Player_Ally_Totem_Projectile_Fire_1";
     private int _pass, _fail;
 
@@ -31,6 +34,10 @@ public sealed class SummonLifecycleTestMod : Mod
         Blocks.Define("totem", new AbilityBlock
         {
             Name = "Small totem", Delivery = new SummonBlock { Template = Totem, Style = new SummonStyle { Scale = 0.7 } },
+        });
+        Blocks.Define("ally", new AbilityBlock
+        {
+            Name = "Allied Vukah", Delivery = new SummonBlock { Template = Vukah, Side = Faction.PlayerAlly, DespawnWith = SummonDespawn.Never },
         });
         Blocks.Define("imp-free", new AbilityBlock { Name = "Never linked", Delivery = new SummonBlock { Template = Bunny, DespawnWith = SummonDespawn.Never } });
         _ = Run();
@@ -63,6 +70,47 @@ public sealed class SummonLifecycleTestMod : Mod
 
     private static int BunniesNear(EntityId bot) =>
         World.Position(bot) is { } at ? Spawn.FindByName(Bunny, at, 40, 200).Count : -1;
+
+    private static double Xp(EntityId bot) => Players.Find(bot)?.Attributes()?.Experience.Value ?? double.NaN;
+
+    private static HashSet<uint> Near(WorldPosition at) => Spawn.FindByName("", at, 10, 2000).Select(e => e.Value).ToHashSet();
+
+    // Kills `victim` with `killer` as the attacker; what came into the world near it after and the bot's experience change
+    private async Task<(int New, string Names, double Xp)> Death(EntityId bot, EntityId victim, EntityId killer, string what)
+    {
+        var at = World.Position(victim);
+        if (at is not { } p) { Info($"{what}: {victim} has no position"); return (-1, "", double.NaN); }
+        var before = Near(p);
+        var xp0 = Xp(bot);
+        HitResult? hit = null;
+        try { hit = await Combat.Kill(victim, killer); } catch (Exception e) { Info($"{what}: kill threw {e.Message}"); }
+        await Steps(150);
+        var added = Near(p).Where(id => !before.Contains(id) && id != victim.Value).Select(id => new EntityId(id)).ToList();
+        var names = string.Join(", ", added.Select(e => Spawn.Inspect(e)?.TemplateName ?? e.ToString()));
+        var dxp = Xp(bot) - xp0;
+        Info($"{what}: killed by {killer} ({hit?.ToString() ?? "no result"}), gone {!World.Exists(victim)}; new near the body: {added.Count} [{names}]; bot experience {xp0} -> {Xp(bot)} ({dxp:+0;-0;0})");
+        return (added.Count, names, dxp);
+    }
+
+    private async Task Deaths(EntityId bot)
+    {
+        var at = World.Position(bot)!.Value;
+        var foe = await Spawn.Entity(Vukah, at with { X = at.X + 8 });
+        Combat.SetInvulnerable(foe, true);
+        Check(await Cast(bot, "ally"), "ally cast");
+        var ally = Summons.Of(bot, Group("ally")).LastOrDefault();
+        Check(!ally.IsNone && World.Exists(ally), $"an allied Vukah summon: {ally} ({Spawn.Inspect(ally)?.TemplateName})");
+        var byFoe = ally.IsNone ? (-1, "", double.NaN) : await Death(bot, ally, foe, "allied summon killed by an enemy Vukah");
+        Check(await Cast(bot, "ally"), "ally cast 2");
+        var ally2 = Summons.Of(bot, Group("ally")).LastOrDefault(e => World.Exists(e));
+        var byBot = ally2.IsNone ? (-1, "", double.NaN) : await Death(bot, ally2, bot, "allied summon killed by the bot (its caster)");
+        var plain = await Spawn.Entity(Vukah, at with { X = at.X - 6 });
+        await Steps(30);
+        var control = await Death(bot, plain, bot, "control: a plain spawned Vukah killed by the bot");
+        Log.Info($"{Me}: RESULT ally-by-enemy new={byFoe.Item1} xp={byFoe.Item3}; ally-by-caster new={byBot.Item1} xp={byBot.Item3}; " +
+                 $"control new={control.New} xp={control.Xp}");
+        Spawn.Destroy(foe);
+    }
 
     private async Task Run()
     {
@@ -115,6 +163,9 @@ public sealed class SummonLifecycleTestMod : Mod
                 $"the scaled totem copy is in the world with ScaleComponent.uniformScale 0.7: {totem}, {scaled}");
             foreach (var t in totems) Spawn.Destroy(t);
             await Steps(15);
+
+            // ---- what an allied summon leaves when it dies (orchestrator 12-11: loot or experience to farm?)
+            await Deaths(bot);
 
             // ---- linked to the caster, and not
             Check(await Cast(bot, "imp"), "imp cast");
