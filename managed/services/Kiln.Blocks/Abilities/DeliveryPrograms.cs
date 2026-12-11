@@ -115,7 +115,7 @@ internal sealed partial class EffectEmitter
             case AroundBlock a:
                 e.FirstRadius ??= a.Radius;
                 var around = e.PlaceOf(e.Caster, id);
-                if (a.Vfx is { } aroundVfx) e.PlaceVfx(aroundVfx, null, around, "Delivery", $"{path}.vfx");
+                if (a.Vfx is { } aroundVfx) e.PlaceVfx(aroundVfx, null, around, "Delivery", $"{path}.vfx", a.Radius);
                 e.Area(new AreaBlock { Radius = a.Radius, Affects = a.Affects, Effects = a.Effects }, around, id, path);
                 break;
             case ConeBlock c:
@@ -315,7 +315,9 @@ internal sealed partial class EffectEmitter
             _b.Pop();
         }
         var vfx = z.Vfx;
-        if (vfx != null && !moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.Seconds } : vfx, null, place, "Delivery", $"{path}.vfx");
+        // a game VFX with a radius parameter takes the zone's (lane D): a line has none
+        float? vfxRadius = z.Shape == AreaShape.Line ? null : z.Radius;
+        if (vfx != null && !moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.Seconds } : vfx, null, place, "Delivery", $"{path}.vfx", vfxRadius);
         var end = _b.V("end", ImpactType.Time);
         _b.Deadline(end, _b.VTime("seconds", z.Seconds));
         var every = _b.VTime("every", z.TickEvery);
@@ -338,7 +340,7 @@ internal sealed partial class EffectEmitter
             _b.Pop();
         }
         // a zone that moves shows its VFX again where it is at each hit
-        if (vfx != null && moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.TickEvery } : vfx, null, place, "Delivery", $"{path}.vfx");
+        if (vfx != null && moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.TickEvery } : vfx, null, place, "Delivery", $"{path}.vfx", vfxRadius);
         void Hits(IReadOnlyList<EffectRef> effects, int site, string at2)
         {
             switch (z.Shape)

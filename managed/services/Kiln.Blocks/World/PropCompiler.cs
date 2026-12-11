@@ -84,7 +84,7 @@ internal static partial class Compiler
             p.Add.Add("VfxComponent");
             p.Add.Add("VfxComponentResource");
             p.Fields["VfxComponent.attachmentOffset.orientationOffset.w"] = 1;
-            foreach (var (k, v) in VfxData.Component(p.Item.Ctx, VfxData.Lower(p.Item.Ctx, light, b.Light != null ? "light" : "visual.vfx"), p.Template)) p.Fields[k] = v?.DeepClone();
+            foreach (var (k, v) in VfxData.Component(p.Item.Ctx, VfxData.Lower(p.Item.Ctx, light, b.Light != null ? "light" : "visual.vfx", parameters: true), p.Template, p.Add)) p.Fields[k] = v?.DeepClone();
         }
     }
 
@@ -476,7 +476,7 @@ internal static partial class Compiler
         if (b.GoesOutInRain == false) p.Fields["Extinguish.extinguishAboveRainAmount"] = NeverOut;
         if (b.Running is not { } running) return;
         if (running.Vfx is { } vfx)
-            foreach (var (k, v) in VfxData.Component(ctx, VfxData.Lower(ctx, vfx, "processing.running.vfx"), p.Template)) p.Fields[k] = v?.DeepClone();
+            foreach (var (k, v) in VfxData.Component(ctx, VfxData.Lower(ctx, vfx, "processing.running.vfx", parameters: true), p.Template, p.Add)) p.Fields[k] = v?.DeepClone();
         if (running.Sound is { } sound) p.Fields["FactoryStationClient.soundLoopRunning"] = RunningSound(ctx, sound).ToString();
     }
 

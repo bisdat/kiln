@@ -196,7 +196,12 @@ internal static class BlockRuntime
         {
             late.Done = true;
             var v = late.Vfx;
-            if (VfxData.ResolveGame(v.GameName!) is { } resolved) late.Fill(resolved);
+            if (VfxData.ResolveGame(v.GameName!) is { } resolved)
+            {
+                // a game VFX's parameters are checked against its layout once its name says which VFX it is
+                try { late.Fill(resolved); }
+                catch (ArgumentException e) { problem($"block {v.Owner}, {v.Path}.parameters: {e.Message}"); }
+            }
             else problem($"block {v.Owner}, {v.Path}: the game has no VFX \"{v.GameName}\": a template that carries one, a sequence that plays one, or a GUID");
         }
         if (mod.VfxPreloaded || !BlocksBridge.HasService("kiln.vfx", 1)) return;
@@ -460,60 +465,16 @@ internal static class BlockRuntime
         return tag;
     }
 
-    // ---- a VFX with parameters: as a sound, the server relays the play to Kiln clients near it ------------------------------------------------------
-
-    private sealed record Cue(string Key, VfxId Vfx, VfxParams Parameters, System.Numerics.Vector3 Offset, double? Seconds);
-    private static readonly Dictionary<uint, Cue> Cues = new();
-    /// <summary>How near a client must stand to see a cue. 0: the relay's own distance. A test's fake client has no player to stand anywhere: it says every client.</summary>
-    internal static float CueRadius;
-    private const uint VfxTagBit = 0xB10D0000;
-
-    /// <summary>The tag a program signals for this VFX with these parameters. The same block gets the same tag, and a clash takes the next one.</summary>
-    public static uint VfxCue(string mod, VfxTarget v, VfxParams parameters)
-    {
-        var key = $"{mod}|{v.Text}|{v.Offset}|{v.Seconds}|{string.Join(",", parameters.Items.Select(p => $"{p.Hash:x8}:{p.Type:x8}:{Convert.ToHexString(p.Data)}"))}";
-        var low = BlockIds.Fnv(System.Text.Encoding.UTF8.GetBytes(key)) & 0xFFFF;
-        lock (Gate)
-            for (;; low = (low + 1) & 0xFFFF)
-            {
-                var tag = VfxTagBit | low;
-                if (Cues.TryGetValue(tag, out var have) && have.Key != key) continue;
-                Cues[tag] = new Cue(key, v.Known is { } g ? VfxId.Of(g) : VfxId.Game(v.GameName!), parameters, v.Offset, v.Seconds);
-                return tag;
-            }
-    }
-
-    private static void PlayCue(ImpactSignalEvent e)
-    {
-        Cue? cue;
-        lock (Gate)
-            if (!Cues.TryGetValue(e.Tag, out cue)) return;
-        try
-        {
-            var at = new WorldPosition(BitConverter.ToSingle(e.Value, 0) + cue.Offset.X, BitConverter.ToSingle(e.Value, 4) + cue.Offset.Y, BitConverter.ToSingle(e.Value, 8) + cue.Offset.Z);
-            Vfx.PlayAt(cue.Vfx, at, parameters: cue.Parameters, lifetime: cue.Seconds is { } s ? TimeSpan.FromSeconds(s) : null, radius: CueRadius);
-        }
-        catch (Exception ex)
-        {
-            BlocksBridge.Log(LogLevel.Warn, $"blocks: a VFX with parameters did not play: {ex.Message}");
-        }
-    }
-
     // From the service's own tick, so that the subscription is the service's: a mod's would end with the mod, and other mods' sounds with it.
     internal static void SubscribeSignals()
     {
         lock (Gate)
-            if (Sounds.Count > 0 || Cues.Count > 0) _signals ??= Events.On<ImpactSignalEvent>(OnSignal);
+            if (Sounds.Count > 0) _signals ??= Events.On<ImpactSignalEvent>(OnSignal);
     }
 
     private static void OnSignal(ImpactSignalEvent e)
     {
         if (e.Value.Length < 12) return;
-        if ((e.Tag & 0xFFFF0000) == VfxTagBit)
-        {
-            PlayCue(e);
-            return;
-        }
         if ((e.Tag & 0xFFFF0000) != SoundTagBit) return;
         (string Mod, string Sound) s;
         lock (Gate)

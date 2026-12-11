@@ -21,6 +21,8 @@
     clip GUID [--gltf F] [--model GUID] one keen::JointAnimation: segments, tracks, keys; --gltf writes the skeleton with
                                        the clip as a glTF animation (--model: and that model's skinned mesh, for inspection)
     graph GUID                         one AnimationGraphResource2_0: states, clips, what enters each state
+    vfx-params [-o FILE] [--build N]   the game VFX parameter catalog (kfc/vfxparams.py): each VFX's user parameters
+                                       and defaults, for Kiln.Vfx's Data/game-vfx-params.tsv
     terrain info|check|column|cook     the baked terrain's tiles: roots, a validator over every tile, one cell-column,
                                        a lab qualification pack (kfc/terraincli.py)
 
@@ -331,6 +333,16 @@ def cmd_map_markers(c):
             print(f"{r['id']:16} {r['game']:5} {r['other']:5} {str(r['median_m']):>8} {r['game_within']:9} {r['other_within']:8}")
 
 
+def cmd_vfx_params(c):
+    """The game VFX parameter catalog (kfc/vfxparams.py) -> Kiln.Vfx's Data/game-vfx-params.tsv by default."""
+    import json as _json
+    from . import vfxparams as V
+    out = Path(c.args.o) if c.args.o else Path(__file__).resolve().parents[3] / "managed/services/Kiln.Vfx/Data/game-vfx-params.tsv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rows, names = V.build(c.kfc, c.types)
+    print(_json.dumps(V.write(rows, out, c.args.build or "", sorted(names)), indent=1))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="kfc.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--game", default=str(DEFAULT_GAME))
@@ -384,6 +396,9 @@ def main(argv=None):
     p.add_argument("--model")
     p = sub.add_parser("graph")
     p.add_argument("guid")
+    p = sub.add_parser("vfx-params")
+    p.add_argument("-o", help="output TSV (default managed/services/Kiln.Vfx/Data/game-vfx-params.tsv)")
+    p.add_argument("--build", help="the game data build to name in the header")
     from . import terraincli
     terraincli.add_parser(sub)
     a = ap.parse_args(argv)
@@ -392,7 +407,8 @@ def main(argv=None):
     c = Ctx(a)
     return {"info": cmd_info, "types": cmd_types, "list": cmd_list, "get": cmd_get, "decode": cmd_decode,
      "content": cmd_content, "refs": cmd_refs, "model": cmd_model, "find-items": cmd_find_items,
-     "find-templates": cmd_find_templates, "map-markers": cmd_map_markers, "clip": cmd_clip, "graph": cmd_graph}[a.cmd](c)
+     "find-templates": cmd_find_templates, "map-markers": cmd_map_markers, "clip": cmd_clip, "graph": cmd_graph,
+     "vfx-params": cmd_vfx_params}[a.cmd](c)
 
 
 if __name__ == "__main__":

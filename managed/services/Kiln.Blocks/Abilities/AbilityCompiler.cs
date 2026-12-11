@@ -73,35 +73,21 @@ internal static partial class Compiler
             ["MoveColliderWithRay.maxLength"] = b.Range,
             ["ColliderResourceComponent.colliders[0].dataArray[0].shape.radius"] = b.Width / 2,
         };
-        if (b.Vfx is { } vfx) ChannelVfx(ctx, fields, VfxData.Lower(ctx, vfx, $"{path}.vfx"), game);
+        var add = new List<string>();
+        if (b.Vfx is { } vfx)
+        {
+            // the beam's VFX stays where the game's is, on the staff's head; its parameters (tint, size, named ones) go into the parameter block, which this
+            // template has already (the entity's own block is added)
+            var v = VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx", parameters: true), game, add);
+            foreach (var key in v.Select(x => x.Key).Where(k => k.StartsWith("VfxComponent.", StringComparison.Ordinal)).ToList()) v.Remove(key);
+            add.Remove(Kiln.Vfx.TemplateParametersComponent);
+            Merge(fields, v);
+        }
         // the game's own beam VFX: its length follows the beam's Range
-        else if (b.Range != ChannelBeamLength) fields[$"VfxParametersTemplateComponent.parameters.data[{ChannelBeamLengthWord}]"] = BitConverter.SingleToUInt32Bits(b.Range);
-        low.Clone("templates", guid, game, ChannelBeamBase, fields);
+        else if (b.Range != ChannelBeamLength) fields[$"{Kiln.Vfx.TemplateParametersComponent}.parameters.data[{ChannelBeamLengthWord}]"] = BitConverter.SingleToUInt32Bits(b.Range);
+        low.Clone("templates", guid, game, ChannelBeamBase, fields, addComponents: add.Count > 0 ? add : null);
         if (b.Tweak.Count > 0) low.Tweak($"{ctx.Block}, {path}", "templates", game, b.Tweak);
         return new DeliveryLowered(guid, 0, em, b.Look.HandItem);
-    }
-
-    // The beam's VFX stays where the game's is, on the staff's head, and the game gives it the beam's end (targetPosition) as it does its own. The
-    // template has a parameter block, so a Kiln VFX's parameters go into it.
-    private static void ChannelVfx(BlockContext ctx, JsonObject fields, VfxTarget v, string template)
-    {
-        void Play(JsonObject into, uint[]? play)
-        {
-            if (play == null) return;
-            for (var i = 0; i < play.Length; i++) into[$"VfxParametersTemplateComponent.parameters.data[{i}]"] = play[i];
-        }
-        Play(fields, v.Play);
-        if (v.Known is { } g)
-        {
-            fields["VfxComponentResource.vfx"] = g.ToString();
-            return;
-        }
-        fields["VfxComponentResource.vfx"] = "none";
-        ctx.Low!.Late(v, "templates", template, (rules, r) =>
-        {
-            rules["VfxComponentResource.vfx"] = r.Vfx.ToString();
-            Play(rules, r.Parameters);
-        });
     }
 
     // A summon's own look: a copy of its template (the game's own template clone), which the delivery spawns instead.
@@ -113,8 +99,10 @@ internal static partial class Compiler
         var game = $"{mod}.{name}.summon";
         var fields = new JsonObject();
         if (style.Scale is { } size) fields["ScaleComponent.uniformScale"] = size;
-        if (style.Vfx is { } vfx) Merge(fields, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.style.vfx"), game));
-        low.Clone("templates", guid, game, s.Template.Value, fields);
+        // its parameters (tint, size, named ones) through the game's parameter components, which the copy is given
+        var add = new List<string>();
+        if (style.Vfx is { } vfx) Merge(fields, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.style.vfx", parameters: true), game, add));
+        low.Clone("templates", guid, game, s.Template.Value, fields, addComponents: add.Count > 0 ? add : null);
         if (style.Tweak.Count > 0) low.Tweak($"{ctx.Block}, {path}.style", "templates", game, style.Tweak);
         return guid;
     }

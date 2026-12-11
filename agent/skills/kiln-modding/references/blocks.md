@@ -141,3 +141,15 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
   target, `AllyOrSelf` falls back on the caster.
 - **Summons**: `Side = Faction.PlayerAlly` (allied summon of any template; JSON `"side": "playerAlly"`); `Style = new
   SummonStyle { Scale, Vfx, Tweak }` summons a copy of the template with its own look.
+
+## Status shields and controls (0.2.0-dev.32.37+)
+
+`StatusBlock.Absorbs` (`"absorbs": { "amount": 50, "types": ["fire"], "onAbsorb": [ ... ] }`) is a shield: hits on the
+holder come out of the pool first (damage after armour; `types` = only that share; `onAbsorb` runs on the attacker, the
+holder is the caster). The pool fills when the status starts; `"refreshes": false` refills it on every cast.
+`StatusBlock.Controls`: `"root"` = move-speed -1 (no `move-speed` in `modifies` then); `"stun"` = the game's long stun +
+a Kiln.CreatureControl hold on a creature, root on a player (no player input lock yet). `Flinch.LongStun`, `TrapStun`,
+`ThrowIntoAir`, `Boss` on an effect are the game's hit reactions (no damage = a stun that hurts nothing).
+Stats: `modifies` acts on NPC holders too (where their kind has the attribute group); `healing` is healing done;
+negative `resist-*` = more damage taken; fall damage = C# `EntityFallEvent.Damage`. Docs: `docs/kiln/modding/blocks.md`
+"Statuses".

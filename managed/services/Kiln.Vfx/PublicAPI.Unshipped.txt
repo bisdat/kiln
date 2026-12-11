@@ -1,1 +1,82 @@
 #nullable enable
+const Kiln.Vfx.EntityParametersComponent = "VfxParametersOverwriteComponent" -> string!
+const Kiln.VfxLayout.Words = 16 -> int
+const Kiln.Vfx.TemplateParametersComponent = "VfxParametersTemplateComponent" -> string!
+Kiln.VfxCloneExtensions
+Kiln.VfxLayout
+Kiln.VfxLayout.Apply(System.ReadOnlySpan<uint> start, Kiln.VfxParams? values) -> uint[]!
+Kiln.VfxLayout.Block(Kiln.VfxParams? values = null) -> uint[]!
+Kiln.VfxLayout.CarrierTemplate.get -> string?
+Kiln.VfxLayout.Defaults.get -> System.Collections.Generic.IReadOnlyList<uint>!
+Kiln.VfxLayout.Describe() -> string!
+Kiln.VfxLayout.DisplayName.get -> string!
+Kiln.VfxLayout.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.VfxLayout.Find(string! name) -> Kiln.VfxParameterInfo?
+Kiln.VfxLayout.IsKiln.get -> bool
+Kiln.VfxLayout.Parameters.get -> System.Collections.Generic.IReadOnlyList<Kiln.VfxParameterInfo!>!
+Kiln.VfxLayout.TintParameter.get -> Kiln.VfxParameterInfo?
+Kiln.VfxLayout.Vfx.get -> System.Guid
+Kiln.VfxParameterInfo
+Kiln.VfxParameterInfo.<Clone>$() -> Kiln.VfxParameterInfo!
+Kiln.VfxParameterInfo.Deconstruct(out string! Name, out uint NameHash, out Kiln.VfxParameterType Type, out uint TypeId, out int Offset, out int Size) -> void
+Kiln.VfxParameterInfo.DisplayName.get -> string!
+Kiln.VfxParameterInfo.Equals(Kiln.VfxParameterInfo? other) -> bool
+Kiln.VfxParameterInfo.Name.get -> string!
+Kiln.VfxParameterInfo.NameHash.get -> uint
+Kiln.VfxParameterInfo.NameHash.init -> void
+Kiln.VfxParameterInfo.Name.init -> void
+Kiln.VfxParameterInfo.Offset.get -> int
+Kiln.VfxParameterInfo.Offset.init -> void
+Kiln.VfxParameterInfo.Size.get -> int
+Kiln.VfxParameterInfo.Size.init -> void
+Kiln.VfxParameterInfo.Type.get -> Kiln.VfxParameterType
+Kiln.VfxParameterInfo.TypeId.get -> uint
+Kiln.VfxParameterInfo.TypeId.init -> void
+Kiln.VfxParameterInfo.Type.init -> void
+Kiln.VfxParameterInfo.VfxParameterInfo(string! Name, uint NameHash, Kiln.VfxParameterType Type, uint TypeId, int Offset, int Size) -> void
+Kiln.VfxParameterType
+Kiln.VfxParameterType.Bool = 8 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Color = 5 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Float = 1 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Float2 = 2 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Float3 = 3 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Float4 = 4 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Int = 6 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.JointCollection = 12 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Mesh = 11 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Model = 10 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Quaternion = 9 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.UInt = 7 -> Kiln.VfxParameterType
+Kiln.VfxParameterType.Unknown = 0 -> Kiln.VfxParameterType
+Kiln.VfxParams.Count.get -> int
+Kiln.VfxParams.Set(string! name, bool value) -> Kiln.VfxParams!
+Kiln.VfxParams.Set(string! name, System.Numerics.Quaternion value) -> Kiln.VfxParams!
+Kiln.VfxParams.Set(string! name, System.Numerics.Vector2 value) -> Kiln.VfxParams!
+Kiln.VfxParams.Set(string! name, System.Numerics.Vector4 value) -> Kiln.VfxParams!
+override Kiln.VfxLayout.ToString() -> string!
+override Kiln.VfxParameterInfo.Equals(object? obj) -> bool
+override Kiln.VfxParameterInfo.GetHashCode() -> int
+override Kiln.VfxParameterInfo.ToString() -> string!
+static Kiln.VfxCloneExtensions.WithVfxParameters(this Kiln.GameDataClone! clone, Kiln.VfxId vfx, Kiln.VfxParams? values = null) -> Kiln.GameDataClone!
+static Kiln.Vfx.GameLayouts.get -> System.Collections.Generic.IReadOnlyList<Kiln.VfxLayout!>!
+static Kiln.Vfx.GameLayoutsSource.get -> string!
+static Kiln.Vfx.Layout(Kiln.VfxId vfx) -> Kiln.VfxLayout?
+static Kiln.VfxParameterInfo.operator !=(Kiln.VfxParameterInfo? left, Kiln.VfxParameterInfo? right) -> bool
+static Kiln.VfxParameterInfo.operator ==(Kiln.VfxParameterInfo? left, Kiln.VfxParameterInfo? right) -> bool
+static Kiln.VfxCarried.ParametersOf(Kiln.EntityId entity) -> uint[]?
+static Kiln.VfxCarried.SetParameter(Kiln.EntityId entity, string! name, bool value) -> System.Threading.Tasks.Task<Kiln.WorldWriteResult!>!
+static Kiln.VfxCarried.SetParameter(Kiln.EntityId entity, string! name, float value) -> System.Threading.Tasks.Task<Kiln.WorldWriteResult!>!
+static Kiln.VfxCarried.SetParameter(Kiln.EntityId entity, string! name, int value) -> System.Threading.Tasks.Task<Kiln.WorldWriteResult!>!
+static Kiln.VfxCarried.SetParameter(Kiln.EntityId entity, string! name, Kiln.Color value) -> System.Threading.Tasks.Task<Kiln.WorldWriteResult!>!
+static Kiln.VfxCarried.SetParameter(Kiln.EntityId entity, string! name, System.Numerics.Vector3 value) -> System.Threading.Tasks.Task<Kiln.WorldWriteResult!>!
+static Kiln.VfxCarried.SetParameter(Kiln.GameDataEntry! template, string! name, bool value) -> int
+static Kiln.VfxCarried.SetParameter(Kiln.GameDataEntry! template, string! name, float value) -> int
+static Kiln.VfxCarried.SetParameter(Kiln.GameDataEntry! template, string! name, int value) -> int
+static Kiln.VfxCarried.SetParameter(Kiln.GameDataEntry! template, string! name, Kiln.Color value) -> int
+static Kiln.VfxCarried.SetParameter(Kiln.GameDataEntry! template, string! name, System.Numerics.Vector3 value) -> int
+static Kiln.VfxCarried.SetParameters(Kiln.EntityId entity, Kiln.VfxParams! values) -> System.Threading.Tasks.Task<Kiln.WorldWriteResult!>!
+static Kiln.VfxCarried.SetParameters(Kiln.GameDataEntry! template, Kiln.VfxParams! values) -> int
+static Kiln.VfxCarried.Tint(Kiln.EntityId entity, Kiln.Color color) -> System.Threading.Tasks.Task<Kiln.WorldWriteResult!>!
+static Kiln.VfxCarried.Tint(Kiln.GameDataEntry! template, Kiln.Color color) -> int
+Kiln.VfxLayout.SizeParameter.get -> Kiln.VfxParameterInfo?
+Kiln.VfxCarried

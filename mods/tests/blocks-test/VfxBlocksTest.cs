@@ -9,8 +9,11 @@ namespace BlocksTest;
 public sealed partial class BlocksTestMod
 {
     private const string Fireball = "Explosion_Player_Spell_Fireball_1";
+    // a template that carries the game's Base_Orb VFX (081baeeb-...): radius, lifetime, scaleMultiplier, color
+    private const string DummyImpact = "VFX_Dummy_Impact";
+    // the VFX Fireball_1 carries, by GUID: no radius, no colour
+    private const string FireballVfx = "b0b78a7d-6ccf-4382-a2b1-2929a5505583";
     private readonly List<ImpactSpawnEvent> _spawnsSeen = new();
-    private readonly List<(uint Tag, float X, float Z)> _vfxCues = new();
 
     private static VfxBlock Small => new() { Particles = [new ParticleBlock { Burst = 2 }] };
 
@@ -41,11 +44,12 @@ public sealed partial class BlocksTestMod
             Primary = new WandAttack { Cast = new CastBlock { ManaCost = 1, Vfx = VfxRef.Game(Fireball) }, Delivery = new ProjectileBlock { OnImpact = [new EffectBlock { Vfx = VfxRef.Game(Fireball) }] } },
         });
         Blocks.Define("no-such-game-vfx", new EffectBlock { Vfx = VfxRef.Game("No_Such_Template") });
+        // parameters (since 0.2.0-dev.32.37): a carrier whose template has the block, laid out from the catalog of the game's VFX (Base_Orb: radius, lifetime, scaleMultiplier, color)
         Blocks.Define("fx-with-parameters", new StatusBlock
         {
             Name = "With Parameters",
             Seconds = 1,
-            OnApply = [new EffectBlock { Vfx = VfxRef.Game(Fireball) with { Parameters = new() { ["radius"] = 3f, ["color"] = "#ff0000", ["targetPosition"] = new System.Numerics.Vector3(1, 2, 3), ["count"] = VfxValue.Int(7) } } }],
+            OnApply = [new EffectBlock { Vfx = VfxRef.Game(DummyImpact) with { Parameters = new() { ["radius"] = 3f, ["lifetime"] = 0.8f }, Tint = "#ff0000", Size = 2 } }],
         });
     }
 
@@ -97,13 +101,14 @@ public sealed partial class BlocksTestMod
         Says("a loop on an effect", Refused(() => Compiler.Define(m, "e1", new EffectBlock { Vfx = "frost_aura" })), "effect e1", "effect[0].vfx", "until it is stopped");
         Check(Refused(() => Compiler.Define(m, "e2", new EffectBlock { Vfx = new VfxRef("frost_aura") { Seconds = 2 } })) == "", "a loop on an effect with Seconds has its end");
 
-        // named parameters: what can't carry them is refused, never ignored
-        var named = VfxRef.Game(Fireball) with { Parameters = new() { ["radius"] = 3f } };
-        Says("parameters on a cast", Refused(() => Blocks.Define("p1", new SpellBlock { Name = "P", Cast = new CastBlock { ManaCost = 1, Vfx = named }, Delivery = new ProjectileBlock { OnImpact = [new EffectBlock { Vfx = VfxRef.Game(Fireball) }] } })), "spell p1", "cast.vfx.parameters", "cannot set");
-        Says("parameters on a projectile", Refused(() => Blocks.Define("p2", new SpellBlock { Name = "P", Cast = new CastBlock { ManaCost = 1 }, Delivery = new ProjectileBlock { Vfx = named, OnImpact = [new EffectBlock { Vfx = VfxRef.Game(Fireball) }] } })), "spell p2", "delivery.vfx.parameters", "cannot set");
-        Says("parameters on a status", Refused(() => Blocks.Define("p3", new StatusBlock { Name = "P", Seconds = 1, Vfx = named })), "status p3", "vfx.parameters", "cannot set");
+        // named parameters (since 0.2.0-dev.32.37): every route lays a game VFX's block out from Kiln's catalog; what the VFX lacks is refused, never ignored
+        var named = VfxRef.Game(DummyImpact) with { Parameters = new() { ["radius"] = 3f } };
+        Check(Refused(() => Blocks.Define("p1", new SpellBlock { Name = "P", Cast = new CastBlock { ManaCost = 1, Vfx = named }, Delivery = new ProjectileBlock { OnImpact = [new EffectBlock { Vfx = VfxRef.Game(Fireball) }] } })) == "", "parameters on a cast are taken");
+        Check(Refused(() => Blocks.Define("p2", new SpellBlock { Name = "P", Cast = new CastBlock { ManaCost = 1 }, Delivery = new ProjectileBlock { Vfx = named, OnImpact = [new EffectBlock { Vfx = VfxRef.Game(Fireball) }] } })) == "", "parameters on a projectile are taken");
+        Check(Refused(() => Blocks.Define("p3", new StatusBlock { Name = "P", Seconds = 1, Vfx = named })) == "", "parameters on a status are taken");
+        Says("a parameter the game VFX lacks", Refused(() => Blocks.Define("p6", new EffectBlock { Vfx = new VfxRef(FireballVfx) { Parameters = new() { ["radius"] = 3f } } })), "effect p6", "vfx.parameters", "no parameter \"radius\"", "decal_lifetime");
         Says("an unknown parameter on a mod's VFX", Refused(() => Compiler.Define(m, "p4", new EffectBlock { Vfx = new VfxRef("frost_burst") { Parameters = new() { ["radius"] = 3f } } })), "effect p4", "vfx.parameters.radius", "has no parameter");
-        Says("a parameter that is no colour", Refused(() => Blocks.Define("p5", new EffectBlock { Vfx = VfxRef.Game(Fireball) with { Parameters = new() { ["color"] = "red" } } })), "effect p5", "parameters.color", "colour");
+        Says("a parameter that is no colour", Refused(() => Blocks.Define("p5", new EffectBlock { Vfx = VfxRef.Game(DummyImpact) with { Parameters = new() { ["color"] = "red" } } })), "effect p5", "parameters.color", "colour");
 
         // the builder's report, as it reaches an author: the budget comes from the boot build or from this
         var guid = BlockIds.Derive(Sample, "vfx", "b");
@@ -339,35 +344,46 @@ public sealed partial class BlocksTestMod
         Check(!_spawnsSeen.Any(s => s.Template != tickGuid && s.Spawned.IsNone == false && Content.Templates.Get(s.Template)?.Name.Contains("Fireball", StringComparison.Ordinal) == true), "and nothing else named after the game's explosion");
         Spawn.Destroy(victim);
 
-        // parameters: not a carrier, a relayed play. A lab's fake client has no player to be near.
-        BlockRuntime.CueRadius = -1;
+        // parameters (since 0.2.0-dev.32.37): a carrier like any other, whose template has the block; the server reads it on the spawned entity, as its clients start the VFX with it
         var withParameters = await Make("Enemy_Vukah_Melee", new WorldPosition(_at.X + 4, _at.Y, _at.Z - 4));
-        var relayed = Blocks.Find("fx-with-parameters")!;
-        _vfxCues.Clear();
+        var paramStatus = Blocks.Find("fx-with-parameters")!;
         _spawnsSeen.Clear();
-        var sent = Vfx.Status().RelaySent;
-        await Abilities.ApplyBuff(withParameters, relayed.Guid, source: caster);
+        await Abilities.ApplyBuff(withParameters, paramStatus.Guid, source: caster);
         await Steps(12);
-        Check(_vfxCues.Count == 1, $"a VFX with parameters signals the server, once: {_vfxCues.Count}");
-        // only this status's program: other mods' tests spawn things in the same world
-        var ownProgram = BlockIds.Fnv(Content.Buffs.Get(relayed.GameName)!.Get("impact").Guid);
-        Check(_spawnsSeen.Count(x => x.Impact.ProgramId == ownProgram) == 0, "and spawns no carrier");
-        Info($"the relay sent {Vfx.Status().RelaySent - sent} message(s) (nobody may be listening here)");
+        var ownProgram = BlockIds.Fnv(Content.Buffs.Get(paramStatus.GameName)!.Get("impact").Guid);
+        var carried = _spawnsSeen.Where(x => x.Impact.ProgramId == ownProgram && !x.Spawned.IsNone).ToList();
+        Check(carried.Count == 1, $"a VFX with parameters spawns its carrier, once: {carried.Count}");
+        var orb = Vfx.Layout(VfxId.Game(DummyImpact));
+        Check(orb != null && orb.Find("radius") != null && orb.TintParameter?.Name == "color" && orb.SizeParameter?.Name == "scaleMultiplier", $"the catalog knows the VFX: {orb}");
+        if (carried.Count == 1 && orb != null)
+        {
+            var spawned = carried[0].Spawned;
+            var block = World.Exists(spawned) ? VfxCarried.ParametersOf(spawned) : null;
+            uint Word(string name) => block![orb.Find(name)!.Offset / 4];
+            Check(block != null, $"the spawned carrier has a parameter block: {(block == null ? "none" : string.Join(",", block.Select(w => w.ToString("x8"))))}");
+            if (block != null)
+            {
+                Check(Word("radius") == BitConverter.SingleToUInt32Bits(3f), $"radius 3: {BitConverter.UInt32BitsToSingle(Word("radius"))}");
+                Check(Word("color") == 0xff0000ffu, $"tinted red (RGBA8, red low): {Word("color"):x8}, the VFX's own {orb.Defaults[orb.Find("color")!.Offset / 4]:x8}");
+                Check(Word("scaleMultiplier") == BitConverter.SingleToUInt32Bits(2f), $"size 2 on scaleMultiplier: {BitConverter.UInt32BitsToSingle(Word("scaleMultiplier"))}");
+            }
+        }
 
-        // where it plays: an impact's, where the impact is, not where its caster stands
+        // where it plays: an impact's, where the impact is, not where its caster stands (the emberlance's blue flash is a carrier now)
         var ember = Content.Templates.Get($"{Sample}.emberlance.impact")!;
         var landed = new WorldPosition(_at.X + 10, _at.Y, _at.Z + 10);
-        _vfxCues.Clear();
+        _spawnsSeen.Clear();
         await Abilities.RunImpact(ember.Guid, landed, new ImpactOptions { Root = caster, Tag = "blocks-test" });
         await Steps(8);
-        var cues = string.Join("; ", _vfxCues.Select(c => $"{c.X:0.0}, {c.Z:0.0}"));
-        Check(_vfxCues.Count == 1 && Math.Abs(_vfxCues[0].X - landed.X) < 0.5 && Math.Abs(_vfxCues[0].Z - landed.Z) < 0.5,
-            $"an impact's VFX with parameters plays where it landed ({landed.X:0.0}, {landed.Z:0.0}), not at the caster ({_at.X:0.0}, {_at.Z:0.0}): [{cues}]");
+        var flashes = _spawnsSeen.Where(x => !x.Spawned.IsNone && World.Exists(x.Spawned) && VfxCarried.ParametersOf(x.Spawned) is { } w && w[3] == 0xffff4020u).ToList();
+        var where = string.Join("; ", flashes.Select(c => $"{c.Position.X:0.0}, {c.Position.Z:0.0}"));
+        Check(flashes.Count == 1 && Math.Abs(flashes[0].Position.X - landed.X) < 0.5 && Math.Abs(flashes[0].Position.Z - landed.Z) < 0.5,
+            $"an impact's VFX with parameters is carried where it landed ({landed.X:0.0}, {landed.Z:0.0}), not at the caster ({_at.X:0.0}, {_at.Z:0.0}): [{where}]");
         Commands.Register("blockstest", ctx =>
         {
-            _ = Abilities.ApplyBuff(withParameters, relayed.Guid, source: caster);
+            _ = Abilities.ApplyBuff(withParameters, paramStatus.Guid, source: caster);
             ctx.Reply("applied");
-        }, usage: "vfxcue", description: "plays the blocks-test effect with parameters again, for a fake client on the relay");
+        }, usage: "vfxcue", description: "applies the blocks-test status whose VFX has parameters again (its carrier has the block)");
         Info($"VFX checks done: {_pass} PASS, {_fail} FAIL so far");
     }
 
