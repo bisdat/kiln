@@ -185,6 +185,7 @@
             "entity_overrides": 64,
             "header": 0,
             "hold_filter": 24,
+            "impact_self": 328,
             "instance_info": 56,
             "instance_read": 40,
             "instance_vars": 32,
@@ -220,7 +221,7 @@
             "set_wrap_dispatcher": 184,
             "status": 8
           },
-          "size": 328
+          "size": 336
         },
         "KilnAbilitiesStatus": {
           "align": 8,
@@ -428,7 +429,7 @@
           "size": 88
         }
       },
-      "sha256": "28a0bcc933c29020ea596fa8aa5db41625facddb00a60e174a3e0e24cee1cb5e"
+      "sha256": "edb78def882182aa3219c86e1ca1cb2dc54f0af5ac6a8c2f18e01075601ba58c"
     },
     "native/core/abi/services/kiln_action_speed.h": {
       "function_macros": [],
@@ -14801,8 +14802,8 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "4076a029d5a4acd1e155040ad62f0b8827baa60ff5bb196cbcbb47469b187fe5",
-    "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
+    "src/layout.rs": "6d822852047e60112bb1e7d7197e7fc756722a3753da929400196ad3f3e7d85a",
+    "src/services/kiln_abilities.rs": "4617d2296c2ebe8055103f6556a6c803cc99a2aba27dccc03a2e1a99b8ea087a",
     "src/services/kiln_action_speed.rs": "b10ac0ea141e80e8e079b1eed349c6740cd0678d3f31545f56914ca56f432b8f",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
     "src/services/kiln_assets_vfx.rs": "90ed8ce5ad512bbf4f002db3277bc3b439d648ca437a58d4477eac4ce46c3b81",

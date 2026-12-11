@@ -25,6 +25,7 @@
 #include "kiln_game_enum.hpp"
 #include "services/kiln_caps.h"
 #include "services/kiln_combat_damage.h"
+#include "services/kiln_abilities.h"
 #include "services/kiln_spawn.h"
 
 namespace kc::damage {
@@ -50,6 +51,10 @@ std::atomic<const Dispatch*> g_dispatch{nullptr};
 // kiln.spawn's owner_items (since 0.2.0-dev.32.37): looked up on the tick thread when a dispatcher is set, read by the
 // conclusion's worker; null without kiln.spawn or with one older than owner_items (the hits' weapon is then 0)
 std::atomic<KilnResult(KILN_CALL*)(KilnEntity, uint32_t*, uint32_t*)> g_owner_items{nullptr};
+
+// kiln.abilities' impact_self (since 0.2.0-dev.32.37): the entity a hit's impact instance runs on, read at the applyDamage
+// site on the impact's own job thread (the instance is alive there); null without it (only the record's source is asked)
+std::atomic<KilnResult(KILN_CALL*)(uint32_t, KilnEntity*)> g_impact_self{nullptr};
 
 bool items_of(uint32_t entity, uint32_t* weapon, uint32_t* ammunition) {
     const auto fn = g_owner_items.load(std::memory_order_acquire);
@@ -141,6 +146,13 @@ void on_tap_final(const gf::combat::applyDamage::tap_damageFinal::Event& ev) {
     r.rsi = static_cast<uintptr_t>(ev.attackCategory);
     KilnDamageHit h;
     if (on_final(t_stage, r, g_L, &h)) {
+        // the part's source: the entity the hit's impact runs on (land() asks it for the items when the record's source,
+        // the attacker itself for a player's swing or shot, has none)
+        h.source = 0;
+        if (const auto self = g_impact_self.load(std::memory_order_acquire); self && h.impact_id) {
+            KilnEntity e = 0;
+            if (self(h.impact_id, &e) == KILN_OK) h.source = e;
+        }
         t_pending = h;
         t_pending_frame = r.rbp;
         g_c.computed.fetch_add(1, std::memory_order_relaxed);
@@ -243,6 +255,12 @@ void bind_spawn_items() {
         g_owner_items.store(sp->owner_items, std::memory_order_release);
     else
         LOGI("kiln.spawn has no owner_items here: the hits' weapon and ammunition read 0");
+    if (g_impact_self.load(std::memory_order_acquire)) return;
+    const auto* ab = static_cast<const KilnAbilitiesApi*>(g_api->service(KilnStr{KILN_ABILITIES_SERVICE, std::strlen(KILN_ABILITIES_SERVICE)}, 1));
+    if (ab && ab->header.size >= offsetof(KilnAbilitiesApi, impact_self) + sizeof(void*) && ab->impact_self)
+        g_impact_self.store(ab->impact_self, std::memory_order_release);
+    else
+        LOGI("kiln.abilities has no impact_self here: a hit whose record names the attacker itself (a player's swing or shot) reads weapon 0");
 }
 
 KilnResult KILN_CALL t_set_dispatcher(KilnDamageFn fn, void* user) {

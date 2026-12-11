@@ -278,17 +278,18 @@ uint32_t land(uint8_t* data, uint64_t count, const HitLayout& L, AlreadyHit&& al
         }
         if (!d || !d->fn) continue;  // event-only capture: no managed call on the conclusion thread
         KilnDamageHit h = *p;
+        const uint32_t impact_self = p->source;  // the part's: the entity the hit's impact instance runs on (damage.cpp)
         h.size = sizeof h;
         h.target = field<uint32_t>(win, L.target);  // the alternate push may redirect the computed target
         // the item the hit came from: the winner's direct source and what it was made with (since 0.2.0-dev.32.37)
         h.source = field<uint32_t>(win, L.source);
         h.weapon = h.ammunition = 0;
         if (items_of && !(h.source && items_of(h.source, &h.weapon, &h.ammunition))) {
-            // the record's source is the attacker itself for some hits (a wand's projectile, in the attr-custom lab on server
-            // 27235125): then the hit's impact (the record's impactId) is the entity made with the items, and the source
+            // the record's source is the attacker itself for a player's swing or shot (the attr-custom lab, server 27235125:
+            // source = the player, impactId an instance handle): then the entity the hit's impact runs on (the swing's
+            // impact, the projectile) is the one made with the items, and the hit's source
             h.weapon = h.ammunition = 0;
-            const uint32_t impact = field<uint32_t>(win, L.impact);
-            if (impact && impact != h.source && items_of(impact, &h.weapon, &h.ammunition)) h.source = impact;
+            if (impact_self && impact_self != h.source && items_of(impact_self, &h.weapon, &h.ammunition)) h.source = impact_self;
             else h.weapon = h.ammunition = 0;
         }
         if (flags & L.blocked) h.flags |= KILN_DAMAGE_HIT_BLOCKED;

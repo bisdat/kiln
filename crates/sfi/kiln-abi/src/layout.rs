@@ -277,7 +277,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnItemUse, count) == 32);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnItemUse, reserved) == 36);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnItemUse, trigger_time) == 40);
-    assert!(core::mem::size_of::<crate::services::kiln_abilities::KilnAbilitiesApi>() == 328);
+    assert!(core::mem::size_of::<crate::services::kiln_abilities::KilnAbilitiesApi>() == 336);
     assert!(core::mem::align_of::<crate::services::kiln_abilities::KilnAbilitiesApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnAbilitiesApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnAbilitiesApi, status) == 8);
@@ -320,6 +320,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnAbilitiesApi, native_ecs_write) == 304);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnAbilitiesApi, item_use) == 312);
     assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnAbilitiesApi, buff_apply_item) == 320);
+    assert!(core::mem::offset_of!(crate::services::kiln_abilities::KilnAbilitiesApi, impact_self) == 328);
     assert!(core::mem::size_of::<crate::services::kiln_action_speed::KilnActionRate>() == 16);
     assert!(core::mem::align_of::<crate::services::kiln_action_speed::KilnActionRate>() == 4);
     assert!(core::mem::offset_of!(crate::services::kiln_action_speed::KilnActionRate, entity) == 0);

@@ -500,13 +500,27 @@ void test_land_weapon_of_the_source() {
         CHECK(g_seen.size == sizeof(KilnDamageHit) && g_seen.source == source && g_seen.weapon == weapon && g_seen.ammunition == ammo);
         CHECK(before == l.b);  // read only
     }
-    // a record whose source is the attacker itself (no record of it): the hit's impact names the items, and is the source
-    for (const auto& [impact, source, weapon, ammo] :
-         {std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>{0x5002, 0x5002, 0xB0B0B0B0, 0xA770A770}, {0x5009, 16, 0, 0}, {0, 16, 0, 0}}) {
+    // a record whose source is the attacker itself (a player's swing or shot: no items of its own): the entity the hit's
+    // impact runs on (the part's source, from kiln.abilities' impact_self at the applyDamage site) names the items, and is
+    // the source; without one, or one with no items, the attacker stays the source and the items 0
+    for (const auto& [self, source, weapon, ammo] :
+         {std::tuple<uint32_t, uint32_t, uint32_t, uint32_t>{0x5002, 0x5002, 0xB0B0B0B0, 0xA770A770}, {0x5009, 16, 0, 0}, {0, 16, 0, 0},
+          {16, 16, 0, 0}}) {
         reset_dispatcher();
-        List l{Hit{.impact = impact, .source = 16}};
-        CHECK(land(l.b.data(), l.count(), l.L, already, parts, &d, &direct, c, nullptr, &fake_items) == 1);
+        std::vector<KilnDamageHit> own{blizzard_parts(true)};
+        own[0].source = self;
+        List l{Hit{.source = 16}};
+        CHECK(land(l.b.data(), l.count(), l.L, already, own, &d, &direct, c, nullptr, &fake_items) == 1);
         CHECK(g_seen.source == source && g_seen.weapon == weapon && g_seen.ammunition == ammo);
+    }
+    // a record source with items wins over the impact's entity
+    reset_dispatcher();
+    {
+        std::vector<KilnDamageHit> own{blizzard_parts(true)};
+        own[0].source = 0x5003;
+        List l{Hit{.source = 0x5001}};
+        CHECK(land(l.b.data(), l.count(), l.L, already, own, &d, &direct, c, nullptr, &fake_items) == 1);
+        CHECK(g_seen.source == 0x5001 && g_seen.weapon == 0x5A0D5A0D && g_seen.ammunition == 0);
     }
     // the merge group's winner (the largest health change) names the source, not the first record
     reset_dispatcher();
