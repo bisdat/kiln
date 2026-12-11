@@ -203,3 +203,9 @@ cast from its own copy, so a vanilla client of a server that edits a game spell'
 - `items.debuff` is unproven (its edits are refused), and a lab hit through a cloned spell's projectile explosion applied no
   status; a Kiln block's program applies the statuses its effects name.
 - A game spell's own cast is not retimed (`ReleaseAt` needs a Kiln cast animation).
+- A held cast (`Cast.Channel`, a beam held like the game's Shroud Beam) is refused together with `Like`, `Delivery =
+  GameDelivery.Keep`, `Cast.ChargeSeconds` and `Eternal`, each with the reason. The staff holds a cast only for an item the
+  game's data calls channelled, which is the game's channel spell's item, so a held spell starts from it: it can't be like
+  another game spell, keep another spell's delivery, or have an eternal twin (a twin starts from a game eternal) yet. Its
+  charge time is the channel motion's (`CastAnimation.Channel with { ChargeSeconds = ... }`). For a held beam, give a
+  `BeamBlock` delivery and leave those out; for a spell like a game spell, leave `Cast.Channel` out.

@@ -306,10 +306,16 @@ internal static partial class Compiler
         {
             CheckChannel(ctx, s);
             // a held cast is the game's channel spell with a beam of Kiln's (since 0.2.0-dev.32.37, lanes B and C)
-            if (s.Like != null) throw new BlockError(ctx.Block, "like", "a held cast starts from the game's channel spell: leave like out");
-            if (keeps) throw new BlockError(ctx.Block, "delivery", "a held cast delivers a beam of Kiln's: the game's own delivery is not held");
-            if (cast.ChargeSeconds != null) throw new BlockError(ctx.Block, "cast.chargeSeconds", "a held cast's charge is its channel motion's: give \"channel\" with its ChargeSeconds (C#: CastAnimation.Channel)");
-            if (s.Eternal != null) throw new BlockError(ctx.Block, "eternal", "a held cast has no eternal twin yet");
+            // why: the staff holds a cast only for an item the game's data calls channelled, and that is the channel spell's item, so a
+            // held cast's item has to start from it, not from the game spell it would be like
+            if (s.Like != null)
+                throw new BlockError(ctx.Block, "like", "a held cast's item starts from the game's channel spell (the staff holds a cast only for a channelled item), so it can't be like another game spell: leave like out, or drop cast.channel to build on that spell");
+            if (keeps)
+                throw new BlockError(ctx.Block, "delivery", "a held cast delivers a beam of Kiln's while it is held, and a game spell's own delivery can't be held: give a beam delivery (\"type\": \"beam\"), or drop cast.channel to keep the game spell's delivery");
+            if (cast.ChargeSeconds != null)
+                throw new BlockError(ctx.Block, "cast.chargeSeconds", "a held cast's charge time is its channel motion's (the beam comes when that charge is done): leave cast.chargeSeconds out and set the motion's instead (C#: Animation = CastAnimation.Channel with { ChargeSeconds = 0.5 })");
+            if (s.Eternal != null)
+                throw new BlockError(ctx.Block, "eternal", "a held cast has no eternal twin yet: a twin starts from a game eternal, which the staff does not hold (only the channel spell's item is channelled); leave eternal out, or define a second spell without cast.channel as the eternal one");
         }
         else if (cast.Animation?.Sequence == CastAnimation.Channel.Sequence)
             throw new BlockError(ctx.Block, "cast.animation", "the channel motion is held: say so with cast.channel (its manaPerSecond), and deliver a beam");

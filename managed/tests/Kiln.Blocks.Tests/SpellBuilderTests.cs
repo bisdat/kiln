@@ -219,4 +219,30 @@ public sealed class SpellBuilderTests
         var (handle, _) = Lower("plain", new SpellBlock { Name = "Plain", Cast = new CastBlock { ManaCost = 3 }, Delivery = Bolt });
         Assert.Null(Assert.IsType<SpellHandle>(handle).Eternal);
     }
+    [Fact]
+    public void A_held_cast_is_refused_with_like_a_game_delivery_its_own_charge_time_and_a_twin_saying_why_and_what_instead()
+    {
+        // the staff holds a cast only for a channelled item, the game's channel spell's: a held spell starts from it (lanes B and C, 32.37)
+        var held = new SpellBlock
+        {
+            Name = "Held", Cast = new CastBlock { Channel = new ChannelBlock { ManaPerSecond = 10 } },
+            Delivery = new BeamBlock { Effects = [new EffectBlock { Heal = 2 }] },
+        };
+        Lower("held", held);   // the held beam alone lowers
+        foreach (var (spell, field) in new (SpellBlock, string)[]
+        {
+            (held with { Like = Beam }, "like"),
+            (held with { Like = Beam, Delivery = GameDelivery.Keep }, "like"),
+            (held with { Cast = held.Cast with { ChargeSeconds = 0.5 } }, "cast.chargeSeconds"),
+            (held with { Eternal = new EternalSpell { Like = BeamEternal } }, "eternal"),
+        })
+        {
+            var e = Assert.Throws<BlockError>(() => Lower("held-x", spell));
+            Assert.Equal(field, e.Field);
+            Assert.Contains("held cast", e.Message);
+            Assert.True(e.Message.Contains("leave", StringComparison.Ordinal) || e.Message.Contains("drop", StringComparison.Ordinal), e.Message);
+        }
+        // a game delivery without like is refused before the held cast is (the builder's own rule): the field still says where
+        Assert.Equal("delivery", Assert.Throws<BlockError>(() => Lower("held-y", held with { Delivery = GameDelivery.Keep })).Field);
+    }
 }
