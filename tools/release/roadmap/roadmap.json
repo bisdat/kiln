@@ -1,6 +1,82 @@
 {
   "released": [
     {
+      "version": "0.2.0-dev.32.36",
+      "date": "2026-12-10",
+      "title": "Unified gameFunctions registry & performance pass, slow-drive stall fix, optional GreenEye part, colour previews, EMF settings page, and Mod API 0.2.55",
+      "summary": "Unifies all 575 game functions into one multiplexed, fault-isolated registry faster than pre-change detours on native Windows and Wine/Proton, moves server-step disk checks off the tick thread to stop multi-second slow-drive stalls, makes GreenEye an optional Runtime part for antivirus compatibility, fixes ShroudForge temp-file error 145 (KR-FTXE), eliminates 30-second autosave rubberbanding and item-holder scan stalls, fixes hosted-world missing-mod placeholder timing, unredacts and summarizes launcher MCP output (200 KiB cap) while keeping support reports redacted, adds armour colour previews and keyboard/D-pad colour-picker support (Mod API 0.2.55), fixes villager downed-recovery movement, CombatPreview (#253), and new-item diamonds (#254), and adds the in-game EMF settings page (#222) and conformance suites (#228-#237).",
+      "patch": true,
+      "features": [
+        {
+          "title": "Unified gameFunctions registry and performance pass",
+          "text": "Multiplexes all 575 catalogued game functions with fault isolation, per-owner slowHooks attribution, and faster-than-pre-change hook dispatch on both native Windows and Wine/Proton, alongside coalesced client UI reads, lazy idle hooks, both-sided villager held-item cleanup, and experimental Kiln.GameFunctions (KILNX035).",
+          "area": "core",
+          "kind": "improved",
+          "gamePending": true
+        },
+        {
+          "title": "Off-tick server disk checks stop slow-drive multi-second stalls",
+          "text": "Moves permissions, config, console, mod-folder, settings, control-folder, and export file checks off the game's server tick thread so slow drives and antivirus scans no longer stall the server.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Optional GreenEye runtime part and ShroudForge antivirus temp-file fix (KR-FTXE)",
+          "text": "GreenEye support is now its own optional part on the Runtime page (with an Install without GreenEye support button if AV blocks kiln-greeneye.dll), and ShroudForge retries baseline restore when antivirus briefly holds a deleted temp file (error 145).",
+          "area": "launcher",
+          "kind": "fix"
+        },
+        {
+          "title": "Autosave rubberbanding and item-holder scan stalls fixed",
+          "text": "Unchanged kept prop scales no longer trigger 57 full-world entity scans during 30-second autosaves (~480 ms freeze -> ~0.1 ms), and InstanceStore.ResolveWorldHolders batches captures with backoff instead of scanning up to 16 times every second.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Hosted-world missing-mod item placeholder race fixed",
+          "text": "MissingContent now registers placeholders immediately on WorldLoadedEvent so disabled-mod items stay in character inventories instead of losing the 100-tick poll race on self-hosted worlds.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Launcher MCP real summarized output (200 KiB cap) and hardened saved source URLs",
+          "text": "Launcher MCP tools return real, summarized folders, user name, Steam IDs, and URLs within a 200 KiB valid-JSON cap (hiding only secrets) while support reports stay fully redacted, and saved GitHub mod source URLs gain durable writes, .bak recovery, retry/error banners, and data-folder move support.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Custom armour colours in previews and keyboard/D-pad colour picker (Mod API 0.2.55)",
+          "text": "Adds visuals.colors_preview so custom armour colours show on the equipment screen and UiCharacterPreview, logs when the 4,096 colour-copy cap is hit, and adds arrow-key/D-pad navigation plus experimental UiKey.GamepadDpad* keys.",
+          "area": "api",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "Villager downed-recovery movement, CombatPreview (#253), and new-item diamonds (#254) fixed",
+          "text": "Escort villagers walk immediately after VillagerDownedOutcome.Recover (and VillagerRecoveredEvent fires after Switch/Forget), CombatPreview.PreviewSpell handles parked PlayerStorages rows (#253), and mod items clear their yellow new-item diamond (#254).",
+          "area": "api",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "In-game EMF mod settings page and conformance suites (#222, #228-#237)",
+          "text": "Adds an EMF mod settings page in Kiln's in-game menu across all 11 locales alongside full EMF API conformance tests and EmfPattern/item_info/give_item fixes (by matenm).",
+          "area": "core",
+          "kind": "new",
+          "gamePending": true
+        },
+        {
+          "title": "Docker server & Kilnwarden reverse-proxy fixes and docs",
+          "text": "Fixes kilnwarden.py settings persistence on restart without overwriting manual bind/port edits, drops unused GAME_PORT, and documents reverse-proxy and external-orchestrator setups.",
+          "area": "servers",
+          "kind": "improved"
+        }
+      ]
+    },
+    {
       "version": "0.2.0-dev.32.35",
       "date": "2026-12-10",
       "title": "Launcher MCP server, quiet mode, villager combat & visuals polish, dual-pane scroll fix, container blocks, and Mod API 0.2.54",
@@ -2935,7 +3011,7 @@
       "version": "0.2.0-dev.31.4",
       "date": "2026-11-25",
       "title": "Crucible codes without a profile",
-      "summary": "Got a code and an empty local profile when no profile is loaded, and new profiles never take over another folder\u2019s profile.",
+      "summary": "Got a code and an empty local profile when no profile is loaded, and new profiles never take over another folder’s profile.",
       "patch": true,
       "features": [
         {
@@ -4435,7 +4511,7 @@
         },
         {
           "title": "A mod's gem stays itself",
-          "text": "A gem from a removed mod stays in your inventory or socket as a \"[Missing: \u2026]\" placeholder instead of turning into its base gem.",
+          "text": "A gem from a removed mod stays in your inventory or socket as a \"[Missing: …]\" placeholder instead of turning into its base gem.",
           "area": "content",
           "kind": "fix"
         },
@@ -6239,84 +6315,8 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.32.36",
-      "status": "next",
-      "title": "Unified gameFunctions registry & performance pass, slow-drive stall fix, optional GreenEye part, colour previews, EMF settings page, and Mod API 0.2.55",
-      "summary": "Unifies all 575 game functions into one multiplexed, fault-isolated registry faster than pre-change detours on native Windows and Wine/Proton, moves server-step disk checks off the tick thread to stop multi-second slow-drive stalls, makes GreenEye an optional Runtime part for antivirus compatibility, fixes ShroudForge temp-file error 145 (KR-FTXE), eliminates 30-second autosave rubberbanding and item-holder scan stalls, fixes hosted-world missing-mod placeholder timing, unredacts and summarizes launcher MCP output (200 KiB cap) while keeping support reports redacted, adds armour colour previews and keyboard/D-pad colour-picker support (Mod API 0.2.55), fixes villager downed-recovery movement, CombatPreview (#253), and new-item diamonds (#254), and adds the in-game EMF settings page (#222) and conformance suites (#228-#237).",
-      "patch": true,
-      "features": [
-        {
-          "title": "Unified gameFunctions registry and performance pass",
-          "text": "Multiplexes all 575 catalogued game functions with fault isolation, per-owner slowHooks attribution, and faster-than-pre-change hook dispatch on both native Windows and Wine/Proton, alongside coalesced client UI reads, lazy idle hooks, both-sided villager held-item cleanup, and experimental Kiln.GameFunctions (KILNX035).",
-          "area": "core",
-          "kind": "improved",
-          "gamePending": true
-        },
-        {
-          "title": "Off-tick server disk checks stop slow-drive multi-second stalls",
-          "text": "Moves permissions, config, console, mod-folder, settings, control-folder, and export file checks off the game's server tick thread so slow drives and antivirus scans no longer stall the server.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Optional GreenEye runtime part and ShroudForge antivirus temp-file fix (KR-FTXE)",
-          "text": "GreenEye support is now its own optional part on the Runtime page (with an Install without GreenEye support button if AV blocks kiln-greeneye.dll), and ShroudForge retries baseline restore when antivirus briefly holds a deleted temp file (error 145).",
-          "area": "launcher",
-          "kind": "fix"
-        },
-        {
-          "title": "Autosave rubberbanding and item-holder scan stalls fixed",
-          "text": "Unchanged kept prop scales no longer trigger 57 full-world entity scans during 30-second autosaves (~480 ms freeze -> ~0.1 ms), and InstanceStore.ResolveWorldHolders batches captures with backoff instead of scanning up to 16 times every second.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Hosted-world missing-mod item placeholder race fixed",
-          "text": "MissingContent now registers placeholders immediately on WorldLoadedEvent so disabled-mod items stay in character inventories instead of losing the 100-tick poll race on self-hosted worlds.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Launcher MCP real summarized output (200 KiB cap) and hardened saved source URLs",
-          "text": "Launcher MCP tools return real, summarized folders, user name, Steam IDs, and URLs within a 200 KiB valid-JSON cap (hiding only secrets) while support reports stay fully redacted, and saved GitHub mod source URLs gain durable writes, .bak recovery, retry/error banners, and data-folder move support.",
-          "area": "launcher",
-          "kind": "improved"
-        },
-        {
-          "title": "Custom armour colours in previews and keyboard/D-pad colour picker (Mod API 0.2.55)",
-          "text": "Adds visuals.colors_preview so custom armour colours show on the equipment screen and UiCharacterPreview, logs when the 4,096 colour-copy cap is hit, and adds arrow-key/D-pad navigation plus experimental UiKey.GamepadDpad* keys.",
-          "area": "api",
-          "kind": "new",
-          "gamePending": true
-        },
-        {
-          "title": "Villager downed-recovery movement, CombatPreview (#253), and new-item diamonds (#254) fixed",
-          "text": "Escort villagers walk immediately after VillagerDownedOutcome.Recover (and VillagerRecoveredEvent fires after Switch/Forget), CombatPreview.PreviewSpell handles parked PlayerStorages rows (#253), and mod items clear their yellow new-item diamond (#254).",
-          "area": "api",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "In-game EMF mod settings page and conformance suites (#222, #228-#237)",
-          "text": "Adds an EMF mod settings page in Kiln's in-game menu across all 11 locales alongside full EMF API conformance tests and EmfPattern/item_info/give_item fixes (by matenm).",
-          "area": "core",
-          "kind": "new",
-          "gamePending": true
-        },
-        {
-          "title": "Docker server & Kilnwarden reverse-proxy fixes and docs",
-          "text": "Fixes kilnwarden.py settings persistence on restart without overwriting manual bind/port edits, drops unused GAME_PORT, and documents reverse-proxy and external-orchestrator setups.",
-          "area": "servers",
-          "kind": "improved"
-        }
-      ]
-    },
-    {
       "version": "0.2.0-dev.33",
-      "status": "planned",
+      "status": "next",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
