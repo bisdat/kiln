@@ -3,6 +3,7 @@
 ## AimTarget `upcoming` — The point a player aims at (`Players.AimPoint`).
 - `AimTarget(WorldPosition Position, AimTargetKind Kind, double Distance, PlayerAim Aim, WorldPosition From)`
 - `Aim { get; init; } -> PlayerAim` — The camera the point was found from (`PlayerStates.AimOf`).
+- `DisplayName { get; } -> string` — The point in words, never null or empty: what it is and how far, e.g. "Surface, 12.1 m away".
 - `Distance { get; init; } -> double` — Metres from the player's chest (1.5 m above where the player stands) to `Position`.
 - `From { get; init; } -> WorldPosition` — The player's chest: where the ray was measured from.
 - `Kind { get; init; } -> AimTargetKind` — What it is: on a surface the view ray met, the ground below the ray's end, or the ray's end in the air.
