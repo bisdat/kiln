@@ -12,7 +12,16 @@ import labbot  # noqa: E402
 
 log = os.path.join(os.environ["LAB"], "kiln", "logs", "kiln.log")
 lab = labbot.Lab(int(os.environ["LAB_PORT"]))
-bot = lab.spawn("Summon Bot")
+bot = None
+for attempt in range(4):  # a lab's first start may still stream the world in: "no spawn position" (record state 6)
+    try:
+        bot = lab.spawn("Summon Bot")
+        break
+    except labbot.LabBotError as e:
+        print("spawn", attempt + 1, e, flush=True)
+        time.sleep(60)
+if bot is None:
+    sys.exit(4)
 print("bot", bot.info(), flush=True)
 deadline = time.time() + float(os.environ.get("DRIVE_SECONDS", "1100"))
 left = done = False
