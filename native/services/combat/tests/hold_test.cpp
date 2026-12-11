@@ -199,7 +199,9 @@ int main() {
     // then 0.2.0-dev.32.11's max health (raise, release, get), the table's end
     CHECK(offsetof(KilnCombatApi, max_health_raise) == offsetof(KilnCombatApi, attribute_add_by) + sizeof(void*));
     CHECK(offsetof(KilnCombatApi, hit_subscribe) == offsetof(KilnCombatApi, max_health_get) + sizeof(void*));
-    CHECK(sizeof(KilnCombatApi) == offsetof(KilnCombatApi, environment_status) + sizeof(void*));
+    // then 0.2.0-dev.32.37's drop_claim (kiln#244), the table's end
+    CHECK(offsetof(KilnCombatApi, drop_claim) == offsetof(KilnCombatApi, environment_status) + sizeof(void*));
+    CHECK(sizeof(KilnCombatApi) == offsetof(KilnCombatApi, drop_claim) + sizeof(void*));
     std::printf("hold_test: %zu hit shapes, %s\n", sizeof kShapes / sizeof kShapes[0], g_fail ? "FAILED" : "ok");
     return g_fail ? 1 : 0;
 }

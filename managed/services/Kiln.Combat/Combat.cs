@@ -640,7 +640,10 @@ public static unsafe partial class Combat
             for (uint i = 0; i < count; ++i) Dispatch(ref events[i]);
             CompleteHits();
             HitWatch.Refresh();
-            return Interest();
+            var interest = Interest();
+            // kiln#244: EntityDropsEvent before a container's first open (DropsOpenGuard), while it has handlers
+            DropsOpenGuard.Update((interest & CombatNative.Mask(CombatNative.Drops)) != 0);
+            return interest;
         }
         catch (Exception e)
         {

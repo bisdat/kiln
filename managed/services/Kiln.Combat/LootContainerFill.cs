@@ -33,7 +33,8 @@ internal static class LootContainerFill
     internal const string RandomComponent = "RandomLootContainer";
     internal const string DefaultComponent = "DefaultInventory";
     private const int RandomParentNode = 4;
-    private const int DefaultApplied = 0x11;
+    private const int DefaultKeep = 0x10, DefaultApplied = 0x11;
+    private const int LevelFlags = 6;
 
     /// <summary>Where the level's current value is in the component (its storage offset; 8 before the game set it).</summary>
     private static int LevelAt(byte[] level)
@@ -42,20 +43,23 @@ internal static class LootContainerFill
         return off == 0 || off + 8 > level.Length ? 8 : off;
     }
 
-    /// <summary>The container's level (its Level component), 0 when it has none.</summary>
-    internal static int Level(EntityId container)
+    /// <summary>The container's Level bytes when the game has initialized it (flags bit 0: the fill reads only such a level,
+    /// and level_init would overwrite an earlier store), else null.</summary>
+    private static byte[]? LevelBytes(EntityId container)
     {
         var b = container.IsNone ? null : Components.Read(container, LevelComponent);
-        if (b is null || b.Length < 16) return 0;
-        return (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(LevelAt(b))), int.MaxValue);
+        return b is { Length: >= 16 } && (b[LevelFlags] & 1) != 0 ? b : null;
     }
 
+    /// <summary>The container's level (its Level component), 0 when it has none (or the game has not set it yet).</summary>
+    internal static int Level(EntityId container) =>
+        LevelBytes(container) is { } b ? (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(LevelAt(b))), int.MaxValue) : 0;
+
     /// <summary>Sets the container's level, clamped to 1 and to its level maximum (when it has one). False when it has no
-    /// Level component.</summary>
+    /// Level component (or the game has not set it yet).</summary>
     internal static bool SetLevel(EntityId container, int level)
     {
-        var b = container.IsNone ? null : Components.Read(container, LevelComponent);
-        if (b is null || b.Length < 16) return false;
+        if (LevelBytes(container) is not { } b) return false;
         var at = LevelAt(b);
         var max = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(at + 4));
         var v = (uint)Math.Max(level, 1);
@@ -87,13 +91,18 @@ internal static class LootContainerFill
         return false;
     }
 
-    /// <summary>The container has filled: its DefaultInventory was applied, or (without one) its random loot was rolled.</summary>
+    /// <summary>The container has filled, or fills without waiting for a player. With a DefaultInventory that keeps it for
+    /// the first open (keepOnRandomLoot), its random loot was rolled (RandomLootContainer.spawnedLootVersion: the lab shows
+    /// DefaultInventory.applied already set before that open, kiln#244); without keepOnRandomLoot, default_inventory filled it
+    /// as it appeared; with no DefaultInventory, its random loot was rolled.</summary>
     internal static bool Filled(EntityId container)
     {
         if (container.IsNone) return false;
-        if (Components.Read(container, DefaultComponent) is { Length: > DefaultApplied } d) return d[DefaultApplied] != 0;
-        if (Components.Read(container, RandomComponent) is { Length: >= 4 } r) return BinaryPrimitives.ReadUInt32LittleEndian(r) != 0;
-        return false;
+        var r = Components.Read(container, RandomComponent);
+        var rolled = r is { Length: >= 4 } && BinaryPrimitives.ReadUInt32LittleEndian(r) != 0;
+        if (Components.Read(container, DefaultComponent) is { Length: > DefaultApplied } d)
+            return d[DefaultKeep] == 0 || (r is { Length: >= 4 } ? rolled : d[DefaultApplied] != 0);
+        return rolled;
     }
 
     private sealed class WorldLootComponents : ILootComponents

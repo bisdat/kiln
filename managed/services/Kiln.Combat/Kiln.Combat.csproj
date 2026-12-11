@@ -16,7 +16,7 @@
     <InternalsVisibleTo Include="Kiln.Creatures" />
     <InternalsVisibleTo Include="Kiln.Abilities.Tests" />
     <InternalsVisibleTo Include="Kiln.Blocks.Tests" />
-    <!-- kiln#244 (0.2.0-dev.32.37): the loot container's fill inputs (LootContainerFill) over a fake world -->
+    <!-- kiln#244 (0.2.0-dev.32.37): the loot container's fill inputs (LootContainerFill) over a fake world, DropsOpenGuard -->
     <InternalsVisibleTo Include="Kiln.Creatures.Tests" />
   </ItemGroup>
   <ItemGroup>
@@ -25,7 +25,11 @@
     <ProjectReference Include="../Kiln.Network/Kiln.Network.csproj" Private="false" />
     <ProjectReference Include="../Kiln.Client/Kiln.Client.csproj" Private="false" />
     <ProjectReference Include="../Kiln.Players/Kiln.Players.csproj" Private="false" />
-    <!-- kiln#244 (0.2.0-dev.32.37): EntityDropsEvent reads and sets the container's Level and loot node -->
+    <!-- kiln#244 (0.2.0-dev.32.37): EntityDropsEvent reads and sets the container's Level and loot node (Kiln.World), is
+         posted before a container's first open (Kiln.Gameplay's InteractEvent / LootEvent: DropsOpenGuard) and destroys a
+         drop canceled there (Kiln.Spawn). None of them references Kiln.Combat. -->
     <ProjectReference Include="../Kiln.World/Kiln.World.csproj" Private="false" />
+    <ProjectReference Include="../Kiln.Gameplay/Kiln.Gameplay.csproj" Private="false" />
+    <ProjectReference Include="../Kiln.Spawn/Kiln.Spawn.csproj" Private="false" />
   </ItemGroup>
 </Project>

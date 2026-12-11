@@ -3,3 +3,5 @@ Kiln.CreatureRef.LootAccess.Level.get -> int?
 Kiln.CreatureRef.LootAccess.Level.set -> void
 Kiln.CreatureRef.LootAccess.Node.get -> uint?
 Kiln.CreatureRef.LootAccess.Node.set -> void
+Kiln.CreatureRef.LootAccess.Tier.get -> int?
+Kiln.CreatureRef.LootAccess.Tier.set -> void

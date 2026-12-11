@@ -43,6 +43,7 @@
 #include "gate_binder.h"
 #include "damage_core.h"
 #include "damaged_capture.h"
+#include "drops_core.h"
 #include "hold_filter.h"
 #include "reflected_hit.h"
 #include "inline_hit.h"
@@ -276,16 +277,8 @@ std::vector<uint32_t> g_died;                                           // the g
 std::unordered_map<uint32_t, uint64_t> g_dying;                         // may have died (killing blow, set 0) -> step
 std::unordered_map<uint32_t, uint64_t> g_reported;                      // DIED sent -> step (until alive again)
 std::unordered_map<uint32_t, uint64_t> g_watch;                         // dead players -> step they died
-struct Corpse {
-    KilnVec3 at;
-    uint64_t step;
-    uint32_t killer;
-    bool baseline = true;                     // next scan records what was already there
-    std::unordered_set<uint32_t> before;      // loot entities near it at death (never reported)
-    std::unordered_set<uint32_t> sighted;     // seen once; reported on the next scan
-    std::unordered_set<uint32_t> reported;
-};
-std::unordered_map<uint32_t, Corpse> g_corpses;
+using kc::drops::Corpse;  // drops_core.h
+kc::drops::Corpses g_corpses;
 std::unordered_map<uint32_t, std::unordered_set<KilnOwner>> g_god;     // invulnerable -> holders
 std::unordered_map<uint32_t, int32_t> g_god_floor;                      // last health seen
 std::atomic<uint32_t> g_god_count{0};
@@ -1390,6 +1383,14 @@ bool is_loot_container(uint32_t e) {
     return std::strncmp(ti.name, "LootContainer", 13) == 0;
 }
 
+// Watch a non-player's corpse for its drops (under g_mu). Its first scan takes the baseline: what lies near it then is
+// never reported (before 0.2.0-dev.32.37 the brace-initialization left `baseline` false, so it never was).
+void watch_corpse(uint32_t e, const KilnVec3& at, uint64_t step, uint32_t killer) {
+    Corpse c;
+    c.at = at, c.step = step, c.killer = killer;
+    g_corpses[e] = std::move(c);
+}
+
 // Loot near watched corpses. Containers must be seen in two scans (>= 12 steps old) before they are reported, so
 // the game's default_inventory init program has filled them.
 void scan_corpses(uintptr_t w, uint64_t step, uint32_t interest, std::vector<KilnCombatEvent>& events) {
@@ -1408,28 +1409,19 @@ void scan_corpses(uintptr_t w, uint64_t step, uint32_t interest, std::vector<Kil
         if (position_of(buf[i], &p)) loot.emplace_back(buf[i], p);
     }
     std::lock_guard lock(g_mu);
+    std::vector<uint32_t> nearby, report;
     for (auto it = g_corpses.begin(); it != g_corpses.end();) {
         Corpse& c = it->second;
-        std::vector<uint32_t> nearby;
-        for (auto& [e, p] : loot) {
-            const double dx = p.x - c.at.x, dy = p.y - c.at.y, dz = p.z - c.at.z;
-            if (dx * dx + dy * dy + dz * dz <= 16.0) nearby.push_back(e);
-        }
+        nearby.clear(), report.clear();
+        for (auto& [e, p] : loot)
+            if (kc::drops::within_4m(p, c.at)) nearby.push_back(e);
         if (component(w, kInventoryHash, it->first)) nearby.push_back(it->first);
-        if (c.baseline) {
-            c.baseline = false;
-            c.before.insert(nearby.begin(), nearby.end());
-            ++it;
-            continue;
-        }
-        for (uint32_t e : nearby) {
-            if (c.before.count(e) || c.reported.count(e)) continue;
-            if (e != it->first && !is_loot_container(e)) {  // e.g. a player's grave next to the corpse: never touch it
-                c.before.insert(e);
-                continue;
-            }
-            if (c.sighted.insert(e).second) continue;  // first sighting: report on the next scan (inventory filled)
-            c.reported.insert(e);
+        kc::drops::scan(it->first, c, nearby, is_loot_container, [&](uint32_t e) {
+            for (auto& [le, lp] : loot)
+                if (le == e) return kc::drops::owner(g_corpses, e, lp);
+            return uint32_t{0};
+        }, report);
+        for (uint32_t e : report) {
             c_drops.fetch_add(1);
             if (!(interest & KILN_COMBAT_MASK(KILN_COMBAT_DROPS))) continue;
             KilnCombatEvent ev = blank(KILN_COMBAT_DROPS);
@@ -1696,7 +1688,7 @@ void on_pre_impl(const KilnTickInfo* tick) {
             if (read_health(w, registry(), e, &cur, &max)) ev.health_after = cur, ev.health_max = max;
             position_of(e, &ev.position);
             if ((interest & KILN_COMBAT_MASK(KILN_COMBAT_DROPS)) && !ev.is_player && g_world_api)
-                g_corpses[e] = Corpse{ev.position, tick->step, ev.attacker, {}, {}};
+                watch_corpse(e, ev.position, tick->step, ev.attacker);
             if (interest & KILN_COMBAT_MASK(KILN_COMBAT_DIED)) events.push_back(ev);
         }
     }
@@ -1754,6 +1746,16 @@ void on_pre_impl(const KilnTickInfo* tick) {
         } else {
             c_delivered.fetch_add(events.size());
         }
+    }
+
+    // A handler that wants drops only now (kiln#244: CreatureRef.Loot.Level set from an EntityDeathEvent handler turns
+    // them on): the corpses of this step's deaths are watched too; the baseline scan is the next step's, before any
+    // container of theirs appears (the death sequence runs first).
+    if ((next & KILN_COMBAT_MASK(KILN_COMBAT_DROPS)) && !(interest & KILN_COMBAT_MASK(KILN_COMBAT_DROPS)) && g_world_api) {
+        std::lock_guard lock(g_mu);
+        for (const auto& ev : events)
+            if (ev.kind == KILN_COMBAT_DIED && !ev.is_player && !g_corpses.count(ev.target))
+                watch_corpse(ev.target, ev.position, tick->step, ev.attacker);
     }
 
     // Canceled drops: destroy the container (kiln.spawn, tick thread).
@@ -2515,6 +2517,35 @@ KilnResult t_max_health_get(KilnOwner owner, KilnEntity e, KilnMaxHealth* out) {
     return KILN_OK;
 }
 
+// kiln#244 (since 0.2.0-dev.32.37): a player is about to open `container` (Kiln.Combat, from kiln.gameplay's interaction
+// event, Pre). A drop of a watched corpse that no scan reported yet is claimed: its DROPS event is written to `out` (as a
+// scan would report it) and no scan reports it again, so EntityDropsEvent comes before the game fills it on that open.
+// NOT_FOUND: not a drop, or reported already. Tick thread.
+KilnResult t_drop_claim(KilnEntity container, KilnCombatEvent* out) {
+    if (!container || !out) return KILN_ERR_INVALID_ARGUMENT;
+    if (!on_tick()) return KILN_ERR_WRONG_THREAD;
+    const uintptr_t w = world();
+    if (!w || !g_world_api) return KILN_ERR_UNAVAILABLE;
+    KilnVec3 at{};
+    const bool placed = position_of(container, &at);
+    std::lock_guard lock(g_mu);
+    if (g_corpses.empty()) return KILN_ERR_NOT_FOUND;
+    const uint32_t corpse = kc::drops::claim(
+        g_corpses, container, placed ? &at : nullptr, is_loot_container,
+        [w](uint32_t e) { return component(w, kInventoryHash, e) != nullptr; });
+    if (!corpse) return KILN_ERR_NOT_FOUND;
+    c_drops.fetch_add(1);
+    KilnCombatEvent ev = blank(KILN_COMBAT_DROPS);
+    ev.id = g_next_id++;
+    ev.target = corpse;
+    ev.part = container;
+    ev.attacker = g_corpses[corpse].killer;
+    ev.origin = KILN_ORIGIN_GAME;
+    ev.position = at;
+    *out = ev;
+    return KILN_OK;
+}
+
 // release_owner's part (any thread): the owner's raises end; the next Pre gives back what no other raise needs.
 size_t max_health_release_owner(KilnOwner owner) {
     std::lock_guard lock(g_mh_mu);
@@ -3030,6 +3061,7 @@ const KilnCombatApi kTable = {
     &t_max_health_raise, &t_max_health_release, &t_max_health_get,          // since 0.2.0-dev.32.11
     &t_hit_subscribe, &t_hit_unsubscribe,
     &kc::environment::subscribe, &kc::environment::unsubscribe, &kc::environment::status,
+    &t_drop_claim,  // since 0.2.0-dev.32.37
 };
 
 // bugs-1206 (services/owner_retire.h, owner-retire-p1): the core revoked `owner`. Admission closes here, on the revoking

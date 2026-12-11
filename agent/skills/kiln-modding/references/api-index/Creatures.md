@@ -219,7 +219,7 @@ enum: None, Enemy, Wildlife, Animal, Villager
 - `Home { get; set; } -> WorldPosition` — Where it roams around and returns to (the AI's home zone centre).
 - `Inspect() -> CreatureInfo?` — A full snapshot, or null when the entity does not exist.
 - `Level { get; set; } -> int` — Level (1..its level max).
-- `Loot { get; } -> CreatureRef.LootAccess` — Loot labels, slots, the random-loot switch, and the level and node of its death loot.
+- `Loot { get; } -> CreatureRef.LootAccess` — Loot labels, slots, the random-loot switch, and the level, node and tier of its death loot.
 - `Phase { get; } -> uint` — The creature's phase as a rule's `Is.InPhase` sees it: FNV-1a of the phase's GUID, 0 for none.
 - `PreferTarget(EntityId target, double seconds = 5, float threat = 5000) -> void` — Holds `target` as the creature's combat target for `seconds`, then the game chooses again: it sends the game's...
 - `ReleaseTarget() -> void` — Lets go of a target held with `CreatureRef.PreferTarget`: the game chooses again.
@@ -244,9 +244,10 @@ enum: None, Enemy, Wildlife, Animal, Villager
 ## CreatureRef.LootAccess — The loot of one creature (`CreatureRef.Loot`): its random loot, and what its death loot fills with.
 - `Disabled { get; set; } -> bool` — No random loot at all.
 - `Labels { get; set; } -> Guid` — RandomLoot.defaultLabels: the loot label collection its drops are rolled from.
-- `Level { get; set; } -> int?` `upcoming` — The level its death loot fills at, or null for the game's: the game gives the container a creature drops the area's...
+- `Level { get; set; } -> int?` `upcoming` — The level its death loot fills at, or null for the game's (the container takes the creature's level as it appears)...
 - `Node { get; set; } -> uint?` `upcoming` — The scene loot node its death loot rolls with, or null for the game's: the place whose random-loot table...
 - `Slots { get; set; } -> (int Min, int Max)` — How many loot slots are rolled (min, max).
+- `Tier { get; set; } -> int?` `upcoming` — The tier its death loot drops, or null for the game's (the area's): tier N is the N-th group of the container's drop...
 
 ## CreatureRef.ResistanceAccess — Damage susceptibility of one creature, per `DamageKind` (`CreatureRef.Resistance`).
 - `Reset(DamageKind kind) -> void` — Drops the calling mod's change of one kind.

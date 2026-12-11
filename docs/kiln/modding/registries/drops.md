@@ -44,13 +44,6 @@ A table's id is named after the first template that uses it (`game:lootcontainer
 digits (`game:drops_<8 hex>`). Its `entries` are listed in walk order (the root group first, then its groups), and an edit names
 one by its index, or every one with `*`:
 
-Some groups only drop at some places: a group with loot tags (an enemy table's tier groups, such as the seven of
-`game:lootcontainer_enemy_fogger_ranger`, scrap to celestium arrows) drops when the random-loot table of the container's loot
-node carries its tag, so the area picks the tier; `entries` lists the stacks of every group. Its item levels are the container's
-level (the area's), not a `randomLoot` level. To change both for a creature's drops: `EntityDropsEvent.LootLevel` and
-`LootNode`, or `CreatureRef.Loot.Level` and `.Node` (since 0.2.0-dev.32.37; [combat](../../services/combat.md)).
-
-
 - `"field": "entries[3].chance"`, `"entries[*].count.max"`; each is a number operation. `entries[].item` is read-only.
 - Append a stack: `"field": "entries", "list": {"append": [{"item": "game:material_t1_wood_logs", "count": {"min": 1, "max": 3}, "chance": 0.25}]}`
   (an element's struct is a nested object, as its C# type is; the older dotted leaves, `"count.min": 1`, still read, and naming
@@ -67,6 +60,12 @@ level (the area's), not a `randomLoot` level. To change both for a creature's dr
   vanilla stacks in memory (keeping the group's selector mode) so only the mod's own stacks remain; WorldLoad removals stay
   refused.
 - A table's GUID also selects it (the older `drops` data-pack section does the same).
+
+Some groups only drop at some places: a group with loot tags (an enemy table's tier groups, such as the seven of
+`game:lootcontainer_enemy_fogger_ranger`, scrap to celestium arrows) drops when the random-loot table of the container's loot
+node carries its tag, so the area picks the tier; `entries` lists the stacks of every group. Its item levels are the container's
+level (a creature's death container takes the creature's), not a `randomLoot` level. To change both for a creature's drops: `EntityDropsEvent.LootLevel` and
+`LootTier` (or `LootNode`), or `CreatureRef.Loot.Level` and `.Tier` (since 0.2.0-dev.32.37; [combat](../../services/combat.md)).
 
 An item removed through the [items](items.md) or [loot](loot.md) registries has its slots here set to chance 0 and weight 0, never
 resized: removal wins over a later chance edit of the same slot.

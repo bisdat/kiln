@@ -237,7 +237,7 @@ public readonly unsafe struct CreatureRef
     /// <summary>Damage susceptibility per kind (1 = normal, 0 = immune, 2 = double).</summary>
     public ResistanceAccess Resistance => new(this);
 
-    /// <summary>Loot labels, slots, the random-loot switch, and the level and node of its death loot.</summary>
+    /// <summary>Loot labels, slots, the random-loot switch, and the level, node and tier of its death loot.</summary>
     public LootAccess Loot => new(this);
 
     /// <summary>Enemy AI feature switches (per entity, on top of the template's).</summary>
@@ -265,8 +265,8 @@ public readonly unsafe struct CreatureRef
     }
 
     /// <summary>Drops everything the calling mod changed on this creature (values, AI overrides, its attack override, AI
-    /// switch and held target, its <see cref="LootAccess.Level"/> and <see cref="LootAccess.Node"/>). Returns how many values
-    /// and AI overrides were dropped. Posts
+    /// switch and held target, its <see cref="LootAccess.Level"/>, <see cref="LootAccess.Node"/> and <see cref="LootAccess.Tier"/>).
+    /// Returns how many values and AI overrides were dropped. Posts
     /// <see cref="CreatureChangedEvent"/> (<c>Reset</c>) when it dropped anything of the mod's (a value, an AI override,
     /// a held target, an attack override, a readiness hold, the mod's AI switch) or the AI came back on; nothing for a
     /// creature that is gone or that the mod had not changed.</summary>
@@ -383,14 +383,16 @@ public readonly unsafe struct CreatureRef
             set => _c.SetRaw(CreaturesNative.LootDisabled, 0, new CreaturesNative.Value { Number = value ? 1 : 0 }, "Loot.Disabled");
         }
 
-        /// <summary>The level its death loot fills at, or null for the game's: the game gives the container a creature
-        /// drops the area's level, not the creature's (so a level 50 enemy in a level 5 area drops level 5 items). Set, it is
-        /// put on each container the creature drops (and on its corpse when the corpse becomes the loot) before a player
-        /// opens it: the item level of its drop-table items and where its random items start. Each item's own level range
-        /// still bounds it. A layer of the calling mod (the newest mod's value wins; null drops yours, as do
-        /// <see cref="CreatureRef.Reset()"/> and unloading). The 25 enemy containers that fill as they appear (materials,
-        /// mostly) have filled before Kiln can set it: <see cref="EntityDropsEvent.Filled"/>. Applied through
-        /// <see cref="EntityDropsEvent.LootLevel"/>, before the mods' own handlers of that event. Tick thread. Since
+        /// <summary>The level its death loot fills at, or null for the game's (the container takes the creature's level as
+        /// it appears): to drop loot of another level than the creature's own. Set, it is
+        /// put on each container the creature drops (and on its corpse when the corpse becomes the loot) at the latest as a
+        /// player first opens it, before it fills: the item level of its drop-table items and where its random items start.
+        /// Each item's own level range still bounds it, and the container's level maximum. A layer of the calling mod
+        /// (the newest mod's value wins; null drops yours, as do <see cref="CreatureRef.Reset()"/> and unloading). It may be
+        /// set until the creature's loot appears, from an <see cref="EntityDeathEvent"/> handler too. The 25 enemy
+        /// containers that fill as they appear (materials, mostly) have filled before Kiln can set it:
+        /// <see cref="EntityDropsEvent.Filled"/>. Applied through <see cref="EntityDropsEvent.LootLevel"/> by Kiln's handler
+        /// at <see cref="EventPriority.Highest"/>, so mods' handlers at the other priorities see it. Tick thread. Since
         /// 0.2.0-dev.32.37.</summary>
         /// <exception cref="ArgumentOutOfRangeException">The level is below 1.</exception>
         [TickThreadOnly]
@@ -408,9 +410,9 @@ public readonly unsafe struct CreatureRef
         /// (<c>randomLoot</c> <c>game:world_*</c>) the container it drops fills with. That table's loot tags pick the
         /// tagged groups of the container's drop table (an enemy's tier groups follow the area this way), and its level and
         /// rarity modes apply to the random items. A node is the last 8 hex digits of a <c>game:world_&lt;guid&gt;_&lt;node&gt;</c>
-        /// id, or <see cref="EntityDropsEvent.LootNode"/> read on a container at that place. Put on each container the
-        /// creature drops before a player opens it, as <see cref="Level"/>. A layer of the calling mod. Tick thread. Since
-        /// 0.2.0-dev.32.37.</summary>
+        /// id, or <see cref="EntityDropsEvent.LootNode"/> read on a container at that place; to pick a tier by number, use
+        /// <see cref="Tier"/>. Put on each container the creature drops as <see cref="Level"/> is. A layer of the calling mod;
+        /// with a <see cref="Tier"/> too, the newer of the two is used. Tick thread. Since 0.2.0-dev.32.37.</summary>
         /// <exception cref="ArgumentOutOfRangeException">The node is 0.</exception>
         [TickThreadOnly]
         public uint? Node
@@ -420,6 +422,25 @@ public readonly unsafe struct CreatureRef
             {
                 if (value == 0) throw new ArgumentOutOfRangeException(nameof(value), value, "a loot node is not 0 (null: the game's)");
                 Set(value, static (o, e, v) => DeathLoot.SetNode(o, e, v), "Loot.Node");
+            }
+        }
+
+        /// <summary>The tier its death loot drops, or null for the game's (the area's): tier N is the N-th group of the
+        /// container's drop table that drops only at some places (<see cref="EntityDropsEvent.LootTiers"/>; an enemy table
+        /// such as <c>game:lootcontainer_enemy_fogger_ranger</c> has seven, scrap to celestium arrows). Kiln gives the
+        /// container a loot node of the world that picks that tier (<see cref="EntityDropsEvent.LootTier"/>): above the
+        /// table's tiers is its highest. Put on each container the creature drops as <see cref="Level"/> is; the item level
+        /// stays <see cref="Level"/>'s. A layer of the calling mod; with a <see cref="Node"/> too, the newer of the two is
+        /// used. Tick thread. Since 0.2.0-dev.32.37.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">The tier is below 1.</exception>
+        [TickThreadOnly]
+        public int? Tier
+        {
+            get => DeathLoot.Tier(_c.Entity);
+            set
+            {
+                if (value < 1) throw new ArgumentOutOfRangeException(nameof(value), value, "a loot tier is 1 or more (null: the game's)");
+                Set(value, static (o, e, v) => DeathLoot.SetTier(o, e, v), "Loot.Tier");
             }
         }
 

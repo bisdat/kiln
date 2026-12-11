@@ -441,6 +441,15 @@ typedef struct KilnCombatApi {
     KilnResult(KILN_CALL* environment_subscribe)(KilnOwner owner, KilnEnvironmentDamageFn callback, void* user, KilnHandle* subscription);
     KilnResult(KILN_CALL* environment_unsubscribe)(KilnOwner owner, KilnHandle subscription);
     KilnResult(KILN_CALL* environment_status)(uint32_t* active_kinds);
+
+    /* ---- since 0.2.0-dev.32.37 (kiln#244; appended: check header.size >= offsetof(KilnCombatApi, drop_claim) + sizeof(void*)) ----
+     * A player is about to open `container` (Kiln.Combat calls it from kiln.gameplay's interaction event, in Pre, before
+     * the game handles the open). Most enemy loot containers fill on that first open, so a drop of a watched corpse
+     * (DROPS interest) that no scan has reported yet is claimed here: `out` (any size field; written whole) is its DROPS
+     * event as a scan would report it (target the corpse, part the container, attacker the killer), and no scan reports
+     * it again. The caller delivers it; destroying a canceled one is the caller's. NOT_FOUND: not a drop of a watched
+     * corpse, or reported already. UNAVAILABLE: no world. WRONG_THREAD: not the tick thread. */
+    KilnResult(KILN_CALL* drop_claim)(KilnEntity container, KilnCombatEvent* out);
 } KilnCombatApi;
 
 #ifdef __cplusplus
@@ -456,7 +465,8 @@ static_assert(offsetof(KilnCombatApi, attribute_add_by) == 152 && offsetof(KilnC
                   offsetof(KilnCombatApi, max_health_release) == 168 && offsetof(KilnCombatApi, max_health_get) == 176 &&
                   offsetof(KilnCombatApi, hit_subscribe) == 184 && offsetof(KilnCombatApi, hit_unsubscribe) == 192 &&
                   offsetof(KilnCombatApi, environment_subscribe) == 200 && offsetof(KilnCombatApi, environment_unsubscribe) == 208 &&
-                  offsetof(KilnCombatApi, environment_status) == 216 && sizeof(KilnCombatApi) == 224,
+                  offsetof(KilnCombatApi, environment_status) == 216 && offsetof(KilnCombatApi, drop_claim) == 224 &&
+                  sizeof(KilnCombatApi) == 232,
               "kiln.combat's table only grows at its end");
 #endif
 #endif
