@@ -7,71 +7,63 @@
       "col": 80,
       "file": "blocks/fx.json",
       "line": 7,
-      "message": "Explosion_Fixture_Frost has no parameter \"radus\", and the game ignores what it doesn't have; it has radius, color, targetPosition, count, enabled and 1 without a known name; did you mean \"radius\"?",
-      "severity": "warning"
+      "message": "Explosion_Fixture_Frost has no parameter \"radus\", and Kiln refuses the block when it loads; it has radius, color, targetPosition, count, enabled and 1 without a known name; did you mean \"radius\"?",
+      "severity": "error"
     },
     {
       "code": "KL321",
       "col": 95,
       "file": "blocks/fx.json",
       "line": 8,
-      "message": "\"radius\" of Explosion_Fixture_Frost is a float, and this is a color: the game ignores it; write it as a number",
-      "severity": "warning"
+      "message": "\"radius\" of Explosion_Fixture_Frost is a float, and this is a color: Kiln refuses it when the block loads; write it as a number",
+      "severity": "error"
     },
     {
       "code": "KL321",
       "col": 92,
       "file": "blocks/fx.json",
       "line": 9,
-      "message": "\"count\" of Explosion_Fixture_Frost is an int, and this is a float: the game ignores it; write it as {\"int\": n}",
-      "severity": "warning"
+      "message": "\"count\" of Explosion_Fixture_Frost is an int, and this is a float: Kiln refuses it when the block loads; write it as {\"int\": n}",
+      "severity": "error"
     },
     {
       "code": "KL321",
       "col": 99,
       "file": "blocks/fx.json",
       "line": 10,
-      "message": "\"enabled\" of Explosion_Fixture_Frost is a bool, and this is a float: the game ignores it; a block can't set bool",
-      "severity": "warning"
+      "message": "\"enabled\" of Explosion_Fixture_Frost is a bool, and this is a float: Kiln refuses it when the block loads; write it as {\"int\": 0} or {\"int\": 1}",
+      "severity": "error"
     },
     {
       "code": "KL321",
       "col": 100,
       "file": "blocks/fx.json",
       "line": 11,
-      "message": "Sequence_Fixture_Charge has no parameter \"radius\", and the game ignores what it doesn't have; it has no named ones",
-      "severity": "warning"
-    },
-    {
-      "code": "KL321",
-      "col": 54,
-      "file": "blocks/fx.json",
-      "line": 12,
-      "message": "\"spark\" is a VFX block, which has no named parameters yet (Kiln.Blocks refuses it). Only a game VFX takes them",
+      "message": "Sequence_Fixture_Charge has no parameter \"radius\", and Kiln refuses the block when it loads; it has no named ones",
       "severity": "error"
     },
     {
       "code": "KL321",
-      "col": 116,
+      "col": 56,
+      "file": "blocks/fx.json",
+      "line": 12,
+      "message": "\"spark\" is a VFX block, which has no parameter \"radius\" (Kiln.Blocks refuses it); it has color, size, speed, brightness, count",
+      "severity": "error"
+    },
+    {
+      "code": "KL321",
+      "col": 73,
       "file": "blocks/fx.json",
       "line": 16,
-      "message": "a status cannot set a VFX's parameters: the game's data takes a block laid out by the VFX, which only clients have (Kiln.Blocks refuses it). Put the VFX on an effect, or leave them out",
+      "message": "Explosion_Fixture_Frost has no size parameter (scaleMultiplier, scale or size; Kiln.Blocks refuses it): set what it has in \"parameters\"",
       "severity": "error"
     },
     {
       "code": "KL321",
       "col": 95,
       "file": "blocks/fx.json",
-      "line": 22,
-      "message": "a spell's cast cannot set a VFX's parameters: the game's data takes a block laid out by the VFX, which only clients have (Kiln.Blocks refuses it). Put the VFX on an effect, or leave them out",
-      "severity": "error"
-    },
-    {
-      "code": "KL321",
-      "col": 150,
-      "file": "blocks/fx.json",
-      "line": 23,
-      "message": "a projectile cannot set a VFX's parameters: the game's data takes a block laid out by the VFX, which only clients have (Kiln.Blocks refuses it). Put the VFX on an effect, or leave them out",
+      "line": 18,
+      "message": "\"enabled\" of Explosion_Fixture_Frost is a bool, and this is an int: Kiln refuses it when the block loads; write it as {\"int\": 0} or {\"int\": 1}",
       "severity": "error"
     }
   ]

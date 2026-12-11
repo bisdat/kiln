@@ -831,9 +831,9 @@ Type: [fitName](#fitname) or array of [fitName](#fitname)
 
 ## flinch
 
-How the target flinches.
+How the target flinches. longStun (0.2.0-dev.32.37+) is the game's stun of a creature; with no damage it stuns and hurts nothing.
 
-Type: `"none"` \| `"veryLight"` \| `"light"` \| `"medium"` \| `"heavy"`
+Type: `"none"` \| `"veryLight"` \| `"light"` \| `"medium"` \| `"heavy"` \| `"boss"` \| `"longStun"` \| `"trapStun"` \| `"throwIntoAir"`
 
 ## guid
 
@@ -1853,6 +1853,8 @@ A buff or debuff, shown in the game's buff bar. It lasts its seconds, or while a
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `absorbs` | object |  | A shield (since 0.2.0-dev.32.37): damage whoever has it takes comes out of this pool first, until it is used up or the status ends. |
+| `controls` | `"none"` \| `"root"` \| `"stun"` |  | Since 0.2.0-dev.32.37: root (no moving: move-speed -1) or stun (a creature stands and does nothing; a player is rooted). |
 | `description` | string |  |  |
 | `icon` | string |  | The icon, when it is not the look's: a game status by its id, whose icon it takes, or a PNG in the mod's folder (square, 256x256 as the game's; then clients "mod"). |
 | `kind` | `"debuff"` \| `"buff"` |  |  |

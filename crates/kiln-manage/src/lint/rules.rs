@@ -3172,7 +3172,8 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
                     let settable = matches!(param.ty.as_str(), "float" | "int" | "uint" | "bool" | "float3" | "color");
                     let how = match param.ty.as_str() {
                         "float" => "a number",
-                        "int" | "uint" | "bool" => "{\"int\": n}",
+                        "int" | "uint" => "{\"int\": n}",
+                        "bool" => "{\"int\": 0} or {\"int\": 1}",
                         "float3" => "[x, y, z]",
                         "color" => "\"#rrggbb\"",
                         _ => "",
