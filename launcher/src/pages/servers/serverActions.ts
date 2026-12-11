@@ -139,6 +139,15 @@ export function flowPhase(f: Flow | undefined): FlowPhase | null {
   return f.steps.find((s) => s.state === "running")?.phase ?? null;
 }
 
+/** Which step a running flow's step track shows: the running one, else (a moment between two steps) the next that has not
+ *  run, else (none left) the step count, which shows all of them done. */
+export function flowStepAt(f: Pick<Flow, "steps">): number {
+  const running = f.steps.findIndex((s) => s.state === "running");
+  if (running >= 0) return running;
+  const next = f.steps.findIndex((s) => s.state === "pending");
+  return next >= 0 ? next : f.steps.length;
+}
+
 /** Ends the running step early (its `cancel`); false when it cannot be. */
 export async function cancelStep(id: ServerId): Promise<boolean> {
   const f = useServerFlows.getState().flows[id];

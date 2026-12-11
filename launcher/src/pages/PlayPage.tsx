@@ -248,7 +248,7 @@ function PlayFor({ game, ctl, onAdded }: { game: GameInstall; ctl: PlayControl; 
             <p className="k-hero-say" role="status">{prep ? preStartLine(prep) : t("play.waiting")}</p>
             <ol className="k-boot" aria-label={t("play.bootStages")}>
               {stages.map((stage, i) => (
-                <li key={stage.id}>
+                <li key={stage.id} aria-current={i === stageAt ? "step" : undefined}>
                   <StepTrack step={i < stageAt ? 1 : i === stageAt ? 0 : -1} count={1} />
                   <span className="k-sc" style={{ color: i <= stageAt ? "var(--k-text-0)" : "var(--k-text-2)" }}>{stage.label}</span>
                 </li>

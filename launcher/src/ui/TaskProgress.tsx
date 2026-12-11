@@ -107,8 +107,9 @@ export async function runTask<R = unknown>(start: () => Promise<TaskId>, opts: R
 /** How one step stands: waiting, running (this one), done, failed or canceled. */
 export type PipState = "pending" | "active" | "done" | "failed" | "canceled";
 
-/** One step of a track: a slim channel, empty while it waits, molten ember while it runs, gold when done, iron red when
- *  it failed or was canceled (ui.css, "steps"). Decoration: the text beside it says the same. */
+/** One step of a track: a slim channel. Each state differs by shape as well as colour (ui.css, "steps"): empty while it
+ *  waits, part-filled molten ember while it runs, filled gold when done, a red fill with a white cross when it failed, an
+ *  empty grey channel struck through when it was canceled. Decoration: the text beside it says the same. */
 export function StepPip({ state = "pending" }: { state?: PipState }) {
   return <span className={"k-step" + (state === "pending" ? "" : ` ${state}`)} aria-hidden><i /></span>;
 }
@@ -118,34 +119,41 @@ export interface StepTrackProps {
   step: number;
   count?: number;
   small?: boolean;
-  /** It ended badly: the step at `step` shows it in red instead of running. */
+  /** It ended badly: the step at `step` shows it (a red cross, or a struck-through grey step) instead of running. */
   end?: "failed" | "canceled";
   /** What the steps are for (the task's or the step's name). Given, the track is a progress bar for assistive technology
-   *  and its tooltip says "Step 2 of 3: <label>"; without one it is decoration (the text beside it says it). */
+   *  named by it, and (unless `indeterminate`) it says "Step 2 of 3" as its value and as its tooltip; without one it is
+   *  decoration (the text beside it says it). */
   label?: string;
-  /** The steps only show that work goes on (they step along on a timer): no "Step n of m" is claimed, the label is named. */
+  /** The steps only show that work goes on (they step along on a timer): no "Step n of m" claimed and no tooltip. The
+   *  progress bar has no value (an indeterminate one) unless `percent` gives it. */
   indeterminate?: boolean;
+  /** With `indeterminate`: how far the work is (0 to 100), when it reports that, as the progress bar's value. */
+  percent?: number;
 }
 
 /** The step track: `count` steps, those before `step` done, the one at `step` running (or `end`). */
-export function StepTrack({ step, count = 3, small, end, label, indeterminate }: StepTrackProps) {
+export function StepTrack({ step, count = 3, small, end, label, indeterminate, percent }: StepTrackProps) {
   const t = useT();
-  const done = Math.min(Math.max(step, 0), count);
-  let a11y: Record<string, unknown> = { "aria-hidden": true };
-  if (label !== undefined) {
-    const n = Math.min(done + 1, count);
-    const text = indeterminate ? label
-      : step >= count ? t("ui.taskProgress.stepsDone", { label })
-      : step < 0 ? t("ui.taskProgress.stepWaiting", { label })
-      : end === "failed" ? t("ui.taskProgress.stepFailed", { n, count, label })
-      : end === "canceled" ? t("ui.taskProgress.stepCanceled", { n, count, label })
-      : t("ui.taskProgress.stepOf", { n, count, label });
-    a11y = { role: "progressbar", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": count, title: text,
-      ...(indeterminate ? {} : { "aria-valuenow": done, "aria-valuetext": text }) };
+  const pips = Array.from({ length: count }, (_, i) => <StepPip key={i} state={i < step ? "done" : i === step ? (end ?? "active") : "pending"} />);
+  const cls = small ? "k-steps k-steps-s" : "k-steps";
+  if (label === undefined) return <span className={cls} aria-hidden>{pips}</span>;
+  if (indeterminate) {
+    const value = percent === undefined ? {} : { "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.min(100, Math.max(0, percent)) };
+    return <span className={cls} role="progressbar" aria-label={label} {...value}>{pips}</span>;
   }
+  const done = Math.min(Math.max(step, 0), count);
+  const n = Math.min(done + 1, count);
+  const text = step >= count ? t("ui.taskProgress.stepsDone")
+    : step < 0 ? t("ui.taskProgress.stepWaiting")
+    : end === "failed" ? t("ui.taskProgress.stepFailed", { n, count })
+    : end === "canceled" ? t("ui.taskProgress.stepCanceled", { n, count })
+    : t("ui.taskProgress.stepOf", { n, count });
+  // The tooltip sits on a presentational wrapper, not on the progress bar: a `title` on the bar would become its
+  // description and be read after the value, which says the same.
   return (
-    <span className={small ? "k-steps k-steps-s" : "k-steps"} {...a11y}>
-      {Array.from({ length: count }, (_, i) => <StepPip key={i} state={i < step ? "done" : i === step ? (end ?? "active") : "pending"} />)}
+    <span className="k-steps-tip" role="presentation" title={text}>
+      <span className={cls} role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={count} aria-valuenow={done} aria-valuetext={text}>{pips}</span>
     </span>
   );
 }
@@ -191,7 +199,7 @@ export function TaskProgress({ task, taskId, cancel = true }: { task?: Task; tas
   return (
     <div className="k-task" role="status" aria-label={word ? t("ui.taskProgress.titleState", { title: tk.title, state: word }) : tk.title}>
       <div className="k-task-head">
-        <StepTrack step={at} end={ended} small label={tk.title} indeterminate />
+        <StepTrack step={at} end={ended} small label={tk.title} indeterminate percent={tk.progress === null || tk.progress === undefined ? undefined : Math.round(tk.progress * 100)} />
         <span className="k-ellipsis" style={{ flex: 1 }}>{tk.title}</span>
         {word && <span className={`k-word-sm k-tone-${tk.state === "done" ? "ok" : tk.state === "failed" ? "err" : "idle"}`}>{word}</span>}
         {running && tk.progress !== null && tk.progress !== undefined && <span className="k-task-pct">{Math.round(tk.progress * 100)}%</span>}

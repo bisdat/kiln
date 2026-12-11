@@ -5253,11 +5253,11 @@
       "tasks": "Aufgaben",
       "tasksLabel": "Aufgaben: {label}",
       "clearFinished": "Fertige entfernen",
-      "stepOf": "Schritt {n} von {count}: {label}",
-      "stepWaiting": "Wartet: {label}",
-      "stepFailed": "Schritt {n} von {count} fehlgeschlagen: {label}",
-      "stepCanceled": "Schritt {n} von {count} abgebrochen: {label}",
-      "stepsDone": "{label}: alle Schritte erledigt"
+      "stepOf": "Schritt {n} von {count}",
+      "stepWaiting": "Wartet",
+      "stepFailed": "Schritt {n} von {count} fehlgeschlagen",
+      "stepCanceled": "Schritt {n} von {count} abgebrochen",
+      "stepsDone": "Alle Schritte erledigt"
     },
     "toast": {
       "times": " ({count}-mal)",

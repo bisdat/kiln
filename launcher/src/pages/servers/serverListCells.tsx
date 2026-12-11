@@ -7,7 +7,7 @@ import { Badge, Button, Menu, Sparkline, StepTrack, type MenuItem, type Tone } f
 import { useT, type TFunction } from "../../i18n";
 import { openServerPath } from "./ServerFolder";
 import { runnerLabel, type ServerInstanceX } from "./serverApi";
-import { elapsed, type Flow, type FlowStep } from "./serverActions";
+import { elapsed, flowStepAt, type Flow, type FlowStep } from "./serverActions";
 import { fmtClock, fmtDuration } from "./activityLog";
 import { shortKiln } from "./kilnUpdate";
 
@@ -75,13 +75,15 @@ export function StateCell({ row, now, since }: { row: ServerRow; now: number; si
     const i = flow.steps.findIndex((s) => s.state === "running");
     const step = i >= 0 ? flow.steps[i] : undefined;
     const many = flow.steps.length > 1;
+    // between two steps none runs: the track stands at the next one
+    const at = flowStepAt(flow);
     const label = step ? (many ? t("servers.list.stepOf", { n: i + 1, count: flow.steps.length, step: step.label }) : step.label) : flow.title;
     const line = step?.lines[step.lines.length - 1]?.text;
     return (
       <span className="k-sact-cell k-srow-live" title={line ?? flow.title} data-flow={flow.kind}>
         <span className="k-srow-live-top">
           <Badge tone="ember">{flowWord(flow, step, t)}</Badge>
-          <StepTrack step={many ? Math.max(0, i) : Math.floor(now / 900) % 3} count={many ? flow.steps.length : 3} small
+          <StepTrack step={many ? at : Math.floor(now / 900) % 3} count={many ? flow.steps.length : 3} small
             label={step?.label ?? flow.title} indeterminate={!many || i < 0} />
           <span className="k-mono k-muted k-srow-time">{elapsed(now - (step?.startedAt ?? flow.startedAt))}</span>
         </span>

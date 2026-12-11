@@ -6593,11 +6593,11 @@
       "tasks": "Tasks",
       "tasksLabel": "Tasks: {label}",
       "clearFinished": "Clear finished",
-      "stepOf": "Step {n} of {count}: {label}",
-      "stepWaiting": "Waiting: {label}",
-      "stepFailed": "Step {n} of {count} failed: {label}",
-      "stepCanceled": "Step {n} of {count} canceled: {label}",
-      "stepsDone": "{label}: all steps done"
+      "stepOf": "Step {n} of {count}",
+      "stepWaiting": "Waiting",
+      "stepFailed": "Step {n} of {count} failed",
+      "stepCanceled": "Step {n} of {count} canceled",
+      "stepsDone": "All steps done"
     },
     "toast": {
       "times": " ({count} times)",

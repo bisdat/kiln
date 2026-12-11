@@ -378,39 +378,64 @@
 @keyframes k-toast { from { transform: translateY(16px); opacity: 0; } }
 
 /* ---------------------------------------------------------------- steps (the step track: progress in steps)
-   One slim channel per step, cut from the start bar's well (base.css .k-start-bar): empty while the step waits, molten
-   ember with a soft sheen while it runs, gold once it is done, iron red when it failed (solid) or was canceled (hollow).
+   One slim channel per step, cut from the start bar's well (base.css .k-start-bar). Every state differs by shape as well as
+   colour, so the five read the same in greyscale and to a colour-blind eye:
+     waiting   an empty channel                                    (hot rim)
+     running   part-filled molten ember with a sheen moving in it  (a little more than half)
+     done      filled gold
+     failed    filled strong red with a white cross
+     canceled  an empty grey channel struck through with a dash    (the Minus the activity head shows)
    <StepTrack> is the row, <StepPip> one step; where a pip stands alone (the stage track, the wizard's list, Play's boot
-   stages) its surroundings size it. Reduced motion: the rule at the end of this file stops the sheen and the fill. */
+   stages) its surroundings size it and set --k-step-x / --k-step-cross (the cross) and --k-step-bar (the dash). Reduced motion: the rule at
+   the end of this file stops the sheen and the fills' growth. */
 .k-steps { display: inline-flex; align-items: center; flex: none; gap: 4px; }
 .k-steps-s { gap: 3px; }
-.k-step { position: relative; display: block; flex: none; width: 28px; height: 8px; border-radius: 4px; overflow: hidden;
+/* the tooltip's wrapper (a labelled determinate track): only the box, no a11y role (see StepTrack) */
+.k-steps-tip { display: inline-flex; flex: none; }
+/* the cross is drawn square by square (a pixel-exact X in an SVG at its own size: a drawn diagonal blurs at 4 to 6 px) */
+.k-step { --k-cross-3: url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%203%203%27%20shape-rendering=%27crispEdges%27%3E%3Cpath%20fill=%27%23fff3e4%27%20d=%27M0%200h1v1h-1zM2%200h1v1h-1zM1%201h1v1h-1zM0%202h1v1h-1zM2%202h1v1h-1z%27/%3E%3C/svg%3E"); --k-cross-4: url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%204%204%27%20shape-rendering=%27crispEdges%27%3E%3Cpath%20fill=%27%23fff3e4%27%20d=%27M0%200h1v1h-1zM3%200h1v1h-1zM1%201h1v1h-1zM2%201h1v1h-1zM1%202h1v1h-1zM2%202h1v1h-1zM0%203h1v1h-1zM3%203h1v1h-1z%27/%3E%3C/svg%3E"); --k-cross-6: url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%206%206%27%20shape-rendering=%27crispEdges%27%3E%3Cpath%20fill=%27%23fff3e4%27%20d=%27M0%200h1v1h-1zM5%200h1v1h-1zM1%201h1v1h-1zM4%201h1v1h-1zM2%202h1v1h-1zM3%202h1v1h-1zM2%203h1v1h-1zM3%203h1v1h-1zM1%204h1v1h-1zM4%204h1v1h-1zM0%205h1v1h-1zM5%205h1v1h-1z%27/%3E%3C/svg%3E");
+  --k-step-x: 6px; --k-step-cross: var(--k-cross-6); --k-step-bar: 2px; --k-step-fail: #e0301f;
+  position: relative; isolation: isolate; display: block; flex: none; width: 28px; height: 8px; border-radius: 4px; overflow: hidden;
   background: linear-gradient(rgba(10, 6, 4, .9), rgba(24, 14, 9, .85)); transition: box-shadow .5s var(--k-out);
   box-shadow: inset 0 2px 3px rgba(0, 0, 0, .55), 0 0 9px rgba(255, 143, 69, 0); }
-.k-steps-s .k-step { width: 10px; height: 5px; border-radius: 3px; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 7px rgba(255, 143, 69, 0); }
-/* the rim lies over the fill, so a hollow (canceled) step keeps its edge; a waiting step's is the strongest, so it shows */
-.k-step::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--k-line-hot); pointer-events: none; }
+.k-steps-s .k-step { --k-step-x: 3px; --k-step-cross: var(--k-cross-3); --k-step-bar: 1px; width: 10px; height: 5px; border-radius: 3px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 7px rgba(255, 143, 69, 0); }
+/* the rim lies over the fill, so a hollow step keeps its edge. A waiting step's is the one that is all there is of it: it
+   passes the 3:1 of non-text contrast (WCAG 1.4.11) on the launcher's surfaces (4.6 on Soot 2, 4.3 on Soot 3, 3.5 on the
+   warm hover tint over Soot 3; the line-hot edge it replaces had 2.9, 2.7 and 2.3); a step with a fill has a quiet one */
+.k-step::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 190, 140, .6); pointer-events: none; }
 .k-step.active::after, .k-step.done::after, .k-step.failed::after { box-shadow: inset 0 0 0 1px var(--k-line-strong); }
-.k-step > i { position: absolute; inset: 0; border-radius: inherit; transform: scaleX(0); transform-origin: 0 50%;
+.k-step > i { position: absolute; inset: 0 auto 0 0; width: 0; overflow: hidden; border-radius: inherit;
   background: linear-gradient(rgba(255, 255, 255, .26), rgba(255, 255, 255, 0) 62%), var(--k-ember-400);
-  transition: transform .6s var(--k-out), background-color .45s; }
-.k-step.active > i, .k-step.done > i, .k-step.failed > i, .k-step.canceled > i { transform: scaleX(1); }
+  transition: width .6s var(--k-out), background-color .45s; }
+.k-step.active > i { width: 58%; }
+.k-step.done > i, .k-step.failed > i { width: 100%; }
 .k-step.active { box-shadow: inset 0 2px 3px rgba(0, 0, 0, .55), 0 0 9px rgba(255, 143, 69, .55); }
 .k-steps-s .k-step.active { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 7px rgba(255, 143, 69, .6); }
 .k-step.active > i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 62%; translate: -125% 0;
   background: linear-gradient(90deg, rgba(255, 243, 228, 0), rgba(255, 243, 228, .6), rgba(255, 243, 228, 0)); animation: k-step-sheen 1.9s ease-in-out infinite; }
 @keyframes k-step-sheen { 0% { translate: -125% 0; } 62%, 100% { translate: 205% 0; } }
 .k-step.done > i { background-color: var(--k-gold-500); }
-.k-step.failed > i { background-color: var(--k-err); }
-.k-step.failed { box-shadow: inset 0 2px 3px rgba(0, 0, 0, .55), 0 0 8px rgba(255, 125, 102, .4); }
-.k-steps-s .k-step.failed { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 6px rgba(255, 125, 102, .45); }
-.k-step.canceled > i { background-color: var(--k-err); opacity: .34; }
-.k-step.canceled::after { box-shadow: inset 0 0 0 1px var(--k-err); }
+/* failed: the strong red (the error red, --k-err, is a light salmon made for text: next to the ember it is too close to tell
+   at this size) and a cross, so it also reads without the hue */
+.k-step.failed { box-shadow: inset 0 2px 3px rgba(0, 0, 0, .55), 0 0 8px rgba(224, 48, 31, .55); }
+.k-steps-s .k-step.failed { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 6px rgba(224, 48, 31, .6); }
+.k-step.failed > i { background: linear-gradient(rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 62%), var(--k-step-fail); }
+.k-step.failed::before, .k-step.canceled::before { content: ""; position: absolute; z-index: 1; pointer-events: none; }
+.k-step.failed::before { inset: 0; margin: auto; width: var(--k-step-x); height: var(--k-step-x); background: var(--k-step-cross) center / 100% 100% no-repeat; }
+/* canceled: nothing was filled in; the grey channel is struck through (the activity head's Minus), no red */
+.k-step.canceled::after { box-shadow: inset 0 0 0 1px var(--k-text-2); }
+.k-step.canceled::before { inset: 0 auto; left: 26%; right: 26%; margin: auto 0; height: var(--k-step-bar); border-radius: 1px; background: var(--k-text-2); }
 @media (forced-colors: active) {
-  .k-step { background: Canvas; box-shadow: none; }
-  .k-step::after { box-shadow: inset 0 0 0 1px CanvasText; }
+  /* a box-shadow is not drawn in forced colours: the edge is a border, the fills the system's colours */
+  .k-step { background: Canvas; box-shadow: none !important; border: 1px solid CanvasText; }
+  .k-step::after { display: none; }
   .k-step > i { background: Highlight; }
-  .k-step.failed > i, .k-step.canceled > i { background: Mark; }
+  .k-step.failed > i { background: Mark; }
+  .k-step.failed { border-color: Mark; }
+  .k-step.failed::before { width: auto; height: auto; inset: 0; background: none; color: Canvas; font: 700 7px/1 sans-serif; display: grid; place-items: center; content: "\00d7"; }
+  .k-step.canceled::before { background: GrayText; }
+  .k-step.canceled { border-color: GrayText; }
   .k-step > i::after { display: none; }
 }
 .k-task { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--k-radius-s); background: var(--k-bg-3); min-width: 0; }

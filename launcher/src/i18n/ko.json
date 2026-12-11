@@ -5408,11 +5408,11 @@
       "tasks": "작업",
       "tasksLabel": "작업: {label}",
       "clearFinished": "완료된 항목 지우기",
-      "stepOf": "{count}단계 중 {n}단계: {label}",
-      "stepWaiting": "대기 중: {label}",
-      "stepFailed": "{count}단계 중 {n}단계 실패: {label}",
-      "stepCanceled": "{count}단계 중 {n}단계 취소됨: {label}",
-      "stepsDone": "{label}: 모든 단계 완료"
+      "stepOf": "{count}단계 중 {n}단계",
+      "stepWaiting": "대기 중",
+      "stepFailed": "{count}단계 중 {n}단계 실패",
+      "stepCanceled": "{count}단계 중 {n}단계 취소됨",
+      "stepsDone": "모든 단계 완료"
     },
     "toast": {
       "times": " ({count}회)",

@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, IconButton, Spinner, StepTrack, toast } from "../../ui";
 import { useT } from "../../i18n";
-import { cancelStep, elapsed, markShown, retryFlow, useServerFlow, useServerFlows, type Flow, type FlowKind, type FlowStep } from "./serverActions";
+import { cancelStep, elapsed, flowStepAt, markShown, retryFlow, useServerFlow, useServerFlows, type Flow, type FlowKind, type FlowStep } from "./serverActions";
 
 const CLOSE_AFTER_MS = 15_000;
 
@@ -90,7 +90,7 @@ export function ServerActivity({ id, hideKinds }: { id: string; /** running flow
     <section className={`k-sact ${tone}`} aria-label={flow.title} data-flow={flow.kind} data-state={flow.state}>
       <span className="k-sr-only" role="status" aria-live="polite">{summary}</span>
       <div className="k-sact-head">
-        {running ? (step && flow.steps.length > 1 ? <StepTrack step={flow.steps.indexOf(step)} count={flow.steps.length} small /> : <StepTrack step={tick % 3} small />) : <span className={`k-sact-mark ${tone}`} aria-hidden>{flow.state === "done" ? <Check /> : flow.state === "failed" ? <X /> : <Minus />}</span>}
+        {running ? (flow.steps.length > 1 ? <StepTrack step={flowStepAt(flow)} count={flow.steps.length} small /> : <StepTrack step={tick % 3} small />) : <span className={`k-sact-mark ${tone}`} aria-hidden>{flow.state === "done" ? <Check /> : flow.state === "failed" ? <X /> : <Minus />}</span>}
         <span className="k-sact-title">{flow.title}</span>
         {word && <span className={`k-word-sm k-tone-${flow.state === "done" ? "ok" : flow.state === "failed" ? "err" : "idle"}`}>{word}</span>}
         <span className="k-sact-time" aria-hidden title={t("servers.activity.timeTitle")}>{elapsed(took)}</span>

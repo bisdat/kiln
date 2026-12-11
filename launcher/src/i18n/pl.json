@@ -6792,11 +6792,11 @@
       "tasks": "Zadania",
       "tasksLabel": "Zadania: {label}",
       "clearFinished": "Wyczyść zakończone",
-      "stepOf": "Krok {n} z {count}: {label}",
-      "stepWaiting": "Czeka: {label}",
-      "stepFailed": "Krok {n} z {count} nie udał się: {label}",
-      "stepCanceled": "Krok {n} z {count} anulowano: {label}",
-      "stepsDone": "{label}: wszystkie kroki gotowe"
+      "stepOf": "Krok {n} z {count}",
+      "stepWaiting": "Czeka",
+      "stepFailed": "Krok {n} z {count} nie powiódł się",
+      "stepCanceled": "Krok {n} z {count} anulowany",
+      "stepsDone": "Wszystkie kroki gotowe"
     },
     "toast": {
       "times": " (×{count})",

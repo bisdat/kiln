@@ -6540,11 +6540,11 @@
       "tasks": "Attività",
       "tasksLabel": "Attività: {label}",
       "clearFinished": "Togli finite",
-      "stepOf": "Passaggio {n} di {count}: {label}",
-      "stepWaiting": "In attesa: {label}",
-      "stepFailed": "Passaggio {n} di {count} fallito: {label}",
-      "stepCanceled": "Passaggio {n} di {count} annullato: {label}",
-      "stepsDone": "{label}: tutti i passaggi finiti"
+      "stepOf": "Passaggio {n} di {count}",
+      "stepWaiting": "In attesa",
+      "stepFailed": "Passaggio {n} di {count} non riuscito",
+      "stepCanceled": "Passaggio {n} di {count} annullato",
+      "stepsDone": "Tutti i passaggi completati"
     },
     "toast": {
       "times": " ({count} volte)",

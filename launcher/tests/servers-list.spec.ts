@@ -104,21 +104,37 @@ test("the update banner updates Hollow Lab: stop, install, start again, each ste
   await expect(live).toContainText("1 of 3: Stop the server");
   await expect(banner).toContainText("Updating Hollow Lab, step 1 of 3: Stop the server.");
   await expect(live.locator(".k-steps-s .k-step")).toHaveCount(3);
-  // three steps: the track says which one runs, and the tooltip says the same
+  // three steps: the track is named after the step, says which one runs, and the tooltip (on a wrapper the screen reader
+  // skips, so the value is not read twice) says the same
   const track = live.getByRole("progressbar");
-  await expect(track).toHaveAttribute("aria-valuetext", "Step 1 of 3: Stop the server");
-  await expect(track).toHaveAttribute("title", "Step 1 of 3: Stop the server");
+  await expect(track).toHaveAttribute("aria-label", "Stop the server");
+  await expect(track).toHaveAttribute("aria-valuetext", "Step 1 of 3");
+  await expect(track).not.toHaveAttribute("title");
+  await expect(live.locator(".k-steps-tip")).toHaveAttribute("title", "Step 1 of 3");
   await expect(live.locator(".k-step")).toHaveClass([/active/, /^k-step$/, /^k-step$/]);
+  // the track takes no room of its own: the row's height, the track's size and its gap to the time stay from step to step
+  const place = async () => {
+    const [r, tr, tm] = await Promise.all([hollow.boundingBox(), track.boundingBox(), live.locator(".k-srow-time").boundingBox()]);
+    return { rowH: r!.height, trackW: tr!.width, trackH: tr!.height, gap: tm!.x - tr!.x - tr!.width };
+  };
+  const first = await place();
+  expect(first.trackH).toBe(5);
+  expect(first.trackW).toBe(36);
   await mock(page, "openGate", "u-stop");
   await expect(live).toContainText("2 of 3: Install Kiln 0.2.0-dev.30.4");
   await expect(live).toContainText("Updating");
   await expect(live.locator(".k-step.done")).toHaveCount(1);
-  await expect(track).toHaveAttribute("aria-valuetext", "Step 2 of 3: Install Kiln 0.2.0-dev.30.4");
+  await expect(track).toHaveAttribute("aria-valuetext", "Step 2 of 3");
+  await expect(track).toHaveAttribute("aria-label", "Install Kiln 0.2.0-dev.30.4");
+  expect(await place()).toEqual(first);
   await expect(banner).toContainText("step 2 of 3: Install Kiln 0.2.0-dev.30.4.");
   await shot(page, "4-update-running");
   await mock(page, "openGate", "u-deploy");
   await expect(live).toContainText("3 of 3: Start it again");
   await expect(live).toContainText("Starting");
+  await expect(track).toHaveAttribute("aria-valuetext", "Step 3 of 3");
+  await expect(live.locator(".k-step")).toHaveClass([/done/, /done/, /active/]);
+  expect(await place()).toEqual(first);
   await mock(page, "openGate", "u-start");
   await expect(hollow.getByText("Running", { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(banner).toHaveCount(0);

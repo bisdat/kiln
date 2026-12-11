@@ -5465,11 +5465,11 @@
       "tasks": "Задачи",
       "tasksLabel": "Задачи: {label}",
       "clearFinished": "Убрать завершённые",
-      "stepOf": "Шаг {n} из {count}: {label}",
-      "stepWaiting": "Ожидание: {label}",
-      "stepFailed": "Шаг {n} из {count} не выполнен: {label}",
-      "stepCanceled": "Шаг {n} из {count} отменён: {label}",
-      "stepsDone": "{label}: все шаги выполнены"
+      "stepOf": "Шаг {n} из {count}",
+      "stepWaiting": "Ожидание",
+      "stepFailed": "Шаг {n} из {count} не выполнен",
+      "stepCanceled": "Шаг {n} из {count} отменён",
+      "stepsDone": "Все шаги выполнены"
     },
     "toast": {
       "times": " (раз: {count})",

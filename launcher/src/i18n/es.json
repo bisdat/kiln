@@ -5253,11 +5253,11 @@
       "tasks": "Tareas",
       "tasksLabel": "Tareas: {label}",
       "clearFinished": "Borrar terminadas",
-      "stepOf": "Paso {n} de {count}: {label}",
-      "stepWaiting": "En espera: {label}",
-      "stepFailed": "Paso {n} de {count} falló: {label}",
-      "stepCanceled": "Paso {n} de {count} cancelado: {label}",
-      "stepsDone": "{label}: todos los pasos listos"
+      "stepOf": "Paso {n} de {count}",
+      "stepWaiting": "En espera",
+      "stepFailed": "Paso {n} de {count}: falló",
+      "stepCanceled": "Paso {n} de {count}: cancelado",
+      "stepsDone": "Todos los pasos listos"
     },
     "toast": {
       "times": " ({count} veces)",

@@ -51,7 +51,7 @@
 .k-wiz-step.running { background: var(--k-warm-1); }
 .k-wiz-step.pending, .k-wiz-step.skipped { opacity: .66; }
 .k-wiz-pip { display: flex; justify-content: center; align-items: center; height: 34px; }
-.k-wiz-pip .k-step { width: 22px; height: 6px; border-radius: 3px; }
+.k-wiz-pip .k-step { --k-step-x: 4px; --k-step-cross: var(--k-cross-4); width: 22px; height: 6px; border-radius: 3px; }
 .k-wiz-step-name { display: flex; flex-direction: column; min-width: 0; font-size: 17px; color: var(--k-text-0); }
 .k-wiz-step-name small { font-size: 14.5px; color: var(--k-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-wiz-step.running .k-wiz-step-name small { font-family: var(--k-font-mono); font-stretch: 90%; font-size: 14px; }
