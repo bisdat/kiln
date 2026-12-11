@@ -175,7 +175,8 @@ Combat.OnDamageCalculated((ref DamageCalculation h) => { if (Random.Shared.NextD
 - **Formula**: `Formula = (in AttributeFormulaInput i) => i.Value + 0.01 * i.Get(otherAttr)`, about 5 times a second on the
   server, clamped; must not throw or allocate.
 - **Effects** are yours, in Kiln's hooks: `Combat.OnDamageCalculated` (with the weapon), `Combat.OnRelease` (projectiles),
-  `Combat.OnCost` (mana/stamina), `Combat.OnRegen`, `ActionSpeed` (staffs, wands, bows).
+  `Combat.OnCost` (mana/stamina), `Combat.OnRegen`, `ActionSpeed` (`ActionKind.Staff`, `Wand`, `Bow`) from a
+  `ModAttributeChangedEvent` handler.
 - **Limits**: 256 mod attributes, 4096 entities with values at once; not a `Scaled*ImpactConfig` source nor `applyDamage`'s
   `damageScaleAttribute`; the game's Attributes screen cannot show it (the Kiln panel beside the character screen does).
 

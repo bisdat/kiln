@@ -122,13 +122,23 @@ An attribute is a number; mods give it meaning in Kiln's hooks, each a few lines
 
 | Effect | Hook |
 |---|---|
-| Damage: crits, bonus damage, "vs X", procs, by the weapon used | `Combat.OnDamageCalculated` (`DamageCalculation.Weapon`) |
+| Damage: crits, bonus damage, "vs X", procs, by the weapon used | `Combat.OnDamageCalculated` (`DamageCalculation.Weapon`, `Ammunition`, `Source`) |
 | More projectiles, spread (a mod's "multishot") | `Combat.OnRelease` |
 | Mana and stamina cost | `Combat.OnCost` |
 | Regeneration of health, stamina, mana | `Combat.OnRegen` |
-| Cast speed of staffs and wands, draw speed of bows | `ActionSpeed` (`ActionKind.Bow`, staffs and wands) from an `ModAttributeChangedEvent` handler |
+| Cast speed of staffs and wands, draw speed of bows | `ActionSpeed.Set(player, ActionKind.Staff, 1 + haste)` (and `ActionKind.Wand`, `ActionKind.Bow`) from a `ModAttributeChangedEvent` handler: replicated to Kiln clients for their prediction |
 
-See [combat.md](combat.md) for each hook.
+See [combat.md](combat.md) for each hook. A haste attribute, end to end:
+
+```csharp
+var haste = Attributes.Define("haste", new() { Format = AttributeFormat.Share, Min = -0.5, Max = 2 });
+Events.On<ModAttributeChangedEvent>(e =>
+{
+    if (e.Attribute != haste || !Players.IsPlayer(e.Entity)) return;
+    ActionSpeed.Set(e.Entity, ActionKind.Staff, 1 + e.Value);
+    ActionSpeed.Set(e.Entity, ActionKind.Wand, 1 + e.Value);
+});
+```
 
 ### Display
 - **The Kiln Attributes panel** (Kiln clients): the game's Attributes screen draws a fixed set of rows from a fixed struct, so
