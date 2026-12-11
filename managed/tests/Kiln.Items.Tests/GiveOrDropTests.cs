@@ -27,4 +27,13 @@ public sealed class GiveOrDropTests
         Assert.True(new GiveOrDropResult(R(ItemsStatus.Done, 10), 0, EntityId.None, null).Ok);
         Assert.False(new GiveOrDropResult(R(ItemsStatus.Refused, 0), 0, EntityId.None, "no").Ok);
     }
+
+    [Fact]
+    public void Its_display_name_is_never_empty()
+    {
+        // 0.2.0-dev.32.37 review: never-null DisplayName; an item no catalog knows still has Kiln's name for it
+        Assert.False(string.IsNullOrEmpty(new GiveOrDropResult(R(ItemsStatus.Done, 10), 0, EntityId.None, null).DisplayName));
+        var none = R(ItemsStatus.UnknownItem, 0) with { Item = ItemId.None };
+        Assert.Equal("Nothing", new GiveOrDropResult(none, 0, EntityId.None, "unknown").DisplayName);
+    }
 }

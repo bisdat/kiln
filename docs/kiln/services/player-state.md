@@ -86,9 +86,14 @@ if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Ca
   - `Ground`: the ray met nothing, so the point is the ground below the ray's end;
   - `Air`: there is no ground within 100 m below the end either, so the point is the ray's end.
 - `OnGround` is true for the first two. `Distance` is metres from the chest, `From` is the chest, `Aim` is the camera,
-  and `YawDegrees` is the heading from the player to the point.
+  and `YawDegrees` is the heading from the player to the point. `DisplayName` says it in words ("Surface, 12.1 m away").
 - **Null** means not known now. Either the entity is no player in game, its client sent no camera yet, or the ray
   was refused (`NotLoaded`, or the step's ray budget is spent). Ask again next step.
+- **Trust.** The camera is the one the player's client sends every step. A modified client can send any camera, so
+  the point can be one the player can't see, behind a wall from where they stand (the ray starts where the camera's line
+  passes nearest the chest). Where that matters, check the way yourself:
+  `Queries.VoxelLineOfSightBetween(aim.From, aim.Position)` ([queries.md](queries.md)). Blocks' `teleport` does that
+  by default (`sight: true`); a dig, a zone or a spawn at the aim does not.
 - **Limits.** Voxel rays see no creatures, props or players: a player who aims at a wolf gets the ground behind it.
   The rays are the overworld's (realm 0): in a place apart from it, such as the Cinder Vault a new character starts in,
   they answer `NotLoaded` and the point is null (lab, 0.2.0-dev.32.37).
@@ -118,7 +123,10 @@ Blocks have `teleport: { to: "respawn" }` ([blocks.md](../modding/blocks.md)).
 - `SceneId` is the record's id, `SpawnPoint` the entity, and `Position` where it stands.
 - **Null** means not known: no player in game with that entity, the record was not read (an older kiln.characters, a
   build without the record offset), or the spawn point is not in the server world now and was never seen there.
-- **Cost.** One pass over the world's spawn points every 5 s at most. Spawn points seen once are remembered by scene
+- **A game update.** The record offset is Kiln's (not captured from the game's code by sigdb): after an update that
+  moves it, the id read names no spawn point and the answer is null, so a recall does nothing rather than land
+  somewhere wrong. An offset that reads 0 would answer the start location.
+- **Cost.** One pass over the world's spawn points every 5 s at most (once a second for a scene id not seen yet). Spawn points seen once are remembered by scene
   id, so a far altar whose entity went away is still found.
 - Server, tick thread.
 - **Lab** (`mods/tests/aim-effects-test`, server 27235125, a new lab bot, 22 PASS):

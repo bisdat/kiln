@@ -19,3 +19,4 @@ override Kiln.GiveOrDropResult.ToString() -> string!
 static Kiln.GiveOrDropResult.operator !=(Kiln.GiveOrDropResult? left, Kiln.GiveOrDropResult? right) -> bool
 static Kiln.GiveOrDropResult.operator ==(Kiln.GiveOrDropResult? left, Kiln.GiveOrDropResult? right) -> bool
 static Kiln.Items.GiveOrDrop(Kiln.EntityId target, Kiln.ItemId item, int count = 1, Kiln.Gear? gear = null, Kiln.GiveOptions options = Kiln.GiveOptions.None) -> System.Threading.Tasks.Task<Kiln.GiveOrDropResult!>!
+Kiln.GiveOrDropResult.DisplayName.get -> string!

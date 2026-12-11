@@ -57,6 +57,10 @@ public sealed class PlayerAimPointTests
         Assert.Equal(aim.YawDegrees, new AimTarget(new WorldPosition(0, -5, 0), AimTargetKind.Ground, 5, aim, from).YawDegrees, 3);
         Assert.True(new AimTarget(from, AimTargetKind.Surface, 0, aim, from).OnGround);
         Assert.False(new AimTarget(from, AimTargetKind.Air, 0, aim, from).OnGround);
+        // never-null DisplayName (0.2.0-dev.32.37 review)
+        Assert.Equal("Surface, 12.1 m away", new AimTarget(from, AimTargetKind.Surface, 12.06, aim, from).DisplayName);
+        Assert.Equal("Air, 50.0 m away", new AimTarget(from, AimTargetKind.Air, 50, aim, from).DisplayName);
+        Assert.Equal("Aim point, 1.0 m away", new AimTarget(from, (AimTargetKind)9, 1, aim, from).DisplayName);
     }
 
     [Fact]

@@ -264,3 +264,4 @@ override Kiln.RespawnPoint.ToString() -> string!
 static Kiln.Players.RespawnPointOf(Kiln.EntityId player) -> Kiln.RespawnPoint?
 static Kiln.RespawnPoint.operator !=(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool
 static Kiln.RespawnPoint.operator ==(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool
+Kiln.AimTarget.DisplayName.get -> string!

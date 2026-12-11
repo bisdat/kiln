@@ -85,12 +85,14 @@ public static partial class Players
         lock (RespawnGate) return SpawnPoints.Select(kv => (kv.Value.Scene, kv.Value.Kind, new EntityId(kv.Key), kv.Value.At)).ToList();
     }
 
+    // A pass every 5 s at most; a forced one (a scene id not seen yet) once a second at most, so an id that names no spawn
+    // point in the world (a far altar, or a record offset a game update moved) does not cost a full pass every call.
     private static void ScanSpawnPoints(bool force)
     {
         var now = Environment.TickCount64;
         lock (RespawnGate)
         {
-            if (!force && _spawnPointsScanned is { } last && now - last < 5000) return;
+            if (_spawnPointsScanned is { } last && now - last < (force ? 1000 : 5000)) return;
             _spawnPointsScanned = now;
         }
         foreach (var e in World.Find("PlayerSpawnPoint"))

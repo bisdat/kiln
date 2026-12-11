@@ -31,6 +31,15 @@ public sealed record AimTarget(WorldPosition Position, AimTargetKind Kind, doubl
     /// (<see cref="AimTargetKind.Air"/> is not).</summary>
     public bool OnGround => Kind != AimTargetKind.Air;
 
+    /// <summary>The point in words, never null or empty: what it is and how far, e.g. "Surface, 12.1 m away".</summary>
+    public string DisplayName => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Kind switch
+    {
+        AimTargetKind.Surface => "Surface",
+        AimTargetKind.Ground => "Ground",
+        AimTargetKind.Air => "Air",
+        _ => "Aim point",
+    }}, {Distance:0.0} m away");
+
     /// <summary>The heading from the player to the point, in degrees about +Y (0 = +Z, 90 = +X, 0..360), counted as
     /// <c>EntityTransform.YawDegrees</c> counts an entity's; the camera's heading when the point is straight above or below.</summary>
     public float YawDegrees

@@ -1267,13 +1267,20 @@ inside a world program). It is Kiln's own synchronous native, registered by the 
 - **The cache.** The rays are cast in Pre, on the tick thread, and kept per player. The native reads that answer
   inside the call (job thread, no ray). Nothing is cast until a block that places at the aim is compiled or a program
   first calls the native. After that:
-  - a player whose aim a program asked for in the last 2 s is refreshed every step;
+  - a player whose aim a program asked for in the last 2 s is refreshed every step; when the budget below does not
+    reach them all (more than two such players with four ranges), they take turns from where the last step stopped;
   - every other player in game is refreshed in turn, two a step;
   - an answer is at most one step old for a player in use, and never older than 1 s;
+  - an answer of a player who now stands more than 8 m from where it was cast (a teleport, a respawn) is dropped;
   - one view ray per player covers the longest range asked for, plus a ground ray for each shorter range the view
     passes (the last four ranges asked for are kept);
   - the cache casts at most 12 rays a step, out of the step's shared 64.
 - **The first call.** A call for a range nobody asked for before answers 0 until the next step casts it.
+- **The point is the client's camera** ([Trust](player-state.md#aim-point-since-020-dev3237)): a modified client can aim
+  through a wall. A program that must not reach past one checks the way itself; Kiln's block teleports do (`sight`).
+- **Only Kiln's.** No mod registers, declares or takes off a `kiln.*` native, nor a name whose FNV-1a-32 equals
+  `kiln.AimPoint`'s (such a collision is easy to make): `Natives.Register`, `RegisterSync`, `Declare` and `DeclareTyped`
+  throw `ArgumentException`, and the core refuses it too (lint KL514 for an `impact/natives.json` entry).
 - **Lab** (`mods/tests/aim-effects-test`, server 27235125): `Kiln's native kiln.AimPoint (0x2c49225a, argc 4)
   registered`, `Live`. A zone at the aim stood at the bot's aim point, exactly. An effect at the aim with a teleport
   to its place moved the bot 14.9 m, to 0.17 m from the aim.

@@ -12,6 +12,9 @@ public sealed record GiveOrDropResult(ItemsResult Given, int Dropped, EntityId D
 {
     /// <summary>Every one requested arrived: given, or dropped.</summary>
     public bool Ok => Reason is null;
+
+    /// <summary>The item's name, never null or empty (the game's name, or Kiln's name for an item it does not know).</summary>
+    public string DisplayName => Given.Item.IsNone ? DisplayNames.NoItem : ItemNames.Of(Given.Item).Name;
 }
 
 public static partial class Items
@@ -19,6 +22,8 @@ public static partial class Items
     /// <summary>Gives <paramref name="count"/> x <paramref name="item"/> to <paramref name="target"/> as
     /// <see cref="Give(EntityId, ItemId, int, Gear?, GiveOptions, SlotId?)"/> does; what does not fit (a full inventory) drops at
     /// the target's feet as the game's own loose pickup (<c>Spawn.Item</c>, collected like loot, not saved by the game).
+    /// Whatever the count, one call drops at most one pickup entity (it holds the whole rest, at most 65535), so a call
+    /// never floods the world with entities; a mod that calls it every step makes one pickup a step.
     /// Since 0.2.0-dev.32.37. Tick thread; the task completes on the tick thread.</summary>
     /// <param name="target">Whose inventory receives it: a player, a chest, a villager.</param>
     /// <param name="item">The item.</param>
