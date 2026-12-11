@@ -642,7 +642,7 @@
         },
         "leech": {
           "type": "object",
-          "description": "Shares of the damage the triggering hit actually dealt that the caster gets back (0.25: a quarter), as the game's leech perks: in an onHit or onKill of a weapon, armour, perk or talent. Since 0.2.0-dev.32.37.",
+          "description": "Shares of the damage the triggering hit actually dealt that the caster gets back (0.25: a quarter), as the game's leech perks: in an onHit or onKill of a weapon, armour, perk or talent (in a spell: kiln lint KL341; for a spell's own hits, the C# recipe \"Leech from code\" in docs/kiln/modding/blocks.md). Since 0.2.0-dev.32.37.",
           "properties": {
             "health": { "type": "number", "minimum": 0 },
             "mana": { "type": "number", "minimum": 0 },
