@@ -1040,3 +1040,32 @@ static readonly Kiln.GameAttributes.WetDurationReduction -> Kiln.AttributeId
 ~const Kiln.GameAttributes.Guids.WetDurationReduction = "0a52c4b7-777c-4022-a258-ccdab4d15848" -> string
 ~override Kiln.AttributeId.Equals(object obj) -> bool
 ~override Kiln.BuffId.Equals(object obj) -> bool
+Kiln.Color
+Kiln.Color.A.get -> byte
+Kiln.Color.A.init -> void
+Kiln.Color.B.get -> byte
+Kiln.Color.B.init -> void
+Kiln.Color.Color() -> void
+Kiln.Color.Color(byte R, byte G, byte B, byte A = 255) -> void
+Kiln.Color.Deconstruct(out byte R, out byte G, out byte B, out byte A) -> void
+Kiln.Color.Equals(Kiln.Color other) -> bool
+Kiln.Color.G.get -> byte
+Kiln.Color.G.init -> void
+Kiln.Color.R.get -> byte
+Kiln.Color.R.init -> void
+Kiln.Color.Rgba.get -> uint
+Kiln.Color.WithAlpha(byte a) -> Kiln.Color
+override Kiln.Color.GetHashCode() -> int
+static Kiln.Color.FromRgba(uint rgba) -> Kiln.Color
+static Kiln.Color.operator !=(Kiln.Color left, Kiln.Color right) -> bool
+static Kiln.Color.operator ==(Kiln.Color left, Kiln.Color right) -> bool
+static readonly Kiln.Color.Black -> Kiln.Color
+static readonly Kiln.Color.Cyan -> Kiln.Color
+static readonly Kiln.Color.Gray -> Kiln.Color
+static readonly Kiln.Color.Green -> Kiln.Color
+static readonly Kiln.Color.Orange -> Kiln.Color
+static readonly Kiln.Color.Red -> Kiln.Color
+static readonly Kiln.Color.White -> Kiln.Color
+static readonly Kiln.Color.Yellow -> Kiln.Color
+~override Kiln.Color.Equals(object obj) -> bool
+~override Kiln.Color.ToString() -> string

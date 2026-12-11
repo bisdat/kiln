@@ -832,7 +832,7 @@
         "value": {
           "type": "string",
           "pattern": "^\\s*-?[0-9]+(\\.[0-9]+)?\\s*(%|s)?\\s*$",
-          "description": "The number the tooltip shows in front of the name: \"5%\", \"12\", \"2.5\", \"8s\". Default: what one modifies entry or one on-hit effect's chance says."
+          "description": "The number the tooltip shows in front of the name: \"5%\", \"12\", \"2.5\", \"8s\". Default: no number (since 0.2.0-dev.32.37 Kiln guesses none from modifies or a chance; kiln lint KL342)."
         },
         "icon": { "type": "string", "minLength": 1, "anyOf": [ { "$ref": "#/$defs/iconPng" }, { "not": { "pattern": "\\.[pP][nN][gG]$" } } ], "x-kiln-message": "a game perk, or a PNG in the mod's folder by a path relative to it (no full path, no '..')", "description": "A game perk, whose icon it takes, or a PNG in the mod's folder (square, 256x256 as the game's; then clients \"mod\")." },
         "modifies": { "$ref": "#/$defs/status/properties/modifies" },

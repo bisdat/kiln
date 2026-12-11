@@ -227,7 +227,7 @@ Full guide: `docs/kiln/services/attributes.md` ("Mods' own attributes"). Kiln.Co
 
 ```csharp
 var echo = Attributes.Define("spell-echo", new() { DisplayName = "Spell Echo", Format = AttributeFormat.Percent, Max = 1 });
-var ring = Blocks.Define("echo-ring", new PerkBlock { Name = "Echoing", Modifies = { [Stat.Of(echo)] = 0.15 } });
+var ring = Blocks.Define("echo-ring", new PerkBlock { Name = "Echoing", Value = "15%", Modifies = { [Stat.Of(echo)] = 0.15 } });
 Combat.OnDamageCalculated((ref DamageCalculation h) => { if (Random.Shared.NextDouble() < echo.Get(h.Attacker)) h.Amount *= 2; });
 ```
 

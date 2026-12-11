@@ -362,7 +362,7 @@ An enhancement in an item's `Perks`. The game's rule applies: it runs while the 
 var edge = Blocks.Define("frost-edge-perk", new PerkBlock { Name = "Frost Edge", Value = "5%", OnHit = [new EffectBlock { Chance = 0.05, Applies = chilled }] });
 Blocks.Define("glacier", new WeaponBlock { Name = "Glacier", Class = WeaponClass.Sword, Perks = [edge] });
 ```
-`Modifies`, `OnHit`, `OnKill`, `OnHitTaken`, `Description` (yours, what several `Modifies` entries say, or none: never the text of the game perk it starts from). `Value` is the number in front of its name in the tooltip (`"5%"`, `"12"`, `"2.5"`, `"8s"`); left out, it is what one `Modifies` entry or one on-hit effect's `Chance` says. `Icon` takes a game perk's icon, or a PNG in the mod's folder by the status icon's route.
+`Modifies`, `OnHit`, `OnKill`, `OnHitTaken`, `Description` (yours, what several `Modifies` entries say, or none: never the text of the game perk it starts from). `Value` is the number in front of its name in the tooltip (`"5%"`, `"12"`, `"2.5"`, `"8s"`); left out, there is none. Since 0.2.0-dev.32.37 Kiln no longer takes it from one `Modifies` entry or one on-hit `Chance` (a mod attribute used as a code, 8, showed as "+800%"): say it, and `kiln lint` warns ([KL342](lint.md#kl342-perk-value)) about a perk with a stat or a chance and no `Value`. `Icon` takes a game perk's icon, or a PNG in the mod's folder by the status icon's route.
 
 ## Talents
 A `TalentBlock` is a node: in a tree of its own, or in the game's tree with `Game`. `Cost` per level, `MaxLevel`, `Requires`, `Modifies` (per level), `OnHit`, `OnKill`, `OnHitTaken`, `Keeps` a status, `OnStart`, and `Unlocks` an ability only those with it can cast.
@@ -534,6 +534,40 @@ An affix's and an affix pool's id is `"mod:name"` itself, as rolled items keep i
 To rename a block, keep the oldest name in `Was`: `Blocks.Define("frostlance", new SpellBlock { Was = "frostbolt", ... })`. Nothing in a save notices.
 
 A rename without `Was` makes a new item, and what the world holds of the old one stays as `[Missing: mod:item]`, so nothing is lost. Kiln logs a warning naming the old block, and `kiln blocks list` shows it.
+
+## When a mod's blocks are there
+`Blocks.Find(name, mod)` gives a block's handle: its `Id` (an item's, a status's), `Guid`, `GameName`, and for a spell
+(`SpellHandle`) its eternal twin's item (`Eternal.Id`). The ids follow from the mod and the name, so a handle never changes
+while the process runs. Since 0.2.0-dev.32.37:
+
+| Moment | Your own blocks | Another mod's blocks |
+|---|---|---|
+| `OnBoot` | the ones `BootDefinitions` staged | committed boot definitions |
+| `OnLoad` (tick thread) | defined in code: from the `Define` on. In your `blocks/*.json`: `Find` compiles the one you ask for, then and there, as a block that names it would (your other data-file blocks wait for the data pass, after your code defined what they name) | a mod loaded before yours (a dependency): all of it, as your `Find` compiles the data files of the mods loaded before yours first, in load order. A mod loaded after yours: nothing yet |
+| the data pass (a tick or so after the mods load) | every `blocks/*.json` block | the same |
+| `Content.OnReady` (`ContentReadyEvent`) | all of them: Kiln compiles every loaded mod's data files before the first ready handler | all of them |
+| a game job thread (`SpellEvents`, `Combat.OnRelease`, an impact native) | what is there already: read without a lock, nothing compiled; pass the mod id | the same |
+
+So look your blocks up in `OnLoad` or `Content.OnReady` and keep the handles in fields, then read the fields from any thread:
+```csharp
+private static uint _recall, _recallEternal;
+private static readonly ConcurrentDictionary<EntityId, bool> Recalled = new();  // job threads write it at once
+
+public override void OnLoad()
+{
+    var recall = (SpellHandle)Blocks.Find("word-of-recall")!;       // a blocks/*.json spell: compiled now if the data pass has not
+    (_recall, _recallEternal) = (recall.Id, recall.Eternal!.Id);
+    SpellEvents.OnCast((ref SpellCastEvent e) =>                     // a job thread: fields only, or Find with the mod id
+    {
+        if (e.Spell.Value == _recall || e.Spell.Value == _recallEternal) Recalled[e.Caster] = true;
+    });
+}
+```
+`Find` never throws. It answers null for a name the mod does not have; a name of the mod's data files asked off the tick
+thread before they compiled, or a look-up with no mod id outside a mod's code (a job thread has no calling mod), is logged
+once per name as a warning that says why. The game data a block makes (`Content.Items.Get(handle.GameName)`, a clone's fields) is registered
+a few steps after content is ready ([services/content.md](../services/content.md)); the handle and its ids are not.
+Which thread runs which handler: [events.md](../events.md#which-thread-runs-a-handler).
 
 ## When something is wrong
 | When | What |

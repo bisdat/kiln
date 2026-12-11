@@ -17,8 +17,8 @@ public sealed partial class BlocksAbilitiesTestMod
         // ---- perks
         var hit = Blocks.Define("perk-hit", new PerkBlock { Name = "Frost Edge", Description = "Hits bite with cold.", Value = "5%", OnHit = [burst, new EffectBlock { Applies = mark }] });
         var might = Blocks.Define("perk-might", new PerkBlock { Name = "Might", Modifies = { [Stat.Strength] = 5 } });
-        Blocks.Define("perk-swift", new PerkBlock { Name = "Swift", Modifies = { [Stat.MoveSpeed] = 0.1 } });
-        Blocks.Define("perk-chance", new PerkBlock { Name = "Chance", OnHit = [new EffectBlock { Chance = 0.3, Damage = Damage.Ice(1) }] });
+        Blocks.Define("perk-swift", new PerkBlock { Name = "Swift", Value = "10%", Modifies = { [Stat.MoveSpeed] = 0.1 } });
+        Blocks.Define("perk-chance", new PerkBlock { Name = "Chance", Value = "30%", OnHit = [new EffectBlock { Chance = 0.3, Damage = Damage.Ice(1) }] });
         Blocks.Define("perk-quiet", new PerkBlock { Name = "Quiet", OnKill = [new EffectBlock { Heal = 1 }, new EffectBlock { Heal = 2 }] });
         Blocks.Define("perk-icon", new PerkBlock { Name = "Icon", Icon = "Perk_Damage_Ice", OnKill = [new EffectBlock { Heal = 1 }] });
         // 06c S6: a perk whose hit effect runs a native first: it sees the hit's attackMod and changes it before the effect's damage

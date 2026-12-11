@@ -755,6 +755,15 @@ blocks/spells.json:5:24: error KL341: spell "inline": leech gives back a share o
 ```
 Fix: move the leech to a perk the spell grants, or leech from code ([Leech from code](blocks.md#effects)).
 
+### KL342 perk-value
+Warning. A perk (the `perks` section of a blocks file, or an inline perk in a block's `perks` list) that changes a stat (`modifies`)
+or has an on-hit chance and no `value`. Since 0.2.0-dev.32.37 the tooltip's number is the perk's `value` or nothing: Kiln no
+longer takes it from a single `modifies` entry or chance, which showed a mod attribute used as a code (8) as "+800%".
+```text
+blocks/perks.json:3:9: warning KL342: perk "purge" changes a stat and has no value: its tooltip shows no number (Kiln guesses none since 0.2.0-dev.32.37); say what players read, "value": "5%", "12", "2.5" or "8s"
+```
+Fix: add the number players should read (`"value": "40"`, `"10%"`, `"8s"`), or turn the rule off for a perk with no number to show.
+
 ## KL35x: mod values (mod-values/*.json)
 What [Kiln.ModValues](schemas/kiln-mod-values.md) refuses when it loads a mod's value definitions, beyond what the schema says.
 A refused definition is not made: code that reads or changes that value gets a definition error. KL356 is a warning about

@@ -301,7 +301,7 @@ internal static class BlockJson
             finally
             {
                 mod.Compiling.Remove(name);
-                mod.Pending.Remove(name);
+                mod.Pending.TryRemove(name, out _);
             }
         }
         return n;
@@ -395,7 +395,31 @@ internal static class BlocksStartup
     }
     private static readonly object Gate = new();
 
-    static BlocksStartup() => Touch();
+    static BlocksStartup()
+    {
+        Touch();
+        Content.BeforeReady += BeforeReady;
+    }
+
+    /// <summary>Content is ready (Kiln.Content, before its ready handlers and the missing-content pass): every loaded mod's data files are
+    /// compiled now if the data pass has not reached them, so a mod's <c>Content.OnReady</c> handler finds its own blocks
+    /// (<see cref="Blocks.Find"/>), and their items are defined before the world's missing items are looked for. Tick thread.</summary>
+    internal static void BeforeReady()
+    {
+        try
+        {
+            // a mod unloaded and loaded again since the last pass (no ModReloadedEvent yet): its new load's files, not the old load's
+            foreach (var m in Mods.All)
+                if (m.IsLoaded) FollowLoad(m);
+            CompileLoaded();
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: compiling the data files before content ready stopped: {e.Message} (the data pass goes on)");
+        }
+        foreach (var m in Mods.All)
+            if (m.IsLoaded) BootHandles.Warm(m.Id);
+    }
 
     public static void Touch()
     {
@@ -441,6 +465,7 @@ internal static class BlocksStartup
             {
                 NpcBodies.ModLoaded(m.Id);
                 FollowLoad(m);
+                BootHandles.Warm(m.Id);  // a look-up off the tick thread reads the map built here (Blocks.Find)
             }
             else if (m.State != ModState.Pending)
             {
@@ -488,9 +513,11 @@ internal static class BlocksStartup
     /// <summary>Compiles the data files of every loaded mod not done yet, one mod after the other: marked done, then compiled (a mod whose
     /// files throw stops the pass there, as it always did). Reporting can never come before or prevent a compile: the count is best
     /// effort under every failure (then the step has no total).</summary>
-    internal static void CompileLoaded()
+    /// <param name="except">A mod left for a later pass (<see cref="Blocks.Find"/> in that mod's <c>OnLoad</c>: its own files compile by name
+    /// then, the rest at the data pass, after its code defined what they name).</param>
+    internal static void CompileLoaded(string? except = null)
     {
-        if (!Mods.All.Any(Due)) return;
+        if (!Mods.All.Any(m => Due(m) && m.Id != except)) return;
         if (!_counted)
         {
             _counted = true;
@@ -507,7 +534,7 @@ internal static class BlocksStartup
         {
             foreach (var m in Mods.All)
             {
-                if (!Due(m)) continue;
+                if (!Due(m) || m.Id == except) continue;
                 Done.Add(m.Id);
                 DoneLoads[m.Id] = LoadOf(m);
                 var mod = Blocks.ModFor(m.Id, () => BlocksBridge.ServiceOwner($"blocks:{m.Id}"));

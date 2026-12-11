@@ -1,0 +1,9 @@
+{
+  "id": "blocks-find-base",
+  "name": "Blocks.Find lab test: a dependency of data only",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "side": "server",
+  "clients": "kiln",
+  "description": "Lab only (0.2.0-dev.32.37): a data-only mod whose blocks/*.json status blocks-find-test's spell names (a dependency's data-file block, compiled before the dependent's OnLoad asks for its own)."
+}

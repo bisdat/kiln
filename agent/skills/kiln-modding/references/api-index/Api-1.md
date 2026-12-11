@@ -208,6 +208,29 @@ enum: Server, Client
 
 ## ClientOnlyAttribute — Works on a game client only.
 
+## Color `upcoming` — An RGBA colour.
+- `Color()`
+- `Color(byte R, byte G, byte B, byte A = 255)`
+- `A { get; init; } -> byte` — Alpha (opacity), 0 to 255.
+- `B { get; init; } -> byte` — Blue, 0 to 255.
+- `static readonly Black -> Color` — Black.
+- `static readonly Cyan -> Color` — A light cyan.
+- `Deconstruct(out byte R, out byte G, out byte B, out byte A) -> void`
+- `Equals(Color other) -> bool`
+- `static FromRgba(uint rgba) -> Color` — The colour from a value packed as `0xRRGGBBAA` (`Color.Rgba`).
+- `G { get; init; } -> byte` — Green, 0 to 255.
+- `static readonly Gray -> Color` — A light grey.
+- `static readonly Green -> Color` — A soft green.
+- `static operator !=(Color left, Color right) -> bool`
+- `static operator ==(Color left, Color right) -> bool`
+- `static readonly Orange -> Color` — An orange.
+- `R { get; init; } -> byte` — Red, 0 to 255.
+- `static readonly Red -> Color` — A soft red.
+- `Rgba { get; } -> uint` — The colour packed as `0xRRGGBBAA`.
+- `static readonly White -> Color` — White.
+- `WithAlpha(byte a) -> Color` — The same colour with alpha `a` (0 to 255).
+- `static readonly Yellow -> Color` — A soft yellow.
+
 ## CommentAttribute — Text written above a config entry or section (several lines: use \n).
 - `CommentAttribute(string text)`
 - `Text { get; } -> string` — The text; several lines separated by `\n`.

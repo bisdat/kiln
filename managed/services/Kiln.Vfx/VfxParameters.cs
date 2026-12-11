@@ -117,7 +117,8 @@ public static unsafe class VfxCarried
     public static int SetParameter(GameDataEntry template, string name, Color value) => SetParameters(template, new VfxParams().Set(name, value));
 
     /// <summary>Tints a template's VFX: its <see cref="VfxLayout.TintParameter"/>, the parameter named <c>color</c> or else its first colour.
-    /// A Kiln VFX's <c>color</c> multiplies what its block says; a game VFX's colour is the colour it draws with.</summary>
+    /// A Kiln VFX's <c>color</c> multiplies what its block says; a game VFX's colour is the colour it draws with. <see cref="Color"/> is Kiln.Api's
+    /// (since 0.2.0-dev.32.37), so a tint asks for no Ui service in <c>KilnServices</c>.</summary>
     /// <exception cref="InvalidOperationException">As <see cref="SetParameters(GameDataEntry, VfxParams)"/>, or the VFX has no colour.</exception>
     [TickThreadOnly]
     [RequiresCapability("kiln.gamedata")]

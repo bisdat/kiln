@@ -1,0 +1,11 @@
+{
+  "id": "blocks-find-test",
+  "name": "Blocks.Find lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "BlocksFindTest.dll",
+  "side": "server",
+  "clients": "kiln",
+  "dependencies": { "blocks-find-base": "*" },
+  "description": "Lab only (0.2.0-dev.32.37): Blocks.Find of the mod's own blocks/*.json spell in OnLoad (before the data pass; its dependency's status compiled first), from a thread that is not the tick thread, and in Content.OnReady; the game data its handle names. Prints 'blocks-find-test: PASS|FAIL|INFO ...' and 'blocks-find-test: done' to kiln.log, player-free."
+}

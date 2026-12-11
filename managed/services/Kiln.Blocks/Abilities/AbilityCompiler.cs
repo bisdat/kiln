@@ -294,12 +294,11 @@ internal static partial class Compiler
         if (string.IsNullOrEmpty(description)) fields["description"] = BlockIds.Derive(mod, "text", $"{key}.perk.description").ToString();
         low.Clone("perks", guid, game, PerkStarter, fields, p.Name, string.IsNullOrEmpty(description) ? null : description);
 
-        // The number in front of its name in a tooltip, and nothing of the starter's.
+        // The number in front of its name in a tooltip: the block's Value, else none, and nothing of the starter's. Since 0.2.0-dev.32.37
+        // nothing is guessed from Modifies or a chance: a single entry's number is not always what players should read (a mod attribute
+        // that is a code, "+800%"). kiln lint KL342 says when a perk with a number has no value.
         var rows = new JsonArray();
         if (p.Value is { Length: > 0 } text) rows.Add(ParseValue(ctx, text));
-        else if (p.Modifies.Count == 1 && p.Modifies.First() is var (stat, value))
-            rows.Add(stat.Whole ? ValueRow("Normal", (int)value) : ValueRow("Percentage", (int)Math.Round(value * 100)));
-        else if (onHit.Count == 1 && ctx.Effect(onHit[0], "onHit[0]").Chance is { } chance) rows.Add(ValueRow("Percentage", (int)Math.Round(chance * 100)));
         var rules = new JsonObject { ["uiValues"] = rows };
         low.Json["perkRules"] = rules.DeepClone();
         low.AfterCommit(() => BlockRuntime.AddRules(ctx.Mod, "perks", game, rules));

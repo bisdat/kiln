@@ -91,6 +91,25 @@ public sealed class ServicesTests
     }
 
     [Fact]
+    public async Task Color_is_core_and_a_tint_asks_for_no_Ui_service()
+    {
+        // Kiln.Color is Kiln.Api's since 0.2.0-dev.32.37 (it was Kiln.Ui's): VfxCarried.Tint under Vfx alone raised KILN108 for Ui (More Spells)
+        const string tint = """
+            public sealed class M : Mod
+            {
+                public override void OnLoad()
+                {
+                    var c = new Color(255, 64, 64).WithAlpha(200);
+                    _ = VfxCarried.Tint(new EntityId(3), Color.Red);
+                    _ = c.Rgba;
+                }
+            }
+            """;
+        Ids(await Run(A, tint, Props(("KilnServicesList", "Vfx"))));
+        Assert.Equal("Kiln.Api", typeof(Color).Assembly.GetName().Name);
+    }
+
+    [Fact]
     public async Task Stations_names_the_stations_part_of_Kiln_Blocks()
     {
         // KilnServices "Stations" (0.2.0-dev.29.15): Stations and Bases without Blocks' defaults (side both, clients kiln)

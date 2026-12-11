@@ -1163,6 +1163,31 @@ fn a_leech_in_a_spell_is_refused_and_names_the_recipe() {
     assert!(leech.iter().any(|d| d.message.contains("effect \"drain\"")), "{}", report.to_text());
 }
 
+/// 0.2.0-dev.32.37: a perk with a stat or an on-hit chance and no value is KL342 (its tooltip shows no number: Kiln guesses none), in the
+/// "perks" section and inline in a block's "perks" list; a perk with a value, or with nothing to number, is fine.
+#[test]
+fn a_perk_with_a_number_and_no_value_is_warned() {
+    let d = tmp("perk-value");
+    std::fs::create_dir_all(d.join("blocks")).unwrap();
+    std::fs::write(d.join("kiln.mod.json"), r#"{"id":"perk-value","version":"1.0.0","apiVersion":"0.2.0","side":"server"}"#).unwrap();
+    std::fs::write(d.join("blocks/perks.json"), r#"{"format":1,
+      "perks":{
+        "purge":{"name":"Purge","modifies":{"0c7b5b67-faa3-5138-b8f3-2ea12fd7d75f":8}},
+        "edge":{"name":"Edge","onHit":[{"chance":0.25,"damage":{"ice":1}}]},
+        "told":{"name":"Told","value":"10","modifies":{"strength":3}},
+        "wildfire":{"name":"Wildfire","onKill":[{"heal":1}]}
+      },
+      "weapons":{"sword":{"name":"Sword","class":"sword","perks":["told",{"name":"Inline Might","modifies":{"strength":5}}]}}
+    }"#).unwrap();
+    let report = run(&[d], &opts());
+    let perks: Vec<_> = report.diagnostics.iter().filter(|d| d.code == "KL342").collect();
+    assert_eq!(perks.len(), 3, "{}", report.to_text());
+    assert!(perks.iter().all(|d| d.severity == Severity::Warning), "{}", report.to_text());
+    assert!(perks.iter().any(|d| d.message.contains("perk \"purge\" changes a stat")), "{}", report.to_text());
+    assert!(perks.iter().any(|d| d.message.contains("perk \"edge\" has an on-hit chance")), "{}", report.to_text());
+    assert!(perks.iter().any(|d| d.message.contains("perk \"Inline Might\"")), "{}", report.to_text());
+}
+
 /// 0.2.0-dev.32.37: a mod's native whose FNV-1a-32 is kiln.AimPoint's ("spoof.XxHpgN7") is KL514: Kiln refuses to register it.
 #[test]
 fn a_native_with_a_kiln_natives_hash_is_refused() {

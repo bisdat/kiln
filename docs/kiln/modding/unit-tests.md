@@ -368,6 +368,14 @@ false)`; the fake then answers as the native service does without it. The table 
   `kiln.ImpactNatives.Calls` records each call. Not modelled: the programs' code, program registration, instances,
   attributes, sequences, buffs, `Natives.Register`'s suspending natives, the watchdog and the 0.2 ms budget (the other
   kiln.abilities rows are offline).
+- **A `NativeContext` of your own** (`FakeNativeContext`, since 0.2.0-dev.32.37) <a id="fake-native-context"></a>. To call an
+  `[ImpactNative]` method straight from a plain unit test, with no harness: `using var ctx = new FakeNativeContext(self,
+  impactId: 7, program: 0x7a120ee8, site: 3);` then `MyNatives.OnHit(ctx.Context, target, ref attackMod)`. `Self`,
+  `ImpactId`, `Program` and `Site` are settable between calls (another instance: `ctx.ImpactId = 8`); a default
+  `NativeContext` has no call behind it and throws on any of them. `ctx.Context.Post` goes to `Owner`'s scheduler (a
+  harness mod's `ModHandle.Context`), else it is dropped. What reads the world through the call answers as with the ECS
+  bridge off (`Root` is `EntityId.None`, `TryRead` and `TryWrite` false): for those, and for typed arguments and
+  attachments, make the call through `kiln.ImpactNatives.Call`. Use the context while the fake is alive; any thread.
 - **The game's inventory slots** (`kiln.UiInventory`, since 0.2.0-dev.30) <a id="inventory-slots"></a>. Ui.Inventory's own
   code runs on the kit's kiln.ui.inventory, so a mod's slot clicks and marks are tested offline. The test draws what the
   game would: `kiln.UiInventory.Draw(HudScreen.StorageChest, new FakeInventorySlot(Item: 0xAA, ItemEntity: 900, Holder:

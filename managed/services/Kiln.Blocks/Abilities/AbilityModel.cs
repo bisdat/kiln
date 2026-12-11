@@ -242,7 +242,9 @@ public sealed record PerkBlock : IBlock, ITweakable
     public required string Name { get; init; }
     /// <summary>The perk's description in its tooltip. Null: the stats <see cref="Modifies"/> changes when it has more than one, else none (not the starter's text).</summary>
     public string? Description { get; init; }
-    /// <summary>The number the tooltip shows in front of the name: <c>"5%"</c>, <c>"12"</c>, <c>"2.5"</c>, <c>"8s"</c>. Null: what a single <see cref="Modifies"/> entry or a single on-hit effect's chance says, else none.</summary>
+    /// <summary>The number the tooltip shows in front of the name: <c>"5%"</c>, <c>"12"</c>, <c>"2.5"</c>, <c>"8s"</c>. Null or empty: no number
+    /// (since 0.2.0-dev.32.37; before, a single <see cref="Modifies"/> entry's or on-hit chance's number was shown, which for a mod attribute
+    /// could be any number, such as "+800%"). <c>kiln lint</c> warns (KL342) about a perk that changes a stat or has a chance and no value.</summary>
     public string? Value { get; init; }
     /// <summary>The icon, when it is not the starter's: a <c>GamePerks</c> constant, whose icon it takes, or a PNG in the mod's folder
     /// (<c>"icons/frost-edge.png"</c>, square, 256x256 as the game's; then <c>clients: mod</c>).</summary>

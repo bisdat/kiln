@@ -1094,13 +1094,15 @@ uint32_t KILN_CALL t_value_row(KilnStr key, KilnStr value, uint32_t flags) {
     if (!w::begin(it, e, KilnStr{nullptr, 0}, wpx, geo::kPairH * s, flags, KilnStr{nullptr, 0}, -1, false)) return 0;
     ImDrawList* d = ImGui::GetWindowDrawList();
     const float cy = (it.y0 + it.y1) * 0.5f;
-    float kw = 0, kh = 0;
-    w::measure(e, KILN_TEXT_STYLE_UI_CONTROL, key.ptr, key.len, 0, &kw, &kh);
+    // The value is drawn whole and the key gives way: a long name ("Healing Received" in the mod attributes panel) clipped the value
+    // from the left, so "+0%" read "%" (32.37). The key is clipped where the value begins.
+    float vw = 0, vh = 0;
+    w::measure(e, KILN_TEXT_STYLE_UI_CONTROL, value.ptr, value.len, 0, &vw, &vh);
+    d->PushClipRect(ImVec2(it.x0, it.y0), ImVec2(std::max(it.x0, it.x1 - vw - geo::kPairGap * s), it.y1), true);
     w::text(d, e, KILN_TEXT_STYLE_UI_CONTROL, it.x0, cy, key.ptr, key.len, w::color(e, KILN_UI_TOKEN_SUB), it.alpha, KILN_RENDER_TEXT_CENTER_Y);
-    d->PushClipRect(ImVec2(it.x0 + kw + geo::kPairGap * s, it.y0), ImVec2(it.x1, it.y1), true);
+    d->PopClipRect();
     w::text(d, e, KILN_TEXT_STYLE_UI_CONTROL, it.x1, cy, value.ptr, value.len, w::color(e, it.error ? KILN_UI_TOKEN_BAD : KILN_UI_TOKEN_INK),
             it.alpha, KILN_RENDER_TEXT_RIGHT | KILN_RENDER_TEXT_CENTER_Y);
-    d->PopClipRect();
     w::rect(d, it.x0, it.y1 - e.t.metrics[KILN_UI_METRIC_HAIRLINE] * s, it.x1, it.y1, ws::alpha_times(w::color(e, KILN_UI_TOKEN_RULE), 0.4f), it.alpha);
     it.error = false;  // the value says it; no edge
     w::end(it, e);

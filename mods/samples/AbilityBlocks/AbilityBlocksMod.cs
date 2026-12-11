@@ -22,8 +22,8 @@ public sealed class AbilityBlocksMod : Mod
         var burn = Blocks.Define("burn", new EffectBlock { Damage = Damage.Fire(10), Flinch = Flinch.None, Applies = kindled });
 
         // An enhancement: it works once the sword has been upgraded to unlock it, as the game's own.
-        var emberEdge = Blocks.Define("ember-edge", new PerkBlock { Name = "Ember Edge", Description = "Hits may set the target alight.", OnHit = [new EffectBlock { Chance = 0.25, Then = [burn] }] });
-        var might = Blocks.Define("ember-might", new PerkBlock { Name = "Ember Might", Modifies = { [Stat.Strength] = 3 } });
+        var emberEdge = Blocks.Define("ember-edge", new PerkBlock { Name = "Ember Edge", Description = "Hits may set the target alight.", Value = "25%", OnHit = [new EffectBlock { Chance = 0.25, Then = [burn] }] });
+        var might = Blocks.Define("ember-might", new PerkBlock { Name = "Ember Might", Value = "3", Modifies = { [Stat.Strength] = 3 } });
         Blocks.Define("ember-blade", new WeaponBlock
         {
             Name = "Ember Blade",

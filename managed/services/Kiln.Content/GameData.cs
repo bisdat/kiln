@@ -117,7 +117,7 @@ internal static class GameDataSectionStarter
     private static bool _blocksStarted;
 
     // A data-only mod's blocks/*.json: nothing else would load Kiln.Blocks for it.
-    private static void StartBlocks()
+    internal static void StartBlocks()
     {
         if (_blocksStarted || !Mods.All.Any(m => m.IsLoaded && ModFolders.Has(m, "blocks"))) return;  // once per load of each mod, not at every look (ModFolders)
         _blocksStarted = true;

@@ -20,7 +20,19 @@ internal static class BootHandles
     private static readonly object BuildGate = new();
 
     /// <summary>The handle of <paramref name="mod"/>'s committed boot definition <paramref name="name"/>, or null.</summary>
-    internal static BlockHandle? Find(string mod, string name) => Map(mod) is { } m && m.Handles.TryGetValue(name, out var h) ? h : null;
+    internal static BlockHandle? Find(string mod, string name) => Find(mod, name, build: true);
+
+    /// <summary>The handle of <paramref name="mod"/>'s committed boot definition <paramref name="name"/>, or null. <paramref name="build"/> false (off
+    /// the tick thread: <see cref="Blocks.Find"/> on a game job thread): only the map built already, read without a lock, as building one lowers
+    /// blocks, which is the tick thread's work. The data pass builds each loaded mod's map (<see cref="Warm"/>).</summary>
+    internal static BlockHandle? Find(string mod, string name, bool build)
+    {
+        var map = build ? Map(mod) : Maps.GetValueOrDefault(mod);
+        return map != null && map.Handles.TryGetValue(name, out var h) ? h : null;
+    }
+
+    /// <summary>Builds <paramref name="mod"/>'s map now, if it has committed boot definitions, so a look-up off the tick thread finds them. Tick thread.</summary>
+    internal static void Warm(string mod) => Map(mod);
 
     /// <summary>The committed boot definition <paramref name="name"/> of <paramref name="mod"/> (its kind and canonical JSON), or null.</summary>
     internal static BootStaged? Definition(string mod, string name) => Map(mod) is { } m && m.Definitions.TryGetValue(name, out var d) ? d : null;

@@ -1,0 +1,15 @@
+{
+  // a spell whose hit names its dependency's data-file status, with its eternal twin; an affix nothing asks for in OnLoad
+  "format": 1,
+  "spells": {
+    "recall": {
+      "name": "Find Recall", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1 },
+      "delivery": { "type": "projectile", "speed": 40, "onHit": [ { "damage": { "ice": 5 }, "applies": "blocks-find-base:chill" } ] },
+      "eternal": { "level": 45, "manaCost": 7, "rarity": "common" }
+    }
+  },
+  "affixes": {
+    "keen": { "name": "of Finding", "stat": "intelligence", "tiers": [ { "min": 2, "max": 4 } ] }
+  }
+}

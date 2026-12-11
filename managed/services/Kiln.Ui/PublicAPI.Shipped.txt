@@ -73,21 +73,21 @@ Kiln.BuildCursorSession.Reason.get -> string?
 Kiln.BuildCursorSession.SetTarget(Kiln.WorldPosition position, System.Numerics.Vector3 normal) -> bool
 Kiln.BuildCursorSession.Target.get -> Kiln.WorldPosition?
 Kiln.BuildCursorSession.TargetNormal.get -> System.Numerics.Vector3?
-Kiln.Color
-Kiln.Color.A.get -> byte
-Kiln.Color.A.init -> void
-Kiln.Color.B.get -> byte
-Kiln.Color.B.init -> void
-Kiln.Color.Color() -> void
-Kiln.Color.Color(byte R, byte G, byte B, byte A = 255) -> void
-Kiln.Color.Deconstruct(out byte R, out byte G, out byte B, out byte A) -> void
-Kiln.Color.Equals(Kiln.Color other) -> bool
-Kiln.Color.G.get -> byte
-Kiln.Color.G.init -> void
-Kiln.Color.R.get -> byte
-Kiln.Color.R.init -> void
-Kiln.Color.Rgba.get -> uint
-Kiln.Color.WithAlpha(byte a) -> Kiln.Color
+Kiln.Color (forwarded, contained in Kiln.Api)
+Kiln.Color.A.get -> byte (forwarded, contained in Kiln.Api)
+Kiln.Color.A.init -> void (forwarded, contained in Kiln.Api)
+Kiln.Color.B.get -> byte (forwarded, contained in Kiln.Api)
+Kiln.Color.B.init -> void (forwarded, contained in Kiln.Api)
+Kiln.Color.Color() -> void (forwarded, contained in Kiln.Api)
+Kiln.Color.Color(byte R, byte G, byte B, byte A = 255) -> void (forwarded, contained in Kiln.Api)
+Kiln.Color.Deconstruct(out byte R, out byte G, out byte B, out byte A) -> void (forwarded, contained in Kiln.Api)
+Kiln.Color.Equals(Kiln.Color other) -> bool (forwarded, contained in Kiln.Api)
+Kiln.Color.G.get -> byte (forwarded, contained in Kiln.Api)
+Kiln.Color.G.init -> void (forwarded, contained in Kiln.Api)
+Kiln.Color.R.get -> byte (forwarded, contained in Kiln.Api)
+Kiln.Color.R.init -> void (forwarded, contained in Kiln.Api)
+Kiln.Color.Rgba.get -> uint (forwarded, contained in Kiln.Api)
+Kiln.Color.WithAlpha(byte a) -> Kiln.Color (forwarded, contained in Kiln.Api)
 Kiln.CraftingMenuAddition
 Kiln.CraftingMenuAddition.CraftingMenuAddition() -> void
 Kiln.CraftingMenuAddition.Dispose() -> void
@@ -3244,7 +3244,7 @@ override Kiln.AmmoListPick.Equals(object? obj) -> bool
 override Kiln.AmmoListPick.GetHashCode() -> int
 override Kiln.AmmoListPick.ToString() -> string!
 override Kiln.AmmoListRow.GetHashCode() -> int
-override Kiln.Color.GetHashCode() -> int
+override Kiln.Color.GetHashCode() -> int (forwarded, contained in Kiln.Api)
 override Kiln.CraftingPanelOptions.Equals(object? obj) -> bool
 override Kiln.CraftingPanelOptions.GetHashCode() -> int
 override Kiln.CraftingPanelOptions.ToString() -> string!
@@ -3379,9 +3379,9 @@ static Kiln.AmmoListRow.operator !=(Kiln.AmmoListRow left, Kiln.AmmoListRow righ
 static Kiln.AmmoListRow.operator ==(Kiln.AmmoListRow left, Kiln.AmmoListRow right) -> bool
 static Kiln.BuildCursor.Available.get -> bool
 static Kiln.BuildCursor.Begin(Kiln.BuildCursorOptions? options = null) -> Kiln.BuildCursorSession!
-static Kiln.Color.FromRgba(uint rgba) -> Kiln.Color
-static Kiln.Color.operator !=(Kiln.Color left, Kiln.Color right) -> bool
-static Kiln.Color.operator ==(Kiln.Color left, Kiln.Color right) -> bool
+static Kiln.Color.FromRgba(uint rgba) -> Kiln.Color (forwarded, contained in Kiln.Api)
+static Kiln.Color.operator !=(Kiln.Color left, Kiln.Color right) -> bool (forwarded, contained in Kiln.Api)
+static Kiln.Color.operator ==(Kiln.Color left, Kiln.Color right) -> bool (forwarded, contained in Kiln.Api)
 static Kiln.CraftingPanelOptions.operator !=(Kiln.CraftingPanelOptions? left, Kiln.CraftingPanelOptions? right) -> bool
 static Kiln.CraftingPanelOptions.operator ==(Kiln.CraftingPanelOptions? left, Kiln.CraftingPanelOptions? right) -> bool
 static Kiln.CraftingScreen.operator !=(Kiln.CraftingScreen left, Kiln.CraftingScreen right) -> bool
@@ -3695,14 +3695,14 @@ static Kiln.WorldFaceOptions.operator !=(Kiln.WorldFaceOptions? left, Kiln.World
 static Kiln.WorldFaceOptions.operator ==(Kiln.WorldFaceOptions? left, Kiln.WorldFaceOptions? right) -> bool
 static Kiln.WorldFaceStats.operator !=(Kiln.WorldFaceStats left, Kiln.WorldFaceStats right) -> bool
 static Kiln.WorldFaceStats.operator ==(Kiln.WorldFaceStats left, Kiln.WorldFaceStats right) -> bool
-static readonly Kiln.Color.Black -> Kiln.Color
-static readonly Kiln.Color.Cyan -> Kiln.Color
-static readonly Kiln.Color.Gray -> Kiln.Color
-static readonly Kiln.Color.Green -> Kiln.Color
-static readonly Kiln.Color.Orange -> Kiln.Color
-static readonly Kiln.Color.Red -> Kiln.Color
-static readonly Kiln.Color.White -> Kiln.Color
-static readonly Kiln.Color.Yellow -> Kiln.Color
+static readonly Kiln.Color.Black -> Kiln.Color (forwarded, contained in Kiln.Api)
+static readonly Kiln.Color.Cyan -> Kiln.Color (forwarded, contained in Kiln.Api)
+static readonly Kiln.Color.Gray -> Kiln.Color (forwarded, contained in Kiln.Api)
+static readonly Kiln.Color.Green -> Kiln.Color (forwarded, contained in Kiln.Api)
+static readonly Kiln.Color.Orange -> Kiln.Color (forwarded, contained in Kiln.Api)
+static readonly Kiln.Color.Red -> Kiln.Color (forwarded, contained in Kiln.Api)
+static readonly Kiln.Color.White -> Kiln.Color (forwarded, contained in Kiln.Api)
+static readonly Kiln.Color.Yellow -> Kiln.Color (forwarded, contained in Kiln.Api)
 static readonly Kiln.GameScreen.None -> Kiln.GameScreen
 static readonly Kiln.KeyChord.None -> Kiln.KeyChord
 static readonly Kiln.UiBarEdit.None -> Kiln.UiBarEdit!
@@ -3728,8 +3728,8 @@ virtual Kiln.UiTooltipValuesProvider.Invoke(in Kiln.UiValueContext context, in K
 ~[KILNX033]override Kiln.UiWidgetState.ToString() -> string
 ~override Kiln.AmmoListRow.Equals(object obj) -> bool
 ~override Kiln.AmmoListRow.ToString() -> string
-~override Kiln.Color.Equals(object obj) -> bool
-~override Kiln.Color.ToString() -> string
+~override Kiln.Color.Equals(object obj) -> bool (forwarded, contained in Kiln.Api)
+~override Kiln.Color.ToString() -> string (forwarded, contained in Kiln.Api)
 ~override Kiln.CraftingScreen.Equals(object obj) -> bool
 ~override Kiln.CraftingScreen.ToString() -> string
 ~override Kiln.GameCompassPlace.Equals(object obj) -> bool

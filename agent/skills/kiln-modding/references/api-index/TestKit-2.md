@@ -1,5 +1,16 @@
 # TestKit (Kiln.TestKit): part 2 of 3
 
+## TestKit.FakeVisualsCall `0.2.51` — One call recorded by the fake `kiln.visuals` service.
+- `FakeVisualsCall()`
+- `FakeVisualsCall(ulong Step, TestKit.FakeVisualsCallKind Kind, ulong Owner, EntityId Entity, VisualSlot? Slot, VisualOverride? Override, bool LocalPreview)`
+- `Entity { get; init; } -> EntityId` — Target entity id, or `EntityId.None` for owner-wide clears.
+- `Kind { get; init; } -> TestKit.FakeVisualsCallKind` — Which native operation was called.
+- `LocalPreview { get; init; } -> bool` — True when the call targeted the client-only local preview layer.
+- `Override { get; init; } -> VisualOverride?` — Override payload for set operations, or null for clear operations.
+- `Owner { get; init; } -> ulong` — Native owner id of the caller.
+- `Slot { get; init; } -> VisualSlot?` — Target visual slot, or null for entity-wide or owner-wide clears.
+- `Step { get; init; } -> ulong` — Harness step when the call was made.
+
 ## TestKit.FakeVisualsCallKind `0.2.51` — Which native `kiln.visuals` call was recorded by `HarnessVisuals`.
 enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
 
@@ -402,10 +413,3 @@ enum: DedicatedServer, HostingClient, JoinedClient
 enum: Created, Starting, Running, Stopped, Disposed, Abandoned
 
 ## TestKit.HarnessStoppedException `0.2.1` — The harness's tick thread was given up on (a test blocked it and the watchdog stopped the harness): no call works any more.
-
-## TestKit.HarnessStorageCopy `0.2.16` — One storage of a restored copy in a test (`HarnessPlayerStorage.Restore`).
-- `HarnessStorageCopy(string FullKey, int Slots, IReadOnlyList<TestKit.HarnessStorageRecord> Records, bool Parked = false)`
-- `FullKey { get; init; } -> string` — "\<mod id>:\<name>".
-- `Parked { get; init; } -> bool` — Saved as parked (no mod had it registered then) rather than live.
-- `Records { get; init; } -> IReadOnlyList<TestKit.HarnessStorageRecord>` — Its stacks.
-- `Slots { get; init; } -> int` — The slots it had when it was saved.

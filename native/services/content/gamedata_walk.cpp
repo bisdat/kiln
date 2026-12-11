@@ -1133,6 +1133,10 @@ uint32_t ref_target(const std::string& type_name, int* voxel_model = nullptr) {
             if (target == "keen::ecs::DefaultInventorySetup") target = "keen::ecs::DefaultInventoryResource";
             if (target == "keen::Model") target = "keen::RenderModel";  // cooked under the editor type's GUID, as a sound below
             if (target == "keen::SoundContainer") target = "keen::SoundContainerResource";
+            // an icon's image (UiTexture.image, a perk's or a status's icon): cooked as keen::UiTextureResource (0xf9e86997) under the same
+            // GUID, the key the UI texture cache lists (docs/re/resources.md section 4). No resource has the editor type, so a client refused
+            // every game icon by name ("is not a loaded keen::ObjectReference<keen::UiImage>", 32.37 More Spells on a client)
+            if (target == "keen::UiImage") target = "keen::UiTextureResource";
             // shape and terrain-shape models: both editor types are cooked as keen::VoxelModelResource under the same GUID
             if (target == "keen::VoxelObjectDefinition" || target == "keen::TerrainVoxelObjectDefinition") {
                 if (voxel_model) *voxel_model = target == "keen::VoxelObjectDefinition" ? 1 : 2;
@@ -1299,11 +1303,15 @@ bool parse_leaf(const Field& f, const gjson& j, const uint8_t* original, uint8_t
             // clone's own texts answer theirs.
             static const uint32_t kItemTag = fnv1a(std::string("keen::ItemTag"));
             static const uint32_t kLogicEntityType = fnv1a(std::string("keen::LogicEntityTypeDefinition"));
+            // an icon's image (ref_target maps keen::UiImage to it): a UI texture kiln.assets has, loaded or not, is a key the UI texture cache
+            // lists (it lists every UiTextureResource of the resource directory, docs/re/resources.md section 4), as the game's own perks name
+            static const uint32_t kUiTexture = fnv1a(std::string("keen::UiTextureResource"));
             const bool ok = f.type_name == "keen::ObjectReference<keen::animationgraph::StateId>" || f.type_name == "keen::ObjectReference<keen::animationgraph::OverlayId>" || f.type_name == "keen::ObjectReference<keen::LocaTag>" ||
                             (target == kItemTag && item_tag_known(g)) ||
                             (target == kLogicEntityType && logic_entity_type_known(g)) ||
                             (server && (f.type_name == "keen::ObjectReference<keen::UiImage>" || target == kSound || target == kModel)) ||
                             res_data(g, target) != 0 ||
+                            (target == kUiTexture && res_exists && res_exists(g, kUiTexture)) ||
                             (target == kToolGraph && res_data(g, kGraph) != 0) ||
                             (target == fnv1a(std::string("keen::ecs::TemplateResource")) && greg(KILN_GD_TEMPLATES).get(fnv1a(g, 16)));
             if (!ok && target == kItemTag) {

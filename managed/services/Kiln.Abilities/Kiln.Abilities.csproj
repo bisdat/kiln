@@ -26,6 +26,8 @@
     <InternalsVisibleTo Include="Kiln.Abilities.Tests" />
     <!-- 0.2.0-dev.32.37: Terrain.Damage is Explosions' terrain blast (Explosions/ExplosionCore.cs) -->
     <InternalsVisibleTo Include="Kiln.Terrain" />
+    <!-- 0.2.0-dev.32.37: Kiln.TestKit's FakeNativeContext makes a NativeContext over a record of its own for an [ImpactNative] unit test -->
+    <InternalsVisibleTo Include="Kiln.TestKit" />
     <Compile Include="../Kiln.Creatures/ReflectedShape.cs" Link="ReflectedShape.cs" />
     <!-- Explosions: push-back, hit reaction and terraforming kinds named through kiln.types -->
     <Compile Include="../Kiln.Creatures/ReflectedEnum.cs" Link="ReflectedEnum.cs" />

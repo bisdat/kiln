@@ -11,7 +11,7 @@ public sealed class KilnAbilityBlocks1Mod : Mod
         var singe = Blocks.Define("singe", new EffectBlock { Damage = Damage.Fire(10), Flinch = Flinch.None });
 
         // a perk: it works once the sword is upgraded to unlock it, as the game's own enhancements do
-        var flare = Blocks.Define("flare-edge", new PerkBlock { Name = "Flare Edge", Description = "Hits may singe.", OnHit = [new EffectBlock { Chance = 0.25, Then = [singe] }] });
+        var flare = Blocks.Define("flare-edge", new PerkBlock { Name = "Flare Edge", Description = "Hits may singe.", Value = "25%", OnHit = [new EffectBlock { Chance = 0.25, Then = [singe] }] });
         Blocks.Define("flare-sword", new WeaponBlock
         {
             Name = "Flare Sword", Class = WeaponClass.Sword,

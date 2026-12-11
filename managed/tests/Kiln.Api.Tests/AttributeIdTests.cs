@@ -196,4 +196,31 @@ public sealed class AttributeIdTests
     [InlineData(AttributeFormat.Number, double.NaN, "?")]
     public void Values_show_as_the_screen_shows_them(AttributeFormat format, double value, string text) =>
         Assert.Equal(text, AttributeFormats.Display(format, value));
+
+    // 32.37 (the owner's client: "Healing Received" read only "%" at 0): zero has its number in every format, and a value that rounds to
+    // zero from below (a sum of shares left at -1e-17, -0.0) is never "-0"
+    [Theory]
+    [InlineData(AttributeFormat.Points, "0")]
+    [InlineData(AttributeFormat.Share, "+0%")]
+    [InlineData(AttributeFormat.Percent, "0%")]
+    [InlineData(AttributeFormat.Susceptibility, "100%")]
+    [InlineData(AttributeFormat.Milliseconds, "0 s")]
+    [InlineData(AttributeFormat.Seconds, "0 s")]
+    [InlineData(AttributeFormat.MetersPerSecond, "0 m/s")]
+    [InlineData(AttributeFormat.Number, "0")]
+    public void Zero_shows_its_number_in_every_format(AttributeFormat format, string text)
+    {
+        Assert.Equal(text, AttributeFormats.Display(format, 0));
+        Assert.Equal(text, AttributeFormats.Display(format, -0.0));
+        Assert.Equal(text, AttributeFormats.Display(format, -1e-17));
+    }
+
+    [Fact]
+    public void A_multiplier_at_one_is_plus_zero_and_every_format_has_text()
+    {
+        Assert.Equal("+0%", AttributeFormats.Display(AttributeFormat.Multiplier, 1));
+        Assert.Equal("+0%", AttributeFormats.Display(AttributeFormat.Multiplier, 1 - 1e-17));
+        foreach (var format in Enum.GetValues<AttributeFormat>())
+            Assert.False(string.IsNullOrEmpty(AttributeFormats.Display(format, 0)), $"{format} at 0");
+    }
 }

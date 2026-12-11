@@ -86,6 +86,7 @@ rules! {
     SURFACE_TEXTURE = "KL333", "surface-texture", Error, "a building surface's PNG that kiln.surfaces refuses, or reads otherwise than it looks";
     RUN_BINDING = "KL340", "run-binding", Error, "an effect's run native with a parameter Blocks cannot bind, or a required one with nothing to bind in that effect";
     LEECH_PLACE = "KL341", "leech-place", Error, "a leech in a spell block: a spell's program reads no hit, so leech works only in a weapon's, armour's, perk's or talent's onHit or onKill";
+    PERK_VALUE = "KL342", "perk-value", Warning, "a perk that changes a stat or has an on-hit chance and no value: its tooltip shows no number, as Kiln guesses none";
     MOD_VALUE_NUMBER = "KL350", "mod-value-number", Error, "a mod value's number (min, max, initial, a threshold) outside the 64-bit range";
     MOD_VALUE_BOUNDS = "KL351", "mod-value-bounds", Error, "a mod value whose min is above its max, or whose initial is outside them";
     MOD_VALUE_THRESHOLDS = "KL352", "mod-value-thresholds", Error, "experience thresholds that do not strictly increase";
