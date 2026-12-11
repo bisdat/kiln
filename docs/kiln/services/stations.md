@@ -1118,35 +1118,101 @@ Bases.ClearProductionSpeedFactors();                   // all of this mod's valu
   game keeps reading it; do not read or rewrite it for a per-base bonus. A station runs at the world's speed times the
   base's factor.
 - **Owned per mod, multiplied.** Each mod sets its own value; two mods' 1.2 and 1.5 make 1.8. A mod's values go when it
-  unloads (the cycles they scaled get the time left of the remaining factor). The values are this session's: set them
+  unloads (the cycles they scaled get the time left of the remaining factor, their share done kept; at a server stop
+  too, before the shutdown save). The values are this session's: set them
   again when a world loads (with the survivors you count, say).
 - **Which base.** Key it by `BaseInfo.Id`, or by one of the base's altars' ids (`BaseInfo.Altars`): an altar's id stays when an
   overlapping altar is placed or removed, the base's id changes then. One value per mod counts for a base: the base's own
   id first, then its altars' in the base's order.
-- **Any factor over 0.** `factor` must be finite and greater than 0; Kiln sets no other limit (2.0: half the time, 0.5:
-  twice the time; a huge factor ends each cycle in the next step).
+- **Any factor over 0.** `factor` must be finite and greater than 0 (0, a negative number, NaN or an infinity throws
+  `ArgumentOutOfRangeException`); Kiln sets no other limit (2.0: half the time, 0.5: twice the time). Every finite value has
+  a defined result: a huge factor ends each cycle in the server's next step, a tiny one puts its end about 73 years away at
+  most, and the product of several mods' factors stays within the double range.
 - **What changes in the game.** When the game starts a cycle at a station of the base, Kiln moves the station's own
   `recipeStart` once in the same server step, so that the game's own end of the cycle comes after the base's time. A
   change of the factor while a cycle runs scales the time that cycle has left (once), so its share done stays; a paused
   cycle (no water, no power) keeps its scaled time through the game's pause and resume. The game then ends the cycle
-  itself; nothing runs per frame for a station whose base has no factor, and nothing is read from or written to disk.
+  itself. Cost: nothing for a station whose base has no factor; for one whose base has a factor, one read of its
+  `FactoryStation` per server step and the recipe lookup and write once per cycle (no allocation in a step that writes
+  nothing); the list of those stations is made again only when a value, the stations or the bases change. Nothing is read
+  from or written to disk.
   Lab (dedicated server, no player): a 120 s charcoal cycle took 30.1 s at 4, and 45.1 s when the factor went from 4 to 2
   halfway through.
-- **What players see.** `recipeStart` is part of the station row the game sends to every client in range, so the station
-  screen and the HUD of every client (vanilla too) show the cycle's real time left (the game's remaining-time arithmetic,
-  statically; not yet seen in a client). A share done that a client computes against the world-speed duration starts
-  partway (`ClientStations`' `Progress` at a factor of 2: from one half). A client's total "time until every loaded craft
-  is done" counts the crafts after the cycle in progress at the world's speed (the client's own arithmetic).
-- **The save.** The cycle's moved start is saved with the station as the game saves it. A cycle that was running when the
-  world loaded keeps the time it has; the next cycle gets the base's factor.
-- `StationInfo.SpeedFactor` is the factor of the station's cycle in progress (1.0 when it runs at the game's own time),
-  else the factor a cycle started now would get; `Duration` and `Progress` count it.
+- **What players see.** `recipeStart` is part of the station row the game sends to every client in range (the server's
+  `factory_station_info` copies it into the row, and `FactoryInfoInvalidate`, which Kiln calls before each write as the
+  game does for a player's station action, sends the row again), and a client's time left is `recipe's duration − (now −
+  recipeStart)` with the world's speed: so the station screen and the HUD of every client (vanilla too) show the cycle's real
+  time left. This follows from the game's code (docs/re/stations.md sections 14 and 17); it was not seen in a game client (a
+  lab bot has no game client). What does not follow the factor: a share done a client computes against the world-speed
+  duration (`ClientStations`' `Progress`): at 2 a cycle starts at one half done; at 0.5 it shows 0 % for the first half,
+  then counts up; and a client's total "time until every loaded craft is done" counts the crafts after the cycle in
+  progress at the world's speed.
+- **The save.** The cycle's moved start is saved with the station as the game saves it: an autosave (every 30 s) keeps
+  it, so after a crash the cycle goes on with its scaled time. A **server stop** is different: the mods unload before the
+  game's shutdown save, their factors go, and Kiln gives each cycle it scaled the world's speed (its share done kept)
+  before that save; after the start such a cycle finishes at the world's speed and the next one gets the base's factor
+  again once the mod has set it. So a save never depends on a mod being there. A cycle that was running when the world
+  loaded keeps the time it has (Kiln cannot tell what factor an earlier session gave it, so it never scales it again).
+  Lab (three starts, `station-speed-test` 27 PASS): a 0.25 cycle had 454.1 s left at an autosave and 446.3 s after a
+  kill -9 and start (the world ran about 8 s before the read); one with 461.4 s left at the mods' unload (115.3 s at the
+  world's speed) had 107.8 s after a SIGINT stop and start, and ended 107.4 s later.
+- `StationInfo.SpeedFactor` is the factor of the station's cycle in progress as Kiln scaled it this session (1.0 when it
+  did not, a cycle running since the world loaded included), else the factor a cycle started now would get; `Duration`
+  and `Progress` count it. `StationInfo.TimeLeft` is the cycle's time left as the game counts it (from its own end), right
+  for every cycle, a reloaded one included; null when no cycle is in progress.
 - Server world only (a dedicated server, a hosting player's game). Capability `stations.speed`: sigdb's feature pins the
   game's code this rests on (the cycle's end, the pause and the resume: [stations RE, section 17](../../re/stations.md));
   when it is off, `SetProductionSpeedFactor` throws `KilnUnavailableException` and `ProductionSpeedFactor` answers 1.0.
-- Crops planted in soil are not production stations: their growth follows the world's `plantGrowthSpeedFactor` only.
-  A per-base crop factor is not in this version (the game keeps a crop's next stage as a time, so the same one write per
-  stage would work; see the RE notes).
+- Crops planted in soil are not production stations: the production factor does not reach them. A mod builds a per-base
+  crop factor on the existing API: [Crop growth per base: on the existing API](#crop-growth-per-base-on-the-existing-api).
+
+## Crop growth per base: on the existing API
+
+Kiln has no per-base crop factor of its own (owner 12-11: Kiln builds the API, mods build the features). Everything a mod
+needs to make the crops of one base grow faster or slower is there already; these are the game's facts it rests on
+(server 27235125, [stations RE, section 17](../../re/stations.md)):
+
+- **The timer.** A planted crop's root (the only entity with the game's `DynamicGrowth`; wild plants and the stage
+  entities have none) keeps its next stage as an absolute time: `DynamicGrowth.nextLevelTime` (offset from the game's
+  reflection, `GameTypes.Find("keen::ecs::DynamicGrowth")`), the same program clock as a station's `recipeStart`:
+  `TickInfo.ClockPeriod * TickInfo.Clock` in a tick handler. The game's `growth` program stores *now + the stage's
+  duration* when a stage is reached (the duration already counts the soil, `plantGrowthSpeedFactor` and the level's
+  factor) and moves the crop on at its first look after that time. Nothing pauses the time (no water, no soil: the crop
+  waits at its next look, its time runs on).
+- **The game's look.** The program looks at a crop once every 256 server steps (about 10 s on an idle server) and only
+  while a player is near: a stage comes at the first look after its time.
+- **Players.** Clients get the crop's stage, soil and growth limit only (`NetworkGrowth`, `NetworkLevel`), never the
+  time: moving it changes nothing on their side, vanilla games included.
+
+The recipe (one write per stage, as Kiln's production speed does for stations):
+
+```csharp
+// kiln.mod.json: "writes": ["DynamicGrowth"]  (a tracked write: the save keeps it)
+Context.Tick.Pre += (in TickInfo t) =>
+{
+    if (t.Step % 5 != 0) return;
+    long now = t.ClockPeriod * t.Clock;
+    foreach (var root in World.Find("DynamicGrowth"))           // list once a second or so, not every step
+    {
+        if (Bases.Of(root) is not { } b || !factors.TryGetValue(b.Id, out var f)) continue;
+        long next = ReadNextLevelTime(root);                    // World.ReadBytes + the reflected offset
+        if (next == lastSeen.GetValueOrDefault(root) || next <= now) continue;   // not a new stage, or already due
+        long moved = now + (long)((next - now) / f);            // the time left divided by the factor
+        _ = World.WriteAt(root, "DynamicGrowth", offset, moved);  // tracked: applied in the next server step
+        lastSeen[root] = moved;
+    }
+};
+```
+
+- Keep a record per root of the value you wrote, so the next look does not take your own write for a new stage; on a
+  factor change rescale the time left (`left * fOld / fNew`); give the stages back the game's pace when your mod unloads.
+  Crops you have no record of (growing when the world loaded) are best left alone: you cannot tell whether an earlier
+  session moved them. `Crops.Of` (`queries.crops`) tells a crop's stage.
+- `World.WriteRaw` works too (lab: a cattail's 120.6 s first stage came after 32.9 s at 4, 4 -> 2 doubled the time
+  left), but it is a plain store the save may miss; `World.WriteAt` with the component listed under `"writes"` is the
+  tracked form.
+- On a server stop the mods unload before the game's shutdown save: restore the game's pace in `OnUnload`-time cleanup
+  if the save should hold the game's own times (Kiln's production speed does so).
 
 ## Stop, resume, select
 ```csharp
@@ -1484,7 +1550,10 @@ all of it: [docs/re/stations.md](../../re/stations.md).
 Per-base production speed (check `header.size`, since 0.2.0-dev.32.37): `set_base_speed(owner, &base_id, factor)` (any
 thread; 1.0 removes the owner's value; `KILN_ERR_INVALID_ARGUMENT` for a factor not finite or not over 0),
 `clear_base_speeds(owner)` (also done by kiln.items' `cancel_owner`) and `base_speed(&base_id, &factor)` (every owner's
-multiplied). `KilnStation.speed` (where `reserved[0]` was) is the factor of the station's cycle.
+multiplied). `KilnStation.speed` (where `reserved[0]` was) is the factor of the station's cycle, and with
+`KILN_STATION_FLAG_TIME_LEFT` `KilnStation.left_ns` (where `reserved[1..2]` were, offset 192) its time left as the game counts
+it. The table and the struct only grew (header.size and the flag tell; `KILN_STATIONS_VERSION` stays 1, as for every
+additive change of this table).
 
 **Names are not on this table.** `Stations.WorkshopName` and `Stations.RecipeName` stay managed. On a dedicated server
 the game's data has no loca texts, and those calls return the English name from Kiln's shipped item catalog and, for a
@@ -1496,9 +1565,12 @@ native slot for them.
 ## Changelog
 
 - **0.2.0-dev.32.37:** per-base production speed: `Bases.SetProductionSpeedFactor`, `ClearProductionSpeedFactor`,
-  `ClearProductionSpeedFactors`, `ProductionSpeedFactor`, `StationInfo.SpeedFactor`, row `stations.speed`; native
-  `set_base_speed`, `clear_base_speeds`, `base_speed`, `KilnStation.speed`. `StationKind.Loom` (`"loom"`: `Prop_NPC_Loom`,
-  `T4_Loom_Factory`, workshop `0x3a3cc728`). Thanks netjunk (Recruitment Rewards).
+  `ClearProductionSpeedFactors`, `ProductionSpeedFactor`, `StationInfo.SpeedFactor`, `StationInfo.TimeLeft`, row
+  `stations.speed`; native `set_base_speed`, `clear_base_speeds`, `base_speed`, `KilnStation.speed`, `KilnStation.left_ns`
+  (`KILN_STATION_FLAG_TIME_LEFT`). `StationKind.Loom` (`"loom"`: `Prop_NPC_Loom`,
+  `T4_Loom_Factory`, workshop `0x3a3cc728`). Crop growth per base documented as a mod
+  recipe on the existing API (no new API). Thanks netjunk
+  (Recruitment Rewards).
 - **0.2.0-dev.32.16:** `BaseMembers` (an owner and members per base, kept by an altar's id, `kiln/data/kiln-bases/members.json`)
   and `Bases.MayBuild` (the membership with the user group's `EditBase` right); rows `bases.members`, `bases.may_build`.
   Kiln.Admin gives its bases' owners to it ([Base members and who may build](#base-members-and-who-may-build-since-020-dev3216)).

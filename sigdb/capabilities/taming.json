@@ -136,11 +136,11 @@
       "writes": [
         {
           "what": "a producer's refill countdown (DynamicInteractionLootRefill.refillTimer, raw store the game's program carries on): AnimalProduce.SetTimeLeft and the speed factor's once-per-cycle rescale",
-          "at": "managed/services/Kiln.Taming/AnimalProduce.cs:666"
+          "at": "managed/services/Kiln.Taming/AnimalProduce.cs:742"
         },
         {
           "what": "the speed factor's rescale of the remaining time when a cycle starts or a factor changes",
-          "at": "managed/services/Kiln.Taming/AnimalProduce.cs:715"
+          "at": "managed/services/Kiln.Taming/AnimalProduce.cs:814"
         }
       ],
       "api": [
@@ -148,10 +148,10 @@
       ],
       "evidence": [
         "managed/services/Kiln.Taming/TamingStartup.cs:69-72",
-        "managed/services/Kiln.Taming/AnimalProduce.cs:131"
+        "managed/services/Kiln.Taming/AnimalProduce.cs:146"
       ],
       "confidence": "checked",
-      "note": "farm-animal produce (docs/re/taming.md 10): reads the game's refill timer and the template's produce, writes the timer; nothing hooked. Per-animal cycles go through kiln.creatures (Ai.Set), template edits through kiln.gamedata: those APIs check their own rows. Held when this build's reflection has no DynamicInteractionLootRefill.refillTimer."
+      "note": "farm-animal produce (docs/re/taming.md 10): reads the game's refill timer and the template's produce, writes the timer; nothing hooked. Per-animal cycles go through kiln.creatures (Ai.Set), template edits through kiln.gamedata: those APIs check their own rows. Held when this build's reflection has no DynamicInteractionLootRefill.refillTimer. ProduceState.Paused reads the actor's Unhappy and Dead states through Kiln.Players (PlayerStates.Check), the refill program's own test."
     },
     "taming.progress.client": {
       "kind": "managed-row",

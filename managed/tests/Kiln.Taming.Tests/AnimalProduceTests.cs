@@ -39,13 +39,16 @@ public sealed class AnimalProduceTests : IDisposable
         public readonly List<(Guid, string, string)> TemplateWrites = new();
         public readonly List<(Guid, string, ItemId)> ItemWrites = new();
         public readonly List<Guid> TemplateResets = new();
+        public readonly HashSet<EntityId> Unhappy = new();
+        public readonly HashSet<EntityId> FailWrites = new();
+        public int Refills;
 
         public IReadOnlyList<EntityId> Producers() => Timers.Keys.ToList();
         public long? Timer(EntityId e) => Timers.TryGetValue(e, out var t) ? t : null;
 
         public bool SetTimer(EntityId e, long ns)
         {
-            if (!Timers.ContainsKey(e)) return false;
+            if (!Timers.ContainsKey(e) || FailWrites.Contains(e)) return false;
             Timers[e] = ns;
             Writes.Add((e, ns));
             return true;
@@ -72,6 +75,7 @@ public sealed class AnimalProduceTests : IDisposable
         public WorldPosition? Position(EntityId e) => new WorldPosition(1, 2, 3);
         public (string Name, DisplayNameSource Source) NameOf(EntityId e) => ($"Animal {e.Value}", DisplayNameSource.Catalog);
         public IReadOnlyDictionary<ItemId, int>? Stored(EntityId e) => Bags.TryGetValue(e, out var b) ? b : null;
+        public bool Paused(EntityId e) => Unhappy.Contains(e);
 
         public void Add(EntityId e, Guid template, long timer, bool tame = false, bool wild = false)
         {
@@ -87,6 +91,22 @@ public sealed class AnimalProduceTests : IDisposable
         {
             var t = Timers[e] - ns;
             if (t <= 0) t = (long)(EntityCycle(e)!.Value.Seconds * S);
+            Timers[e] = t;
+        }
+
+        /// <summary>One step of the game's program for an entity, as the server has it: a timer of 0 takes a whole cycle
+        /// and nothing else happens; else it goes down by the step's time and at 0 or less the refill runs and the next
+        /// cycle starts (docs/re/taming.md 10).</summary>
+        public void Step(EntityId e, long dt)
+        {
+            var t = Timers[e];
+            if (t == 0) { Timers[e] = (long)(EntityCycle(e)!.Value.Seconds * S); return; }
+            t -= dt;
+            if (t <= 0)
+            {
+                Refills++;
+                t = (long)(EntityCycle(e)!.Value.Seconds * S);
+            }
             Timers[e] = t;
         }
     }
@@ -113,6 +133,7 @@ public sealed class AnimalProduceTests : IDisposable
         _w.Add(Wild, Goat, 300 * S, wild: true);
         _w.Add(Tree, Palm, 60 * S);
         ModContext.CurrentMod = _a;
+        Tick();   // the world runs: its first look took the loaded producers as they were (no factor yet)
     }
 
     public void Dispose()
@@ -146,7 +167,7 @@ public sealed class AnimalProduceTests : IDisposable
         _w.Bags[Tame] = new() { [Milk] = 3 };
         var s = AnimalProduce.Read(Tame)!;
         Assert.Equal((Goat, TimeSpan.FromSeconds(600), TimeSpan.FromSeconds(300), false), (s.Template, s.Cycle, s.TimeLeft, s.Due));
-        Assert.Equal((true, true, ProducerKinds.TameAnimals, false, 1.0), (s.IsTame, s.IsAnimal, s.Kind, s.OwnCycle, s.Speed));
+        Assert.Equal((true, true, ProducerKinds.TamedAnimals, false, 1.0), (s.IsTamed, s.IsAnimal, s.ProducerKind, s.OwnCycle, s.Speed));
         Assert.Equal(TimeSpan.FromSeconds(600), s.TemplateCycle);
         var milk = Assert.Single(s.Items);
         Assert.Equal((Milk, 1, 8, (int?)3), (milk.Item, milk.PerCycle, milk.Max, milk.Stored));
@@ -335,5 +356,143 @@ public sealed class AnimalProduceTests : IDisposable
         AnimalProduce.SetSpeed(2);
         Tick();
         Assert.Empty(_w.Writes);                                       // the watch never writes without the layout
+    }
+
+    [Fact]
+    public void A_paused_animal_reads_as_paused_and_a_tree_never_does()
+    {
+        _w.Unhappy.Add(Tame);
+        _w.Unhappy.Add(Tree);                                          // no actor: the game never pauses a tree
+        Assert.True(AnimalProduce.Read(Tame)!.Paused);
+        Assert.False(AnimalProduce.Read(Wild)!.Paused);
+        Assert.False(AnimalProduce.Read(Tree)!.Paused);
+    }
+
+    [Fact]
+    public void Factors_that_multiply_past_a_double_stay_a_finite_number_above_zero()
+    {
+        AnimalProduce.SetSpeed(1e200);
+        As(_b, () => AnimalProduce.SetSpeed(1e200));
+        Assert.Equal(double.MaxValue, AnimalProduce.Speed(Tame));     // not infinity
+        Tick();
+        Assert.Equal(1, _w.Timers[Tame]);                              // as soon as the game allows
+        AnimalProduce.SetSpeed(1e-200);
+        As(_b, () => AnimalProduce.SetSpeed(1e-200));
+        Assert.Equal(double.Epsilon, AnimalProduce.Speed(Tame));      // not 0
+        _w.Timers[Tame] = 300 * S;
+        Tick();                                                        // a new cycle (300 s > 1 ns): scaled from its whole wait
+        Assert.Equal(long.MaxValue / 2, _w.Timers[Tame]);              // as late as a timer goes
+        As(_b, () => AnimalProduce.SetSpeed(1));
+        AnimalProduce.SetSpeed(1);
+        Tick();
+        Assert.True(_w.Timers[Tame] > 0);                              // back down, never 0 or below
+        Assert.All(_w.Writes, w => Assert.True(w.Item2 > 0));
+    }
+
+    [Fact]
+    public void A_short_scaled_cycle_is_caught_within_a_step_of_its_start()
+    {
+        // a 1 s own cycle at speed 4 on a 25 steps/s server: 0.25 s, i.e. 6.25 steps. Seen in the step it starts, it
+        // refills every 7 steps (35 refills in 10 s); a look every 5 steps alone lets a new cycle run up to 4 steps
+        // unscaled (7 to 10 steps a cycle: about 25)
+        const long dt = S / 25;
+        _w.Own[Tame] = 1;
+        _w.Timers[Tame] = S;
+        AnimalProduce.SetSpeed(Tame, 4);
+        for (var i = 0; i < 250; i++)
+        {
+            _w.Step(Tame, dt);
+            ProduceRuntime.Tick(++_step);
+        }
+        Assert.InRange(_w.Refills, 34, 36);
+    }
+
+    [Fact]
+    public void Repeated_short_times_left_each_end_in_a_refill_and_a_whole_scaled_cycle()
+    {
+        const long dt = S / 25;
+        AnimalProduce.SetSpeed(Tame, 2);
+        Tick();
+        for (var round = 1; round <= 3; round++)
+        {
+            AnimalProduce.SetTimeLeft(Tame, TimeSpan.FromSeconds(0.2));
+            for (var i = 0; i < 10; i++)
+            {
+                _w.Step(Tame, dt);
+                ProduceRuntime.Tick(++_step);
+            }
+            Assert.Equal(round, _w.Refills);
+            Assert.InRange(_w.Timers[Tame], 290 * S, 300 * S);        // the next 600 s cycle at speed 2
+        }
+    }
+
+    [Fact]
+    public void A_new_world_drops_the_per_producer_state_and_factors_of_the_last_one()
+    {
+        long session = 1;
+        ProduceRuntime.Session = () => session;
+        Tick();
+        AnimalProduce.SetSpeed(Tame, 2);
+        Tick();
+        Assert.Equal(150 * S, _w.Timers[Tame]);
+        session = 2;                                                   // a load: the same ids name other entities now
+        _w.Timers[Tame] = 400 * S;
+        Tick();
+        Assert.Equal(1.0, AnimalProduce.Speed(Tame));
+        Assert.Equal(400 * S, _w.Timers[Tame]);
+        Assert.Empty(ProduceRuntime.Applied);
+    }
+
+    [Fact]
+    public void After_a_load_every_producer_starts_a_whole_cycle_which_the_factor_in_force_scales()
+    {
+        // the game's save does not keep DynamicInteractionLootRefill (docs/re/taming.md 10, lab): a loaded producer has
+        // no timer (0), takes a whole cycle at its first step and counts it at the game's pace until Kiln's first look
+        long session = 1;
+        ProduceRuntime.Session = () => session;
+        Tick();
+        AnimalProduce.SetSpeed(2);                                     // the mod's OnLoad, before the world's first look
+        session = 2;
+        _w.Timers[Tame] = 0;
+        _w.Step(Tame, S / 25);                                         // 600 s
+        _w.Run(Tame, 10 * S);                                          // 590 s: steps before Kiln's first look
+        Tick();
+        Assert.Equal(295 * S, _w.Timers[Tame]);                        // what is left of the first cycle, at speed 2
+        var e = new EntityId(304);
+        _w.Add(e, Goat, 0, tame: true);                                // a producer Kiln sees before its first cycle
+        Tick();
+        Assert.Equal(0, _w.Timers[e]);                                 // never 0 written over, nothing to scale yet
+        _w.Step(e, S / 25);
+        Tick(10);                                                      // a world-wide factor finds new producers within 50 steps
+        Assert.Equal(300 * S, _w.Timers[e]);
+    }
+
+    [Fact]
+    public void A_failed_write_keeps_what_the_game_holds_so_the_next_cycle_is_still_seen()
+    {
+        AnimalProduce.SetSpeed(2);
+        Tick();
+        Assert.Equal(150 * S, _w.Timers[Tame]);
+        _w.FailWrites.Add(Tame);
+        AnimalProduce.SetSpeed(0.5);
+        Tick();                                                        // 600 s wanted, not written
+        Assert.Equal(150 * S, _w.Timers[Tame]);
+        _w.FailWrites.Remove(Tame);
+        _w.Run(Tame, 150 * S);                                         // the refill: a whole 600 s cycle
+        Tick();
+        Assert.Equal(1200 * S, _w.Timers[Tame]);                       // 600 s at half the pace, not 2400
+    }
+
+    [Fact]
+    public void A_mod_that_unloaded_cannot_leave_a_factor_behind()
+    {
+        AnimalProduce.SetSpeed(Tame, 2);
+        ModContext.CurrentMod = null;
+        _a.Retire();
+        ModContext.CurrentMod = _a;                                    // its code still runs (a late continuation)
+        Assert.Throws<InvalidOperationException>(() => AnimalProduce.SetSpeed(Tame, 3));
+        Assert.Throws<InvalidOperationException>(() => AnimalProduce.SetSpeed(3));
+        AnimalProduce.ClearSpeed(Tame);                                // taking off what it no longer has is fine
+        Assert.Equal(1.0, AnimalProduce.Speed(Tame));
     }
 }

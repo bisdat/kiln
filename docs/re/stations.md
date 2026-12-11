@@ -1625,7 +1625,11 @@ cycle has run, which includes Kiln's shift), the row to every client carries the
 component. kiln_items_stations (registered after the game's programs) sees a cycle the game started in this step as
 Running with `recipeStart == now` and writes `recipeStart' = now + D/f − D` (f > 1: in the past; f < 1: in the future, which
 the game's signed sums handle); when the factor of a cycle Kiln scaled changes it writes `now + (left × f_old / f_new) − D`
-(Paused: `recipePauseDuration' = D − left × f_old / f_new`). Each write goes through the program's tracked write after
+(Paused: `recipePauseDuration' = D − left × f_old / f_new`). The program reads each listed station's `FactoryStation` once per
+step and looks the recipe up (for `D`) only when a write is due (`speed_step_with`; review 12-11: no list or map copy per
+step, the records are the program's own and readers get a copy when one changes). `KilnStation.left_ns`
+(`StationInfo.TimeLeft`) is the same arithmetic read back: `recipeStart + D − now` / `D − recipePauseDuration`, the game's own
+end, right for a reloaded cycle too (`speed_time_left`). Each write goes through the program's tracked write after
 `FactoryInfoInvalidate` (as a player's station action, section 2.3), so the row is sent again. A cycle Kiln has no record of
 (one running when the world loaded) is left as it is: Kiln cannot tell whether a previous session moved it. Pure logic:
 `stations_logic.h` `speed_step` (host test `stations_test.cpp`).
@@ -1643,16 +1647,89 @@ between two `StationCraftedEvent`s (wall clock): so kiln_items_stations does see
 done (49.6 % -> 54.4 % after 40 steps) and the cycle took 45.07 s (15 + 30 expected). 0.5 on a cycle just begun: 240 s, share
 kept; clearing the value: back to 120 s. The read-back answered 4 by the base's id and by its altar's id.
 
-**Not verified in a running game**: that the station screen and HUD of a client show the moved time (the arithmetic is the
-game's, statically; `FactoryInfoInvalidate` re-sends the row as it does for the stop/select writes, section 7); the save
-round trip of a moved start.
+**Save round trip** [lab] (review 12-11, `small-apis-review`, three starts, 27 PASS 0 FAIL; logs
+`dev32/out/small-apis-1210/review/speed-lab-run{1,2,3}.log`): the game saves `recipeStart` as Kiln moved it: a 0.25 cycle with
+454.1 s left at an autosave (revision 31359) had 446.3 s after kill -9 and a start (`StationInfo.TimeLeft`, the world ran
+~8 s before the read). On SIGINT Kiln.Host unloads the mods first (`lifecycle: SIGINT received; stopping mods`), the
+mod's values go (`per-base production speeds are off`), and at least one server step runs before the shutdown save: the
+cycle with 461.4 s left at 0.25 at the unload had 107.8 s after the start (115.3 s at the world's speed, share kept, less
+~7.5 s of world time) and ended 107.4 s after that read. The S1..S4 timings again: 30.18 s at 4, 45.15 s for 4 -> 2.
 
-**Crops (not done).** A crop root (template with `Growth`) keeps its next stage as a time: `DynamicGrowth { nextLevelTime
-(Time) +0x00, customGrowthLimit +0x08 }` (reflection, client 27234833). The `growth` program (server 26404334 `0xf8279`)
-computes the next stage's duration as `minDuration × random(min, max) × UpgradeData.growthFactor × f(plantGrowthSpeedFactor)`
-(getter `0x93fda0`) and stores `nextLevelTime = now + duration` when a stage is reached. The same one-write-per-stage move
-would give a per-base crop factor, but it needs the growth program's write sites pinned in sigdb, `DynamicGrowth` other-write
-access for kiln_items_stations, and a scan of the crop roots per base; left for a later version. [dis][refl]
+**Not verified in a running game**: that the station screen and HUD of a client show the moved time (the arithmetic is the
+game's, statically; `FactoryInfoInvalidate` re-sends the row as it does for the stop/select writes, section 7; a lab bot
+has no game client and gets no replication).
+
+**Crops: a crop's growth timer (0.2.0-dev.32.37 review)** [dis][refl][data][lab]. What a mod's per-base crop factor rests on
+(Kiln has no crop factor of its own: owner 12-11, the API not the feature; the recipe on the existing API is in
+docs/kiln/services/stations.md "Crop growth per base: on the existing API"). A managed prototype (`Bases.SetCropGrowthFactor`)
+was built and lab-tested, then dropped from the branch. Server 27235125 (`41bef056…`); the program's
+update found from its descriptor (`tools/typegen/catalog.py`: `growth` descriptor `0x13b1df0`, update `0xf9db0`; server
+27094742 had it at `0xf9dc0`).
+
+- **Which entities.** A planted crop is a root (template with `Growth` and `Upgrade`: `T1_Plant_Growth_Cattails`, …) and a
+  stage the `upgrade` program spawns (docs/re/spawn.md, "What a crop's growth spawns"). The `growth` program's lists (sigdb
+  programs): `tpl Growth, Upgrade`, `read CurrentTransform`, `write DynamicGrowth, Level, DynamicUpgrade`, `write_opt
+  NetworkGrowth`. So `DynamicGrowth` is the root's: the entities `World.Find("DynamicGrowth")` lists are exactly the
+  planted crops' roots; a wild `Scatter_Loot_*` plant or a stage has none. The only other writer of `DynamicGrowth` is
+  `server_cursor_no_prediction` (`other_write_unser`; a player's `CursorChangeGrowthLimitAction` changes
+  `customGrowthLimit`); whether it also writes `nextLevelTime` was not traced, and Kiln takes any change of the time as
+  the game's (the stage at the game's pace). [data][dis]
+- **Layout.** `DynamicGrowth { nextLevelTime: keen::Time (s64 ns) +0x00, customGrowthLimit u8 +0x08 }`, 16 bytes;
+  `Growth { minDuration Time +0, randomDurationScale {min, max} +8, hasSubmergedRequirement +0x10, submergedRequirement
+  +0x14, allowedSoil +0x1c (BlobArray<VoxelRequirement>, 0x18 each: soilMaterialId +0x10, factor +0x14) }`;
+  `Upgrade.levels[]` 0x68 each (`level` +0x10, `growthFactor` +0x14). `DynamicGrowth` is not in the ECS-reachable dumps of
+  `sigdb/types` (the runtime kiln.types has it, as for `DynamicUpgrade`); Kiln finds the field by name. [refl]
+- **Time-sliced.** The program looks at a root only when `(entity-list byte + step counter) & 255 == 0` (`0x6a1950` with
+  `7` from `.rdata`, `0xf9eed`): once every 256 server steps (about 10 s at an idle dedicated server's 24.5 steps a
+  second, ~4.7 s in the lab with a player on). And it does not run for a root with no player near: in the lab (no
+  player) a cattail's time stayed 0 for 46 s, and was set within 7 s of a lab bot arriving. [dis][lab]
+- **One step of a root** (`0xf9ea4`..`0xfa36e`): `NetworkGrowth.customGrowthLimit := DynamicGrowth.customGrowthLimit`; a
+  root whose `DynamicUpgrade.entityId` names no entity is destroyed (spawn.md); the soil check (`0xe63b0`: the voxel under
+  the root against `allowedSoil`; result 1..3 = skip this step (3: voxel not loaded), ≥ 4 = wrong soil: destroy, 0 = ok with
+  that soil's `factor` and `NetworkGrowth.voxelMaterialId`); level = the root's `Level` attribute (`0x9a3590`, hash
+  `0x724bf568`); skip when it equals the attribute `0x638a979a`, or reached `min(customGrowthLimit, levels[last].level)`;
+  the water check (`0xe65e0`: `hasSubmergedRequirement` and the submerged share in `[min, max]`); then **the time**:
+  `nextLevelTime != 0 && nextLevelTime > now` → wait (`0xfa0f8`..`0xfa11a`, `now = ProgramTime(ctx)` `0x6649b0`). Else the
+  level goes up (`0` → level 1: a new root starts at level 1) and the next stage's duration is computed:
+  `(min + u × (max − min)) × soilFactor × f(plantGrowthSpeedFactor) × levels[new level].growthFactor (1.0 when none) ×
+  minDuration`, `u` the entity's random (×2⁻³²), `f(x) = 1/x` (`0x9514d0`: BalancingRegistry `+0x90` → `+0x34`; 0 when
+  |x| is tiny); `nextLevelTime := now + duration` (the saturating add, `0xfa244`..`0xfa2b0`), `DynamicUpgrade.shouldPlayAnimation
+  := 1`, `Level := new level` (`0xfa362`). [dis]
+- **So:** `nextLevelTime` is an absolute program time (the same clock as `FactoryStation.recipeStart`: `ProgramTime` reads
+  `[ctx]` `+0x50` period × `+0x6c` clock, which is `storage+0x4C0` × `storage+0x4DC`, the core's `KilnTickInfo`
+  `clock_period × clock`, docs/re/time.md). It is written only when a stage is reached, and the stage after it comes at
+  the first step with `now >= nextLevelTime` **and** soil, water and the growth limit allowing. There is **no pause**: while
+  water or soil is missing the time keeps running and is not touched; the crop moves on as soon as the condition holds
+  again once its time has passed (at most one stage at once). A raised growth limit likewise lets a crop whose time has
+  long passed move on at the next step. [dis]
+- **Clients.** No client program reads `DynamicGrowth`; `player_ui` reads `NetworkGrowth` (soil material, growth limit) and
+  `NetworkLevel`. A client shows no growth time, so a moved time changes nothing on a client but when the stage comes. [data]
+- **Save.** `DynamicGrowth` has the game's save bit (kiln.world's catalog: "DynamicGrowth: 2 game program(s) write it (growth,
+  server_cursor_no_prediction); 16 bytes; save yes, replication no"), so a tracked write of it is saved as the game's own.
+  A save round trip of a moved time was not run (the prototype was dropped first).
+- Cattails, for the numbers (kfc decode of `af59f4e9-…`): `minDuration` 900 s, `randomDurationScale` 1 .. 1.2, every level's
+  `growthFactor` 1, soil factors from 0.25 (material 41) to 4 (material 11), 2.0 on material 12; levels 1 .. 6.
+
+**One write per stage (how a mod does it).** As for production: time left = `nextLevelTime − now`; move `nextLevelTime` to
+`now + left × f_old / f_new` from a tick handler (before the step's programs, `now = TickInfo.ClockPeriod × Clock`, the
+clock the programs read in that step), with f_old 1 for a stage the game just started. List the roots rarely
+(`World.Find("DynamicGrowth")`), keep those in the bases you scale (`Bases.Of`), read their time every few steps; a time
+different from the one last seen or written is a stage the game started; leave a due time (`<= now`) and stages you have
+no record of alone. Moving it a few steps late costs the stage those steps at the game's pace. `World.WriteAt` with
+`DynamicGrowth` under the mod's `"writes"` is the tracked (saved) write; `World.WriteRaw` a plain store.
+
+**Lab** [lab] (dedicated server 27235125, a copy of dev29-sc2's save with one base, `plantGrowthSpeedFactor` 2.0, one lab
+bot standing at the altar, 2026-12-11, the dropped prototype's lab mod, plain stores: **21 PASS, 0 FAIL**): cattails planted on
+soil 41 (factor 0.25) in the base. A crop planted before any factor, given its first stage time by the game, kept it when
+the factor 4 came. A crop planted at 4: the game's first stage time (120.60 s left) became 30.15 s in the next step (ratio
+0.2500); the stage came 32.88 s after the game set it, 2.7 s after Kiln's time (the program's 256-step slice), for the
+game's 120.60 s (27 %). The next stage: 131.05 s → 32.76 s four steps after the game set it (0.2500). 4 → 2 mid-stage: time
+left × 2.0000; cleared: × 2.0000 again (the game's pace), read-back 1; then no further write. Read-back 4 by the base's id
+and its altar's. Log: `dev32/out/small-apis-1210/crops/lab-kiln.log`.
+
+**Not verified in a running game:** a save and load with a moved stage; a crop at its growth limit or lacking water while
+moved (by the code, both are unaffected); `server_cursor_no_prediction`'s write of `DynamicGrowth`; a mod's tracked
+`World.WriteAt` of `DynamicGrowth` while the game's `growth` program writes it too.
 
 **StationKind.Loom** [data]: item `Prop_NPC_Loom` (`0x02e355f3`, ItemInfo `f93f311a-…`) has `equipment.placedEntity` =
 `T4_Loom_Factory` (`3a0a6606-…`), whose `Crafting.workshopId` and `CraftingInteraction.workshopId` are `0x3a3cc728`, and the

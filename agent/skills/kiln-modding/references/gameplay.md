@@ -85,9 +85,14 @@ Wiki [stations](https://frostdev.io/kiln/wiki/stations); page `docs/kiln/service
   `ClearProductionSpeedFactors` all of the mod's) multiplies with the world's `factoryProductionSpeedFactor` (never
   change the setting for this) and with other mods' factors; a mod's values go when it unloads; set them again per world
   load. `Bases.ProductionSpeedFactor(baseId)` reads the product back (any thread; 1.0 = none), `StationInfo.SpeedFactor`
-  the factor of a station's cycle. Kiln moves the station's `recipeStart` once per cycle (a cycle running at world load
-  keeps its time), so vanilla clients' station screens show the cycle's time left. Row `stations.speed`. Crops in soil are
-  not covered (world-wide `plantGrowthSpeedFactor` only). `StationKind.Loom` (`"loom"`) since dev.32.37.
+  the factor of a station's cycle, `StationInfo.TimeLeft` its true time left (a reloaded cycle too). Kiln moves the
+  station's `recipeStart` once per cycle (a cycle running at world load keeps its time; a server stop gives scaled cycles
+  the world's speed back before the shutdown save), so vanilla clients' station screens show the cycle's time left. Row
+  `stations.speed`. Crops in soil are not covered by it and Kiln has no crop factor (API, not features): a mod moves a
+  crop root's `DynamicGrowth.nextLevelTime` once per stage itself (`World.Find("DynamicGrowth")`, `Bases.Of`,
+  `World.WriteAt` with `"writes": ["DynamicGrowth"]`; docs/kiln/services/stations.md "Crop growth per base: on the
+  existing API").
+  `StationKind.Loom` (`"loom"`) since dev.32.37.
 - dev.30.6+: `Crafting.AddSource(player, container, options)` makes a player's crafts (and dye tinting) pay from a linked
   container in any base: [api-items.md](api-items.md#crafting-from-linked-containers-306-mod-api-0215). Since 0.2.0-dev.32.30,
   `CraftSourceOptions.Gems` (`Crafting.GemSourcesCapability`, `crafting.gem_sources`) also includes linked chests in wilds/base

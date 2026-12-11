@@ -4,10 +4,12 @@
 // behind the events and the event ring. The game side is stations.cpp.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1347,7 +1349,7 @@ inline std::string craft_trace_text(const CraftTrace& t, uint32_t op, uint32_t r
 // Each owner's factor per key (a base's id or one of its altars' ids). A base's factor: for each owner, the value of the
 // first of the base's ids that owner keyed (the base's own id first, then its altars' ids in the base's order), all
 // owners multiplied. The station's speed is that times the world's factoryProductionSpeedFactor (the game's own read).
-inline bool speed_factor_ok(double f) { return f > 0.0 && f <= 1.0e300 && f == f; }  // finite and > 0 (NaN fails f == f)
+inline bool speed_factor_ok(double f) { return std::isfinite(f) && f > 0.0; }  // any finite factor over 0 (no Kiln limit)
 
 class BaseSpeeds {
 public:
@@ -1390,7 +1392,14 @@ public:
                 f *= r.factor;
             }
         }
-        return speed_factor_ok(f) ? f : (f > 1.0 ? 1.0e300 : 1.0e-300);  // a product of sane factors stays usable
+        // a product that overflows or underflows (each factor finite and > 0) stays a usable factor at the extreme it went to
+        return speed_factor_ok(f) ? f : (f > 1.0 ? std::numeric_limits<double>::max() : std::numeric_limits<double>::denorm_min());
+    }
+    // The owner's own value for the key (1.0 when it has none).
+    double value_of(KilnOwner owner, const KilnBaseId& key) const {
+        for (const Row& r : rows_)
+            if (r.owner == owner && std::memcmp(r.key.guid, key.guid, 16) == 0) return r.factor;
+        return 1.0;
     }
     bool empty() const { return rows_.empty(); }
     size_t size() const { return rows_.size(); }
@@ -1445,9 +1454,12 @@ inline int64_t speed_left(int64_t left, double from, double to) {
     if (v >= static_cast<double>(kSpeedMaxLeft)) return kSpeedMaxLeft;
     return static_cast<int64_t>(v + 0.5);
 }
-inline SpeedStep speed_step(const SpeedSeen& s, double applied, double target) {
+// speed_step with the cycle's duration asked for only when a write is due (`duration_of()`, D as SpeedSeen.duration): the
+// program reads one FactoryStation per listed station each step and looks the recipe up only for the write (once per cycle).
+template <class DurationOf>
+inline SpeedStep speed_step_with(const SpeedSeen& s, double applied, double target, DurationOf duration_of) {
     SpeedStep out;
-    if (s.running == 0 || s.duration <= 0 || !speed_time_ok(s.now) || !speed_time_ok(s.start) || !speed_time_ok(s.pause)) return out;
+    if (s.running == 0 || !speed_time_ok(s.now) || !speed_time_ok(s.start) || !speed_time_ok(s.pause)) return out;
     const bool running = s.state == KILN_STATION_STATE_RUNNING, paused = s.state == KILN_STATION_STATE_PAUSED;
     if (!running && !paused) return out;  // no cycle whose time is still counting (OutputFull: its time is up)
     double from = applied;
@@ -1458,7 +1470,8 @@ inline SpeedStep speed_step(const SpeedSeen& s, double applied, double target) {
         out.applied = from == 1.0 ? 0.0 : from;
         return out;
     }
-    const int64_t d = s.duration;
+    const int64_t d = duration_of();
+    if (d <= 0) return SpeedStep{};  // the recipe is not there: nothing to scale, no record
     if (running) {
         if (s.start > INT64_MAX - d) return SpeedStep{};  // an end the game saturates: left alone
         const int64_t left = s.start + d - s.now;  // the game's own end minus now
@@ -1475,18 +1488,35 @@ inline SpeedStep speed_step(const SpeedSeen& s, double applied, double target) {
     }
     return out;
 }
+inline SpeedStep speed_step(const SpeedSeen& s, double applied, double target) {
+    if (s.duration <= 0) return SpeedStep{};
+    return speed_step_with(s, applied, target, [&] { return s.duration; });
+}
 // The share of the cycle in progress done, 0..1, for station_read: the time left over the cycle's own length at the factor
 // it runs at (applied, 0 or 1.0 when Kiln did not scale it).
 inline float speed_progress(const SpeedSeen& s, double applied) {
     if (s.duration <= 0) return 0.0f;
     const double f = applied > 0.0 ? applied : 1.0;
-    const double own = static_cast<double>(s.duration) / f;
+    // the cycle's own length; at most kSpeedMaxLeft, the furthest speed_step puts an end (a factor near 0 overflows D / f)
+    const double own = std::min(static_cast<double>(s.duration) / f, static_cast<double>(kSpeedMaxLeft));
     double left;
     if (s.state == KILN_STATION_STATE_PAUSED) left = static_cast<double>(s.duration - s.pause);
     else if (s.now > 0 && s.start != 0) left = static_cast<double>(s.start) + static_cast<double>(s.duration) - static_cast<double>(s.now);
     else return 0.0f;
     const double done = 1.0 - left / own;
     return static_cast<float>(std::clamp(done, 0.0, 1.0));
+}
+// The time to the end of the cycle in progress as the game counts it, for station_read's left_ns: Running start + D - now (at
+// least 0: the game ends it in its next step), Paused D - pause, OutputFull 0; -1 when it cannot be told (no cycle, no clock
+// yet, a saturated time). D is the recipe's duration at the world's speed: the game's own end, whatever Kiln wrote.
+inline int64_t speed_time_left(const SpeedSeen& s) {
+    if (s.running == 0 || s.duration <= 0 || !speed_time_ok(s.start) || !speed_time_ok(s.pause)) return -1;
+    if (s.state == KILN_STATION_STATE_OUTPUT_FULL) return 0;
+    if (s.state == KILN_STATION_STATE_PAUSED) return std::max<int64_t>(0, s.duration - s.pause);
+    if (s.state != KILN_STATION_STATE_RUNNING || s.now <= 0 || !speed_time_ok(s.now)) return -1;
+    if (s.start > INT64_MAX - s.duration) return -1;
+    const int64_t end = s.start + s.duration;
+    return end <= s.now ? 0 : end - s.now;  // now > 0: no overflow
 }
 // The cycle's length at a factor: D / f, as nanoseconds (D when f is not a usable factor).
 inline int64_t speed_duration(int64_t d, double f) {

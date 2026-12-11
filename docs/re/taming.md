@@ -395,8 +395,9 @@ its template slot, kiln.creatures' `Ai.Set`). The producers on this build:
 | player-planted fruit (`Scatter_Loot_*_PlayerPlanted_Refill`): date palm, banana, coconut, coffee, hazelnut | 120 to 180 s | Date +4/12; Banana +1/6 and Plantain +1/6; Coconut +1/12; Coffee Beans +1/8; Hazelnut +1/6 |
 | `Prop_Chest_Cheat_Refill_*` (5 test chests) | 1 s | six building blocks +1000/1000 |
 
-The wild templates hold the component too (the farm transformation keeps the template and adds `IsTame`, section 3), so a
-wild goat's refill runs as well; only a farm animal's interaction lets a player take the produce.
+The wild templates hold the component too (the farm transformation keeps the template and adds `IsTame`, section 3), but
+a wild animal's refill stands still: the wildlife program keeps it Unhappy ("Who is Unhappy" below; lab: a wild goat 7 m
+and 317 m from a player). Only a farm animal's interaction lets a player take the produce.
 
 **The program [static].** `interaction_loot_refill` (descriptor `0x137a120`, update `0xa8140`; flags `0x200`: the server
 world and a client's prediction, never host-only): `tpl` InteractionLootRefill, `read` InventorySetup, `read_opt` Actor,
@@ -435,21 +436,62 @@ lists. Per entity, in this order:
   (docs/kiln/services/creatures.md, "Arrays in the component"), so the produce itself is per template only.
 - A speed factor cannot change the step's time; Kiln divides the remaining time once when a cycle starts (the timer
   jumped up) or the factor changes: one write per producer per cycle.
-- Save and replication: `DynamicInteractionLootRefill` is written through the tracker like any component; whether the
-  save keeps it is **[open]** (a restart). Clients take no part: the produce lands in the producer's inventory on the
+- Save and replication: see "Saves" below. Clients take no part: the produce lands in the producer's inventory on the
   server and players see it through the game's own inventory replication when they interact (vanilla clients included).
-- **Lab** (0.2.0-dev.32.37 lane, server `41bef056…` with a LABBOT bot 3 m away, probe `mods/tests/animal-produce-test`,
-  runs 4 and 5; logs in `/mnt/Dongus/kiln-wave/dev32/out/small-apis-1210/animals/`). A spawned
-  `PLACEMENT_HELPER_T1_Animal_Farm_Goat` has `DynamicInteractionLootRefill` (8 bytes), `IsTame`, `DynamicWildlife`, an
-  `Inventory` and no per-entity `InteractionLootRefill` (template only). Its timer starts at 600 s and counts down
-  (599.78 -> 596.68 s in about 4 s). `SetTimeLeft(2 s)` ended in a refill of 1 Milk and a new 600 s cycle. A speed factor
-  of 2 halved the running cycle (299.98 s), and the next cycle after a refill started at 299.96 s. Clearing the factor
-  put the running cycle back at 599.47 s. An animal's own cycle of 5 s (kiln.creatures' private copy) was the game's next
-  cycle after a refill (left 5 s), while another goat kept 600 s. A template edit through kiln.gamedata (20 s, +2 up to
-  16) reads back, and `ResetTemplate` restores 600 s.
-- **Unhappy stops production [lab].** A farm goat spawned with nothing of a farm (no shelter, food or water) turned
-  `Unhappy` within about a minute, in run 5 from its first look. Its timer then stood still (599.983 s over 4 s). No
-  refill came, whatever Kiln wrote. So a goat's repeated 5 s refills and a refill with the template's new count (+2)
-  were **not shown**: every goat of the last run was Unhappy. A refill reads the count from the same template data the
-  edit wrote, and its next cycle from the same slot the private copy proved, so both are inferred, not seen.
-- **[open]**: whether the save keeps `DynamicInteractionLootRefill` (a restart).
+
+**Who is Unhappy [static].** Two programs write the `Unhappy` bit (22) of `Actor.currentState`; a byte search of the whole
+image for the bit's mask on `Actor+0xbf8` finds only these two (server `41bef056`):
+
+- `animal_behavior` (update `0x4d310`, worker `0x4d0a0`, per animal `0x4b200`) for a tamed animal: at `0x4b9fc`…`0x4ba1f`
+  it sets Unhappy when `AnimalSaved.needs` (+0x30; Shelter 0, Sleep 1, Food 2: docs/re/creatures.md 20) is not 0 and
+  clears it when it is: **Unhappy = an unmet need**, rewritten at every update the program makes. A farm goat with no
+  sheltered bed has the Shelter need, so it is Unhappy as soon as the program runs for it. The program pauses for an
+  animal with no player within 150 m (`NpcCommon.closestPlayerDistance`, creatures.md 20), and the bit then keeps the
+  value it had.
+- `wildlife` (update `0x223460`, behaviour `0x222490`) for every entity it runs (a tamed one only when the template's
+  `isWildlifeBehaviorActiveWhileTamed` is set: false for every producing template): at `0x2224df`…`0x22251b`, when the actor
+  is `IsReadyForGameplay` (bit 50, test `0x3c5d0`), it **sets Unhappy unconditionally**; nothing clears it. So the refill
+  of a wild producer stands still while the wildlife program runs it: wild animals do not fill their store before the
+  farm transformation (which keeps the entity, adds `IsTame` and hands the animal to `animal_behavior`).
+
+So a mod gets produce from a tamed animal by meeting its needs (a sheltered bed, sleep, food); Kiln's `Animals`
+(Kiln.Creatures) reads them and repairs an animal the game left hungry or bedless. `AnimalProduce` reports the pause
+(`ProduceState.Paused`: the program's own test, `Dead` or `Unhappy` on an entity with an `Actor`).
+
+**Saves [cap] [lab].** The save does not keep the timer. kiln.world reads each component type's save and replication
+bits from the running world (`registry+0x230` and `+0x190`, docs/re/world.md "The path"): `DynamicInteractionLootRefill`
+has neither (lab, every run: `World.WriteInfo` save-tracked False, replicated False, its only game writer
+`interaction_loot_refill`), so no write of it, the program's own tracked ones included, is ever marked for the save, and
+a loaded producer comes back without a time left (0): the program then gives it a whole cycle at its first step
+(`refillTimer == 0`, above). Kiln's raw writes (`SetTimeLeft`, the speed factor) are server working state only. The
+two-phase probe (phase 1 sets distinctive times left, a SIGINT stop saves, phase 2 compares) could not show it end to
+end: the game saved none of the producers a lab can make. Farm goats, date palms and a refill chest, spawned with
+kiln.spawn or placed with `Build.PlaceProp` (the building helper's components) next to a spawned `Home_Base_FlameAltar`,
+did not come back after the restart, while the spawned altars did (runs 7 to 13; runs 11 and 13 in a world copied from
+lab2's save, which held no producer of its own to use instead). What the game saves is decided past the template's DoNotSave bit (docs/re/spawn.md "Persistence", docs/re/world.md:
+"which entities the save tracks"); a player's own placement in a real base is the case left **[open]**, for a session
+with a player that builds.
+
+- **Lab** (0.2.0-dev.32.37 review, server `41bef056…`, probe `mods/tests/animal-produce-test` with a LABBOT bot; logs
+  `/mnt/Dongus/kiln-wave/dev32/out/small-apis-1210/animals/`: lab-run5 (the lane's run, 14 of 18), lab-run7 and 9 phase 1 (32 PASS,
+  0 FAIL), lab-run12 and 13 (33 PASS, 0 FAIL with the save-bit check)). Goats far from every player are deterministic: the bot stands 317 m away, beyond the 150 m within
+  which `animal_behavior` runs, so they never turn Unhappy. Intervals are measured with the game's own simulation time (an
+  untouched goat's countdown): on a loaded PC the server simulated 9.5 s while the 60 Hz clock said 20 s.
+  - A spawned `PLACEMENT_HELPER_T1_Animal_Farm_Goat` has `DynamicInteractionLootRefill` (8 bytes), `IsTame`,
+    `DynamicWildlife`, an `Actor`, an `Inventory` and no per-entity `InteractionLootRefill`. Its timer starts at 600 s and
+    counts down by the simulation's time (599.683 -> 595.683 s in 4 s simulated).
+  - `SetTimeLeft(2 s)` ends in a refill of 1 Milk and a new 600 s cycle; three `SetTimeLeft(0.5 s)` in a row give three
+    refills (1 -> 4), each followed by a whole 600 s cycle.
+  - Speed 2 halves the running cycle (299.775 s); after a refill the next cycle reads 300 s; clearing the factor puts the
+    running cycle back at 599.7 s.
+  - An own cycle of 4 s at speed 2 (kiln.creatures' private copy and a per-animal factor) refills every 2.00 s of
+    simulation, 7 times in 13 s, each next cycle read at 2 s; another goat keeps 600 s; `ResetCycle` reads 600 s again.
+  - A template edit through kiln.gamedata (6 s, +2 up to 16) reads back; a goat with no own cycle then refills +2 every
+    6.0 s by itself (three refills); `ResetTemplate` restores 600 s and +1.
+  - A player-planted date palm (`Scatter_Loot_Desert_Above_Datepalm_01_e_fruits_harvest_PlayerPlanted_Refill`: no
+    `Actor`, an `Inventory` of 8 slots, Date +4 up to 12 every 120 s) with its template at 3 s, +2 up to 40 and a world-wide
+    factor 3 for `ProducerKinds.Other` refills +2 every 1.00 to 1.03 s, each next cycle read at 1 s. A **maximum of 0 is
+    no limit**: with `maxCount` 0 it went on adding (12 -> 16).
+  - A farm goat 3 m from the bot is `Unhappy` within a few steps (no bed, shelter or food): `Paused`, its timer stays at
+    the 1 s Kiln wrote and no Milk comes. A wild goat (`Animal_Wildlife_T1_Goat_AG2`) is `Unhappy` both 7 m and 317 m from
+    the bot: its timer stands at 600 s.

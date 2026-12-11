@@ -1498,19 +1498,24 @@ crafting menus are where these headings live.
   player stands at).
 - **Place** is a `CraftingGroupRef` (workshop, tab, subcategory): the same value a `RecipeDefinition.MenuGroup` takes, so a mod
   can list its own recipe under an item's heading.
-- **Kiln's fallback** (`Place` null, `Reason` says why): an item no menu lists (raw materials, loot, a mod item kiln.content
-  placed by its own rules), a dedicated server, the menus still being read. Its `Tab` is the item's category word
+- **Kiln's fallback** (`Place` null, `Reason` says why): an item no menu lists (raw materials, loot, a mod item whose recipe
+  Kiln cannot place, below), a dedicated server, the menus still being read. Its `Tab` is the item's category word
   (`Content.CategoryLabel`) and its `Set` is the game's "Unassorted": "Materials — Unassorted". Check `Place` if you want to
   tell a real heading from the fallback.
 - **Mods' recipes.** A recipe registered with `RecipeDefinition.MenuGroup` gives the item of its first output that place, after
   the game's places, when the output names a new item by its definition name or GUID, an `"0x…"` id or an item GUID (a game
-  item named by its debug name is not resolved). A recipe kiln.content placed by its own rules (no `MenuGroup`, or one the menu
-  lacks) is not counted. Kiln's own tabs (kiln.craftmenu) are not read.
+  item named by its debug name is not resolved). A recipe without `MenuGroup` (or with one the menu lacks) is listed where
+  kiln.content's own rules put it, and Kiln follows the first two of those rules when the item has no other place: the
+  subcategories that list the recipe it copies (`base`: a GUID, an `"0x…"` id or a mod recipe's name; a game recipe's debug
+  name is not resolved), else those of the item its output was cloned from (its `baseGuid`, then the game item at the end of
+  its clone chain, `rootBase`). kiln.content's later rules (the subcategory with the most recipes of the item's category)
+  are not followed: such an item gets the category fallback. Kiln's own tabs (kiln.craftmenu) are not read.
 - **Never waits, any thread.** The first call starts the read in the background (the menu configuration, then the recipe
   registry); meanwhile `ItemGroups` is empty and `ItemGroup` is the fallback with `Reason` "... being read". Ask again on a
   later frame; don't cache the answer. A failed read is tried again after 5 s, doubling to 5 minutes. Labels follow the
   language rules of `CategoryLabel`; a tab or subcategory text missing in a language is Kiln's word with the reason (the
-  `CraftingGroups` constant's name for a tab, "Unassorted", or "Subcategory <GUID digits>").
+  `CraftingGroups` constant's name for a tab, "Unassorted", or "Subcategory <GUID digits>"). On client 27234833 every one of
+  the 226 tab and subcategory texts (and "Unassorted") is in all 15 languages the game ships (kfc, offline).
 - **Dedicated server.** Its `FbUiBundle` is empty: no menus. `ItemGroups` is empty; `ItemGroup` is the fallback with the
   reason "a dedicated server has no crafting menus". Decide groups on a client, or group by `Category` there.
 - **The row** `content.item_labels` covers it (same sources). Test: `ItemGroupsTests` (Kiln.Items.Tests). The mapping was

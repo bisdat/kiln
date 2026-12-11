@@ -198,6 +198,7 @@ enum: Done, Partial, NotEnough, NoRoom, NotAStation, NoBase, NoRecipe, WrongWork
 - `StoppedByPlayer { get; init; } -> bool` — The stop button's flag (set by a player or by Kiln's stop).
 - `StopPending { get; init; } -> bool` — A `StopWhen.AfterCurrentCraft` stop waits for the cycle's end (not saved: a restart forgets it).
 - `Template { get; init; } -> string?` — The station's template (the game's debug name, e.g. `T1_Charcoal_Kiln_Factory`); null when Kiln.Spawn cannot read it.
+- `TimeLeft { get; init; } -> TimeSpan?` `upcoming` — The time to the end of the cycle in progress as the game counts it, from its own end (the time the station's cycle...
 - `UseAllOptions { get; init; } -> bool` — "Use all ingredient options" is on.
 - `Water { get; init; } -> int?` — The station's water (units), null for a station without water.
 - `WaterMax { get; init; } -> int?` — Its capacity (units), null for a station without water.

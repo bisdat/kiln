@@ -104,6 +104,22 @@ public sealed unsafe class BaseSpeedTests : IDisposable
     }
 
     [Fact]
+    public void A_stations_time_left_comes_from_kiln_stations_when_it_says_so()
+    {
+        using var h = Kit();
+        var s = new StationsNative.Station { Size = (uint)sizeof(StationsNative.Station), Entity = 3301, Workshop = 0x51, BaseIndex = -1, LeftNs = 45_500_000_000 };
+        Assert.Null(h.Run(() => StationsCore.InfoOf(s).TimeLeft));            // no flag (no cycle, or an older kiln.stations)
+        s.Flags = StationsNative.FlagTimeLeft;
+        Assert.Equal(TimeSpan.FromSeconds(45.5), h.Run(() => StationsCore.InfoOf(s).TimeLeft));
+        s.LeftNs = -5;                                                        // never below zero
+        Assert.Equal(TimeSpan.Zero, h.Run(() => StationsCore.InfoOf(s).TimeLeft));
+        s.Flags = StationsNative.FlagStopPending | StationsNative.FlagTimeLeft;
+        Assert.True(h.Run(() => StationsCore.InfoOf(s).StopPending));
+        Assert.Equal(192, (int)System.Runtime.InteropServices.Marshal.OffsetOf<StationsNative.Station>("LeftNs"));  // reserved[1..2] before
+        Assert.Equal(200, sizeof(StationsNative.Station));
+    }
+
+    [Fact]
     public void The_loom_is_a_timed_station_kind()
     {
         Assert.Contains(StationKind.Loom, StationKind.All);

@@ -83,7 +83,7 @@
         {
           "symbol": "items/RecipeApply",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:7356"
+          "at": "native/services/items/stations.cpp:7395"
         },
         {
           "symbol": "rules/InventoryPay",
@@ -93,7 +93,7 @@
         {
           "symbol": "stations/client.UiAvailableCount",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2431"
+          "at": "native/services/items/stations.cpp:2443"
         }
       ],
       "writes": [
@@ -126,7 +126,7 @@
             "stations/stack.count",
             "stations/stack.size"
           ],
-          "at": "native/services/items/stations.cpp:1414-1426"
+          "at": "native/services/items/stations.cpp:1426-1438"
         },
         {
           "what": "client AltarUpgrade and FlameUpgrade item counts and dry-run craft preview raised from the server's Altar snapshot",
@@ -136,7 +136,7 @@
             "stations/client.UiAvailableCount",
             "stations/client.AvailableListRet"
           ],
-          "at": "native/services/items/stations.cpp:2099-2132"
+          "at": "native/services/items/stations.cpp:2111-2144"
         }
       ],
       "api": [
@@ -146,10 +146,10 @@
       "evidence": [
         "sigdb/symbols/server.d/altar-sources.json:33",
         "sigdb/symbols/client.d/altar-sources.json:9",
-        "native/services/items/stations.cpp:1312-1340",
-        "native/services/items/stations.cpp:1414-1426",
-        "native/services/items/stations.cpp:5888-5913",
-        "native/services/items/stations.cpp:7315-7362",
+        "native/services/items/stations.cpp:1324-1352",
+        "native/services/items/stations.cpp:1426-1438",
+        "native/services/items/stations.cpp:5927-5952",
+        "native/services/items/stations.cpp:7354-7401",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:179"
       ],
       "confidence": "checked"
@@ -174,12 +174,12 @@
         {
           "symbol": "build/CursorStockRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:6538"
+          "at": "native/services/items/stations.cpp:6577"
         },
         {
           "symbol": "rules/ApplyMaterials",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:6576"
+          "at": "native/services/items/stations.cpp:6615"
         },
         {
           "symbol": "rules/InventoryPay",
@@ -197,7 +197,7 @@
           "constants": [
             "build/cursor.material"
           ],
-          "at": "native/services/items/stations.cpp:6181-6203"
+          "at": "native/services/items/stations.cpp:6220-6242"
         },
         {
           "what": "a block placement's payment (ApplyMaterials in the blueprint program) completed from building links through kiln.rules' InventoryPay hook",
@@ -226,14 +226,14 @@
             "stations/stack.size"
           ],
           "literals": [
-            "native/services/items/stations.cpp:620 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
+            "native/services/items/stations.cpp:632 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
             "native/services/items/engine.cpp:1556 tx accessor words w[1] items, w[2] balancing",
             "native/services/items/engine.cpp:1559 tx accessor words w[7] Fuel, w[4] Inventory, w[3] Setup, w[5] ItemState",
-            "native/services/items/stations.cpp:1024 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
-            "native/services/items/stations.cpp:1068 player permission bit 2 CanAccessInventories",
-            "native/services/items/stations.cpp:6251 blueprint frame: return slot at ctx-0x58, transaction within 0x8000 of ctx"
+            "native/services/items/stations.cpp:1036 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
+            "native/services/items/stations.cpp:1080 player permission bit 2 CanAccessInventories",
+            "native/services/items/stations.cpp:6290 blueprint frame: return slot at ctx-0x58, transaction within 0x8000 of ctx"
           ],
-          "at": "native/services/items/stations.cpp:1393-1577"
+          "at": "native/services/items/stations.cpp:1405-1589"
         }
       ],
       "api": [
@@ -241,10 +241,10 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/build-sources.json:43",
-        "native/services/items/stations.cpp:6961-6989",
-        "native/services/items/stations.cpp:6181-6203",
-        "native/services/items/stations.cpp:6276-6287",
-        "native/services/items/stations.cpp:1402-1408",
+        "native/services/items/stations.cpp:7000-7028",
+        "native/services/items/stations.cpp:6220-6242",
+        "native/services/items/stations.cpp:6315-6326",
+        "native/services/items/stations.cpp:1414-1420",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:161"
       ],
       "confidence": "checked",
@@ -266,17 +266,17 @@
         {
           "symbol": "build/client.MaterialRowsBody",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:6513"
+          "at": "native/services/items/stations.cpp:6552"
         },
         {
           "symbol": "build/client.StockRowsRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:6512"
+          "at": "native/services/items/stations.cpp:6551"
         },
         {
           "symbol": "build/client.MaterialRowsDone",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:6511"
+          "at": "native/services/items/stations.cpp:6550"
         }
       ],
       "writes": [
@@ -291,20 +291,20 @@
             "build/client.row_group_stride"
           ],
           "literals": [
-            "native/services/items/stations.cpp:6394 seven row groups",
-            "native/services/items/stations.cpp:6395 row stride 24, stock +0x10",
-            "native/services/items/stations.cpp:6434 material pool offset +8, count +0xc",
-            "native/services/items/stations.cpp:6449 group rows {ptr +0, count +8, capacity +0x10, grow +0x18}",
-            "native/services/items/stations.cpp:6984 gatherer body < +0x40, done < +0xb3c, row stock < add + 0x134"
+            "native/services/items/stations.cpp:6433 seven row groups",
+            "native/services/items/stations.cpp:6434 row stride 24, stock +0x10",
+            "native/services/items/stations.cpp:6473 material pool offset +8, count +0xc",
+            "native/services/items/stations.cpp:6488 group rows {ptr +0, count +8, capacity +0x10, grow +0x18}",
+            "native/services/items/stations.cpp:7023 gatherer body < +0x40, done < +0xb3c, row stock < add + 0x134"
           ],
-          "at": "native/services/items/stations.cpp:6431-6457"
+          "at": "native/services/items/stations.cpp:6470-6496"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/build-ui.json:70",
-        "native/services/items/stations.cpp:6975-6986",
-        "native/services/items/stations.cpp:6431-6484",
-        "native/services/items/stations.cpp:6491-6535"
+        "native/services/items/stations.cpp:7014-7025",
+        "native/services/items/stations.cpp:6470-6523",
+        "native/services/items/stations.cpp:6530-6574"
       ],
       "confidence": "checked"
     },
@@ -539,7 +539,7 @@
         {
           "symbol": "gems/PayLines",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:7282"
+          "at": "native/services/items/stations.cpp:7321"
         },
         {
           "symbol": "rules/InventoryPay",
@@ -559,7 +559,7 @@
         {
           "symbol": "stations/client.UiAvailableCount",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2431"
+          "at": "native/services/items/stations.cpp:2443"
         }
       ],
       "writes": [
@@ -588,7 +588,7 @@
             "stations/stack.count",
             "stations/stack.size"
           ],
-          "at": "native/services/items/stations.cpp:1408-1426"
+          "at": "native/services/items/stations.cpp:1420-1438"
         },
         {
           "what": "client Shroud Forge Insert/Upgrade price-test counts (eax at GemForgeAffordSlot / GemForgeAffordUpgrade via kiln.ui.values gemforge_linked_stock) and essence display row (AvailableListRet) raised by Gems-opted linked counts while ShroudForge is open",
@@ -608,10 +608,10 @@
       "evidence": [
         "sigdb/symbols/server.d/gem-sources.json:26",
         "sigdb/symbols/client.d/gem-sources.json:9",
-        "native/services/items/stations.cpp:1233-1252",
-        "native/services/items/stations.cpp:1408-1426",
-        "native/services/items/stations.cpp:5828-5874",
-        "native/services/items/stations.cpp:7251-7303",
+        "native/services/items/stations.cpp:1245-1264",
+        "native/services/items/stations.cpp:1420-1438",
+        "native/services/items/stations.cpp:5867-5913",
+        "native/services/items/stations.cpp:7290-7342",
         "native/core/src/services/ui_values_sources.cpp:713-740",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:173"
       ],
@@ -637,17 +637,17 @@
         {
           "symbol": "respec/client.NodeCountRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:7209"
+          "at": "native/services/items/stations.cpp:7248"
         },
         {
           "symbol": "respec/client.AltarCountRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:7212"
+          "at": "native/services/items/stations.cpp:7251"
         },
         {
           "symbol": "respec/client.HeaderCountRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:7222"
+          "at": "native/services/items/stations.cpp:7261"
         },
         {
           "symbol": "rules/InventoryPay",
@@ -683,14 +683,14 @@
             "stations/stack.size"
           ],
           "literals": [
-            "native/services/items/stations.cpp:620 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
+            "native/services/items/stations.cpp:632 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
             "native/services/items/engine.cpp:1556 tx accessor words w[1] items, w[2] balancing",
             "native/services/items/engine.cpp:1559 tx accessor words w[7] Fuel, w[4] Inventory, w[3] Setup, w[5] ItemState",
-            "native/services/items/stations.cpp:1024 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
-            "native/services/items/stations.cpp:1068 player permission bit 2 CanAccessInventories",
-            "native/services/items/stations.cpp:7113 RespecPaid within 0x21a of the payer"
+            "native/services/items/stations.cpp:1036 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
+            "native/services/items/stations.cpp:1080 player permission bit 2 CanAccessInventories",
+            "native/services/items/stations.cpp:7152 RespecPaid within 0x21a of the payer"
           ],
-          "at": "native/services/items/stations.cpp:1393-1427"
+          "at": "native/services/items/stations.cpp:1405-1439"
         },
         {
           "what": "the client's unlearn/reskill/item-row counts (eax) raised by the server's respec snapshot",
@@ -706,10 +706,10 @@
             "respec/client.header.modrm"
           ],
           "literals": [
-            "native/services/items/stations.cpp:7119 ui cost = ui item + 4",
-            "native/services/items/stations.cpp:5745 node cost u16 in r14"
+            "native/services/items/stations.cpp:7158 ui cost = ui item + 4",
+            "native/services/items/stations.cpp:5784 node cost u16 in r14"
           ],
-          "at": "native/services/items/stations.cpp:5743-5796"
+          "at": "native/services/items/stations.cpp:5782-5835"
         }
       ],
       "api": [
@@ -718,10 +718,10 @@
       "evidence": [
         "sigdb/symbols/server.d/respec-sources.json:47",
         "sigdb/symbols/client.d/respec-sources.json:71",
-        "native/services/items/stations.cpp:7093-7147",
-        "native/services/items/stations.cpp:7175-7239",
-        "native/services/items/stations.cpp:5743-5790",
-        "native/services/items/stations.cpp:1405-1426",
+        "native/services/items/stations.cpp:7132-7186",
+        "native/services/items/stations.cpp:7214-7278",
+        "native/services/items/stations.cpp:5782-5829",
+        "native/services/items/stations.cpp:1417-1438",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:167"
       ],
       "confidence": "checked"
@@ -742,22 +742,22 @@
         {
           "symbol": "items/RecipeApply",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:2186"
+          "at": "native/services/items/stations.cpp:2198"
         },
         {
           "symbol": "items/InventoryPageFetch",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:2156"
+          "at": "native/services/items/stations.cpp:2168"
         },
         {
           "symbol": "gems/PayMaterial",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2165"
+          "at": "native/services/items/stations.cpp:2177"
         },
         {
           "symbol": "rules/RecipePayAlt",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2177"
+          "at": "native/services/items/stations.cpp:2189"
         },
         {
           "symbol": "rules/InventoryPay",
@@ -775,18 +775,18 @@
             "gems/PayMaterial"
           ],
           "literals": [
-            "native/services/items/stations.cpp:1956 tx+0xb0 descriptor flags (0x40 RecipePayAlt, 0x08 workshop), tx+0xb1 stock mode 0/2",
-            "native/services/items/stations.cpp:1970 RecipeInfo id +0x10",
-            "native/services/items/stations.cpp:1988 client tx accessors Setup +0x18, Inventory +0x20",
-            "native/services/items/stations.cpp:1784 code-check extents RecipeApply 0x275, PayMaterial 0x2b, RemoveItems 0x2dd, PageFetch 0x10c, Rollback 0x508, InventoryPay 0x286, BaseStockForPlayer 0x174, RecipePayAlt 0x1f4",
-            "native/services/items/stations.cpp:7704 RecipePayAlt's call follows RecipePaid by 7 bytes"
+            "native/services/items/stations.cpp:1968 tx+0xb0 descriptor flags (0x40 RecipePayAlt, 0x08 workshop), tx+0xb1 stock mode 0/2",
+            "native/services/items/stations.cpp:1982 RecipeInfo id +0x10",
+            "native/services/items/stations.cpp:2000 client tx accessors Setup +0x18, Inventory +0x20",
+            "native/services/items/stations.cpp:1796 code-check extents RecipeApply 0x275, PayMaterial 0x2b, RemoveItems 0x2dd, PageFetch 0x10c, Rollback 0x508, InventoryPay 0x286, BaseStockForPlayer 0x174, RecipePayAlt 0x1f4",
+            "native/services/items/stations.cpp:7743 RecipePayAlt's call follows RecipePaid by 7 bytes"
           ],
-          "at": "native/services/items/stations.cpp:2086-2156"
+          "at": "native/services/items/stations.cpp:2098-2168"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/stations-craft-ui.json:29",
-        "native/services/items/stations.cpp:7541-7557",
+        "native/services/items/stations.cpp:7580-7596",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:151",
         "managed/services/Kiln.Blocks/World/Stations/CraftStock.cs:801"
       ],
@@ -840,13 +840,13 @@
             "stations/stack.size"
           ],
           "literals": [
-            "native/services/items/stations.cpp:620 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
+            "native/services/items/stations.cpp:632 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
             "native/services/items/engine.cpp:1556 tx accessor words w[1] items, w[2] balancing",
             "native/services/items/engine.cpp:1559 tx accessor words w[7] Fuel, w[4] Inventory, w[3] Setup, w[5] ItemState",
-            "native/services/items/stations.cpp:1024 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
-            "native/services/items/stations.cpp:1068 player permission bit 2 CanAccessInventories"
+            "native/services/items/stations.cpp:1036 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
+            "native/services/items/stations.cpp:1080 player permission bit 2 CanAccessInventories"
           ],
-          "at": "native/services/items/stations.cpp:1393-1577"
+          "at": "native/services/items/stations.cpp:1405-1589"
         }
       ],
       "api": [
@@ -854,9 +854,9 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/crafting-sources.json:31",
-        "native/services/items/stations.cpp:7759-7767",
-        "native/services/items/stations.cpp:1016-1079",
-        "native/services/items/stations.cpp:1393-1487",
+        "native/services/items/stations.cpp:7798-7806",
+        "native/services/items/stations.cpp:1028-1091",
+        "native/services/items/stations.cpp:1405-1499",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:149",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:194-243"
       ],
@@ -2339,22 +2339,22 @@
         {
           "symbol": "locks/LockCountRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:7398"
+          "at": "native/services/items/stations.cpp:7437"
         },
         {
           "symbol": "locks/LockPaid",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:7399"
+          "at": "native/services/items/stations.cpp:7438"
         },
         {
           "symbol": "locks/client.UiLockCountRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:7427"
+          "at": "native/services/items/stations.cpp:7466"
         },
         {
           "symbol": "locks/client.LockRowCount",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:7064"
+          "at": "native/services/items/stations.cpp:7103"
         }
       ],
       "writes": [
@@ -2372,12 +2372,12 @@
             "locks/client.ui_count"
           ],
           "literals": [
-            "native/services/items/stations.cpp:5431 count result at rbp-0x68, count +8",
-            "native/services/items/stations.cpp:5424 program context at [rsp+0x58]",
-            "native/services/items/stations.cpp:5434 InteractionLock item +0x10, amount u16 +0x16 (== locks/lock.*, native/services/items/stations.cpp:5660)",
-            "native/services/items/stations.cpp:7222 kLockResultCount=8 (the count's offset in the {u8 error; u32; u32 count} result; ui_count == ui_result + 8 is required)"
+            "native/services/items/stations.cpp:5470 count result at rbp-0x68, count +8",
+            "native/services/items/stations.cpp:5463 program context at [rsp+0x58]",
+            "native/services/items/stations.cpp:5473 InteractionLock item +0x10, amount u16 +0x16 (== locks/lock.*, native/services/items/stations.cpp:5660)",
+            "native/services/items/stations.cpp:7261 kLockResultCount=8 (the count's offset in the {u8 error; u32; u32 count} result; ui_count == ui_result + 8 is required)"
           ],
-          "at": "native/services/items/stations.cpp:5430-5477"
+          "at": "native/services/items/stations.cpp:5469-5516"
         },
         {
           "what": "a lock's payment completed from linked containers in the interaction's transaction (PayMaterial), then the game's 'left' word zeroed",
@@ -2402,19 +2402,19 @@
             "items/tx.empty_state"
           ],
           "literals": [
-            "native/services/items/stations.cpp:5602 InteractionLock mask +0x18 bit 0 Consume",
-            "native/services/items/stations.cpp:1024 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
-            "native/services/items/stations.cpp:1068 player permission bit 2 CanAccessInventories",
+            "native/services/items/stations.cpp:5641 InteractionLock mask +0x18 bit 0 Consume",
+            "native/services/items/stations.cpp:1036 BasicPlayerInfos stride 0xa0 (== crafting/player.stride)",
+            "native/services/items/stations.cpp:1080 player permission bit 2 CanAccessInventories",
             "native/services/items/engine.cpp:2026 access_from_tx_reads fixed accessor words w[7] Fuel, w[4] Inventory, w[3] Setup, w[5] ItemState"
           ],
-          "at": "native/services/items/stations.cpp:5518-5614"
+          "at": "native/services/items/stations.cpp:5557-5653"
         },
         {
           "what": "the HUD lock prompt's requirement-line count (r8) raised (display only)",
           "via": [
             "locks/client.LockRowCount"
           ],
-          "at": "native/services/items/stations.cpp:5480-5489",
+          "at": "native/services/items/stations.cpp:5519-5528",
           "constants": [
             "locks/client.row_item",
             "locks/client.row_amount"
@@ -2427,9 +2427,9 @@
       "evidence": [
         "sigdb/symbols/server.d/lock-sources.json:49",
         "sigdb/symbols/client.d/lock-sources.json:31",
-        "native/services/items/stations.cpp:6912-6948",
-        "native/services/items/stations.cpp:7393-7446",
-        "native/services/items/stations.cpp:5428-5614",
+        "native/services/items/stations.cpp:6951-6987",
+        "native/services/items/stations.cpp:7432-7485",
+        "native/services/items/stations.cpp:5467-5653",
         "managed/services/Kiln.Blocks/World/Stations/CraftingSources.cs:156"
       ],
       "confidence": "checked",
@@ -3545,11 +3545,11 @@
             "items/setup.operator"
           ],
           "literals": [
-            "native/services/items/stations.cpp:3657 selections block 32 bytes",
+            "native/services/items/stations.cpp:3669 selections block 32 bytes",
             "native/services/items/engine.h:132 setup block 0xF0",
-            "native/services/items/stations.cpp:217 setup bases 0xD8, position 0xE0"
+            "native/services/items/stations.cpp:218 setup bases 0xD8, position 0xE0"
           ],
-          "at": "native/services/items/stations.cpp:3635-3651"
+          "at": "native/services/items/stations.cpp:3647-3663"
         },
         {
           "what": "the table's crafting sources (t_add_source) and snapshots (lock, build, respec, dye stock) that the payment and count hooks act on",
@@ -3575,11 +3575,11 @@
             "stations/stack.size"
           ],
           "literals": [
-            "native/services/items/stations.cpp:620 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
+            "native/services/items/stations.cpp:632 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
             "native/services/items/engine.cpp:1556 tx accessor words w[1] items, w[2] balancing",
             "native/services/items/engine.cpp:1559 tx accessor words w[7] Fuel, w[4] Inventory, w[3] Setup, w[5] ItemState"
           ],
-          "at": "native/services/items/stations.cpp:6781-6792"
+          "at": "native/services/items/stations.cpp:6820-6831"
         }
       ],
       "api": [
@@ -3589,8 +3589,8 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_stations.h:76",
-        "native/services/items/stations.cpp:6781-6792",
-        "native/services/items/stations.cpp:7796-7855",
+        "native/services/items/stations.cpp:6820-6831",
+        "native/services/items/stations.cpp:7835-7894",
         "managed/services/Kiln.Blocks/World/Stations/StationsNative.cs:10"
       ],
       "confidence": "checked",
@@ -4037,11 +4037,11 @@
             "stations/factory.size"
           ],
           "literals": [
-            "native/services/items/stations.cpp:3657 selections block 32 bytes",
-            "native/services/items/stations.cpp:7650 FactoryStation size 0x68",
-            "native/services/items/stations.cpp:7671 next_selections = next_recipe + 4, stopped_by_player = use_all + 1"
+            "native/services/items/stations.cpp:3669 selections block 32 bytes",
+            "native/services/items/stations.cpp:7689 FactoryStation size 0x68",
+            "native/services/items/stations.cpp:7710 next_selections = next_recipe + 4, stopped_by_player = use_all + 1"
           ],
-          "at": "native/services/items/stations.cpp:3635-3651"
+          "at": "native/services/items/stations.cpp:3647-3663"
         }
       ],
       "api": [
@@ -4051,8 +4051,8 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:696",
-        "native/services/items/stations.cpp:7724",
-        "native/services/items/stations.cpp:3574-3661",
+        "native/services/items/stations.cpp:7763",
+        "native/services/items/stations.cpp:3586-3673",
         "managed/services/Kiln.Blocks/World/Stations/StationsApi.cs:206"
       ],
       "confidence": "checked"
@@ -4107,11 +4107,11 @@
             "stations/stack.size"
           ],
           "literals": [
-            "native/services/items/stations.cpp:620 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
+            "native/services/items/stations.cpp:632 resolved/cost stack scratch width 24 (checked against stations/stack.size)",
             "native/services/items/engine.cpp:1556 tx accessor words w[1] items, w[2] balancing",
             "native/services/items/engine.cpp:1559 tx accessor words w[7] Fuel, w[4] Inventory, w[3] Setup, w[5] ItemState"
           ],
-          "at": "native/services/items/stations.cpp:1393-1577"
+          "at": "native/services/items/stations.cpp:1405-1589"
         }
       ],
       "api": [
@@ -4119,10 +4119,10 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:743",
-        "native/services/items/stations.cpp:7748-7757",
-        "native/services/items/stations.cpp:7449-7477",
-        "native/services/items/stations.cpp:1393-1487",
-        "native/services/items/stations.cpp:8047-8050",
+        "native/services/items/stations.cpp:7787-7796",
+        "native/services/items/stations.cpp:7488-7516",
+        "native/services/items/stations.cpp:1405-1499",
+        "native/services/items/stations.cpp:8088-8091",
         "native/services/rules/rules.cpp:1195-1204",
         "managed/services/Kiln.Blocks/World/Stations/StationsOutputs.cs:22"
       ],
@@ -4144,22 +4144,22 @@
         {
           "symbol": "items/RecipeApply",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:2186"
+          "at": "native/services/items/stations.cpp:2198"
         },
         {
           "symbol": "items/InventoryPageFetch",
           "mode": "observe",
-          "at": "native/services/items/stations.cpp:2156"
+          "at": "native/services/items/stations.cpp:2168"
         },
         {
           "symbol": "gems/PayMaterial",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2165"
+          "at": "native/services/items/stations.cpp:2177"
         },
         {
           "symbol": "rules/RecipePayAlt",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2177"
+          "at": "native/services/items/stations.cpp:2189"
         },
         {
           "symbol": "rules/InventoryPay",
@@ -4178,13 +4178,13 @@
             "stations/client.CraftPreviewReturn"
           ],
           "literals": [
-            "native/services/items/stations.cpp:1956 tx+0xb0 descriptor flags (0x40 RecipePayAlt, 0x08 workshop), tx+0xb1 stock mode 0/2",
-            "native/services/items/stations.cpp:1970 RecipeInfo id +0x10",
-            "native/services/items/stations.cpp:1988 client tx accessors Setup +0x18, Inventory +0x20",
-            "native/services/items/stations.cpp:1784 code-check extents RecipeApply 0x275, PayMaterial 0x2b, RemoveItems 0x2dd, PageFetch 0x10c, Rollback 0x508, InventoryPay 0x286, BaseStockForPlayer 0x174, RecipePayAlt 0x1f4",
-            "native/services/items/stations.cpp:7704 RecipePayAlt's call follows RecipePaid by 7 bytes"
+            "native/services/items/stations.cpp:1968 tx+0xb0 descriptor flags (0x40 RecipePayAlt, 0x08 workshop), tx+0xb1 stock mode 0/2",
+            "native/services/items/stations.cpp:1982 RecipeInfo id +0x10",
+            "native/services/items/stations.cpp:2000 client tx accessors Setup +0x18, Inventory +0x20",
+            "native/services/items/stations.cpp:1796 code-check extents RecipeApply 0x275, PayMaterial 0x2b, RemoveItems 0x2dd, PageFetch 0x10c, Rollback 0x508, InventoryPay 0x286, BaseStockForPlayer 0x174, RecipePayAlt 0x1f4",
+            "native/services/items/stations.cpp:7743 RecipePayAlt's call follows RecipePaid by 7 bytes"
           ],
-          "at": "native/services/items/stations.cpp:2086-2156",
+          "at": "native/services/items/stations.cpp:2098-2168",
           "constants": [
             "items/tx.flags",
             "stations/tx.mode",
@@ -4199,9 +4199,9 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/stations-craft-ui.json:6",
-        "native/services/items/stations.cpp:7683-7700",
-        "native/services/items/stations.cpp:2010-2144",
-        "native/services/items/stations.cpp:1945-1998",
+        "native/services/items/stations.cpp:7722-7739",
+        "native/services/items/stations.cpp:2022-2156",
+        "native/services/items/stations.cpp:1957-2010",
         "native/services/rules/creative.cpp:256",
         "native/services/rules/rules.cpp:1205-1207",
         "managed/services/Kiln.Blocks/World/Stations/StationsOutputs.cs:26"
@@ -4227,9 +4227,9 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:708",
-        "native/services/items/stations.cpp:7784",
-        "native/services/items/stations.cpp:4261-4309",
-        "native/services/items/stations.cpp:5142-5152",
+        "native/services/items/stations.cpp:7823",
+        "native/services/items/stations.cpp:4291-4339",
+        "native/services/items/stations.cpp:5181-5191",
         "managed/services/Kiln.Blocks/World/Stations/StationsEvents.cs:346"
       ],
       "confidence": "checked",
@@ -4277,12 +4277,12 @@
           ],
           "literals": [
             "native/services/items/engine.h:132 InventoryTx setup block 0xF0",
-            "native/services/items/stations.cpp:2976 setup block slots 0x08 ctx, 0x10 items, 0x18 balancing, 0x20 attributes",
-            "native/services/items/stations.cpp:2980 setup accessor slots 0x28 Setup, 0x30 Inventory, 0x38 SlotSelection, 0x40 ItemState, 0x48 Owner, 0x58 Empty, 0x70 Fuel",
-            "native/services/items/stations.cpp:2988 setup events 0xA0 PickupEvent, 0xA8 InventoryFull, 0xC0 knowledge",
-            "native/services/items/stations.cpp:3231 a resolved input stack copied as 24 bytes (== stations/stack.size, checked at resolve), its stations/stack.count set to 1"
+            "native/services/items/stations.cpp:2988 setup block slots 0x08 ctx, 0x10 items, 0x18 balancing, 0x20 attributes",
+            "native/services/items/stations.cpp:2992 setup accessor slots 0x28 Setup, 0x30 Inventory, 0x38 SlotSelection, 0x40 ItemState, 0x48 Owner, 0x58 Empty, 0x70 Fuel",
+            "native/services/items/stations.cpp:3000 setup events 0xA0 PickupEvent, 0xA8 InventoryFull, 0xC0 knowledge",
+            "native/services/items/stations.cpp:3243 a resolved input stack copied as 24 bytes (== stations/stack.size, checked at resolve), its stations/stack.count set to 1"
           ],
-          "at": "native/services/items/stations.cpp:2970-2994"
+          "at": "native/services/items/stations.cpp:2982-3006"
         }
       ],
       "api": [
@@ -4290,10 +4290,10 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:684",
-        "native/services/items/stations.cpp:7720-7722",
-        "native/services/items/stations.cpp:2961-2990",
-        "native/services/items/stations.cpp:3221-3236",
-        "native/services/items/stations.cpp:3328",
+        "native/services/items/stations.cpp:7759-7761",
+        "native/services/items/stations.cpp:2973-3002",
+        "native/services/items/stations.cpp:3233-3248",
+        "native/services/items/stations.cpp:3340",
         "managed/services/Kiln.Blocks/World/Stations/StationsApi.cs:204"
       ],
       "confidence": "checked"
@@ -4326,7 +4326,7 @@
             "stations/factory.size",
             "stations/recipe.duration"
           ],
-          "at": "native/services/items/stations.cpp:3965"
+          "at": "native/services/items/stations.cpp:3981"
         }
       ],
       "api": [
@@ -4339,11 +4339,11 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:804",
-        "native/services/items/stations.cpp:7725-7737",
-        "native/services/items/stations.cpp:3974",
-        "native/services/items/stations.cpp:6750",
-        "managed/services/Kiln.Blocks/World/Stations/StationsSpeed.cs:41",
-        "managed/services/Kiln.Blocks/World/Stations/StationsSpeed.cs:76"
+        "native/services/items/stations.cpp:7764-7776",
+        "native/services/items/stations.cpp:3996",
+        "native/services/items/stations.cpp:6789",
+        "managed/services/Kiln.Blocks/World/Stations/StationsSpeed.cs:44",
+        "managed/services/Kiln.Blocks/World/Stations/StationsSpeed.cs:79"
       ],
       "confidence": "checked"
     },
@@ -4381,11 +4381,11 @@
           ],
           "literals": [
             "native/services/items/engine.h:132 InventoryTx setup block 0xF0",
-            "native/services/items/stations.cpp:2976 setup block slots 0x08 ctx, 0x10 items, 0x18 balancing, 0x20 attributes",
-            "native/services/items/stations.cpp:2980 setup accessor slots 0x28 Setup, 0x30 Inventory, 0x38 SlotSelection, 0x40 ItemState, 0x48 Owner, 0x58 Empty, 0x70 Fuel",
-            "native/services/items/stations.cpp:2988 setup events 0xA0 PickupEvent, 0xA8 InventoryFull, 0xC0 knowledge"
+            "native/services/items/stations.cpp:2988 setup block slots 0x08 ctx, 0x10 items, 0x18 balancing, 0x20 attributes",
+            "native/services/items/stations.cpp:2992 setup accessor slots 0x28 Setup, 0x30 Inventory, 0x38 SlotSelection, 0x40 ItemState, 0x48 Owner, 0x58 Empty, 0x70 Fuel",
+            "native/services/items/stations.cpp:3000 setup events 0xA0 PickupEvent, 0xA8 InventoryFull, 0xC0 knowledge"
           ],
-          "at": "native/services/items/stations.cpp:3381-3384"
+          "at": "native/services/items/stations.cpp:3393-3396"
         }
       ],
       "api": [
@@ -4393,8 +4393,8 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:732",
-        "native/services/items/stations.cpp:7735-7742",
-        "native/services/items/stations.cpp:3381-3399"
+        "native/services/items/stations.cpp:7774-7781",
+        "native/services/items/stations.cpp:3393-3411"
       ],
       "confidence": "checked"
     },
@@ -4409,7 +4409,7 @@
         {
           "symbol": "stations/client.UiActionStatus",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2464"
+          "at": "native/services/items/stations.cpp:2476"
         }
       ],
       "writes": [
@@ -4419,18 +4419,18 @@
             "stations/client.UiActionStatus"
           ],
           "literals": [
-            "native/services/items/stations_logic.h:708 UI query type fill = 3",
-            "native/services/items/stations_logic.h:709 UI answers ok = 1, missing = 4"
+            "native/services/items/stations_logic.h:710 UI query type fill = 3",
+            "native/services/items/stations_logic.h:711 UI answers ok = 1, missing = 4"
           ],
-          "at": "native/services/items/stations.cpp:2232-2283"
+          "at": "native/services/items/stations.cpp:2244-2295"
         }
       ],
       "api": [],
       "evidence": [
         "sigdb/symbols/client.d/stations-fill-ui.json:90",
-        "native/services/items/stations.cpp:7676-7680",
-        "native/services/items/stations.cpp:2232-2245",
-        "native/services/items/stations.cpp:2473-2482",
+        "native/services/items/stations.cpp:7715-7719",
+        "native/services/items/stations.cpp:2244-2257",
+        "native/services/items/stations.cpp:2485-2494",
         "managed/services/Kiln.Blocks/World/Stations/CraftStock.cs:192"
       ],
       "confidence": "checked"
@@ -4459,10 +4459,10 @@
             "stations/stack.size"
           ],
           "literals": [
-            "native/services/items/stations.cpp:7746 input stack item +0x10, stack size 24 required",
-            "native/services/items/stations.cpp:656 stack item +0x10, count +0x14 (24-byte rows)"
+            "native/services/items/stations.cpp:7785 input stack item +0x10, stack size 24 required",
+            "native/services/items/stations.cpp:668 stack item +0x10, count +0x14 (24-byte rows)"
           ],
-          "at": "native/services/items/stations.cpp:3221-3236"
+          "at": "native/services/items/stations.cpp:3233-3248"
         }
       ],
       "api": [
@@ -4472,7 +4472,7 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:718",
-        "native/services/items/stations.cpp:7743-7747",
+        "native/services/items/stations.cpp:7782-7786",
         "managed/services/Kiln.Blocks/World/Stations/StationsOutputs.cs:18",
         "managed/services/Kiln.Blocks/World/Stations/StationsOutputs.cs:42-51"
       ],
@@ -4511,13 +4511,13 @@
           "items.read"
         ],
         "literals": [
-          "native/services/items/stations.cpp:208 FactoryStation.state +0x00 (kFsState, checked against stations/factory.state)",
-          "native/services/items/stations.cpp:209 Crafting.workshopId +0x10",
-          "native/services/items/stations.cpp:210 RecipeInfo id +0x10, workshop +0x24, inputs +0x28, outputs +0x30, knowledge +0x50",
-          "native/services/items/stations.cpp:212 recipe input stride 48, output stride 24",
-          "native/services/items/stations.cpp:213 recipe input item +0x10, count +0x14, category +0x28, category count +0x2c",
-          "native/services/items/stations.cpp:7650 FactoryStation size 0x68 required",
-          "native/services/items/stations.cpp:7670 bases record stride 0x130 required, list count = list + 8"
+          "native/services/items/stations.cpp:209 FactoryStation.state +0x00 (kFsState, checked against stations/factory.state)",
+          "native/services/items/stations.cpp:210 Crafting.workshopId +0x10",
+          "native/services/items/stations.cpp:211 RecipeInfo id +0x10, workshop +0x24, inputs +0x28, outputs +0x30, knowledge +0x50",
+          "native/services/items/stations.cpp:213 recipe input stride 48, output stride 24",
+          "native/services/items/stations.cpp:214 recipe input item +0x10, count +0x14, category +0x28, category count +0x2c",
+          "native/services/items/stations.cpp:7689 FactoryStation size 0x68 required",
+          "native/services/items/stations.cpp:7709 bases record stride 0x130 required, list count = list + 8"
         ]
       },
       "api": [
@@ -4530,9 +4530,9 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/stations.json:650",
-        "native/services/items/stations.cpp:7647-7671",
-        "native/services/items/stations.cpp:208-213",
-        "native/services/items/stations.cpp:566-601",
+        "native/services/items/stations.cpp:7686-7710",
+        "native/services/items/stations.cpp:209-214",
+        "native/services/items/stations.cpp:578-613",
         "managed/services/Kiln.Blocks/World/Stations/StationsApi.cs:202"
       ],
       "confidence": "checked",
@@ -4645,12 +4645,12 @@
         {
           "symbol": "stations/client.UiAvailableCount",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2431"
+          "at": "native/services/items/stations.cpp:2443"
         },
         {
           "symbol": "stations/client.AvailableOptionRet",
           "mode": "steer",
-          "at": "native/services/items/stations.cpp:2445"
+          "at": "native/services/items/stations.cpp:2457"
         }
       ],
       "writes": [
@@ -4660,7 +4660,7 @@
             "stations/client.UiAvailableCount",
             "stations/client.UiFixedSlotsCount"
           ],
-          "at": "native/services/items/stations.cpp:2308-2354"
+          "at": "native/services/items/stations.cpp:2320-2366"
         },
         {
           "what": "the crafting menu's per-option count (edi at the inlined count's join, clients 27054636 on) raised to the server's stock behind the menu list's stock flag",
@@ -4671,14 +4671,14 @@
             "stations/client.menu.stock_flag",
             "stations/client.option.menu_slot"
           ],
-          "at": "native/services/items/stations.cpp:2398-2428"
+          "at": "native/services/items/stations.cpp:2410-2440"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/stations-fill-ui.json:96",
-        "native/services/items/stations.cpp:6805-6871",
-        "native/services/items/stations.cpp:2308-2354",
-        "native/services/items/stations.cpp:2398-2459",
+        "native/services/items/stations.cpp:6844-6910",
+        "native/services/items/stations.cpp:2320-2366",
+        "native/services/items/stations.cpp:2410-2471",
         "managed/services/Kiln.Blocks/World/Stations/CraftStock.cs:193"
       ],
       "confidence": "checked"

@@ -40,6 +40,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -290,7 +291,9 @@ struct SpeedTarget {
     double target;  // the factor of the station's base now (1.0: none)
 };
 std::vector<SpeedTarget> g_speed_targets;               // written by Pre, read by the program
-std::unordered_map<KilnEntity, double> g_speed_applied;  // the factor of each cycle Kiln scaled (the program writes)
+uint64_t g_speed_targets_gen = 0;                        // a new g_speed_targets (the program copies it only then)
+uint64_t g_speed_epoch = 0;                              // a world closed: the program's records go
+std::unordered_map<KilnEntity, double> g_speed_applied;  // the program's records as of its last change (readers' copy)
 std::vector<std::vector<KilnBaseId>> g_speed_bases;     // each base's ids at the last Pre with a value (base id first)
 uint64_t g_speed_seen_version = UINT64_MAX;  // tick thread: the values' version the list was made from
 uint64_t g_speed_seen_step = 0;              // tick thread: the scan the list was made from
@@ -298,6 +301,15 @@ uint32_t g_speed_seen_bases = 0;             // tick thread: g_bases_version at 
 std::atomic<uint64_t> g_speed_writes{0};     // writes made (diagnostics)
 std::atomic<bool> g_speed_fault_logged{false};
 std::atomic<bool> g_speed_on{false};         // stations.speed resolved and nothing faulted
+// The program's own (kiln_items_stations' step only, never another thread): its copy of the list and its records, the
+// factor of each cycle Kiln scaled; g_speed_applied is given a copy when a record changes. No allocation in a step where
+// nothing changes.
+struct SpeedProgram {
+    uint64_t gen = UINT64_MAX, epoch = 0;
+    std::vector<SpeedTarget> targets;
+    std::unordered_map<KilnEntity, double> applied;
+};
+SpeedProgram g_speed_prog;
 
 // ---- station outputs as crafting stock: the opted-in stations (g_mu), this session's ----
 constexpr uint32_t kMaxSources = 4096;
@@ -3928,14 +3940,16 @@ struct SpeedCall {
     std::vector<std::pair<KilnEntity, int64_t>> starts;  // recipeStart Kiln wrote, per station (waiting stops follow it)
     uint64_t writes;
     bool faulted;
+    bool changed;  // a record came, went or changed
 };
 void speed_impl(void* p) {
     auto* c = static_cast<SpeedCall*>(p);
     const Run& run = *c->run;
+    auto forget = [&](KilnEntity e) { c->changed |= c->applied->erase(e) != 0; };
     for (const SpeedTarget& t : *c->targets) {
         const uint8_t* fs = other(run, run.acc_factory, t.e, static_cast<uint64_t>(G.fs_size));
         if (!fs) {
-            c->applied->erase(t.e);
+            forget(t.e);
             continue;
         }
         SpeedSeen seen;
@@ -3944,11 +3958,13 @@ void speed_impl(void* p) {
         seen.start = rd<int64_t>(fs, G.fs_start);
         seen.pause = rd<int64_t>(fs, G.fs_pause);
         seen.now = c->now;
-        if (seen.running) {
-            if (const void* recipe = find_recipe(seen.running, run.recipes)) seen.duration = scaled(rd<int64_t>(recipe, G.recipe_duration));
-        }
         auto a = c->applied->find(t.e);
-        const SpeedStep step = speed_step(seen, a == c->applied->end() ? 0.0 : a->second, t.target);
+        const double had = a == c->applied->end() ? 0.0 : a->second;
+        // the recipe is looked up only when a write is due: a cycle starts, or the factor of one Kiln scaled changes
+        const SpeedStep step = speed_step_with(seen, had, t.target, [&]() -> int64_t {
+            const void* recipe = find_recipe(seen.running, run.recipes);
+            return recipe ? scaled(rd<int64_t>(recipe, G.recipe_duration)) : 0;
+        });
         if (step.write_start || step.write_pause) {
             if (run.factory_info) {
                 const auto r = gf::stations::factoryInfoInvalidate::call(g_owner, run.factory_info, t.e);
@@ -3959,35 +3975,49 @@ void speed_impl(void* p) {
             }
             uint8_t* w = write_factory(run, t.e);
             if (!w) {
-                c->applied->erase(t.e);
+                forget(t.e);
                 continue;
             }
             wr<int64_t>(w, step.write_start ? G.fs_start : G.fs_pause, step.value);
             if (step.write_start) c->starts.emplace_back(t.e, step.value);
             ++c->writes;
         }
-        if (step.applied > 0.0) (*c->applied)[t.e] = step.applied;
-        else c->applied->erase(t.e);
+        if (step.applied > 0.0) {
+            if (had != step.applied) {
+                (*c->applied)[t.e] = step.applied;
+                c->changed = true;
+            }
+        } else {
+            forget(t.e);
+        }
     }
 }
 
 void speed_pass(KilnProgramCtx* ctx, uint64_t* it) {
     if (!g_speed_on.load(std::memory_order_relaxed)) return;
-    std::vector<SpeedTarget> targets;
-    std::unordered_map<KilnEntity, double> applied;
+    SpeedProgram& P = g_speed_prog;
+    uint64_t epoch = 0;
     {
         std::lock_guard lock(g_speed_mu);
-        if (g_speed_targets.empty()) return;
-        targets = g_speed_targets;
-        applied = g_speed_applied;
+        epoch = g_speed_epoch;
+        if (P.epoch != epoch) {  // a world closed: the records named its entities
+            P.epoch = epoch;
+            P.applied.clear();
+            P.gen = UINT64_MAX;
+        }
+        if (P.gen != g_speed_targets_gen) {  // Pre made a new list (the values, the stations or the bases changed)
+            P.targets = g_speed_targets;
+            P.gen = g_speed_targets_gen;
+        }
     }
+    if (P.targets.empty()) return;
     Run run{};
     char why[160] = "";
     if (!verify(ctx, it, &run, why)) {
         if (!g_speed_fault_logged.exchange(true)) LOGW("stations: per-base speed skipped a step: %s", why[0] ? why : "the program's accessors");
         return;
     }
-    SpeedCall c{&run, &targets, &applied, g_now.load(std::memory_order_relaxed), {}, 0, false};
+    SpeedCall c{&run, &P.targets, &P.applied, g_now.load(std::memory_order_relaxed), {}, 0, false, false};
     unsigned long code = 0;
     if (!guard(&speed_impl, &c, &code) || c.faulted) {
         char b[128];
@@ -3998,9 +4028,9 @@ void speed_pass(KilnProgramCtx* ctx, uint64_t* it) {
         return;
     }
     if (c.writes) g_speed_writes.fetch_add(c.writes, std::memory_order_relaxed);
-    {
+    if (c.changed) {
         std::lock_guard lock(g_speed_mu);
-        g_speed_applied.swap(applied);
+        if (g_speed_epoch == epoch) g_speed_applied = P.applied;  // the readers' copy (station_read, Pre's list)
     }
     if (!c.starts.empty()) {
         // a STOP waiting for the cycle's end takes Kiln's own start as the cycle's (not a new cycle: stations_logic.h
@@ -4327,6 +4357,7 @@ void speed_pre(uint64_t step) {
         any = !g_speeds.empty();
         scaled_any = !g_speed_applied.empty();
         if (!any && !scaled_any) {
+            if (!g_speed_targets.empty()) ++g_speed_targets_gen;
             g_speed_targets.clear();
             g_speed_bases.clear();
             g_speed_seen_version = version;
@@ -4372,6 +4403,10 @@ void speed_pre(uint64_t step) {
         const double f = base >= 0 && static_cast<size_t>(base) < factor.size() ? factor[static_cast<size_t>(base)] : 1.0;
         if (f != 1.0 || g_speed_applied.count(e)) targets.push_back({e, f});
     }
+    if (targets.size() != g_speed_targets.size() ||
+        !std::equal(targets.begin(), targets.end(), g_speed_targets.begin(),
+                    [](const SpeedTarget& x, const SpeedTarget& y) { return x.e == y.e && x.target == y.target; }))
+        ++g_speed_targets_gen;
     g_speed_targets.swap(targets);
     g_speed_bases.swap(ids);
 }
@@ -4610,7 +4645,7 @@ KilnResult KILN_CALL t_station_read(KilnEntity e, KilnStation* out) {
             speed = g_speeds.factor(ids, nids);
         }
     }
-    out->speed = static_cast<float>(speed);
+    out->speed = static_cast<float>(std::clamp(speed, static_cast<double>(FLT_MIN), static_cast<double>(FLT_MAX)));  // a float
     out->duration_ns = speed_duration(world_d, speed);
     if (in_progress && world_d > 0) {
         SpeedSeen seen;
@@ -4622,6 +4657,10 @@ KilnResult KILN_CALL t_station_read(KilnEntity e, KilnStation* out) {
         seen.duration = world_d;
         // OutputFull: its time is up (the game's end passed); Running: the time left over the cycle's length
         out->progress = out->state == KILN_STATION_STATE_OUTPUT_FULL ? 1.0f : speed_progress(seen, speed);
+        if (const int64_t left = speed_time_left(seen); left >= 0) {  // the game's own end, whatever Kiln recorded
+            out->left_ns = left;
+            out->flags |= KILN_STATION_FLAG_TIME_LEFT;
+        }
     }
     {
         std::lock_guard lock(g_mu);
@@ -6754,7 +6793,7 @@ KilnResult KILN_CALL t_set_base_speed(KilnOwner owner, const KilnBaseId* base, d
     double before = 1.0;
     {
         std::lock_guard lock(g_speed_mu);
-        before = g_speeds.factor(base, 1);
+        before = g_speeds.value_of(owner, *base);  // the owner's own value: the log says when it changes
         rc = g_speeds.set(owner, *base, factor);
     }
     if (rc == KILN_OK && before != factor)
@@ -7962,6 +8001,8 @@ void stations_world_closed() {
     {
         std::lock_guard lock(g_speed_mu);  // the owners' values stay (their mods set them); the cycles named this world's entities
         g_speed_targets.clear();
+        ++g_speed_targets_gen;
+        ++g_speed_epoch;  // the program drops its records at its next step
         g_speed_applied.clear();
         g_speed_bases.clear();
     }

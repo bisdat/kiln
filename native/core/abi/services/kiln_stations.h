@@ -185,12 +185,18 @@ typedef struct KilnStation {
      * progress, the factor Kiln last gave it (1 when it runs at the game's own time), else of a cycle the station starts now
      * (its base's factor). duration_ns and progress count it. 0 from an older kiln.stations. */
     float speed;
-    uint32_t reserved[3];
+    uint32_t reserved[1];
+    /* since 0.2.0-dev.32.37 (reserved[1], reserved[2] before, 0), valid with KILN_STATION_FLAG_TIME_LEFT: the time to the end of
+     * the cycle in progress as the game counts it (Running: recipe_start_ns + the recipe's duration at the world's speed - now_ns,
+     * at least 0; Paused: that duration - pause_ns; OutputFull: 0). Right for every cycle, one Kiln scaled or not (one that was
+     * running when the world loaded too, where speed and progress know only the world's speed). */
+    int64_t left_ns;
 } KilnStation;
 
 /* KilnStation.flags */
 enum {
     KILN_STATION_FLAG_STOP_PENDING = 0x1u, /* a STOP with KILN_STATION_AFTER_CRAFT waits for the cycle's end (not saved) */
+    KILN_STATION_FLAG_TIME_LEFT = 0x2u,    /* left_ns holds the cycle's time left (since 0.2.0-dev.32.37) */
 };
 
 /* One recipe input as the data has it: an item (item != 0) or "any item of a category" (category != 0). */

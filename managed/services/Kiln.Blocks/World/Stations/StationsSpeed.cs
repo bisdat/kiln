@@ -19,15 +19,18 @@ public static partial class Bases
     /// an altar's id stays when an overlapping altar comes or goes, a base's id does not). With values under both, the base's
     /// own id counts first, then its altars' in the base's order (one value per mod).</param>
     /// <param name="factor">Greater than 0 and finite. No other limit: a very large factor ends a cycle in the next step, a
-    /// very small one puts its end far away.</param>
+    /// very small one puts its end far away (about 73 years at most).</param>
     /// <remarks>
     /// <para>How it works: Kiln moves the station's own <c>recipeStart</c> once when the game starts a cycle in the base (and
     /// once more when the factor of a cycle it scaled changes: the time left is scaled, the share done stays), from the
     /// server's step, after the game's station program. The game then ends the cycle itself, and its station rows carry the
-    /// new time to every client: the station screen and the HUD of any client, vanilla too, show the cycle's time left. The
-    /// client's count of the crafts loaded after the cycle in progress uses the world's speed (the game's arithmetic). A cycle
-    /// that was running when the world loaded keeps the time it has; the next one gets the factor. The cycle's time goes into
-    /// the save with the station, as the game's own.</para>
+    /// moved start to every client, so the station screen and the HUD of any client, vanilla too, show the cycle's time left
+    /// (from the game's code; not seen in a game client). A client's share done and its count of the crafts loaded after the
+    /// cycle in progress use the world's speed (the game's arithmetic). The cycle's time goes into the game's autosaves with
+    /// the station; on a server stop the mods unload before the shutdown save, so the cycles get the world's speed back (share
+    /// done kept) and the save holds that. A cycle that was running when the world loaded keeps the time it has
+    /// (<see cref="StationInfo.TimeLeft"/> reads it), and the next one gets the factor. Cost: one read per server step of each station of a base with a factor,
+    /// one write per cycle.</para>
     /// <para>The values are this session's: set them again when a world loads. A server, or a hosting player's game; a joined
     /// client keeps them but has no server world to apply them in. Tick thread (the value is the calling mod's); no disk
     /// access, nothing is written to the game here.</para>

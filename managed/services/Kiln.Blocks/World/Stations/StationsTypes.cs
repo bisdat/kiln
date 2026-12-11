@@ -185,11 +185,20 @@ public sealed record StationInfo(EntityId Entity, uint Workshop, WorldPosition P
     public bool IsRunning => State == StationState.Running;
 
     /// <summary>The per-base production speed Kiln gives this station (<see cref="Bases.SetProductionSpeedFactor"/>, every
-    /// mod's factor multiplied), on top of the world's <c>factoryProductionSpeedFactor</c>: of the cycle in progress (1.0 when
-    /// it runs at the game's own time, for example one that was running when the world loaded), else of a cycle the station
-    /// starts now (its base's factor). <see cref="Duration"/> and <see cref="Progress"/> count it. 1.0 when none applies.
-    /// Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
+    /// mod's factor multiplied), on top of the world's <c>factoryProductionSpeedFactor</c>: of the cycle in progress as Kiln
+    /// scaled it this session (1.0 when Kiln did not: it runs at the game's own time, or it was running when the world loaded,
+    /// whatever an earlier session gave it), else of a cycle the station starts now (its base's factor). <see cref="Duration"/>
+    /// and <see cref="Progress"/> count it; <see cref="TimeLeft"/> is right in every case. 1.0 when none applies. A float:
+    /// about 7 digits. Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
     public double SpeedFactor { get; init; } = 1.0;
+
+    /// <summary>The time to the end of the cycle in progress as the game counts it, from its own end (the time the station's
+    /// cycle started, as Kiln may have moved it, plus the recipe's duration at the world's speed): while Running the time to
+    /// that end (zero when it is due: the game ends the cycle in its next step), while Paused the time it still has to run,
+    /// <see cref="StationState.OutputFull"/> zero; null when no cycle is in progress (or a kiln.stations before
+    /// 0.2.0-dev.32.37). Unlike <see cref="Progress"/> it is right for a cycle that was running when the world loaded too,
+    /// with any per-base factor an earlier session gave it. Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
+    public TimeSpan? TimeLeft { get; init; }
 
     private readonly string? _knownName;
 

@@ -2,6 +2,8 @@
 const Kiln.Stations.SpeedCapability = "stations.speed" -> string!
 Kiln.StationInfo.SpeedFactor.get -> double
 Kiln.StationInfo.SpeedFactor.init -> void
+Kiln.StationInfo.TimeLeft.get -> System.TimeSpan?
+Kiln.StationInfo.TimeLeft.init -> void
 static Kiln.Bases.ClearProductionSpeedFactor(Kiln.BaseId id) -> void
 static Kiln.Bases.ClearProductionSpeedFactors() -> void
 static Kiln.Bases.ProductionSpeedFactor(Kiln.BaseId id) -> double

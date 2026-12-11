@@ -327,7 +327,7 @@ public sealed class ItemGroupsTests : IDisposable
     public void A_mods_recipe_placed_with_MenuGroup_gives_its_item_that_place()
     {
         var lamp = NewContent.IdOf(Guid.Parse("0c0ffee0-0000-4000-8000-000000000001"));
-        var parsed = ModMenuPlaces.Parse(Listing);
+        var parsed = ModMenuPlaces.Parse(Listing).Named;
         Assert.Equal([new CraftingGroupRef(Workbench, Blocks, Luminescent)], parsed[lamp]);
         Assert.Equal([new CraftingGroupRef(Workbench, Essentials, Storage)], parsed[HammerItem]);
         Assert.False(parsed.ContainsKey(LogsItem));                                 // listed elsewhere, or orphaned: not counted
@@ -343,5 +343,87 @@ public sealed class ItemGroupsTests : IDisposable
         // a game item a mod's recipe also places: the game's places first, the mod's after
         Assert.Equal([new CraftingGroupRef(0, Essentials), new CraftingGroupRef(Workbench, Essentials), new CraftingGroupRef(Workbench, Essentials, Storage)],
             Content.ItemGroups(new ItemId(HammerItem)).Select(g => g.Place!.Value));
+    }
+
+    // Mods' recipes without a MenuGroup: kiln.content lists each in the subcategory of the recipe it copies, else in that of the item
+    // its output was cloned from (newcontent.cpp's menu placement); Kiln follows the same rules when the item has no other place.
+    private static readonly Guid ChestRecipeGuid = Guid.Parse("0c0ffee0-0000-4000-8000-0000000000c1");
+    private static readonly Guid LampGuid = Guid.Parse("0c0ffee0-0000-4000-8000-0000000000a3");
+
+    private static string RulesListing(uint chestRecipe) => $$$"""
+        [
+          {"kind":"item","guid":"0c0ffee0-0000-4000-8000-000000000011","id":"0x0","name":"MyMod_BigChest","state":"registered",
+           "baseGuid":"00000000-0000-0000-0000-000000000000"},
+          {"kind":"item","guid":"0c0ffee0-0000-4000-8000-000000000012","id":"0x0","name":"MyMod_Lamp2","state":"registered",
+           "baseGuid":"{{{LampGuid}}}","rootBase":"0x{{{LampItem:x8}}}"},
+          {"kind":"item","guid":"0c0ffee0-0000-4000-8000-000000000013","id":"0x0","name":"MyMod_Lamp3","state":"registered",
+           "baseGuid":"0c0ffee0-0000-4000-8000-000000000012","rootBase":"0x{{{LampItem:x8}}}"},
+          {"kind":"item","guid":"0c0ffee0-0000-4000-8000-000000000014","id":"0x0","name":"MyMod_Odd","state":"registered"},
+          {"kind":"recipe","guid":"0c0ffee0-0000-4000-8000-000000000021","id":"0x0","name":"MyMod_BigChest_Recipe","state":"registered",
+           "base":"0x{{{chestRecipe:x8}}}","definition":{"base":"0x{{{chestRecipe:x8}}}","outputs":[{"item":"MyMod_BigChest","count":1}]}},
+          {"kind":"recipe","guid":"0c0ffee0-0000-4000-8000-000000000022","id":"0x0","name":"MyMod_Lamp2_Recipe","state":"registered",
+           "base":"","definition":{"station":"0x4da88f73","outputs":[{"item":"MyMod_Lamp2","count":1}]}},
+          {"kind":"recipe","guid":"0c0ffee0-0000-4000-8000-000000000023","id":"0x0","name":"MyMod_Lamp3_Recipe","state":"registered",
+           "base":"","definition":{"station":"0x4da88f73","outputs":[{"item":"MyMod_Lamp3","count":1}]}},
+          {"kind":"recipe","guid":"0c0ffee0-0000-4000-8000-000000000024","id":"0x0","name":"MyMod_Odd_Recipe","state":"registered",
+           "base":"","definition":{"station":"0x4da88f73","outputs":[{"item":"MyMod_Odd","count":1}]}},
+          {"kind":"recipe","guid":"0c0ffee0-0000-4000-8000-000000000025","id":"0x0","name":"MyMod_Odd_Recipe2","state":"error","error":"x",
+           "base":"0x{{{chestRecipe:x8}}}","definition":{"base":"0x{{{chestRecipe:x8}}}","outputs":[{"item":"MyMod_Odd","count":1}]}}
+        ]
+        """;
+
+    [Fact]
+    public void A_mods_recipe_without_MenuGroup_gets_the_place_kiln_contents_rules_give_it()
+    {
+        uint Id(string g) => NewContent.IdOf(Guid.Parse(g));
+        var bigChest = Id("0c0ffee0-0000-4000-8000-000000000011");
+        var lamp2 = Id("0c0ffee0-0000-4000-8000-000000000012");
+        var lamp3 = Id("0c0ffee0-0000-4000-8000-000000000013");
+        var odd = Id("0c0ffee0-0000-4000-8000-000000000014");
+        var listing = RulesListing(Chest);
+        var parsed = ModMenuPlaces.Parse(listing);
+        Assert.Empty(parsed.Named);
+        Assert.Equal([new ModPlaceHint(Chest, 0, 0)], parsed.Hints[bigChest]);                    // copies the chest's recipe
+        Assert.Equal([new ModPlaceHint(0, NewContent.IdOf(LampGuid), LampItem)], parsed.Hints[lamp2]); // a clone of a game item
+        Assert.Equal([new ModPlaceHint(0, lamp2, LampItem)], parsed.Hints[lamp3]);                // a clone of a clone
+        Assert.False(parsed.Hints.ContainsKey(odd));                 // nothing to go by (and the errored recipe does not count)
+
+        Texts();
+        UseMenus();
+        ModMenuPlaces.ListingOverride = () => listing;
+        _ = Content.ItemGroups(new ItemId(bigChest));
+        ItemGroupData.WaitForTests();
+        ModMenuPlaces.WaitForTests();
+        // the base recipe's subcategory
+        var chest = Settled(() => Content.ItemGroups(new ItemId(bigChest)), l => l.Count == 1 && Game(l[0]));
+        Assert.Equal(new CraftingGroupRef(Workbench, Essentials, Storage), Assert.Single(chest).Place);
+        Assert.Equal("Essentials — Storage", Content.ItemGroup(Info(bigChest, ItemCategory.BuildTools)).DisplayName);
+        // the clone chain's game item's (the direct base is no game item here: its GUID is not the lamp's recipe registry id)
+        Assert.Equal(new CraftingGroupRef(Workbench, Blocks, Luminescent), Assert.Single(Content.ItemGroups(new ItemId(lamp2))).Place);
+        Assert.Equal(new CraftingGroupRef(Workbench, Blocks, Luminescent), Assert.Single(Content.ItemGroups(new ItemId(lamp3))).Place);
+        // nothing to go by: the category fallback with its reason
+        Assert.Empty(Content.ItemGroups(new ItemId(odd)));
+        var g = Content.ItemGroup(Info(odd, ItemCategory.Materials));
+        Assert.Null(g.Place);
+        Assert.Equal("no crafting menu lists a recipe that makes this item", g.Reason);
+    }
+
+    [Fact]
+    public void A_place_the_game_or_a_MenuGroup_gives_wins_over_kiln_contents_rules()
+    {
+        // a mod recipe copying the chest's recipe but making the hammer: the hammer keeps its own places only
+        var listing = $$$"""
+            [{"kind":"recipe","guid":"0c0ffee0-0000-4000-8000-000000000031","id":"0x0","name":"R","state":"registered",
+              "base":"0x{{{Chest:x8}}}","definition":{"base":"0x{{{Chest:x8}}}","outputs":[{"item":"0x{{{HammerItem:x8}}}","count":1}]}}]
+            """;
+        Assert.Equal([new ModPlaceHint(Chest, 0, 0)], ModMenuPlaces.Parse(listing).Hints[HammerItem]);
+        Texts();
+        UseMenus();
+        ModMenuPlaces.ListingOverride = () => listing;
+        _ = Content.ItemGroups(new ItemId(HammerItem));
+        ItemGroupData.WaitForTests();
+        ModMenuPlaces.WaitForTests();
+        var places = Settled(() => Content.ItemGroups(new ItemId(HammerItem)), l => l.Count == 2 && Game(l[0]));
+        Assert.Equal([new CraftingGroupRef(0, Essentials), new CraftingGroupRef(Workbench, Essentials)], places.Select(p => p.Place!.Value));
     }
 }

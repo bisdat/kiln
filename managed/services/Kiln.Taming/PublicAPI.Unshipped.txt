@@ -2,12 +2,12 @@
 Kiln.AnimalProduce
 const Kiln.AnimalProduce.Capability = "taming.produce" -> string!
 static Kiln.AnimalProduce.Available.get -> bool
-static Kiln.AnimalProduce.All(Kiln.ProducerKinds kinds = Kiln.ProducerKinds.TameAnimals) -> System.Collections.Generic.IReadOnlyList<Kiln.ProduceState!>!
+static Kiln.AnimalProduce.All(Kiln.ProducerKinds kinds = Kiln.ProducerKinds.TamedAnimals) -> System.Collections.Generic.IReadOnlyList<Kiln.ProduceState!>!
 static Kiln.AnimalProduce.Read(Kiln.EntityId entity) -> Kiln.ProduceState?
 static Kiln.AnimalProduce.SetTimeLeft(Kiln.EntityId entity, System.TimeSpan left) -> bool
 static Kiln.AnimalProduce.SetCycle(Kiln.EntityId entity, System.TimeSpan cycle) -> void
 static Kiln.AnimalProduce.ResetCycle(Kiln.EntityId entity) -> void
-static Kiln.AnimalProduce.SetSpeed(double factor, Kiln.ProducerKinds kinds = Kiln.ProducerKinds.TameAnimals) -> void
+static Kiln.AnimalProduce.SetSpeed(double factor, Kiln.ProducerKinds kinds = Kiln.ProducerKinds.TamedAnimals) -> void
 static Kiln.AnimalProduce.SetSpeed(Kiln.EntityId entity, double factor) -> void
 static Kiln.AnimalProduce.ClearSpeed(Kiln.EntityId entity) -> void
 static Kiln.AnimalProduce.ClearSpeed() -> void
@@ -18,10 +18,10 @@ static Kiln.AnimalProduce.SetTemplateItem(System.Guid template, int index, Kiln.
 static Kiln.AnimalProduce.ResetTemplate(System.Guid template) -> bool
 Kiln.ProducerKinds
 Kiln.ProducerKinds.All = Kiln.ProducerKinds.Animals | Kiln.ProducerKinds.Other -> Kiln.ProducerKinds
-Kiln.ProducerKinds.Animals = Kiln.ProducerKinds.TameAnimals | Kiln.ProducerKinds.WildAnimals -> Kiln.ProducerKinds
+Kiln.ProducerKinds.Animals = Kiln.ProducerKinds.TamedAnimals | Kiln.ProducerKinds.WildAnimals -> Kiln.ProducerKinds
 Kiln.ProducerKinds.None = 0 -> Kiln.ProducerKinds
 Kiln.ProducerKinds.Other = 4 -> Kiln.ProducerKinds
-Kiln.ProducerKinds.TameAnimals = 1 -> Kiln.ProducerKinds
+Kiln.ProducerKinds.TamedAnimals = 1 -> Kiln.ProducerKinds
 Kiln.ProducerKinds.WildAnimals = 2 -> Kiln.ProducerKinds
 Kiln.ProduceItem
 Kiln.ProduceItem.<Clone>$() -> Kiln.ProduceItem!
@@ -78,11 +78,13 @@ Kiln.ProduceState.TimeLeft.get -> System.TimeSpan
 Kiln.ProduceState.TimeLeft.init -> void
 Kiln.ProduceState.Items.get -> System.Collections.Generic.IReadOnlyList<Kiln.ProduceItem!>!
 Kiln.ProduceState.Items.init -> void
-Kiln.ProduceState.IsTame.get -> bool
-Kiln.ProduceState.IsTame.init -> void
+Kiln.ProduceState.IsTamed.get -> bool
+Kiln.ProduceState.IsTamed.init -> void
+Kiln.ProduceState.Paused.get -> bool
+Kiln.ProduceState.Paused.init -> void
 Kiln.ProduceState.IsAnimal.get -> bool
 Kiln.ProduceState.IsAnimal.init -> void
-Kiln.ProduceState.Kind.get -> Kiln.ProducerKinds
+Kiln.ProduceState.ProducerKind.get -> Kiln.ProducerKinds
 Kiln.ProduceState.OwnCycle.get -> bool
 Kiln.ProduceState.OwnCycle.init -> void
 Kiln.ProduceState.TemplateCycle.get -> System.TimeSpan?

@@ -18,9 +18,12 @@
 // "Resources — Unassorted"). ItemGroups gives every place; ItemGroup the first in the configuration's own order (its workshop list,
 // whose first is the player's own menu, then tabs, then subcategories): a documented, deterministic pick, not the game's.
 //
-// A mod's recipe placed with RecipeDefinition.MenuGroup counts too (kiln.content's definitions listing, read in the background); one
-// that kiln.content places by its own rules does not (where it went is not read). A dedicated server's FbUiBundle is empty: there
-// ItemGroups is empty and ItemGroup is the category fallback with the reason. Nothing here waits.
+// A mod's recipe placed with RecipeDefinition.MenuGroup counts too (kiln.content's definitions listing, read in the background). One
+// without a MenuGroup (or with one the menu lacks) is placed by kiln.content's own rules (newcontent.cpp, the menu placement): the
+// subcategory of the recipe it copies ("base"), else that of the item its output was cloned from; Kiln follows the same two rules
+// here, from the listing (the base recipe's id or the cloned item's), so such an item gets those places too. kiln.content's later
+// rules (an item category's busiest subcategory) are not followed: such an item gets the category fallback. A dedicated server's
+// FbUiBundle is empty: there ItemGroups is empty and ItemGroup is the category fallback with the reason. Nothing here waits.
 using System.Buffers.Binary;
 using System.Reflection;
 using System.Text.Json;
@@ -204,13 +207,23 @@ internal static class ItemGroupData
     }
 
     internal sealed record Loaded(IReadOnlyList<MenuSet> Sets, Dictionary<uint, int[]> ByItem,
-        Dictionary<(uint, Guid, Guid), int> ByPlace, uint Untagged);
+        Dictionary<(uint, Guid, Guid), int> ByPlace, uint Untagged, Dictionary<uint, int[]> ByRecipe);
 
     internal static Loaded Make(IReadOnlyList<MenuSet> sets, uint untagged, Func<uint, uint> firstOutput)
     {
         var places = new Dictionary<(uint, Guid, Guid), int>();
-        for (var i = 0; i < sets.Count; i++) places.TryAdd((sets[i].Workshop, sets[i].Group, sets[i].Set), i);
-        return new Loaded(sets, Index(sets, firstOutput), places, untagged);
+        var byRecipe = new Dictionary<uint, List<int>>();
+        for (var i = 0; i < sets.Count; i++)
+        {
+            places.TryAdd((sets[i].Workshop, sets[i].Group, sets[i].Set), i);
+            foreach (var r in sets[i].Recipes)
+            {
+                if (r == 0) continue;
+                if (!byRecipe.TryGetValue(r, out var at)) byRecipe[r] = at = [];
+                if (at.Count == 0 || at[^1] != i) at.Add(i);
+            }
+        }
+        return new Loaded(sets, Index(sets, firstOutput), places, untagged, byRecipe.ToDictionary(x => x.Key, x => x.Value.ToArray()));
     }
 
     private static readonly object Gate = new();
@@ -361,32 +374,52 @@ internal static class ItemGroupData
     }
 }
 
-/// <summary>The places mods' recipes name with <see cref="RecipeDefinition.MenuGroup"/>, by the item they make: kiln.content's
-/// definitions listing, read in the background at most every 5 s while asked (an answer never waits for it).</summary>
+/// <summary>What kiln.content's rules place a mod's recipe by when it names no (usable) <see cref="RecipeDefinition.MenuGroup"/>
+/// (newcontent.cpp's menu placement, in its order): the recipe it copies (<paramref name="BaseRecipe"/>), else the item its output
+/// was cloned from (<paramref name="LikeItem"/>), and the game item at the end of that clone chain (<paramref name="RootItem"/>); 0:
+/// none.</summary>
+internal readonly record struct ModPlaceHint(uint BaseRecipe, uint LikeItem, uint RootItem);
+
+/// <summary>A definitions listing's places: those mods' recipes name with <see cref="RecipeDefinition.MenuGroup"/>, and the hints of
+/// those kiln.content places by its own rules, by the item of their first output.</summary>
+internal sealed record ModListing(Dictionary<uint, CraftingGroupRef[]> Named, Dictionary<uint, ModPlaceHint[]> Hints)
+{
+    public static readonly ModListing Empty = new([], []);
+}
+
+/// <summary>The places mods' recipes name with <see cref="RecipeDefinition.MenuGroup"/> and the hints of those placed by
+/// kiln.content's own rules, by the item they make: kiln.content's definitions listing, read in the background at most every 5 s
+/// while asked (an answer never waits for it).</summary>
 internal static class ModMenuPlaces
 {
     private static readonly object Gate = new();
-    private static Dictionary<uint, CraftingGroupRef[]> _places = new();
+    private static ModListing _listing = ModListing.Empty;
     private static long _readAt;
     private static Task? _reading;
 
     /// <summary>Tests: the listing to read instead of kiln.content's (null: kiln.content's).</summary>
     internal static Func<string?>? ListingOverride;
 
-    public static IReadOnlyList<CraftingGroupRef> Of(uint item)
+    /// <summary>The places mods' recipes making <paramref name="item"/> name with MenuGroup.</summary>
+    public static IReadOnlyList<CraftingGroupRef> Of(uint item) => Listing().Named.TryGetValue(item, out var p) ? p : [];
+
+    /// <summary>The hints of mods' recipes making <paramref name="item"/> that kiln.content places by its own rules.</summary>
+    public static IReadOnlyList<ModPlaceHint> HintsOf(uint item) => Listing().Hints.TryGetValue(item, out var h) ? h : [];
+
+    private static ModListing Listing()
     {
         lock (Gate)
         {
             if (_reading == null && (_readAt == 0 || Environment.TickCount64 - _readAt >= 5_000)
                 && (ListingOverride != null || NewContent.Available))
                 _reading = Task.Run(Read);
-            return _places.TryGetValue(item, out var p) ? p : [];
+            return _listing;
         }
     }
 
     internal static void Read()
     {
-        Dictionary<uint, CraftingGroupRef[]>? next = null;
+        ModListing? next = null;
         try
         {
             var json = ListingOverride is { } o ? o() : NewContent.Available ? NewContent.DefinitionsJson() : null;
@@ -398,7 +431,7 @@ internal static class ModMenuPlaces
         }
         lock (Gate)
         {
-            if (next != null) _places = next;
+            if (next != null) _listing = next;
             _readAt = Environment.TickCount64;
             _reading = null;
         }
@@ -415,50 +448,89 @@ internal static class ModMenuPlaces
     {
         lock (Gate)
         {
-            _places = new();
+            _listing = ModListing.Empty;
             _readAt = 0;
             _reading = null;
             ListingOverride = null;
         }
     }
 
-    /// <summary>A definitions() listing's recipes with a "menuGroup" kiln.content keeps (not orphaned, no error, no warning that it
-    /// listed the recipe elsewhere), by the item of their first output: a new item's definition name or GUID, an <c>"0x…"</c> id or
-    /// an item GUID. A game item named by its debug name is not resolved here.</summary>
-    internal static Dictionary<uint, CraftingGroupRef[]> Parse(string json)
+    /// <summary>A definitions() listing's recipes kiln.content keeps (not orphaned, no error), by the item of their first output (a new
+    /// item's definition name or GUID, an <c>"0x…"</c> id or an item GUID; a game item named by its debug name is not resolved here):
+    /// those with a "menuGroup" kiln.content keeps (no warning that it listed the recipe elsewhere) give that place; the others the
+    /// hints of kiln.content's own rules: the recipe's "base" (a GUID, an <c>"0x…"</c> id or a mod recipe's name; a game recipe's
+    /// debug name is not resolved), the output item's definition's "baseGuid" and "rootBase".</summary>
+    internal static ModListing Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return ModListing.Empty;
         var map = new Dictionary<uint, List<CraftingGroupRef>>();
-        if (doc.RootElement.ValueKind != JsonValueKind.Array) return [];
+        var hints = new Dictionary<uint, List<ModPlaceHint>>();
         var names = new Dictionary<string, uint>(StringComparer.Ordinal);
+        var recipeNames = new Dictionary<string, uint>(StringComparer.Ordinal);
+        var clones = new Dictionary<uint, (uint Like, uint Root)>();
         foreach (var e in doc.RootElement.EnumerateArray())
-            if (Str(e, "kind") == "item" && Guid.TryParse(Str(e, "guid"), out var g) && Str(e, "name") is { Length: > 0 } n)
-                names.TryAdd(n, NewContent.IdOf(g));
+        {
+            if (!Guid.TryParse(Str(e, "guid"), out var g)) continue;
+            var kind = Str(e, "kind");
+            if (kind == "item")
+            {
+                var id = NewContent.IdOf(g);
+                if (Str(e, "name") is { Length: > 0 } n) names.TryAdd(n, id);
+                var like = Guid.TryParse(Str(e, "baseGuid"), out var lg) && lg != Guid.Empty ? NewContent.IdOf(lg) : 0;
+                var root = Hex(Str(e, "rootBase")) ?? 0;
+                if (like != 0 || root != 0) clones.TryAdd(id, (like, root));
+            }
+            else if (kind == "recipe" && Str(e, "name") is { Length: > 0 } rn)
+                recipeNames.TryAdd(rn, NewContent.IdOf(g));
+        }
         foreach (var e in doc.RootElement.EnumerateArray())
         {
             if (Str(e, "kind") != "recipe" || Str(e, "state") == "orphaned" || e.TryGetProperty("error", out _)) continue;
-            if (e.TryGetProperty("warnings", out var ws) && ws.ValueKind == JsonValueKind.Array
-                && ws.EnumerateArray().Any(w => w.GetString()?.StartsWith("menuGroup ", StringComparison.Ordinal) == true))
-                continue;  // the menu has no such tab: kiln.content listed it where its own rules put it
             if (!e.TryGetProperty("definition", out var body) || body.ValueKind != JsonValueKind.Object
-                || !CraftingGroupRef.TryParse(Str(body, "menuGroup"), out var place)
                 || !body.TryGetProperty("outputs", out var outs) || outs.ValueKind != JsonValueKind.Array || outs.GetArrayLength() == 0
                 || ItemOf(Str(outs[0], "item"), names) is not { } item)
                 continue;
-            if (!map.TryGetValue(item, out var list)) map[item] = list = [];
-            if (!list.Contains(place)) list.Add(place);
+            var warned = e.TryGetProperty("warnings", out var ws) && ws.ValueKind == JsonValueKind.Array
+                && ws.EnumerateArray().Any(w => w.ValueKind == JsonValueKind.String && w.GetString()!.StartsWith("menuGroup ", StringComparison.Ordinal));
+            if (!warned && CraftingGroupRef.TryParse(Str(body, "menuGroup"), out var place))
+            {
+                if (!map.TryGetValue(item, out var list)) map[item] = list = [];
+                if (!list.Contains(place)) list.Add(place);
+                continue;
+            }
+            // no menuGroup, or one the menu lacks: kiln.content listed it where its own rules put it
+            var baseText = Str(e, "base") is { Length: > 0 } b1 ? b1 : Str(body, "base");
+            var baseRecipe = RecipeOf(baseText, recipeNames) ?? 0;
+            var (likeItem, rootItem) = clones.GetValueOrDefault(item);
+            if (baseRecipe == 0 && likeItem == 0 && rootItem == 0) continue;
+            var hint = new ModPlaceHint(baseRecipe, likeItem, rootItem);
+            if (!hints.TryGetValue(item, out var hl)) hints[item] = hl = [];
+            if (!hl.Contains(hint)) hl.Add(hint);
         }
-        return map.ToDictionary(x => x.Key, x => x.Value.ToArray());
+        return new ModListing(map.ToDictionary(x => x.Key, x => x.Value.ToArray()), hints.ToDictionary(x => x.Key, x => x.Value.ToArray()));
     }
+
+    private static uint? Hex(string? s) =>
+        s is { Length: > 2 } && s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+        && uint.TryParse(s.AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var hex)
+        && hex != 0 ? hex : null;
 
     private static uint? ItemOf(string? s, Dictionary<string, uint> names)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
         if (names.TryGetValue(s, out var id)) return id;
-        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
-            && uint.TryParse(s.AsSpan(2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var hex))
-            return hex == 0 ? null : hex;
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return Hex(s);
         return Guid.TryParse(s, out var g) ? NewContent.IdOf(g) : null;
+    }
+
+    // A recipe's "base": a GUID (the game's recipe ids are FNV-1a of it, as a new recipe's), an "0x…" id, or a mod recipe's name.
+    private static uint? RecipeOf(string? s, Dictionary<string, uint> recipeNames)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return null;
+        if (recipeNames.TryGetValue(s, out var id)) return id;
+        if (s.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return Hex(s);
+        return s.Length == 36 && Guid.TryParse(s, out var g) ? NewContent.IdOf(g) : null;
     }
 
     private static string? Str(JsonElement e, string name) =>
@@ -472,7 +544,9 @@ public static partial class Content
     /// "Essentials — Unassorted"), in <paramref name="language"/> (a key the game ships, <see cref="TextLanguages"/>; null: the
     /// player's game language): one <see cref="Kiln.ItemGroup"/> per menu (workshop), tab and subcategory that lists a recipe making it,
     /// in the menus' configuration order (the player's own menu first). A mod's recipe placed with
-    /// <see cref="RecipeDefinition.MenuGroup"/> counts (after the game's places). Empty for an item no menu lists, on a dedicated
+    /// <see cref="RecipeDefinition.MenuGroup"/> counts (after the game's places); one without a MenuGroup counts where kiln.content's own
+    /// rules list it, when the item has no other place: the subcategories of the recipe it copies (its base), else those of the item
+    /// its output was cloned from. Empty for an item no menu lists, on a dedicated
     /// server (no crafting menus there) and while the menus are read (the first call starts that in the background; ask again
     /// later): <see cref="ItemGroup(ItemInfo, string?)"/>'s <see cref="Kiln.ItemGroup.Reason"/> says which. Never waits; any thread.
     /// Capability row <see cref="ItemLabelsCapability"/>. Since 0.2.0-dev.32.37 (mod API 0.2.56).
@@ -488,13 +562,24 @@ public static partial class Content
         return PlacesOf(data, item.Value).Select(i => GroupAt(data, data.Sets[i], lang)).ToList();
     }
 
-    // The subcategories listing an item: the game's (in the configuration's order), then those mods' MenuGroup recipes name.
+    // The subcategories listing an item: the game's (in the configuration's order), then those mods' MenuGroup recipes name; with
+    // none of those, where kiln.content's own rules list a mod's recipe for it (ModPlaceHint, in the rules' order: the base recipe's
+    // subcategories, else the cloned item's, else its clone chain's game item's).
     private static List<int> PlacesOf(ItemGroupData.Loaded data, uint item)
     {
         var at = data.ByItem.TryGetValue(item, out var game) ? new List<int>(game) : [];
         foreach (var p in ModMenuPlaces.Of(item))
             if (data.ByPlace.TryGetValue((p.Workshop, p.Group, p.Set), out var i) && !at.Contains(i))
                 at.Add(i);
+        if (at.Count > 0) return at;
+        foreach (var h in ModMenuPlaces.HintsOf(item))
+        {
+            var found = h.BaseRecipe != 0 && data.ByRecipe.TryGetValue(h.BaseRecipe, out var r) ? r
+                : h.LikeItem != 0 && data.ByItem.TryGetValue(h.LikeItem, out var l) ? l
+                : h.RootItem != 0 && data.ByItem.TryGetValue(h.RootItem, out var o) ? o : [];
+            foreach (var i in found)
+                if (!at.Contains(i)) at.Add(i);
+        }
         return at;
     }
 
@@ -502,8 +587,8 @@ public static partial class Content
     /// The heading the game's crafting menus put over <paramref name="item"/> ("Blocks — Luminescent"; <c>ItemInfo.Group</c> is this
     /// in the player's language): the first of <see cref="ItemGroups"/>, the configuration's first place (the player's own menu, then
     /// the stations' in the game's order). The game itself has no single group per item: a few items are in several menus (all are in
-    /// <see cref="ItemGroups"/>). Never null and never waits: for an item no crafting menu lists (a raw material, a mod item kiln.content
-    /// places by its own rules), on a dedicated server and while the menus are read it is Kiln's fallback, the item's category word
+    /// <see cref="ItemGroups"/>). Never null and never waits: for an item no crafting menu lists (a raw material; a mod item whose recipe
+    /// names no MenuGroup, copies no listed recipe and is no clone of a listed item), on a dedicated server and while the menus are read it is Kiln's fallback, the item's category word
     /// (<see cref="CategoryLabel"/>) over the game's "Unassorted" ("Materials — Unassorted"), with <see cref="Kiln.ItemGroup.Place"/>
     /// null and the <see cref="Kiln.ItemGroup.Reason"/>. Any thread. Capability row <see cref="ItemLabelsCapability"/>. Since
     /// 0.2.0-dev.32.37 (mod API 0.2.56).

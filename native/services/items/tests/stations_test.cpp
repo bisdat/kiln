@@ -115,7 +115,7 @@ int main() {
     static_assert(offsetof(KilnStationsApi, set_base_speed) == 368 && offsetof(KilnStationsApi, clear_base_speeds) == 376 &&
                   offsetof(KilnStationsApi, base_speed) == 384 && sizeof(KilnStationsApi) == 392);
     static_assert(offsetof(KilnStation, flags) == 180 && offsetof(KilnStation, speed) == 184 && offsetof(KilnStation, reserved) == 188 &&
-                  sizeof(KilnStation) == 200);
+                  offsetof(KilnStation, left_ns) == 192 && sizeof(KilnStation) == 200 && KILN_STATION_FLAG_TIME_LEFT == 0x2);
     static_assert(offsetof(KilnStationRequest, item) == 72 && offsetof(KilnStationRequest, reserved) == 76 && KILN_STATION_FILL_ITEM == 0x200);
     static_assert(KILN_CRAFT_SOURCE_FILLS == 2 && KILN_CRAFT_SOURCE_BUILDING == 4 && KILN_CRAFT_SOURCE_STOCK_FILLS == 4 &&
                   KILN_CRAFT_SOURCE_STOCK_BUILDING == 8 && KILN_STATION_FILL_LINKED == 0x100);
@@ -1311,6 +1311,7 @@ int main() {
         CHECK(sp.set(7, b, 4.0) == KILN_OK && sp.factor(base_ab, 2) == 3.0);  // owner 7's first key of the base counts once
         const KilnBaseId base_b[1] = {b};
         CHECK(sp.factor(base_b, 1) == 4.0);                    // the same key alone: owner 7's value for b
+        CHECK(sp.value_of(7, b) == 4.0 && sp.value_of(8, b) == 1.0 && sp.value_of(8, a) == 1.5);  // one owner's own value
         CHECK(sp.set(7, a, 1.0) == KILN_OK && sp.factor(base_ab, 2) == 1.5 * 4.0);  // 1.0 removes a; owner 7's b now counts
         CHECK(sp.set(9, a, 0.0) == KILN_ERR_INVALID_ARGUMENT && sp.set(9, a, -1.0) == KILN_ERR_INVALID_ARGUMENT);
         CHECK(sp.set(9, a, std::numeric_limits<double>::infinity()) == KILN_ERR_INVALID_ARGUMENT &&
@@ -1401,6 +1402,42 @@ int main() {
         sat.start = INT64_MAX;
         CHECK(!speed_step(sat, 0.0, 2.0).write_start);
         CHECK(speed_duration(D, 2.0) == D / 2 && speed_duration(D, 1.0) == D && speed_duration(D, 0.0) == D);
+
+        // review 12-11: every finite factor over 0 is taken (the managed API's rule too; 1e301 was refused before), products
+        // that leave the double range stay usable factors, and the far ends give defined times
+        const double big = std::numeric_limits<double>::max(), small = std::numeric_limits<double>::denorm_min();
+        BaseSpeeds ext;
+        CHECK(ext.set(1, a, big) == KILN_OK && ext.set(2, a, big) == KILN_OK && ext.factor(&a, 1) == big);  // overflow: max
+        CHECK(ext.set(1, b, small) == KILN_OK && ext.set(2, b, small) == KILN_OK && ext.factor(&b, 1) == small);  // underflow: min
+        CHECK(ext.set(3, c, -0.0) == KILN_ERR_INVALID_ARGUMENT && ext.set(3, c, -std::numeric_limits<double>::infinity()) == KILN_ERR_INVALID_ARGUMENT);
+        SpeedStep fastest = speed_step(s, 0.0, big);
+        CHECK(fastest.write_start && game_end(fastest.value) - s.now == 0);
+        SpeedStep slowest = speed_step(s, 0.0, small);
+        CHECK(slowest.write_start && game_end(slowest.value) - s.now == kSpeedMaxLeft);
+        CHECK(speed_duration(D, small) == kSpeedMaxLeft && speed_duration(D, big) == 0);
+        // the share done of the slowest cycle is 0, not 1 (D / f overflowed to infinity before)
+        CHECK(speed_progress(SpeedSeen{s.state, s.running, slowest.value, 0, s.now, D}, small) == 0.0f);
+        // speed_step_with asks for the duration only when it writes (the program's recipe lookup, once per cycle)
+        int asked = 0;
+        auto dur = [&] { ++asked; return D; };
+        SpeedStep k1 = speed_step_with(later, 2.0, 2.0, dur);   // the factor stays: no lookup
+        SpeedStep k2 = speed_step_with(later, 0.0, 3.0, dur);   // no record: no lookup
+        SpeedStep k3 = speed_step_with(s, 0.0, 1.0, dur);       // a new cycle at 1.0: no lookup
+        CHECK(asked == 0 && !k1.write_start && k1.applied == 2.0 && !k2.write_start && !k3.write_start);
+        SpeedStep k4 = speed_step_with(s, 0.0, 2.0, dur);       // a new cycle at 2: one lookup, the same write as speed_step
+        CHECK(asked == 1 && k4.write_start && k4.value == st.value && k4.applied == 2.0);
+        SpeedStep k5 = speed_step_with(s, 0.0, 2.0, [] { return int64_t{0}; });  // the recipe is gone: no write, no record
+        CHECK(!k5.write_start && k5.applied == 0.0);
+        // the time left as the game counts it (station_read's left_ns): right after Kiln's write, after a reload without a record
+        // (start moved by an earlier session), paused, output full, and nothing to tell
+        CHECK(speed_time_left(SpeedSeen{s.state, s.running, st.value, 0, s.now, D}) == D / 2);
+        CHECK(speed_time_left(SpeedSeen{s.state, s.running, slow.value, 0, s.now + 1'000'000'000, D}) == 2 * D - 1'000'000'000);
+        CHECK(speed_time_left(p) == D - pause);
+        CHECK(speed_time_left(SpeedSeen{KILN_STATION_STATE_OUTPUT_FULL, 0x1234, s.now - D, 0, s.now, D}) == 0);
+        CHECK(speed_time_left(due) == 0);                                  // the game's end passed: it ends in its next step
+        CHECK(speed_time_left(none) == -1 && speed_time_left(sat) == -1);
+        CHECK(speed_time_left(SpeedSeen{s.state, s.running, s.now, 0, 0, D}) == -1);  // no clock yet
+        CHECK(speed_time_left(SpeedSeen{KILN_STATION_STATE_STOPPED, 0x1234, s.now, 0, s.now, D}) == -1);
     }
 
     std::printf("stations: %d checks, %d failures\n", checks, failed);

@@ -26,6 +26,8 @@ internal static unsafe class StationsNative
     public const uint EvState = 1, EvPlaced = 2, EvRemoved = 3, EvBases = 4;
     // KilnStation.flags
     public const uint FlagStopPending = 0x1;
+    /// <summary>KILN_STATION_FLAG_TIME_LEFT (0.2.0-dev.32.37): <see cref="Station.LeftNs"/> holds the cycle's time left.</summary>
+    public const uint FlagTimeLeft = 0x2;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct BaseId
@@ -81,7 +83,8 @@ internal static unsafe class StationsNative
         public int Water, WaterMax;
         public uint Flags;
         public float Speed;  // 0.2.0-dev.32.37: the per-base production speed (reserved[0] before: 0 from an older kiln.stations)
-        public fixed uint Reserved[3];
+        public fixed uint Reserved[1];
+        public long LeftNs;  // 0.2.0-dev.32.37, with FlagTimeLeft: the cycle's time left as the game counts it (reserved before)
     }
 
     [StructLayout(LayoutKind.Sequential)]

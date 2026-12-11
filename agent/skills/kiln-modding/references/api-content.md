@@ -71,7 +71,8 @@ heading the game's crafting menus put over an item ("Blocks — Luminescent", "E
 `RecipeDefinition.MenuGroup`, `Reason`). `Content.ItemGroups(ItemId, language = null)` lists every menu place (an item can
 be in several workshops' menus; `ItemGroup` is the first in the game's configuration order, the player's own menu first).
 An item no menu lists, a dedicated server (no menus there) or a read in progress gives Kiln's fallback: `Place` null, the
-category word over "Unassorted", and the reason. Mods' `MenuGroup` recipes count. Any thread, never waits. Row
+category word over "Unassorted", and the reason. Mods' `MenuGroup` recipes count; a mod recipe without one counts where
+kiln.content puts it (its base recipe's subcategory, else its cloned item's). Any thread, never waits. Row
 `content.item_labels`. Page `docs/kiln/services/content.md` "Item groups".
 dev.29+ **buff clones:** room for 4,096 for all mods together (1,024 before); `Content.Buffs.GetBudget()` says what is
 left. `Content.Buffs.Define(clone, new DefinitionRegistrationOptions(...))` answers Registered, AcceptedNextStart or

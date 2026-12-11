@@ -1047,6 +1047,7 @@ internal static unsafe partial class StationsCore
         {
             DisplayName = NameOfWorkshop(s.Workshop),
             SpeedFactor = s.Speed > 0 && float.IsFinite(s.Speed) ? s.Speed : 1.0,  // 0 from a kiln.stations before 0.2.0-dev.32.37
+            TimeLeft = (s.Flags & StationsNative.FlagTimeLeft) != 0 ? TimeSpan.FromTicks(Math.Max(0, s.LeftNs) / 100) : null,
         };
     }
 
