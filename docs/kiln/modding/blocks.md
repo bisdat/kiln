@@ -555,9 +555,9 @@ public override void OnLoad()
     });
 }
 ```
-`Find` never throws. It answers null for a name the mod does not have; one asked off the tick thread before the mod's data
-files compiled, or with no mod id outside a mod's code (a job thread has no calling mod), is logged once per name as a
-warning that says why. The game data a block makes (`Content.Items.Get(handle.GameName)`, a clone's fields) is registered
+`Find` never throws. It answers null for a name the mod does not have; a name of the mod's data files asked off the tick
+thread before they compiled, or a look-up with no mod id outside a mod's code (a job thread has no calling mod), is logged
+once per name as a warning that says why. The game data a block makes (`Content.Items.Get(handle.GameName)`, a clone's fields) is registered
 a few steps after content is ready ([services/content.md](../services/content.md)); the handle and its ids are not.
 Which thread runs which handler: [events.md](../events.md#which-thread-runs-a-handler).
 

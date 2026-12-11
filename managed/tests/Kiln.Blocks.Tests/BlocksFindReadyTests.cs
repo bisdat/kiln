@@ -153,6 +153,25 @@ public sealed class BlocksFindReadyTests : IDisposable
         Assert.Same(Blocks.Find("keen", id), OffTick(() => Blocks.Find("keen", id)));
     }
 
+    // A miss off the tick thread is said once only when the name may still come (the mod's data files not compiled yet): a name the
+    // mod's files do not have is a plain null, with no warning that blames the data pass (the lab's "no-such-block" read so).
+    [Fact]
+    public void Off_the_tick_thread_only_a_name_still_to_come_is_warned_about()
+    {
+        var id = Uid("warn");
+        var (entry, context) = Mod(id, TwoAffixes);
+        ModsBackend.Current = new ListedMods(entry);
+        Blocks.TickThreadForTests = true;
+        ModContext.CurrentMod = context;
+        Assert.NotNull(Blocks.Find("keen"));  // the files are read; "edge" waits for the data pass
+        ModContext.CurrentMod = null;
+
+        Assert.Null(OffTick(() => Blocks.Find("no-such-block", id)));
+        Assert.DoesNotContain($"{id}\0no-such-block", Blocks.Warned.Keys);
+        Assert.Null(OffTick(() => Blocks.Find("edge", id)));
+        Assert.Contains($"{id}\0edge", Blocks.Warned.Keys);
+    }
+
     [Fact]
     public void A_job_thread_has_no_calling_mod_and_needs_the_mod_id()
     {

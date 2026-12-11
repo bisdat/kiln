@@ -133,8 +133,8 @@ public static partial class Blocks
     /// loaded mod's data files before its first <c>Content.OnReady</c> handlers run, at the latest.</para>
     /// <para>Threads: any. Off the tick thread (an impact native, <c>SpellEvents</c>, <c>Combat.OnRelease</c>) it reads what is
     /// there without a lock and compiles nothing, so pass <paramref name="mod"/> (a game job thread has no calling mod) and
-    /// look the handles up in <c>OnLoad</c> or <c>Content.OnReady</c> once, keeping them in a field. A miss there before the
-    /// mod's data files compiled is logged once per name, not silent.</para></summary>
+    /// look the handles up in <c>OnLoad</c> or <c>Content.OnReady</c> once, keeping them in a field. A name of the mod's data
+    /// files asked there before they compiled is logged once per name, not silent.</para></summary>
     /// <param name="name">The block's name in its mod.</param>
     /// <param name="mod">The mod's id; null: the calling mod (only known on the tick thread, in the mod's own code).</param>
     [AnyThread]
@@ -160,7 +160,8 @@ public static partial class Blocks
                 return Mods_.TryGetValue(id, out m) && m.Handles.TryGetValue(name, out h) ? h : null;
             return null;
         }
-        if (m == null || !m.DataLoaded)
+        // a name the data files may still bring (not read yet, or read and not compiled): said once; a plain miss stays a plain null
+        if (m == null || (!m.DataLoaded && (m.Data == null || m.Pending.ContainsKey(name))))
             WarnOnce($"{id}\0{name}", $"blocks: {id}: Blocks.Find(\"{name}\") off the tick thread found nothing: the mod's blocks/*.json had not compiled yet " +
                                     "(they compile on the tick thread: in OnLoad when the mod asks for one, at the data pass, and before the first Content.OnReady " +
                                     "handlers at the latest). Look the handle up in OnLoad or Content.OnReady and keep it");
@@ -230,7 +231,8 @@ public static partial class Blocks
     /// <summary>Tests: what <see cref="OnTickThread"/> answers on this thread (null: the game's answer).</summary>
     [ThreadStatic] internal static bool? TickThreadForTests;
 
-    private static readonly ConcurrentDictionary<string, byte> Warned = new(StringComparer.Ordinal);
+    /// <summary>The look-ups warned about (once each); tests read it.</summary>
+    internal static readonly ConcurrentDictionary<string, byte> Warned = new(StringComparer.Ordinal);
 
     private static void WarnOnce(string key, string text)
     {
