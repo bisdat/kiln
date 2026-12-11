@@ -1224,6 +1224,7 @@ internal static partial class KilnApis
         "P:Kiln.NoClip.Available=rules.noclip", // Is("rules.noclip")
         "P:Kiln.Npcs.Available=npcspeech.bubble", // Is("npcspeech.bubble")
         "P:Kiln.PadInput.Available=kiln.ui.input", // returns false first when the table of kiln.ui.input is null
+        "P:Kiln.PadRumble.GameRumble=kiln.ui.input", // via Kiln.UiNative.InputHasRumble
         "P:Kiln.PlayerAnimStates.Available=kiln.playeranim", // T != null: Services.Get("kiln.playeranim")
         "P:Kiln.PlayerCharacters.Available=kiln.characters", // T != null: Services.Get("kiln.characters")
         "P:Kiln.PlayerStates.Available=kiln.playerstate", // returns false first when the table of kiln.playerstate is null

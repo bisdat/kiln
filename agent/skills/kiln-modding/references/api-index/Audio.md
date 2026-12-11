@@ -1,5 +1,9 @@
 # Audio (Kiln.Audio)
 
+## Audio `upcoming` — The game's audio as events: what the game's sounds do that a mod may follow.
+- `static GamepadVibrationAvailable { get; } -> bool` — True where `Audio.OnGamepadVibration` reports: a game client whose Kiln has kiln.audio's vibration report...
+- `static OnGamepadVibration(Action<GamepadVibrationEvent> handler) -> IDisposable` — Calls `handler` for every sound the game sends to a controller's vibration output (a hit, a heavy landing, a...
+
 ## AudioStatus — kiln.audio's state (client side), from `Sound.Status`.
 - `AudioStatus(bool Available, bool SoundSystem, bool Voiceover, bool Narration, bool VoiceoverManager, bool Frames, int MainThread, uint VoiceLanguageId, string VoiceLanguage, float VoiceoverVolume, uint LoreMode, uint LoreQueued, uint Live, ulong Played, ulong Failed, ulong GameStarts, ulong GameStartsOffMainThread, uint GameThreads, IReadOnlyList<uint> Scenes)`
 - `Available { get; init; } -> bool` — The play feature (`audio.play`) is available.
@@ -35,6 +39,19 @@
 - `Name { get; init; } -> string` — The cue's name in the mod's cook recipe.
 - `Override { get; init; } -> bool` — True when the cook wrote the cue as an override of an existing game cue (mode `override`) instead of a new one.
 - `Volume { get; init; } -> float` — The cue's own volume from the cook, 0..1 (1 when none is written).
+
+## GamepadVibrationEvent `upcoming` — A game sound the game would send to a controller's vibration output (`Audio.OnGamepadVibration`): on a console the controller plays it as haptics; on PC nothing does...
+- `GamepadVibrationEvent(Guid Sound, string DisplayName, float Intensity, TimeSpan Duration, bool Positional, WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller)`
+- `Controller { get; init; } -> int` — The controller the player last moved: `PadRumble.ActiveController`; pass it to `PadRumble.Play`.
+- `DisplayName { get; init; } -> string` — The clip's name in the game's data, else the text of `Sound`; never null.
+- `Duration { get; init; } -> TimeSpan` — The clip's length; `TimeSpan.Zero` when not known (the clip was not loaded).
+- `ExtraRumble { get; init; } -> bool` — `Sound` is the container's extra-rumble clip (a clip made for the controller), not the sound it plays.
+- `Intensity { get; init; } -> float` — The container's vibration intensity: 1 for most, up to 10.
+- `MaxDistance { get; init; } -> float` — The container's silent distance, in metres (0 when not positional).
+- `MinDistance { get; init; } -> float` — The container's full-volume distance, in metres (0 when not positional).
+- `Position { get; init; } -> WorldPosition` — Where it plays, in metres (default when not `Positional`).
+- `Positional { get; init; } -> bool` — The sound plays at `Position` (with the distances below); else it plays at the listener (a 2D sound).
+- `Sound { get; init; } -> Guid` — The sound resource played as vibration (the container's sound, or its extra-rumble clip; see `ExtraRumble`).
 
 ## Sound — Play sounds and music: 2D (UI), at a world position, attached to an entity, or in Kiln's music slot.
 - `static Available { get; } -> bool` — Client: kiln.audio runs and the game's sound system is captured (capabilities `kiln.audio`, `audio.play`).
