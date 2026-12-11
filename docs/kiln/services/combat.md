@@ -225,7 +225,7 @@ All are posted on the tick thread in **Pre** (before the sim step) and only buil
 | `EntityFallEvent` | LivingFallEvent | fall damage is about to apply (the game's fall_damage_infliction; held one step) | `Damage` (0 cancels), `Cancel()` = no damage, no hard-landing stagger; `Distance`, `DamageFraction`, `Lethal`. God-mode entities arrive canceled |
 | `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health (no 1-step hold when subscribed alone) | observe only: before/after/max, `KillingBlow`, `ImpactId`, `ProgramId`, `DamageByType`, `OwnerPlayer` |
 | `EntityDeathEvent` | LivingDeathEvent | the Pre after the game's death program marked the actor dead | observe only (see below). `Killer`/`Source` = the killing blow's, `Origin` Game/Kiln/Other |
-| `EntityDropsEvent` | LivingDropsEvent | a loot container appeared within 4 m of a corpse within 30 s of the death (about 1 s after it appeared, filled) | `Cancel()` = the container is destroyed; change items with Kiln.Items on `Container` |
+| `EntityDropsEvent` | LivingDropsEvent | a loot container appeared within 4 m of a corpse within 30 s of the death (about 1 s after it appeared; most enemy containers fill when first opened, see below) | `Cancel()` = the container is destroyed; change items with Kiln.Items on `Container`; dev.32.37+: `LootLevel`, `LootNode` (what it fills with, before `Filled`) |
 | `PlayerRespawnEvent` | PlayerRespawnEvent | a dead player is alive again (respawn or revive) | observe only |
 
 Fields of the hit events (`PendingHitEvent`): `Target` (the creature, not its weakspot), `Part` (what the hit landed on),
@@ -327,6 +327,34 @@ from players (and only once per death).
 tag near it, or the corpse itself once it turned into loot; anything else nearby, such as a player's grave, is never
 reported or touched). The game's loot spawn itself needs the death sequence (a player near); verified in the lab
 with a stand-in container.
+
+**What a container fills with** (dev.32.37+, kiln#244). The game gives the container a creature drops the **area's** level
+and loot node, not the creature's, and fills it from them:
+
+- `LootLevel` (the container's `Level`) is the item level of its drop-table items and where its random items start (a
+  `randomLoot` table's level modes apply on top). Each item's own level range still bounds it.
+- `LootNode` (its `SceneLootNodeId`, else `RandomLootContainer.parentNodeId`) is the place whose random-loot table
+  (`randomLoot` `game:world_*`) it rolls with. That table's loot tags pick which **tagged groups** of its drop table drop: an
+  enemy table such as `game:lootcontainer_enemy_fogger_ranger` holds seven tier groups (scrap to celestium arrows, lesser to
+  ancient rings), and only the group whose tag the area's table carries drops. A node is the last 8 hex digits of a
+  `game:world_<guid>_<node>` id, or `LootNode` read on a container dropped at that place.
+- 59 of the game's 84 enemy containers fill when a player **first opens** them: set the two before that (`Filled` is false).
+  The other 25 (materials, mostly) filled as they appeared: changing them then does nothing. Read a value back after setting
+  it: a container without a `Level` or a node ignores it.
+
+`CreatureRef.Loot.Level` and `.Node` (kiln.creatures) do the same per creature: Kiln puts them on each container the
+creature drops, before the mods' own `EntityDropsEvent` handlers run.
+
+```csharp
+[Subscribe]
+private void OnDrops(EntityDropsEvent e)
+{
+    if (e.Filled) return;                              // filled when it appeared: too late
+    if (Creatures.Of(e.Victim).Inspect() is { } c)
+        e.LootLevel = c.Level;                         // the creature's level, not the area's
+    e.LootNode = endgameNode;                          // tier groups and random items as at that place
+}
+```
 
 ```csharp
 [Subscribe]

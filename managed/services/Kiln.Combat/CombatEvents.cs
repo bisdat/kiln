@@ -576,7 +576,9 @@ public sealed class PlayerRespawnEvent : KilnEvent, IEntityEvent
 /// the victim within 30 s of its death, or the corpse itself once it turned into loot (it has an Inventory).
 /// Cancel to remove the container (it is destroyed, with its items). To change the items, use Kiln.Items on
 /// <see cref="Container"/> (read, give, take: it is an ordinary inventory). Posted in Pre, about 1 s after the container
-/// appeared, so the game has filled it.</summary>
+/// appeared. Most enemy containers (59 of the game's 84) fill when a player first opens them; the others filled when they
+/// appeared (see <see cref="Filled"/>). Before a container fills, <see cref="LootLevel"/> and <see cref="LootNode"/> change
+/// what it fills with (since 0.2.0-dev.32.37).</summary>
 /// <remarks>The game spawns loot from the creature's death sequence, which only runs near a player: a creature killed
 /// where no player is has no loot (and no game EntityDiedEvent) until one comes near.</remarks>
 public sealed class EntityDropsEvent : CancelableEvent, IEntityEvent
@@ -603,4 +605,36 @@ public sealed class EntityDropsEvent : CancelableEvent, IEntityEvent
     public WorldPosition Position { get; }
     /// <summary>The sim step the container was reported for.</summary>
     public ulong Step { get; }
+
+    /// <summary>The container has filled its items already: it filled when it appeared, or a player has opened it. Until
+    /// then <see cref="LootLevel"/> and <see cref="LootNode"/> change what it fills with. Tick thread. Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public bool Filled => LootContainerFill.Filled(Container);
+
+    /// <summary>The container's level (its Level), 0 when it has none: the item level of its drop-table items, and the level
+    /// its random items start from (a <c>randomLoot</c> table's level modes apply on top). The game gives a creature's death
+    /// container the area's level, not the creature's. Setting it before the container fills (<see cref="Filled"/>) changes
+    /// the level it fills with; the value is kept to at least 1 and to the container's level maximum, and a container with no
+    /// level ignores it (read it back). Each item's own level range still bounds its level. Tick thread. Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public int LootLevel
+    {
+        get => LootContainerFill.Level(Container);
+        set => LootContainerFill.SetLevel(Container, value);
+    }
+
+    /// <summary>The scene loot node the container rolls with (a <c>LootContainerId</c>), 0 when it has none: the place whose
+    /// random-loot table (a <c>randomLoot</c> <c>game:world_*</c> entry) applies to it. That table's loot tags pick which
+    /// tagged groups of its drop table drop (an enemy table's tier groups follow the area this way) and which random items
+    /// can roll, and its level and rarity modes apply to its random items. A death container has the node the game gave it,
+    /// which follows the area it dropped in. Setting it before the container fills makes it fill as if it were at that node: the last 8 hex
+    /// digits of a <c>game:world_&lt;guid&gt;_&lt;node&gt;</c> id are a node of that table, and this property read on a
+    /// container at another place gives that place's. A container with no node ignores it (read it back). Tick thread.
+    /// Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    public uint LootNode
+    {
+        get => LootContainerFill.Node(Container);
+        set => LootContainerFill.SetNode(Container, value);
+    }
 }

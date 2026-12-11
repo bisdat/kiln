@@ -1,1 +1,5 @@
 #nullable enable
+Kiln.CreatureRef.LootAccess.Level.get -> int?
+Kiln.CreatureRef.LootAccess.Level.set -> void
+Kiln.CreatureRef.LootAccess.Node.get -> uint?
+Kiln.CreatureRef.LootAccess.Node.set -> void

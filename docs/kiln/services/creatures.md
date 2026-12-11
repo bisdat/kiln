@@ -100,6 +100,7 @@ Since 0.2.0-dev.32.16, `Faction` keeps its public Kiln numbers, but reads and wr
 | `DamageFactor` | `DamageMod_Multiplier`, `DamageMod` recomputed (base × multiplier + adder) | holds across `enemy_scaling` updates |
 | `Resistance[kind]` | `DamageSusceptibility` slot (19: Physical, Cut, Pierce, Blunt, …, Fire 15, Fog, Ice, Lightning) | Physical/Cut/Pierce/Blunt are clamped 0..100 by the attribute; Magical is computed from its base/multiplier/adder |
 | `Loot.Labels` / `.Slots` / `.Disabled` | `RandomLoot.defaultLabels`, `RandomLootSlotCount`, `RandomLoot.disableRandomLoot` | used when the game rolls the death loot (needs a player near: client checklist) |
+| `Loot.Level` / `.Node` (dev.32.37+, nullable) | not on the creature: put on each container it drops (`Level`, `SceneLootNodeId` or `RandomLootContainer.parentNodeId`) through `EntityDropsEvent`, before the mods' handlers | the death container's item level and tier groups follow the area unless set; see combat.md "What a container fills with". Managed layers (newest mod wins, `Reset` and unloading drop them); the container must not have filled yet |
 | `Features.Enable/Disable` | `DynamicEnemy01BehaviorState.enabledFeatures` / `disabledFeatures` (EnemyFeature bits) | the template mask stays shared |
 | `Home` / `Command.MoveTo` | `DynamicEnemy01BehaviorState.homeZonePosition` | roaming and return-home use it |
 

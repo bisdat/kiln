@@ -237,7 +237,7 @@ public readonly unsafe struct CreatureRef
     /// <summary>Damage susceptibility per kind (1 = normal, 0 = immune, 2 = double).</summary>
     public ResistanceAccess Resistance => new(this);
 
-    /// <summary>Loot labels, slots, and the random-loot switch.</summary>
+    /// <summary>Loot labels, slots, the random-loot switch, and the level and node of its death loot.</summary>
     public LootAccess Loot => new(this);
 
     /// <summary>Enemy AI feature switches (per entity, on top of the template's).</summary>
@@ -265,7 +265,8 @@ public readonly unsafe struct CreatureRef
     }
 
     /// <summary>Drops everything the calling mod changed on this creature (values, AI overrides, its attack override, AI
-    /// switch and held target). Returns how many values and AI overrides were dropped. Posts
+    /// switch and held target, its <see cref="LootAccess.Level"/> and <see cref="LootAccess.Node"/>). Returns how many values
+    /// and AI overrides were dropped. Posts
     /// <see cref="CreatureChangedEvent"/> (<c>Reset</c>) when it dropped anything of the mod's (a value, an AI override,
     /// a held target, an attack override, a readiness hold, the mod's AI switch) or the AI came back on; nothing for a
     /// creature that is gone or that the mod had not changed.</summary>
@@ -288,12 +289,13 @@ public readonly unsafe struct CreatureRef
         t->AiSwitch(o.Native, Entity.Value, 1);
         if (switchRead && t->AiSwitchGet(Entity.Value, &aiAfter) != CreaturesNative.Ok) aiAfter = aiBefore;
         t->TargetPrefer(o.Native, Entity.Value, 0, 0);
+        var loot = (uint)DeathLoot.Drop(o.Native, Entity);  // Loot.Level and Loot.Node (managed layers)
         // native drops the target, attack, readiness and switch holds without a count: the managed record has them
         var held = Creatures.DropHolds(o, Entity) != 0 && switchRc != CreaturesNative.NotFound;
         // an event only for a change: values or AI overrides dropped, a hold of the mod's dropped, or the AI back on
         // (nothing for a creature that is gone, or one the mod had not changed)
-        if (a + b > 0 || held || (switchRead && aiBefore == 0 && aiAfter != 0)) Creatures.Changed(Entity, "Reset");
-        return (int)(a + b);
+        if (a + b + loot > 0 || held || (switchRead && aiBefore == 0 && aiAfter != 0)) Creatures.Changed(Entity, "Reset");
+        return (int)(a + b + loot);
     }
 
     /// <summary>Lab only (needs <c>kiln/data/kiln.creatures/force-ready</c>): keeps the creature "ready for gameplay"
@@ -344,7 +346,7 @@ public readonly unsafe struct CreatureRef
         public void Reset(DamageKind kind) => _c.ResetField(CreaturesNative.Resist, (uint)kind);
     }
 
-    /// <summary>The random loot of one creature (<see cref="Loot"/>).</summary>
+    /// <summary>The loot of one creature (<see cref="Loot"/>): its random loot, and what its death loot fills with.</summary>
     public sealed class LootAccess
     {
         private readonly CreatureRef _c;
@@ -379,6 +381,54 @@ public readonly unsafe struct CreatureRef
         {
             get => _c.GetRaw(CreaturesNative.LootDisabled).Number != 0;
             set => _c.SetRaw(CreaturesNative.LootDisabled, 0, new CreaturesNative.Value { Number = value ? 1 : 0 }, "Loot.Disabled");
+        }
+
+        /// <summary>The level its death loot fills at, or null for the game's: the game gives the container a creature
+        /// drops the area's level, not the creature's (so a level 50 enemy in a level 5 area drops level 5 items). Set, it is
+        /// put on each container the creature drops (and on its corpse when the corpse becomes the loot) before a player
+        /// opens it: the item level of its drop-table items and where its random items start. Each item's own level range
+        /// still bounds it. A layer of the calling mod (the newest mod's value wins; null drops yours, as do
+        /// <see cref="CreatureRef.Reset()"/> and unloading). The 25 enemy containers that fill as they appear (materials,
+        /// mostly) have filled before Kiln can set it: <see cref="EntityDropsEvent.Filled"/>. Applied through
+        /// <see cref="EntityDropsEvent.LootLevel"/>, before the mods' own handlers of that event. Tick thread. Since
+        /// 0.2.0-dev.32.37.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">The level is below 1.</exception>
+        [TickThreadOnly]
+        public int? Level
+        {
+            get => DeathLoot.Level(_c.Entity);
+            set
+            {
+                if (value < 1) throw new ArgumentOutOfRangeException(nameof(value), value, "a loot level is 1 or more (null: the game's)");
+                Set(value, static (o, e, v) => DeathLoot.SetLevel(o, e, v), "Loot.Level");
+            }
+        }
+
+        /// <summary>The scene loot node its death loot rolls with, or null for the game's: the place whose random-loot table
+        /// (<c>randomLoot</c> <c>game:world_*</c>) the container it drops fills with. That table's loot tags pick the
+        /// tagged groups of the container's drop table (an enemy's tier groups follow the area this way), and its level and
+        /// rarity modes apply to the random items. A node is the last 8 hex digits of a <c>game:world_&lt;guid&gt;_&lt;node&gt;</c>
+        /// id, or <see cref="EntityDropsEvent.LootNode"/> read on a container at that place. Put on each container the
+        /// creature drops before a player opens it, as <see cref="Level"/>. A layer of the calling mod. Tick thread. Since
+        /// 0.2.0-dev.32.37.</summary>
+        /// <exception cref="ArgumentOutOfRangeException">The node is 0.</exception>
+        [TickThreadOnly]
+        public uint? Node
+        {
+            get => DeathLoot.Node(_c.Entity);
+            set
+            {
+                if (value == 0) throw new ArgumentOutOfRangeException(nameof(value), value, "a loot node is not 0 (null: the game's)");
+                Set(value, static (o, e, v) => DeathLoot.SetNode(o, e, v), "Loot.Node");
+            }
+        }
+
+        private void Set<T>(T? value, Func<ulong, EntityId, T?, bool> store, string what) where T : struct
+        {
+            Services.RequireTickThread($"CreatureRef.{what}");
+            var o = Creatures.RequireOwner(_c._owner, $"CreatureRef.{what}");
+            if (value is not null && !_c.Exists) throw new KeyNotFoundException($"entity {_c.Entity}: {what}: no such creature");
+            if (store(o.Native, _c.Entity, value)) Creatures.Changed(_c.Entity, what);
         }
     }
 

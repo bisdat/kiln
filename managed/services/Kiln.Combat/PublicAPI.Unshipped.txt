@@ -1,1 +1,6 @@
 #nullable enable
+Kiln.EntityDropsEvent.Filled.get -> bool
+Kiln.EntityDropsEvent.LootLevel.get -> int
+Kiln.EntityDropsEvent.LootLevel.set -> void
+Kiln.EntityDropsEvent.LootNode.get -> uint
+Kiln.EntityDropsEvent.LootNode.set -> void
