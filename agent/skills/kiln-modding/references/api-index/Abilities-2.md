@@ -442,3 +442,12 @@ enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
 - `Tag { get; init; } -> string?` — The tag kiln.spawn stores for the spawned entity (`SpawnOptions.Tag`).
 - `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
 - `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
+
+## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
+- `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
+- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
+- `Step { get; } -> ulong` — The step Kiln saw it in.
+- `Template { get; } -> Guid` — Its template (`Guid.Empty` when not known).
+
+## ImpactOrphanReason `upcoming` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
+enum: None, EntityGone, ImpactGone, Replaced

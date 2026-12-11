@@ -1,14 +1,5 @@
 # Abilities (Kiln.Abilities): part 3 of 3
 
-## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
-- `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
-- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
-- `Step { get; } -> ulong` — The step Kiln saw it in.
-- `Template { get; } -> Guid` — Its template (`Guid.Empty` when not known).
-
-## ImpactOrphanReason `upcoming` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
-enum: None, EntityGone, ImpactGone, Replaced
-
 ## ImpactPool `upcoming` — One reading of the server world's impact pool (`Impacts.Pool`).
 - `ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks)`
 - `CapacityBytes { get; init; } -> long` — The allocator's size in bytes (16 MiB per server world on every build seen; a client world has no pool).
@@ -318,21 +309,25 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 
 ## SpellCastEvent `upcoming` — A spell is released (`SpellEvents.OnCast`): one release event of the spell's sequence fires, before anything is spawned.
 - `Aim { get; } -> PlayerAim?` — Where the caster looked at the start of this step (players; null when unknown).
-- `Cancel() -> void` — Launches nothing for this release (`SpellCastEvent.Count` 0; see the remarks).
+- `Cancel() -> void` — Launches nothing for this release (`SpellCastEvent.Count` 0; with `SpellCastEvent.Refund` its costs of this step are...
 - `Caster { get; } -> EntityId` — The actor whose sequence releases the spell: the player, or a creature casting with a spell item.
 - `Count { get; set; } -> int` — How many it spawns (0: nothing).
+- `Direction { get; set; } -> Vector3?` — The world direction what the release launches flies along (any length; null: the game's aim, toward the crosshair...
 - `EventIndex { get; } -> int` — This release among the sequence part's releases of its kind (0-based: the registry's `SpawnEntityEvent#k` /...
 - `GameCount { get; } -> int` — How many the game rolled (1 for every spell in the game).
 - `IsCanceled { get; } -> bool` — Nothing is launched (the count is 0).
-- `IsNpc { get; } -> bool` — True when the caster is not a player.
+- `IsNpc { get; } -> bool` — True when the caster is a creature (not a player; false when the caster is not known).
 - `Kind { get; } -> SpellReleaseKind` — What the release spawns.
 - `Program { get; } -> Guid` — The impact program a `SpellReleaseKind.Impact` release starts (empty for the other kinds).
+- `Refund { get; set; } -> bool` — When the release is cancelled: true (the default) skips the costs the sequence pays in this same step (mana...
 - `SequenceId { get; } -> uint` — The playing sequence: FNV-1a-32 of its ActorSequenceResource GUID (`Abilities.IdOf`).
 - `SpawnMode { get; } -> string` — Where an `SpellReleaseKind.Impact` release appears, by the game's own name (`Spawner`, `Cursor`, `Crosshair`...
+- `SpeedScale { get; set; } -> float` — The factor of the launch velocity: 1 (the game's speed), 2 twice as fast, 0 dropped where it spawns, below 0...
 - `Spell { get; } -> ItemId` — The spell (the sequence's ammunition).
 - `SpellName { get; } -> string` — The spell's name (never null).
 - `Spread { get; set; } -> float` — Degrees of yaw between extra projectiles (`Combat.OnRelease`'s spread); 0 for impacts, which have none.
 - `Staff { get; } -> ItemId` — The staff (the sequence's used item; `ItemId.None` when it has none).
+- `StaffName { get; } -> string` — The staff's name (never null; "Nothing" when the sequence has no used item).
 
 ## SpellCastHandler `upcoming` — A handler of `SpellEvents.OnCast`.
 - `Invoke(ref SpellCastEvent cast) -> void`
@@ -413,7 +408,7 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 - `static Status { get; } -> SpellEventsStatus` — What SpellEvents can do here and what it has done.
 
 ## SpellEventsStatus `upcoming` — What `SpellEvents` can do on this build and what it has done (`SpellEvents.Status`).
-- `SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, string Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults)`
+- `SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, bool Refunds, string Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults, ulong Refunded, ulong PaymentsSkipped)`
 - `Canceled { get; init; } -> ulong` — Of them refused, held or aborted.
 - `CastPhases { get; init; } -> bool` — Start and ready (`SpellEvents.OnCastStart`, `SpellEvents.OnCastReady`): kiln.combat.cast's state machine link resolved.
 - `Detail { get; init; } -> string` — Why a part is off ("" when everything is on).
@@ -421,8 +416,11 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 - `ImpactReleaseCount { get; init; } -> ulong` — SpawnImpact releases seen.
 - `ImpactReleases { get; init; } -> bool` — Releases of SpawnImpact events (kiln.combat.cast).
 - `Impacts { get; init; } -> bool` — Impacts (kiln.abilities' native attachments).
+- `PaymentsSkipped { get; init; } -> ulong` — The cost payments those refunds skipped (a cast pays mana and its charge separately).
 - `Phases { get; init; } -> ulong` — Start and ready changes the game made while a handler listened.
 - `ProjectileReleases { get; init; } -> bool` — Releases of projectiles and entities (`Combat.OnRelease`).
+- `Refunded { get; init; } -> ulong` — Cancelled releases whose costs of the step were given back.
+- `Refunds { get; init; } -> bool` — A cancelled release's costs can be given back (`SpellCastEvent.Refund`; capability `combat.cast_refund`, its payment...
 
 ## SpellImpactEvent `upcoming` — One impact of a spell (`SpellEvents.OnImpact`): a hit, a heal or a buff on a creature, or the delivery touching the world.
 - `Apply() -> SpellImpactOutcome` — Runs the game's effect now (once) and tells what happened; later handlers see it done.
@@ -441,6 +439,7 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 - `Spell { get; } -> ItemId` — The spell (`ItemId.None` for a creature's magic hit with no spell item).
 - `SpellName { get; } -> string` — The spell's name (never null: "Magic" for a creature's hit with no spell item).
 - `Staff { get; } -> ItemId` — The staff (`ItemId.None` when none).
+- `StaffName { get; } -> string` — The staff's name (never null; "Nothing" when the delivery has none).
 - `Target { get; } -> EntityId` — What was hit or buffed; `EntityId.None` for `SpellImpactKind.Landed`.
 
 ## SpellImpactHandler `upcoming` — A handler of `SpellEvents.OnImpact`.

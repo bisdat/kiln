@@ -9,7 +9,7 @@ Every public type and member of the mod API, one line each, to grep: a name (`Bl
 
 | Assembly | `KilnServices` | Purpose | Skill guide | `docs/kiln/` page | Types | Members | File |
 |---|---|---|---|---|---:|---:|---|
-| Kiln.Abilities | `Abilities` | Scripted abilities, per-cast spell tweaks, Impact natives, gems | [api-content.md](../api-content.md) | `services/abilities.md`, `services/gems.md`, `modding/impact.md` | 166 | 1238 | [Abilities.md](Abilities.md) (map of 3 parts) |
+| Kiln.Abilities | `Abilities` | Scripted abilities, per-cast spell tweaks, Impact natives, gems | [api-content.md](../api-content.md) | `services/abilities.md`, `services/gems.md`, `modding/impact.md` | 166 | 1246 | [Abilities.md](Abilities.md) (map of 3 parts) |
 | Kiln.Api | (always) | The mod base class and context, events, config, mods, capabilities, ids and refs, tasks. Always referenced | [api-contract.md](../api-contract.md), [api-events.md](../api-events.md) | `modding/contract.md`, `modding/lifecycle.md`, `modding/tasks.md` | 191 | 1462 | [Api.md](Api.md) (map of 3 parts) |
 | Kiln.Assets | `Assets` | Mod resources, overrides, icons and retextures | [api-content.md](../api-content.md) | `services/assets.md` | 16 | 98 | [Assets.md](Assets.md) (10 KB) |
 | Kiln.Audio | `Audio` | Sounds, music, voice-over and narration | [quests-talents-sounds.md](../quests-talents-sounds.md) | `services/audio.md`, `modding/sounds.md` | 15 | 149 | [Audio.md](Audio.md) (17 KB) |
@@ -18,7 +18,7 @@ Every public type and member of the mod API, one line each, to grep: a name (`Bl
 | Kiln.Camera | `Camera` | Camera overrides as leases: stock camera modes the server holds, visual cameras on Kiln clients, projection | - | `services/camera.md` | 28 | 216 | [Camera.md](Camera.md) (15 KB) |
 | Kiln.Chat | `Chat` | Chat lines, commands and selectors | [api-events.md](../api-events.md) | `services/chat.md` | 47 | 349 | [Chat.md](Chat.md) (37 KB) |
 | Kiln.Client | `Client` | The local player's side: BuildingInput, the game's crosshair hit, client ticks and posts (SteamGuard is experimental) | [api-network.md](../api-network.md) | `services/client-building-input.md`, `services/client-crosshair.md`, `services/steamguard.md` | 19 | 121 | [Client.md](Client.md) (13 KB) |
-| Kiln.Combat | `Combat` | Health, damage, healing, kills, god mode, combat events and attributes | [api-world.md](../api-world.md) | `services/combat.md` | 57 | 546 | [Combat.md](Combat.md) (60 KB) |
+| Kiln.Combat | `Combat` | Health, damage, healing, kills, god mode, combat events and attributes | [api-world.md](../api-world.md) | `services/combat.md` | 57 | 549 | [Combat.md](Combat.md) (61 KB) |
 | Kiln.Content | `Content` | Registries and data packs: items, recipes, texts, gear stats, crafting groups | [api-content.md](../api-content.md), [api-gear.md](../api-gear.md) | `services/content.md` | 116 | 771 | [Content.md](Content.md) (90 KB) |
 | Kiln.CreatureControl | `CreatureControl` | Leases that take control of one creature | [api-content.md](../api-content.md) | `services/creature-control.md` | 11 | 73 | [CreatureControl.md](CreatureControl.md) (6 KB) |
 | Kiln.Creatures | `Creatures` | One creature's values, variants, arsenals, villagers and the AI rule helpers Is and Act | [api-content.md](../api-content.md), [api-contract.md](../api-contract.md) | `services/creatures.md`, `modding/npc-ai.md` | 86 | 837 | [Creatures.md](Creatures.md) (77 KB) |
