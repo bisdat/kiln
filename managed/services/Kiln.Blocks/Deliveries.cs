@@ -10,8 +10,10 @@ namespace Kiln;
 internal sealed record DeliveryLowered(Guid PlacedEntity, float Speed, EffectEmitter Emitter, string HandItem);
 
 /// <summary>What every hit of a delivery deals beyond its numbers: a share of them (a wand's multishot splits its damage between its projectiles), and
-/// the used item's overcharge, a random 0..overcharge more per hit as the game's wand projectiles roll it (config 0xbc34a504).</summary>
-internal readonly record struct HitScale(float Share, bool Overcharge)
+/// the used item's overcharge, a random 0..overcharge more per hit as the game's wand projectiles roll it (config 0xbc34a504). With
+/// <paramref name="SparesMain"/> the share leaves the main hit bound to the used item's power alone (an eternal twin's damage factor: its item's
+/// power is already the spell's times the factor).</summary>
+internal readonly record struct HitScale(float Share, bool Overcharge, bool SparesMain = false)
 {
     public static readonly HitScale None = new(1f, false);
     public bool Any => Share != 1f || Overcharge;

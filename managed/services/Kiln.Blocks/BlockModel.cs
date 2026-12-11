@@ -526,7 +526,10 @@ public sealed record SpellBlock : IBlock, ITweakable
 
 /// <summary>The eternal twin of a <see cref="SpellBlock"/>: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity
 /// upgrades and perks stay with that item), one level, and stronger numbers. The twin casts as its spell does (the same cast and delivery) with the numbers given
-/// here. Its id is <c>&lt;mod&gt;:&lt;name&gt;-eternal</c>.</summary>
+/// here. Its id is <c>&lt;mod&gt;:&lt;name&gt;-eternal</c>.
+/// <para>Overrides (since 0.2.0-dev.32.37): <see cref="Damage"/> as a multiplier, <see cref="Cast"/>, <see cref="Delivery"/> and the extra effects
+/// <see cref="OnCast"/>, <see cref="OnHit"/>, <see cref="OnImpact"/> and <see cref="OnStart"/> make it stronger and different. A twin that changes its delivery
+/// gets a delivery of its own (its own templates and programs); one that changes none shares the spell's. The spell itself is never changed.</para></summary>
 public sealed record EternalSpell
 {
     /// <summary>Its name as players read it. Null: "Eternal " and the spell's name.</summary>
@@ -543,10 +546,30 @@ public sealed record EternalSpell
     /// <summary>Its enhancements (5 at most): a game perk, a <see cref="PerkBlock"/> of this mod, <c>none</c>. The game unlocks them with upgrades, as on its
     /// own eternals. Null: the starter's.</summary>
     public IReadOnlyList<PerkRef>? Perks { get; init; }
-    /// <summary>Mana one cast takes. Null: the spell's.</summary>
+    /// <summary>Mana one cast takes. Null: the spell's (or <see cref="EternalCast.ManaCost"/>; give one of the two).</summary>
     public int? ManaCost { get; init; }
-    /// <summary>The kinds and amount of its main damage, at its own level. Null: the spell's damage.</summary>
-    public DamageBlock? Damage { get; init; }
+    /// <summary>Its damage: its own main damage (a <see cref="DamageBlock"/>, at its own level), the spell's main damage at another amount
+    /// (a number: the same kinds in the same shares), or the spell's damage times a factor (<see cref="EternalDamage.Times"/>, in JSON <c>{ "mul": 1.5 }</c>):
+    /// every hit of its delivery, the main one included, flat ones too. Null: the spell's damage.</summary>
+    public EternalDamage? Damage { get; init; }
+    /// <summary>Its cast's numbers: mana, charge time, stamina, each its own or the spell's times a factor. Null: the spell's.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public EternalCast? Cast { get; init; }
+    /// <summary>The numbers of its delivery, by the delivery's field name, each its own or the spell's times a factor: a zone's <c>radius</c> and
+    /// <c>seconds</c>, a projectile's <c>speed</c>, <c>range</c>, <c>count</c> and <c>pierce</c>, a beam's <c>range</c>, a chain's <c>jumps</c>, a summon's
+    /// <c>count</c>, and every other number of the spell's delivery block; a nested block's by its path (<c>"moves.speed"</c>, <c>"homing.turnSpeed"</c>).
+    /// <c>Delivery = new Dictionary&lt;string, EternalValue&gt; { ["radius"] = EternalValue.Times(1.5), ["seconds"] = 8 }</c>. The twin gets a delivery of
+    /// its own. Null: the spell's. Since 0.2.0-dev.32.37.</summary>
+    public IDictionary<string, EternalValue>? Delivery { get; init; }
+    /// <summary>More effects on the caster as it leaves the staff, after the spell's <see cref="SpellBlock.OnCast"/>. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<EffectRef>? OnCast { get; init; }
+    /// <summary>More effects on each one its delivery reaches, after the spell's: a projectile's <see cref="ProjectileBlock.OnHit"/>, or the
+    /// <c>Effects</c> of a self, around, cone, beam, zone or chain delivery. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<EffectRef>? OnHit { get; init; }
+    /// <summary>More effects where its projectile stops, after the spell's <see cref="ProjectileBlock.OnImpact"/>. A projectile only. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<EffectRef>? OnImpact { get; init; }
+    /// <summary>More effects at its zone's first hit, after the spell's <see cref="ZoneBlock.OnStart"/>. A zone only. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<EffectRef>? OnStart { get; init; }
     /// <summary>What having it selected adds, as <see cref="SpellBlock.Bonus"/>. Null: the spell's.</summary>
     public IDictionary<EquipBonus, double>? Bonus { get; init; }
     /// <summary>How it is crafted. Null: the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none when the spell has no recipe).</summary>
@@ -556,6 +579,55 @@ public sealed record EternalSpell
     public const string DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal";
     /// <summary>How many of the spell the default recipe takes, as the game's eternal recipes do.</summary>
     public const int RecipeCount = 20;
+}
+
+/// <summary>A number an eternal twin changes (<see cref="EternalSpell.Cast"/>, <see cref="EternalSpell.Delivery"/>): its own value (a number, in C# and JSON),
+/// or the spell's times a factor (<see cref="Times"/>, in JSON <c>{ "mul": 1.5 }</c>). Since 0.2.0-dev.32.37.</summary>
+[JsonConverter(typeof(EternalValueConverter))]
+public sealed record EternalValue
+{
+    /// <summary>Its own value. Null: <see cref="Mul"/>.</summary>
+    public double? Value { get; init; }
+    /// <summary>The spell's value times this factor (more than 0). Null: <see cref="Value"/>.</summary>
+    public double? Mul { get; init; }
+
+    /// <summary>The spell's value times <paramref name="factor"/>.</summary>
+    public static EternalValue Times(double factor) => new() { Mul = factor };
+    /// <summary>A value of its own.</summary>
+    public static implicit operator EternalValue(double value) => new() { Value = value };
+}
+
+/// <summary>An eternal twin's damage (<see cref="EternalSpell.Damage"/>): one of <see cref="Kinds"/>, <see cref="Amount"/> and <see cref="Mul"/>.
+/// Since 0.2.0-dev.32.37.</summary>
+[JsonConverter(typeof(EternalDamageConverter))]
+public sealed record EternalDamage
+{
+    /// <summary>Its own main damage, kinds and amounts, at its own level (the staff's power adds to it as to the spell's). In JSON a damage object
+    /// (<c>{ "fire": 60 }</c>).</summary>
+    public DamageBlock? Kinds { get; init; }
+    /// <summary>The spell's main damage at this amount, in the same kinds and shares. In JSON a number.</summary>
+    public double? Amount { get; init; }
+    /// <summary>The spell's damage times this factor (more than 0): its main damage, and every other hit of its delivery, flat ones included
+    /// (statuses it applies keep their own numbers). In JSON <c>{ "mul": 1.5 }</c>.</summary>
+    public double? Mul { get; init; }
+
+    /// <summary>The spell's damage times <paramref name="factor"/>: every hit of its delivery.</summary>
+    public static EternalDamage Times(double factor) => new() { Mul = factor };
+    /// <summary>Its own main damage.</summary>
+    public static implicit operator EternalDamage(DamageBlock kinds) => new() { Kinds = kinds };
+    /// <summary>The spell's main damage at this amount.</summary>
+    public static implicit operator EternalDamage(double amount) => new() { Amount = amount };
+}
+
+/// <summary>An eternal twin's cast numbers (<see cref="EternalSpell.Cast"/>), each its own or the spell's times a factor. Since 0.2.0-dev.32.37.</summary>
+public sealed record EternalCast
+{
+    /// <summary>Mana one cast takes (whole, rounded). Null: the spell's.</summary>
+    public EternalValue? ManaCost { get; init; }
+    /// <summary>Its charge time in seconds (the tooltip's Charge Time). Null: the spell's.</summary>
+    public EternalValue? ChargeSeconds { get; init; }
+    /// <summary>Stamina one cast takes (whole, rounded). Null: the spell's.</summary>
+    public EternalValue? StaminaCost { get; init; }
 }
 
 /// <summary>How a spell is cast.</summary>

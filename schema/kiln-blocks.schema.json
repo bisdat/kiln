@@ -1036,7 +1036,7 @@
     },
     "eternalSpell": {
       "type": "object",
-      "description": "The spell's eternal twin, <name>-eternal: never used up, an item of its own (rolled attributes, upgrades and perks stay with it), one level and the numbers given here; it casts what the spell casts.",
+      "description": "The spell's eternal twin, <name>-eternal: never used up, an item of its own (rolled attributes, upgrades and perks stay with it), one level and the numbers given here; it casts what the spell casts, with its overrides (damage, cast, delivery and extra effects; a changed delivery is one of its own).",
       "properties": {
         "name": { "type": "string", "minLength": 1, "description": "Default: Eternal and the spell's name." },
         "description": { "type": "string" },
@@ -1044,13 +1044,21 @@
         "level": { "type": "integer", "minimum": 1, "maximum": 55, "description": "Its one level. Default: the spell's." },
         "rarity": { "$ref": "#/$defs/rarity", "description": "Default legendary, as the game's eternals; a lower one leaves rarity upgrades for players to make." },
         "perks": { "$ref": "#/$defs/perks", "description": "Default: the starter's." },
-        "manaCost": { "type": "integer", "minimum": 0, "description": "Default: the spell's." },
-        "damage": { "$ref": "#/$defs/damage", "description": "Its main damage at its own level. Default: the spell's." },
+        "manaCost": { "type": "integer", "minimum": 0, "description": "Default: the spell's (or cast.manaCost; give one of the two)." },
+        "damage": { "anyOf": [{ "$ref": "#/$defs/damage" }, { "type": "number", "exclusiveMinimum": 0 }, { "$ref": "#/$defs/eternalMul" }], "description": "Its own main damage at its own level ({ \"fire\": 60 }); the spell's main damage at another amount (a number: the same kinds and shares); or the spell's damage times a factor ({ \"mul\": 1.5 }): every hit of its delivery, the main one included (statuses it applies keep their own numbers). Default: the spell's." },
+        "cast": { "type": "object", "description": "Its cast's numbers, each its own or the spell's times a factor. Since 0.2.0-dev.32.37.", "properties": { "manaCost": { "$ref": "#/$defs/eternalValue", "description": "Mana one cast takes (whole, rounded)." }, "chargeSeconds": { "$ref": "#/$defs/eternalValue", "description": "Its charge time in seconds. A factor needs a charge time Kiln knows (a Like spell's own is the game's)." }, "staminaCost": { "$ref": "#/$defs/eternalValue", "description": "Stamina one cast takes (whole, rounded)." } }, "additionalProperties": false },
+        "delivery": { "type": "object", "description": "The numbers of its delivery by the spell's delivery's field name (radius, seconds, tickEvery, speed, range, count, pierce, spread, jumps, ...), a nested block's by its path (moves.speed, homing.turnSpeed, style.scale), each its own or the spell's times a factor. The twin gets a delivery of its own. Since 0.2.0-dev.32.37.", "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z][A-Za-z0-9]*)*$" }, "additionalProperties": { "$ref": "#/$defs/eternalValue" } },
+        "onCast": { "$ref": "#/$defs/effects", "description": "More effects on the caster as it leaves the staff, after the spell's onCast. Since 0.2.0-dev.32.37." },
+        "onHit": { "$ref": "#/$defs/effects", "description": "More effects on each one its delivery reaches, after the spell's: a projectile's onHit, or the effects of a self, around, cone, beam, zone or chain. Since 0.2.0-dev.32.37." },
+        "onImpact": { "$ref": "#/$defs/effects", "description": "More effects where its projectile stops, after the spell's onImpact. A projectile only. Since 0.2.0-dev.32.37." },
+        "onStart": { "$ref": "#/$defs/effects", "description": "More effects at its zone's first hit, after the spell's onStart. A zone only. Since 0.2.0-dev.32.37." },
         "bonus": { "type": "object", "propertyNames": { "$ref": "#/$defs/equipBonus" }, "additionalProperties": { "type": "number" }, "description": "Default: the spell's." },
         "recipe": { "$ref": "#/$defs/recipe", "description": "Default: 20 of the spell at its recipe's station (none when the spell has no recipe)." }
       },
       "additionalProperties": false
     },
+    "eternalMul": { "type": "object", "required": ["mul"], "properties": { "mul": { "type": "number", "exclusiveMinimum": 0, "description": "The spell's value times this." }, "comment": {} }, "additionalProperties": false },
+    "eternalValue": { "anyOf": [{ "type": "number" }, { "$ref": "#/$defs/eternalMul" }], "description": "A number of the eternal twin's own, or { \"mul\": factor }: the spell's times a factor." },
     "rarity": { "enum": ["common", "uncommon", "rare", "epic", "legendary"], "description": "What a made item is: its colour, and how many enhancements it can have (one more than the rank)." },
     "level": { "type": "integer", "minimum": 1, "maximum": 55, "description": "The tooltip's level; a made item has exactly this." },
     "itemRef": { "type": "string", "minLength": 1, "description": "An item: a game item (Material_T1_Twigs), an item of this mod by its block name, or \"other-mod:name\"." },

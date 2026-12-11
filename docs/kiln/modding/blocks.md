@@ -88,6 +88,7 @@ The parts run in that order. Where there is no target, such as the place a proje
 | `ProjectileBlock.OnImpact` | None: a place |
 | `ProjectileBlock.OnHit` | What it struck |
 | `SpellBlock.OnCast` | The caster, the moment the spell leaves the staff |
+| `EternalSpell.OnCast`, `OnHit`, `OnImpact`, `OnStart` | As the spell's own hooks, after them: the eternal twin's extra effects ([spells.md](spells.md#eternal-overrides)) |
 | `StatusBlock.OnApply`, `OnTick`, `OnExpire` | Who has the status |
 | `StatusBlock.OnHitDealt` | What whoever has the status hit (their caster: who has it) |
 | `WeaponBlock.OnHit`, `OnKill` | What was hit or killed |

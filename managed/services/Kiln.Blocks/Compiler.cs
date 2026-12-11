@@ -465,7 +465,9 @@ internal static partial class Compiler
 
     /// <summary>The eternal twin (<see cref="SpellBlock.Eternal"/>): its own item, from a game eternal (an item of its own, never used up), casting what the spell
     /// casts (its sequence, what it launches, its look) with the twin's numbers, perks and rarity, and by default the game's recipe for eternals. A twin of a spell
-    /// that keeps a game spell's cast or delivery starts from the game's eternal of that kind (<see cref="EternalSpell.Like"/>), which has that cast and delivery.</summary>
+    /// that keeps a game spell's cast or delivery starts from the game's eternal of that kind (<see cref="EternalSpell.Like"/>), which has that cast and delivery.
+    /// A twin that changes its delivery (<see cref="EternalSpell.Delivery"/>, extra effects, a damage factor that reaches hits other than the main one) gets a
+    /// delivery of its own: the spell's lowered again under the twin's name, with its changes; one that changes none shares the spell's.</summary>
     private static SpellItem DefineEternal(BlockContext ctx, Lowered low, string key, string name, SpellBlock s, CastBlock cast, DeliveryLowered? delivery, DamageBlock? main,
                                            string? sequence, double? charge)
     {
@@ -473,10 +475,12 @@ internal static partial class Compiler
         var level = e.Level ?? s.Level;
         if (level is < 1 or > 55) throw new BlockError(ctx.Block, "eternal.level", $"{level} is outside the game's item levels 1..55");
         if (e.ManaCost is < 0) throw new BlockError(ctx.Block, "eternal.manaCost", $"{e.ManaCost} is less than 0");
+        if (e.ManaCost != null && e.Cast?.ManaCost != null) throw new BlockError(ctx.Block, "eternal.cast.manaCost", "the mana cost is said twice: give manaCost or cast.manaCost");
         if (e.Like is { } el && string.IsNullOrWhiteSpace(el)) throw new BlockError(ctx.Block, "eternal.like", "name the game's eternal spell it starts from");
         // a spell that keeps its game spell's cast or delivery: the twin takes them from the game's eternal of that kind
         if (e.Like == null && (sequence == null || delivery == null))
             throw new BlockError(ctx.Block, "eternal.like", $"this spell keeps {(delivery == null ? "its game spell's delivery" : "its game spell's cast")}: name the game's eternal of that kind (an Ammo_..._Eternal item), whose cast and delivery the twin keeps");
+        if (e.Damage is { } ed) CheckEternalDamage(ctx, ed);
         var mod = ctx.Mod.Id;
         var eKey = key + "-eternal";
         var eName = name + "-eternal";
@@ -484,6 +488,35 @@ internal static partial class Compiler
             throw new BlockError(ctx.Block, "eternal", $"the twin is the item \"{eName}\", and this mod has a block of that name: rename one (the twin's id and item come from the spell's name)");
         var game = $"{mod}.{eName}";
         var guid = BlockIds.Derive(mod, "item", eKey);
+
+        // its delivery: the spell's, or one of its own when it changes it (a game delivery is the starter's: Kiln builds none to change)
+        var mul = e.Damage?.Mul;
+        var own = delivery != null && (ChangesDelivery(e) || (mul is { } m && m != 1 && delivery.Emitter.Unbound > 0));
+        if (delivery == null && ChangesDelivery(e))
+        {
+            var field = e.Delivery is { Count: > 0 } ? "eternal.delivery" : e.OnCast is { Count: > 0 } ? "eternal.onCast" : e.OnHit is { Count: > 0 } ? "eternal.onHit" : e.OnImpact is { Count: > 0 } ? "eternal.onImpact" : "eternal.onStart";
+            throw new BlockError(ctx.Block, field, "this spell keeps its game spell's delivery, which Kiln does not build: its twin's can't be changed. Give the spell a delivery of Kiln's to change it");
+        }
+        var eDelivery = delivery;
+        // the spell's volley (ProjectileBlock.Count) is the spell item's: the twin's shot is its own item's, so it gets the same (or its own count)
+        var volley = low.Json["volley"]?.DeepClone();
+        low.Json.Remove("volley");
+        if (own)
+        {
+            var block = EternalDelivery(ctx, s.Delivery, e);
+            IReadOnlyList<EffectRef>? onCast = [.. s.OnCast ?? [], .. e.OnCast ?? []];
+            try
+            {
+                eDelivery = LowerDelivery(ctx, low, eKey, eName, block, "eternal.delivery", onCast.Count > 0 ? onCast : null, "eternal.onCast",
+                    hits: mul is { } f ? new HitScale((float)f, false, SparesMain: true) : null, volley: (guid, null));
+            }
+            catch (BlockError err) { throw EternalError(err, s, e); }
+        }
+        else if (delivery != null && s.Delivery is ProjectileBlock { Count: not 1 } shot) Volley(ctx, low, shot, "delivery", (guid, null));
+        if (low.Json["volley"] is { } twinVolley) low.Json["eternalVolley"] = twinVolley.DeepClone();
+        low.Json.Remove("volley");
+        if (volley != null) low.Json["volley"] = volley;
+
         var fields = new Dictionary<string, object>
         {
             ["maxStackSize"] = 1,
@@ -492,29 +525,47 @@ internal static partial class Compiler
             ["rarity"] = e.Rarity.ToString(),
             ["generateRarity"] = false,
         };
-        if (delivery != null) fields["equipment.placedEntityLocalSpawnVelocity.z"] = (double)delivery.Speed;
-        var damage = e.Damage ?? main;
-        if (damage != null) AddDamageFields(fields, damage, level);
-        // what it launches and shows in the hand: the spell's own delivery and look; a game delivery stays the eternal starter's
-        var refs = new Dictionary<string, string>();
-        if (delivery != null)
+        if (eDelivery != null) fields["equipment.placedEntityLocalSpawnVelocity.z"] = (double)eDelivery.Speed;
+        // its main damage: its own, the spell's at another amount, or times the factor (the other hits take the factor in its own delivery)
+        var eMain = own ? eDelivery!.Emitter.PrimaryDamage : main;
+        var damage = e.Damage switch
         {
-            refs["equipment.placedEntity"] = delivery.PlacedEntity.ToString();
-            if (s.Like == null) refs["equipment.visualEntity"] = "item:" + delivery.HandItem;
+            null => eMain,
+            { Kinds: { } kinds } => kinds,
+            { Amount: { } amount } => eMain is { Total: > 0 } d ? Scaled(d, amount / d.Total, structure: false)
+                : throw new BlockError(ctx.Block, "eternal.damage", "the spell has no main damage Kiln knows (its game spell's): give the twin's kinds ({ \"fire\": 60 })"),
+            { Mul: { } factor } => eMain is { } d ? Scaled(d, factor, structure: true)
+                : throw new BlockError(ctx.Block, "eternal.damage.mul", "the spell has no main damage Kiln knows (its game spell's): give the twin's kinds ({ \"fire\": 60 })"),
+        };
+        if (damage != null) AddDamageFields(fields, damage, level);
+        // what it launches and shows in the hand: the spell's own delivery and look, or its own; a game delivery stays the eternal starter's
+        var refs = new Dictionary<string, string>();
+        if (eDelivery != null)
+        {
+            refs["equipment.placedEntity"] = eDelivery.PlacedEntity.ToString();
+            if (s.Like == null) refs["equipment.visualEntity"] = "item:" + eDelivery.HandItem;
         }
         if (GameConfigs(e.Bonus ?? s.Bonus)) refs["equipment.impactEntity"] = SpellEquipmentImpact;
         // a game eternal starts with five enhancements (its legendary's); the twin's own replace them
         var perks = SpellPerks(ctx, e.Perks, e.Rarity, 5, "eternal.perks", "eternal.rarity", out var perkRules);
+        // its cast's numbers: the spell's, or its own (a game spell's own charge time is the game's: a factor of it has nothing to multiply)
+        var manaCost = e.ManaCost ?? (e.Cast?.ManaCost is { } mc ? Whole(ctx, mc, EternalNumber(ctx, mc, cast.ManaCost, "eternal.cast.manaCost", "no mana cost"), "eternal.cast.manaCost") : cast.ManaCost);
+        if (manaCost < 0) throw new BlockError(ctx.Block, "eternal.cast.manaCost", $"{manaCost} is less than 0");
+        var stamina = e.Cast?.StaminaCost is { } sc ? Whole(ctx, sc, EternalNumber(ctx, sc, cast.StaminaCost, "eternal.cast.staminaCost", "no stamina cost"), "eternal.cast.staminaCost") : cast.StaminaCost;
+        if (stamina < 0) throw new BlockError(ctx.Block, "eternal.cast.staminaCost", $"{stamina} is less than 0");
+        var eCharge = e.Cast?.ChargeSeconds is { } cs ? EternalNumber(ctx, cs, charge, "eternal.cast.chargeSeconds", "the spell keeps its game spell's charge time, which Kiln does not know") : charge;
+        if (eCharge is { } ec && (!double.IsFinite(ec) || ec < 0)) throw new BlockError(ctx.Block, "eternal.cast.chargeSeconds", $"{ec} is no number of seconds (0 or more)");
         var rules = new JsonObject();
-        rules["impactValues.ManaCost"] = e.ManaCost ?? cast.ManaCost;
-        if (charge is { } c) rules["impactValues.0x579b2657"] = c;
-        if (cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = cast.StaminaCost;
+        rules["impactValues.ManaCost"] = manaCost;
+        if (eCharge is { } c) rules["impactValues.0x579b2657"] = c;
+        if (stamina > 0) rules["impactValues.StaminaCost"] = stamina;
         var rows = new List<JsonObject>();
         var worn = new Dictionary<Stat, double>();
         if ((e.Bonus ?? s.Bonus) is { } bonus) SpellBonus(ctx, bonus, e.Bonus != null ? "eternal.bonus" : "bonus", rules, rows, worn);
         // it casts what the spell casts (a game spell's own cast: the eternal starter's, of the same kind)
         if (sequence != null) rules["sequences[0].sequence"] = sequence;
-        if (s.Like == null) rules["uiValues"] = TooltipRows(e.ManaCost is { } m ? cast with { ManaCost = m } : cast, delivery!.Emitter, rows);
+        if (s.Like == null)
+            rules["uiValues"] = TooltipRows(cast with { ManaCost = manaCost, StaminaCost = stamina, ChargeSeconds = e.Cast?.ChargeSeconds != null ? eCharge : cast.ChargeSeconds }, eDelivery!.Emitter, rows);
         low.Item(new ItemDefinition
         {
             Guid = guid, Name = game, BaseOn = e.Like ?? EternalSpell.DefaultStarter, DisplayName = e.Name ?? "Eternal " + s.Name,
@@ -524,6 +575,7 @@ internal static partial class Compiler
         low.ItemRules(game, rules);
         low.Json["eternalItemRules"] = rules.DeepClone();
         if (plainRules != null) low.Json["itemRules"] = plainRules;
+        low.Json["eternalDelivery"] = own ? "own" : delivery != null ? "shared" : "game";
         if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
         if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules, "eternalItemDataRules");
         Hosted(ctx, low, eKey, guid, game, [], [], [], worn);

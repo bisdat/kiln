@@ -14,6 +14,9 @@
 //    debuff to a Vukah. A charge is not taken this way (the consume takes the staff's ammunition, which a lab use has none of), so
 //    the twin's "never used up" is reported, not proven;
 //  - the eternal twin's item: its perk slots, an affix added to it, a rarity step on it;
+//  - eternal overrides: "burst" (a zone at the hand, 3 m) and its twin (damage x1.5, radius x2, an onCast mark): the twin places a
+//    delivery of its own, hits a near doll harder, reaches a far doll the spell does not, marks its caster; the spell is unchanged after;
+//    "fan" (a volley of 3) and its twin fire 3 each, "fan5"'s twin its own count of 5;
 //  - "ward"'s Bonus (Health 40): the item names the game's equipment impact (the staff's), and with a staff in hand (the hotbar
 //    slot selected through kiln.skills' lab request 5: <kiln>/data/skills/lab-ops) and the spell in the spell slot the game's
 //    equipment_impacts runs it for the spell slot (impact slot 10): the bot's max health.
@@ -38,13 +41,16 @@ public sealed class SpellsTestMod : Mod
     private const string Doll = "Prop_Castle_TargetDummy_TrainingDoll_01";
     private int _pass, _fail;
     private readonly List<string> _templates = [];
+    private readonly List<string> _starts = [];
     private readonly List<(EntityId Target, int Amount, ItemId Item)> _hits = [];
 
     public override void OnLoad()
     {
         Events.On<ImpactStartedEvent>(e =>
         {
-            lock (_templates) _templates.Add(e.TemplateName ?? "?");
+            var name = e.TemplateName ?? "?";
+            lock (_templates) _templates.Add(name);
+            lock (_starts) _starts.Add(name);
         });
         Events.On<EntityDamagedEvent>(e =>
         {
@@ -225,6 +231,9 @@ public sealed class SpellsTestMod : Mod
             Check(up.Ok && Items.RarityOf(instance) == ItemRarity.Uncommon, $"and a rarity step: {up.Ok} {up.Message}, now {Items.RarityOf(instance)}");
         }
 
+        await Overrides(id, bot, p);
+        await Fans(id, bot, vukah);
+
         // a registry add's game item is named Kiln_Registry_items_<its GUID> (kiln.content); the lab adds one item
         var clone = Items.Search("Kiln_Registry_items_", 4).FirstOrDefault(i => i.Name.StartsWith("Kiln_Registry_items_", StringComparison.Ordinal));
         if (Check(clone != null, $"the registry's cloned spell is an item: {clone?.Id}"))
@@ -251,6 +260,75 @@ public sealed class SpellsTestMod : Mod
         Spawn.Destroy(vukah);
         await Bonus(bot);
         LabBots.Leave(id);
+    }
+
+    // ---- eternal overrides ----------------------------------------------------------------------------------------------
+
+    private static int MaxHit(List<(EntityId Target, int Amount, ItemId Item)> hits, EntityId e) => hits.Where(h => h.Target == e && h.Amount > 0).Select(h => h.Amount).DefaultIfEmpty(0).Max();
+    private static int HitCount(List<(EntityId Target, int Amount, ItemId Item)> hits, EntityId e) => hits.Count(h => h.Target == e && h.Amount > 0);
+
+    // "burst" and its twin: two dolls beside the bot, one within the spell's 3 m, one beyond it and within the twin's 6 m
+    private async Task Overrides(int id, EntityId bot, WorldPosition p)
+    {
+        var burst = (SpellHandle)Blocks.Find("burst")!;
+        var mark = Blocks.Find("eternal-mark")!;
+        var plain = Content.ItemData.Get(burst.GameName);
+        var twinData = Content.ItemData.Get(burst.Eternal!.GameName);
+        Check(Value(twinData, "equipment.placedEntity") is { } tp && tp != Value(plain, "equipment.placedEntity"),
+            $"burst's twin places a delivery of its own: {Value(twinData, "equipment.placedEntity")} (the spell's {Value(plain, "equipment.placedEntity")})");
+        var near = await Spawn.Entity(Doll, new WorldPosition(p.X + 1.5, p.Y, p.Z), 0, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
+        var far = await Spawn.Entity(Doll, new WorldPosition(p.X - 4.6, p.Y, p.Z), 0, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
+        await Steps(25);
+        Info($"burst dolls: near {near} at {World.Position(near)}, far {far} at {World.Position(far)}; bot at {World.Position(bot)}");
+        bool Marked() => Abilities.BuffsOf(bot).Any(b => b.Id == mark.Id || b.DisplayName == "Eternal Mark");
+        string Hits(List<(EntityId Target, int Amount, ItemId Item)> h) =>
+            string.Join(", ", h.Select(x => $"{(x.Target == near ? "near" : x.Target == far ? "far" : x.Target.ToString())}:{x.Amount}"));
+
+        var (r1, _, _, t1, h1) = await Cast(id, bot, new ItemId(burst.Id), 3, near);
+        Check(r1 == ItemUseResult.Started && t1.Any(t => t.EndsWith("spells-test.burst.delivery", StringComparison.Ordinal)), $"burst is cast and places its zone: {r1}; {string.Join(", ", t1)}");
+        var baseNear = MaxHit(h1, near);
+        Check(baseNear > 0 && HitCount(h1, far) == 0, $"burst (3 m) hits the near doll and not the far one: {Hits(h1)}");
+        Check(!Marked(), "the spell's cast puts no mark on its caster");
+
+        var twin = new ItemId(burst.Eternal.Id);
+        await Items.Give(bot, twin, 1);
+        var (r2, _, _, t2, h2) = await Cast(id, bot, twin, 0, near);
+        Check(r2 == ItemUseResult.Started && t2.Any(t => t.EndsWith("spells-test.burst-eternal.delivery", StringComparison.Ordinal)) &&
+              !t2.Any(t => t.EndsWith("spells-test.burst.delivery", StringComparison.Ordinal)),
+            $"the twin is cast and places its own zone, not the spell's: {r2}; {string.Join(", ", t2)}");
+        var twinNear = MaxHit(h2, near);
+        Check(twinNear > baseNear, $"the twin (damage x1.5) hits the near doll harder: {twinNear} against {baseNear} (x{(baseNear > 0 ? (double)twinNear / baseNear : 0):0.00}); {Hits(h2)}");
+        Check(HitCount(h2, far) > 0, $"and wider (radius x2): it reaches the far doll: {Hits(h2)}");
+        Check(Marked(), $"its extra onCast marks its caster: {string.Join(", ", Abilities.BuffsOf(bot).Select(b => $"{b.Id:x8} {b.DisplayName}"))}");
+
+        var (_, _, _, t3, h3) = await Cast(id, bot, new ItemId(burst.Id), 0, near);
+        Check(t3.Any(t => t.EndsWith("spells-test.burst.delivery", StringComparison.Ordinal)) && MaxHit(h3, near) > 0 && MaxHit(h3, near) < twinNear && HitCount(h3, far) == 0,
+            $"the spell is unchanged after its twin: {Hits(h3)} (first cast {baseNear})");
+        Spawn.Destroy(near);
+        Spawn.Destroy(far);
+    }
+
+    // "fan" (3) and its twin (the spell's 3), "fan5"'s twin (its own 5): projectiles started per cast
+    private async Task Fans(int id, EntityId bot, EntityId target)
+    {
+        foreach (var (name, twinProjectile, twinCount) in new[] { ("fan", "spells-test.fan.projectile", 3), ("fan5", "spells-test.fan5-eternal.projectile", 5) })
+        {
+            var fan = (SpellHandle)Blocks.Find(name)!;
+            int Started(string template)
+            {
+                lock (_starts) return _starts.Count(t => t == template);
+            }
+            lock (_starts) _starts.Clear();
+            var (r1, _, _, _, _) = await Cast(id, bot, new ItemId(fan.Id), 3, target);
+            var spellShots = Started($"spells-test.{name}.projectile");
+            var twin = new ItemId(fan.Eternal!.Id);
+            await Items.Give(bot, twin, 1);
+            lock (_starts) _starts.Clear();
+            var (r2, _, _, _, _) = await Cast(id, bot, twin, 0, target);
+            var twinShots = Started(twinProjectile);
+            Check(r1 == ItemUseResult.Started && spellShots == 3, $"{name} fires its volley of 3: {spellShots}");
+            Check(r2 == ItemUseResult.Started && twinShots == twinCount, $"{name}'s twin fires {twinCount}: {twinShots} {twinProjectile}");
+        }
     }
 
     // "ward"'s Bonus: a staff as the ranged weapon and the spell in the spell slot, then the game's own equipment_impacts

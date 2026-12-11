@@ -78,8 +78,68 @@ Kiln.EternalSpell
 Kiln.EternalSpell.<Clone>$() -> Kiln.EternalSpell!
 Kiln.EternalSpell.Bonus.get -> System.Collections.Generic.IDictionary<Kiln.EquipBonus!, double>?
 Kiln.EternalSpell.Bonus.init -> void
-Kiln.EternalSpell.Damage.get -> Kiln.DamageBlock?
+Kiln.EternalSpell.Damage.get -> Kiln.EternalDamage?
 Kiln.EternalSpell.Damage.init -> void
+Kiln.EternalSpell.Cast.get -> Kiln.EternalCast?
+Kiln.EternalSpell.Cast.init -> void
+Kiln.EternalSpell.Delivery.get -> System.Collections.Generic.IDictionary<string!, Kiln.EternalValue!>?
+Kiln.EternalSpell.Delivery.init -> void
+Kiln.EternalSpell.OnCast.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.EternalSpell.OnCast.init -> void
+Kiln.EternalSpell.OnHit.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.EternalSpell.OnHit.init -> void
+Kiln.EternalSpell.OnImpact.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.EternalSpell.OnImpact.init -> void
+Kiln.EternalSpell.OnStart.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.EternalSpell.OnStart.init -> void
+Kiln.EternalValue
+Kiln.EternalValue.<Clone>$() -> Kiln.EternalValue!
+Kiln.EternalValue.Equals(Kiln.EternalValue? other) -> bool
+Kiln.EternalValue.EternalValue() -> void
+Kiln.EternalValue.Mul.get -> double?
+Kiln.EternalValue.Mul.init -> void
+Kiln.EternalValue.Value.get -> double?
+Kiln.EternalValue.Value.init -> void
+override Kiln.EternalValue.Equals(object? obj) -> bool
+override Kiln.EternalValue.GetHashCode() -> int
+override Kiln.EternalValue.ToString() -> string!
+static Kiln.EternalValue.operator !=(Kiln.EternalValue? left, Kiln.EternalValue? right) -> bool
+static Kiln.EternalValue.operator ==(Kiln.EternalValue? left, Kiln.EternalValue? right) -> bool
+static Kiln.EternalValue.Times(double factor) -> Kiln.EternalValue!
+static Kiln.EternalValue.implicit operator Kiln.EternalValue!(double value) -> Kiln.EternalValue!
+Kiln.EternalDamage
+Kiln.EternalDamage.<Clone>$() -> Kiln.EternalDamage!
+Kiln.EternalDamage.Amount.get -> double?
+Kiln.EternalDamage.Amount.init -> void
+Kiln.EternalDamage.Equals(Kiln.EternalDamage? other) -> bool
+Kiln.EternalDamage.EternalDamage() -> void
+Kiln.EternalDamage.Kinds.get -> Kiln.DamageBlock?
+Kiln.EternalDamage.Kinds.init -> void
+Kiln.EternalDamage.Mul.get -> double?
+Kiln.EternalDamage.Mul.init -> void
+override Kiln.EternalDamage.Equals(object? obj) -> bool
+override Kiln.EternalDamage.GetHashCode() -> int
+override Kiln.EternalDamage.ToString() -> string!
+static Kiln.EternalDamage.operator !=(Kiln.EternalDamage? left, Kiln.EternalDamage? right) -> bool
+static Kiln.EternalDamage.operator ==(Kiln.EternalDamage? left, Kiln.EternalDamage? right) -> bool
+static Kiln.EternalDamage.Times(double factor) -> Kiln.EternalDamage!
+static Kiln.EternalDamage.implicit operator Kiln.EternalDamage!(Kiln.DamageBlock! kinds) -> Kiln.EternalDamage!
+static Kiln.EternalDamage.implicit operator Kiln.EternalDamage!(double amount) -> Kiln.EternalDamage!
+Kiln.EternalCast
+Kiln.EternalCast.<Clone>$() -> Kiln.EternalCast!
+Kiln.EternalCast.ChargeSeconds.get -> Kiln.EternalValue?
+Kiln.EternalCast.ChargeSeconds.init -> void
+Kiln.EternalCast.Equals(Kiln.EternalCast? other) -> bool
+Kiln.EternalCast.EternalCast() -> void
+Kiln.EternalCast.ManaCost.get -> Kiln.EternalValue?
+Kiln.EternalCast.ManaCost.init -> void
+Kiln.EternalCast.StaminaCost.get -> Kiln.EternalValue?
+Kiln.EternalCast.StaminaCost.init -> void
+override Kiln.EternalCast.Equals(object? obj) -> bool
+override Kiln.EternalCast.GetHashCode() -> int
+override Kiln.EternalCast.ToString() -> string!
+static Kiln.EternalCast.operator !=(Kiln.EternalCast? left, Kiln.EternalCast? right) -> bool
+static Kiln.EternalCast.operator ==(Kiln.EternalCast? left, Kiln.EternalCast? right) -> bool
 Kiln.EternalSpell.Description.get -> string?
 Kiln.EternalSpell.Description.init -> void
 Kiln.EternalSpell.Equals(Kiln.EternalSpell? other) -> bool
