@@ -21,7 +21,7 @@ game-look UI / UiKit, read their guides instead. Talents, quests, NPCs and sound
 | **Registries** (dev.31 and dev.32): the registries (`items` to `randomLoot`, and the rest of the list in api-registry.md), a data pack's `registry` section, `OnRegistry`, `Registries.Change`, **`Registries.Reauthor`**, the edit cap per call, `RegistryViews`, what a joined client sees | [api-registry.md](api-registry.md) |
 | Live state through the Gate (`Gate.Read`, `Hold`, `Write`, `Act`; experimental KILNX032, dev.32) | `docs/kiln/services/gate.md` |
 | Names for players (`DisplayName`, `DisplayNameSource`; `Items.DisplayName` can return null) | [api-items.md](api-items.md#items); `docs/kiln/modding/display-names.md` |
-| **Pets** (dev.32): `PetBlock`, `Pets.Grant/Summon/Command/Revive`, going down, revive costs, PvP by your rule, the owner's bar | [api-pets.md](api-pets.md) |
+| **Pets** (dev.32): `PetBlock`, `Pets.Grant/Summon/Command/Revive`, going down, revive costs, PvP by your rule, the owner's bar; the game's own tamed animals (`Animals`: needs, feeders, beds, `Reset`) | [api-pets.md](api-pets.md) |
 | **Taming** (dev.32): `TamingBlock`, `Taming.Begin/Advance`, steps with exact costs, refunds, the game's own taming | [api-taming.md](api-taming.md) |
 | **NPC speech and dialogue**: bubbles (`Npcs.Say`, dev.31.16+); dev.32+: greeting picks, farewells, the menu's line, talk pages (`Npcs.Topics`) | [api-npcs.md](api-npcs.md) |
 | Damage calculation (`Combat.OnDamageCalculated`, mod API 0.2.37); attack speed (`ActionSpeed`), per-category rates and `GameComboSpeed` | [api-world.md](api-world.md#damage-and-attack-speed-dev3130-dev329) |

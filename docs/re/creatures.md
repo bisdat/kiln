@@ -1514,3 +1514,56 @@ the code from kiln.creatures (sigdb creatures.stats: the f32 at each captured ad
 build where a probe does not match or a value does not read as a finite number above 0, creatures.stats is off with the
 reason and so is `creature_stats`; there is no copy in Kiln to fall back to. A build whose code changes needs the probes
 ported like any sigdb name (native/services/creatures/tests/creature_stats_sigdb_test.py checks them).
+
+## 20. Tamed animals: needs, feeders, beds (0.2.0-dev.32.37, kiln#257; server 27235125 `41bef056`) **[dis] [refl] [data]**
+
+What `Animals` (Kiln.Creatures, [animals.md](../kiln/services/animals.md)) reads and writes. Static reading only: Ghidra
+12.1.2 headless decompiles (no auto-analysis) of the program updates `tools/typegen/catalog.py` finds by their
+descriptors; layouts from the build's reflection. Lane notes and decompiles: `dev32/out/animals-api-257/re/`.
+
+| Program | S RVA (27235125) | Role |
+|---|---|---|
+| `animal_behavior` | `0x4d310` (worker `0x4d0a0`) | the state machine (16 `keen::animal::State`s), bed search, needs Sleep/Shelter; pauses when no player is within 150 m (`NpcCommon.closestPlayerDistance`) |
+| `animal_food_consumption` | `0x4d940` | feeder search (range then path queries), meals, need Food; runs without a player |
+| `animal_target` | `0x4f000` | per bed/feeder: `isAvailable` (not in water), and the link's upkeep |
+| `check_animal_bed_is_reachable` | `0x4f6a0` | a path from the animal to its new bed; on failure drops the bed |
+| `animal_to_network` | `0x4f2b0` | `AnimalSaved.needs` to `NetworkAnimal.needs` (the icons) |
+
+Helpers: FindBed step `0x48fb0`, target range query and pick `0x49830`, feeder range query `0x49460`, feeder path query
+`0x52f10`, target free test `0x4ac40`, SetState `0x4c9f0`, the sleep task `0x51360`, the step's needs upkeep `0x4be80`.
+
+- **Pick-up and put-down.** A tamed animal is a placeable item (BuildTools: `Animal_Pet_Cat_01_Black` "Captain
+  Whiskers", `Animal_Farming_Goat`...); the farm transformer gives it `DismantleOverride`. Picking it up is the building
+  dismantle, putting it down places a new entity from the template: fresh `DynamicAnimal` and `NpcCommon`,
+  `AnimalSaved.spawnPosition` = the place, every link of the old entity gone with it.
+- **Needs** (`AnimalSaved.needs`, saved; bits of `keen::animal::Needs`: Shelter 0, Sleep 1, Food 2; a set bit is an
+  unmet need). Food: set when a meal is due (`lastFoodConsumptionTime` + the template's hunger time) and no feeder in
+  `foodTargets` gave food, or when there is none; cleared by a meal. Sleep: set when the bed search found none (the
+  sleep task). Shelter: set when the animal has no live bed, else from its sheltered state while in it (`0x4be80`).
+- **Feeders** (`DynamicAnimal.hungerState`): `foodTargets[8]` are filled by a range query around the animal for
+  entities with `AnimalTarget` (template `setup.isFood`), the animal's kind (below) and an inventory slot with an item,
+  then each is checked by a path query and cleared when no path is found. A meal takes from the first feeder with food
+  (no walk). The search is started every 256 frames (an entity-staggered frame test, `0x6a1950(ctx, 7)`) **only when
+  neither query's status is 2** (`AnimalQueryStatus`: Idle 0, Requested 1, WaitForResult 2, Canceled 3): a query that
+  never answers blocks every later search, and the animal stays hungry beside a full feeder until it is a new entity.
+  Status 3 with a query id makes the game cancel the query (`0x1405ff9d0` / `0x1405ff950`) and clear the id; status 2
+  with no id makes it ask a new range query at the next step. `Animals.Reset` uses exactly these two.
+- **The bed link** has two ends: the animal's `NpcCommon.bedId` (+0x48) and the bed's `DynamicAnimalTarget.associatedAnimal`.
+  `animal_target` clears `associatedAnimal` each step unless the bed `isAvailable`, the animal exists and is not dead,
+  and (bed) its `bedId` is this bed, (feeder) its `currentTargetId` is this feeder (an actor state flag `0x24` keeps it
+  too). `NpcCommon` is not saved, so every load rebuilds the link by a search.
+- **The bed search** (`0x49830`, from the step's upkeep when the animal has no live bed, `nextSearchBedTime` passed and
+  it is not asleep, and from the sleep task when `bedSearched` is 0): a range query centred on the **home**
+  (`AnimalSaved.spawnPosition`) with radius `Animal.searchTargetSetup.bedRadius` (sleep) or `.targetRadius` (others);
+  candidates must serve the kind, be free (`associatedAnimal` 0, dead or the animal itself, and `isAvailable`), lie
+  within the radius of the home, not be `previousTargetId`, and not be in `unreachableBeds` with a check less than 30 s
+  old (`0x6fc23ac01` ns); the nearest to the animal wins. Found: `bedSearched` = 1, `bedId` = it, and
+  `CheckAnimalBedIsReachable` is added; its path check failing records the bed in `unreachableBeds` (4 entries, oldest
+  replaced), sets `bedId` = 0 and `nextSearchBedTime` = now + 5 s.
+- **Kinds** (`AnimalTarget.types`, `keen::animal::TypeMask` over `keen::animal::Type`: None 0, Fish, FarmAnimal 2,
+  Bunny, Catdeer, Goat, SandDigger, Turkey, Yak, Capybara 9, Pet 10, Cat, Dog, Panda 13). A target serves an animal of
+  kind k when its mask is 0, has bit k, has bit 2 and 2 <= k <= 9, or has bit 10 and k > 9 (the same test in the feeder
+  and the bed search).
+
+**Not seen yet:** a lab with a player near (the bed search and the sleep task run only then); what makes a query never
+answer in a player's world (unloaded chunks around a fast travel are the likely cause).
