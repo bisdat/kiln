@@ -45,6 +45,30 @@ internal static class ModFolders
         return asked;
     }
 
+    /// <summary>The folders the services ask about (Kiln.Blocks, Kiln.Quests, Kiln.ModValues).</summary>
+    internal static readonly string[] Known = ["blocks", "quests", "mod-values"];
+
+    /// <summary>Kiln.Host, right after a batch of mods loaded (at boot, or a reload): asks the disk about every
+    /// <see cref="Known"/> folder of each loaded mod there, at the load, so the passes on the server tick find the answers
+    /// and never ask the disk themselves (0.2.0-dev.32.36.1, HTR "awful": the first ask of each mod's load came on the
+    /// tick, during play, and waited for a slow disk). Answers already known for a load are kept.</summary>
+    public static void Prewarm(IEnumerable<ModEntry> mods)
+    {
+        foreach (var m in mods)
+        {
+            if (!m.IsLoaded || m.Directory.Length == 0) continue;
+            foreach (var folder in Known)
+                try
+                {
+                    Has(m, folder);
+                }
+                catch (Exception e) when (e is not OutOfMemoryException)
+                {
+                    // the pass asks again
+                }
+        }
+    }
+
     /// <summary>A number for the loaded mod's current load: another load (a reload) gives another number; 0 when it is not
     /// loaded. What a signature over the mod list can follow instead of a file's stamp.</summary>
     public static long LoadNumber(ModEntry m) =>

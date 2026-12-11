@@ -270,14 +270,34 @@ internal sealed class SidecarFiles(Func<bool> stagingWaiting)
         var work = Since(t0);
         var pruning = "";
         double pm = 0;
-        if (job.Prune || _pruneDue)
+        var due = job.Prune || _pruneDue;
+        if (due || job.PruneIfCrowded)
         {
             var p = Stopwatch.GetTimestamp();
             var pd = new DiskTime();
-            var stopped = !Prune(job, ref pd);
-            _pruneDue = stopped;
-            pm = Since(p);
-            pruning = $"; pruning {pm:F1} ms{(stopped ? " (stopped for a staging; it runs again at the next confirmation)" : "")}: {pd.Text(pm)}";
+            var stopped = false;
+            var crowded = -1;
+            // pruning is clean-up: its reads and deletes go behind the game's own (it streams sounds, icons and models from
+            // the same disk; HTR, 2026-12-10): this thread's I/O priority is very low until the end (only its I/O priority)
+            var before = SaveWriter.BeginLowIo();
+            try
+            {
+                if (!due && (crowded = CommittedManifests(job.Root, ref pd)) > WorldStore.CrowdedManifests) due = true;
+                if (due) stopped = !Prune(job, ref pd);
+            }
+            finally
+            {
+                SaveWriter.EndLowIo(before);
+            }
+            pm = Since(p);  // the crowded look's listing counts as the confirmation's work too
+            if (due)
+            {
+                _pruneDue = stopped;
+                var notes = new List<string>();
+                if (crowded >= 0) notes.Add($"at the 1st confirmation: {crowded} manifests, more than {WorldStore.CrowdedManifests}");
+                if (stopped) notes.Add("stopped for a staging; it runs again at the next confirmation");
+                pruning = $"; pruning {pm:F1} ms{(notes.Count > 0 ? $" ({string.Join("; ", notes)})" : "")}: {pd.Text(pm)}";
+            }
         }
         SavesIoNative.Report(SavesIoNative.Confirmation, disk, queued, work + pm, job.Inline, failed: false);  // tick-stats "saves"
         var (tick, total) = job.TickPart(queued, work + pm);
@@ -286,6 +306,20 @@ internal sealed class SidecarFiles(Func<bool> stagingWaiting)
                                                          $"{(same ? $", bundles as in generation {job.Rev - 1}: not forced to disk" : "")} in {total:F1} ms " +
                                                          $"({tick} {work:F1} ms: " +
                                                          $"{disk.Text(work)}{pruning})");
+    }
+
+    // The committed manifests in the folder (one listing; no file is read). -1 when it cannot be listed.
+    private static int CommittedManifests(string root, ref DiskTime disk)
+    {
+        try
+        {
+            var dir = Path.Combine(root, "manifests");
+            return disk.List(() => WorldStore.ListManifestFiles(dir)).Count(m => !m.Name.Pending);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return -1;
+        }
     }
 
     /// <summary>Drops manifests no world file needs any more, then blobs no kept manifest names. Returns false when it

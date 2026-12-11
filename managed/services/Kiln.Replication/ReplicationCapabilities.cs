@@ -113,5 +113,9 @@ internal static class ReplicationStartup
         ReplCommands.RegisterSafe();  // repl stats | watch | capture | component
         ReplicationView.Start();      // the Kiln menu's Replication section
         ItemRemap.Start();            // Kiln-only items hidden from peers that lack them (kiln.repl.net)
+        // replication.json and network.json read on the pool now, at Kiln's first service tick, not at a player's join on
+        // the server tick (HTR, 2026-12-10: the remap's and the sidecars' first reads waited for a slow disk there)
+        ItemRemap.WatchFiles();
+        SidecarServer.WatchFiles();
     }
 }

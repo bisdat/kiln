@@ -63,6 +63,9 @@ internal sealed class CookIndex
     public bool FromFile;
     public string? Error;
     public DateTime Stamp;
+    /// <summary>Read before the off-tick look had stat'ed audio.json (its first ask came on the tick): the look's first
+    /// stamp is taken as this index's, not read again on the tick.</summary>
+    public bool Unstamped;
 
     private static readonly ConcurrentDictionary<string, CookIndex> ByDir = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<Guid, CueInfo> CueByGuid = new();
@@ -86,8 +89,18 @@ internal sealed class CookIndex
         // server tick, and a stat there waited for a slow disk; HTR, 2026-12-10)
         var seen = WatchedFiles.Get(file, read: false);
         var stamp = seen.Exists ? new DateTime(seen.Stamp.Ticks, DateTimeKind.Utc) : DateTime.MinValue;
-        if (ByDir.TryGetValue(dir, out var have) && have.Stamp == stamp) return have;
+        // not looked at yet (first asked on the tick): the index it has stands until the off-tick look has stat'ed the file
+        if (ByDir.TryGetValue(dir, out var have) && (have.Stamp == stamp || seen.Pending)) return have;
+        if (have is { Unstamped: true })
+        {
+            // read on the tick before the look's first stamp (just above, at most a second ago): that stamp is the file it
+            // read, not a change (review 32.36.1: it was read a second time, on the tick)
+            have.Stamp = stamp;
+            have.Unstamped = false;
+            return have;
+        }
         var idx = Load(modId, dir, file, stamp);
+        idx.Unstamped = seen.Pending;
         ByDir[dir] = idx;
         foreach (var c in idx.Cues.Values) CueByGuid[c.Id.Cue] = c;
         foreach (var v in idx.Voiceovers.Values) VoByGuid[v.Id.Value] = v;
@@ -98,6 +111,23 @@ internal sealed class CookIndex
     public static CueInfo? Cue(Guid g) => CueByGuid.TryGetValue(g, out var c) ? c : null;
     public static VoiceoverInfo? Voiceover(Guid g) => VoByGuid.TryGetValue(g, out var v) ? v : null;
 
+    // Whether a mod's load has cooked audio (audio.json or cook.json), asked of the disk once per load of the mod
+    // (ModFolders.LoadNumber): Sound.Describe and Voiceover.Describe scan at every call for a GUID no mod cooked (every
+    // vanilla cue), on any thread, the tick too, and asked the disk twice per loaded mod each time (review 32.36.1, HTR).
+    // A mod that gains cooked audio while loaded counts from its next load, as its folders do (ModFolders).
+    private static readonly ConcurrentDictionary<(string Dir, long Load), bool> HasAudio = new();
+
+    private static bool Cooked(ModEntry m)
+    {
+        var load = ModFolders.LoadNumber(m);
+        if (load == 0) return File.Exists(AudioJson(m.Directory)) || File.Exists(CookJson(m.Directory));
+        var key = (m.Directory, load);
+        if (HasAudio.TryGetValue(key, out var has)) return has;
+        has = File.Exists(AudioJson(m.Directory)) || File.Exists(CookJson(m.Directory));
+        HasAudio[key] = has;
+        return has;
+    }
+
     /// <summary>Indexes every loaded mod that has cooked audio (for lookups by GUID).</summary>
     public static void ScanLoadedMods()
     {
@@ -105,14 +135,35 @@ internal sealed class CookIndex
         {
             try
             {
-                if (m.Directory.Length > 0 && (File.Exists(AudioJson(m.Directory)) || File.Exists(CookJson(m.Directory))))
-                    For(m.Id, m.Directory);
+                if (m.Directory.Length > 0 && Cooked(m)) For(m.Id, m.Directory);
             }
             catch (Exception e)
             {
                 AudioLog.Warn($"{m.Id}: cooked audio index unreadable: {e.Message}");
             }
         }
+    }
+
+    /// <summary>Kiln.Audio's start: the first scan on the pool (it reads each cooked mod's cook.json and audio.json), not on
+    /// the first service tick. A mod's sound asked on the tick before it is done reads that mod's index there, as before.</summary>
+    public static void ScanLoadedModsOffTick()
+    {
+        if (OffTickPoller.InlineForTests)
+        {
+            ScanLoadedMods();
+            return;
+        }
+        ThreadPool.UnsafeQueueUserWorkItem(static _ =>
+        {
+            try
+            {
+                ScanLoadedMods();
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                AudioLog.Warn($"cooked audio scan: {e.Message}");
+            }
+        }, null);
     }
 
     public Guid CueGuid(string name) =>

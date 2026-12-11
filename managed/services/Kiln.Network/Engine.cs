@@ -1537,6 +1537,10 @@ internal static class NetworkStartup
         NetworkCaps.Rows.Ensure();  // the net.* features lowered when kiln.net is missing (docs/kiln/services/caps.md)
         NetAdmission.Rows.Ensure();  // net.admission, net.gate.hold_all
         NetEngine.EnsureStarted();
+        // read off the tick now, not at the first REJECT/WELCOME on the tick (HTR, 2026-12-10: a first read there waits for a
+        // slow disk); NetEngine's own network.json read above runs here, at the start, before the world steps
+        NetAdvertise.WatchFiles();
+        NetAdvertise.PrimeServerId();  // the server id file too (read at the first WELCOME/REJECT otherwise)
         PlayerGate.Start();  // Players.Kick, the ban list, PlayerLoginEvent (docs/kiln/services/players.md)
         ConfigSync.Start();  // docs/kiln/sync.md
         SteamGuardRelay.Start();  // both sides, before any hello: a client's hello lists its channels

@@ -466,6 +466,15 @@ Manifests say `"side": "server" | "client" | "both"`.
   pause menu: "kiln permissions" has run for M ms (Kiln's part of the step: T ms))`, and the resume line ends with
   `(Kiln's slowest in the held step: "kiln permissions" took M ms)`. It observes only; it never drives services or
   changes world state.
+  The settings files Kiln's services follow while the world runs (replication.json, network.json, chat.json,
+  enshrouded_server.json, pet clearance files) are never stat'ed or read on the server tick, not even the first time
+  (0.2.0-dev.32.36.1): Kiln starts their first reads on the pool when it loads, before the mods, so the world steps
+  with them read; a tick during play that asks before a read is done gets the defaults until it is (other threads, and
+  a mod's `OnLoad`, wait for the read as before), and Kiln.Replication disconnects no client on its default while
+  replication.json is unread. Files whose defaults would allow more (permissions, bans, base members) are never answered
+  from before they are read; the ban list and the base members file are read on the pool at the start too. Each loaded
+  mod's `blocks/`, `quests/` and `mod-values/` folders, and whether it has cooked audio, are looked up once per load of
+  the mod, and Kiln.Audio's first index of the mods' cooked audio is built on the pool.
 - Stop: the game destroys the server world when the player leaves to the menu, joins another server or quits.
   `KILN_WORLD_STOPPING` arrives on the server thread with the world intact: `ServerStoppingEvent` (`Reason`
   `world-stopping`) to every mod, then each `server` mod unloads (dependents first, `OnUnload`, its owner revoked: its

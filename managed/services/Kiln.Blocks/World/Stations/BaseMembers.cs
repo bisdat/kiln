@@ -344,6 +344,29 @@ internal static class BaseMembersStartup
     static BaseMembersStartup() => BaseMembersCore.Started();
 }
 
+/// <summary>Kiln.Host starts this before the mods load (ServiceTick.EarlyStart): the members file is read on the pool while
+/// Kiln and the world load, so the rows' first report at the first service tick and a mod's first check find it read
+/// (0.2.0-dev.32.36.1, HTR: the first read came on the tick and waited for a slow disk). It is never answered from
+/// before it is read: a check that comes first waits for that read (the store's lock), as it read the file itself before.</summary>
+internal static class BaseMembersWarm
+{
+    static BaseMembersWarm()
+    {
+        if (OffTickPoller.InlineForTests) return;  // test kits read it in their steps
+        ThreadPool.UnsafeQueueUserWorkItem(static _ =>
+        {
+            try
+            {
+                _ = BaseMembersCore.Store.Broken;  // reads the file (under the store's lock), once
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                // the first check reads it then
+            }
+        }, null);
+    }
+}
+
 /// <summary>The store, the rows and the checks behind <see cref="BaseMembers"/> and <see cref="Bases.MayBuild(Player, WorldPosition)"/>.</summary>
 internal static class BaseMembersCore
 {
@@ -531,8 +554,9 @@ internal sealed class MemberStore(string path)
             // the file as the off-tick look found it (WatchedFiles: no stat on the server tick every 25 steps while it is broken;
             // HTR, 2026-12-10, a stat on the tick held the hosted world on a slow disk): read again once the look could read
             // it (broken by access) or it changed (broken content)
-            if (_broken is not null && (_brokenByAccess ? WatchedFiles.Get(Path) is var seen && (seen.Content is not null || !seen.Exists)
-                    : StampOf(WatchedFiles.Get(Path)) != _brokenStamp))
+            // (a look not done yet, Pending, is no news: the file stays broken until the look has seen it)
+            if (_broken is not null && WatchedFiles.Get(Path) is { Pending: false } seen &&
+                (_brokenByAccess ? seen.Content is not null || !seen.Exists : StampOf(seen) != _brokenStamp))
             {
                 _records = null;
                 _broken = null;

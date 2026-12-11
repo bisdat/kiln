@@ -115,7 +115,7 @@ bool complete_name(const char* buf, size_t capacity, size_t length);
 // ---- the Gate's members of registry.json (DESIGN 7.1, lane G14) ----
 // The stage's document above is what kiln.registry's report_json gives (its readers: RegistryReads, reload replies). The file
 // state/registry.json also carries the Gate's live side, spliced in at every write and kept current while a world runs
-// (stage_service.cpp: the Gate's text is read at most every 5 s on the report writer's thread, the file written again when
+// (stage_service.cpp: the Gate's text is read at most once a minute on the report writer's thread, the file written again when
 // it changed): what mods hold and wrote on live values, what became of a removed mod's values, the raw tier, event kinds and
 // actions, the loaders Kiln hosts or only sees, and the registries mods declared. Pure: no Kiln call, no file, no lock.
 struct GateInputs {
@@ -146,7 +146,10 @@ std::string splice_members(const std::string& text, const json& members);
 // (it can be megabytes, and the members change every few seconds while a world plays). The caller holds its own lock.
 class GateRefresh {
    public:
-    explicit GateRefresh(uint64_t every_ms = 5000) : every_(every_ms) {}
+    // once a minute (0.2.0-dev.32.36.1): the file is the launcher's view, and a write of about 1 MB every 5 s took disk time
+    // from the game's streaming on a slow drive (HTR, 2026-12-10)
+    static constexpr uint64_t kEveryMs = 60000;
+    explicit GateRefresh(uint64_t every_ms = kEveryMs) : every_(every_ms) {}
     bool look(uint64_t now_ms) {
         if (now_ms < next_ || waiting_) return false;
         next_ = now_ms + every_;
