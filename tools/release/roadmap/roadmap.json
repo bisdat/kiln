@@ -6586,6 +6586,45 @@
           "area": "api",
           "kind": "improved",
           "gamePending": true
+        },
+        {
+          "title": "Resistances past 100% no longer heal",
+          "text": "A status, perk or talent that raised a resistance above 100% made hits of that type heal the target; such a hit now changes nothing (found in the owner's test session).",
+          "area": "content",
+          "kind": "fix"
+        },
+        {
+          "title": "Training dummies and clean-up commands",
+          "text": "Admins set a creature's health, a health floor or invulnerability with /creature set, spawn a training dummy that never dies with /creature dummy, and remove creatures and corpses with /creature despawn (from the owner's test session).",
+          "area": "servers"
+        },
+        {
+          "title": "Invisible players, shelter and break-on-action statuses",
+          "text": "A status can make a player invisible to every client, keep enemies off them, and end when they act; mods get Players.SetInvisible (More Spells' Greater Invisibility).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Shields on health bars",
+          "text": "What is left of a status's absorb shield shows as a coloured segment on its holder's health bars, in a colour the mod picks.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Zone VFX along lines and rings, stun immunity and diminishing returns",
+          "text": "A zone's VFX can repeat along a line or around a ring and loop, a stun can spare bosses or elites and wear off with use, and a spell's impact runs once per creature (More Spells' asks).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Safe teleports and onFail for aimed effects",
+          "text": "Teleports check walls and footing and are refused instead of going through a wall or off a cliff, aimed effects, zones and summons run onFail when there is no aim, dig gains depth, natural-only and sight options, and mods get Blink.Check/To (More Spells' asks).",
+          "area": "api"
+        },
+        {
+          "title": "Summons go with their caster and can be capped",
+          "text": "A spell's summons despawn when their caster dies or leaves, a cap per caster replaces the oldest or refuses one more, and allied summons give no experience or loot by default (an exploit fix); mods get Summons.* (More Spells' asks).",
+          "area": "api"
         }
       ]
     },
