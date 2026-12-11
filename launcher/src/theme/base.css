@@ -157,6 +157,9 @@ html[data-covered] .k-app ::-webkit-scrollbar, html[data-covered] [data-deck-scr
 .k-boot { list-style: none; margin: 0; padding: 0; display: flex; gap: 30px; }
 .k-boot li { display: flex; flex-direction: column; align-items: center; gap: 7px; }
 .k-boot .k-sc { font-size: 18px; transition: color .3s; }
+/* a stage's step mark runs the width of its name */
+.k-boot .k-steps { align-self: stretch; }
+.k-boot .k-step { --k-step-x: 4px; --k-step-cross: var(--k-cross-4); flex: 1 1 0; width: auto; min-width: 56px; height: 6px; border-radius: 3px; }
 .k-hero-facts { margin: auto 0 0; display: grid; grid-template-columns: repeat(4, minmax(0, auto)); justify-content: space-between; gap: 10px 18px; }
 .k-hero-facts dt { font-family: var(--k-font-label); font-weight: 500; letter-spacing: .012em; font-size: 15.5px; color: var(--k-text-2); }
 .k-hero-facts dd { margin: 0; font-size: 18px; color: var(--k-text-0); white-space: nowrap; }
@@ -599,12 +602,12 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
 .k-sov-live { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
 .k-sov-aside { flex: none; width: 250px; display: flex; flex-direction: column; gap: 12px; overflow: auto; border-left: 1px solid var(--k-line); padding-left: 22px; }
 .k-strack { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
-.k-strack li { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 4px; border-top: 2px solid var(--k-line); color: var(--k-text-2); }
-.k-strack li.done { border-top-color: var(--k-ember-500); color: var(--k-text-1); }
-.k-strack li.now { border-top-color: var(--k-ember-300); color: var(--k-text-0); }
+.k-strack li { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--k-text-2); }
+.k-strack li.done { color: var(--k-text-1); }
+.k-strack li.now { color: var(--k-text-0); }
 .k-strack li b { font-family: var(--k-font-label); font-weight: 500; letter-spacing: .02em; font-size: 16px; }
 .k-strack li .d { font-size: 14px; color: var(--k-text-2); overflow-wrap: anywhere; }
-.k-strack .k-cone { margin-bottom: 4px; }
+.k-strack .k-step { --k-step-x: 4px; --k-step-cross: var(--k-cross-4); width: 100%; height: 6px; margin-bottom: 6px; border-radius: 3px; }
 .k-sclockrow { display: flex; align-items: center; gap: 16px; }
 .k-sclock { font-family: var(--k-font-mono); font-size: 44px; line-height: 1; color: var(--k-ember-300); font-variant-numeric: tabular-nums; }
 .k-sclock-lab { display: flex; flex-direction: column; gap: 2px; font-size: 15.5px; color: var(--k-text-1); }
@@ -697,7 +700,6 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
 .k-sact.err { border-left-color: var(--k-err, #e5675a); }
 .k-sact.idle { border-left-color: var(--k-text-3, #777); }
 .k-sact-head { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 16.5px; color: var(--k-text-0); }
-.k-sact-head .k-cones-s, .k-sact-cell .k-cones-s { transform: scale(.42); transform-origin: left center; width: 30px; flex: none; }
 .k-sact-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .k-sact-time { font-family: var(--k-font-mono); font-stretch: 90%; font-size: 14px; color: var(--k-text-2); }
 .k-sact-mark { display: inline-flex; align-items: center; justify-content: center; width: 30px; flex: none; }

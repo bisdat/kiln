@@ -1,4 +1,4 @@
-// /servers/:id/overview (the Servers redesign, mockup A). While the server starts: the start's stages as cones
+// /servers/:id/overview (the Servers redesign, mockup A). While the server starts: the start's stages as a step track
 // (preparing, Wine where a Wine runs it, server process, loading the world, running; a restart stops first:
 // startProgress.ts), the clock of the start itself, "about N s left" from the last start (or that it takes longer), the
 // newest line, the console, and what can still be done meanwhile; a start that fails or is canceled shows in the
@@ -13,7 +13,7 @@ import { NavLink, useParams } from "react-router-dom";
 import { useAdminState, useInAdminProvider } from "../../api/admin";
 import * as api from "../../api/commands";
 import type { Task } from "../../api/commands";
-import { Banner, Button, Cone, KeyValue, Sparkline, Toggle, fmtAgo, toast, useTasks } from "../../ui";
+import { Banner, Button, KeyValue, Sparkline, StepPip, Toggle, fmtAgo, toast, useTasks } from "../../ui";
 import { useTicks } from "../ticks";
 import { ServerConsole } from "./ServerConsole";
 import { elapsed, useServerFlow, useServerFlows, type Flow } from "./serverActions";
@@ -91,7 +91,7 @@ function Starting({ id, flow, panel }: { id: string; flow: Flow | undefined; pan
             const state = i < at ? "done" : i === at ? "running" : "pending";
             return (
               <li key={x} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined} data-stage={x}>
-                <Cone state={i < at ? "done" : i === at ? "bend" : ""} />
+                <StepPip state={i < at ? "done" : i === at ? "active" : "pending"} />
                 <b>{label(x)}</b>
                 <span className="k-sr-only"> {t("servers.overview.stageState", { state: t(`servers.activity.step.${state}`) })}</span>
                 <span className="d">{hint(x)}</span>

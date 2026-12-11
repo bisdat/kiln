@@ -74,7 +74,7 @@ sheet page it shrinks to the pilot light (36 wide, 24 from the right, 7 from the
 By game state: no game: unlit, "Add game" ("Looking" while the first start looks for it); no Kiln: idle fire,
 "Install" (the first start's press: it opens Install Kiln's confirm right on Play; ShroudForge: Runtime), low fire
 "Installing" while it runs; updating: embers, amber word; stopped: idle fire;
-starting: flare and cones; running: the elapsed time, dim (counted from the game process's start, `GameStatus.started`,
+starting: flare and a step track; running: the elapsed time, dim (counted from the game process's start, `GameStatus.started`,
 also when Steam started it); vanilla: cobalt word; safe idle: low fire, amber word.
 `shell/play.ts` (`usePlayControl`) shares the state and `launch_play` between the mouth and the Play page.
 The launcher update sits in the header beside the tasks (`shell/UpdateNotice.tsx`): a state word (cobalt "Update",
@@ -103,7 +103,7 @@ A soft warm light follows the pointer across the sheet while the fire burns (`.k
 | `Modal` | `open`, `onClose`, `title`, `footer`, `width`, `locked`, `arch` | working dialog: Soot 2, Grenze 36 title, actions bottom right; `arch`: the pointed arch, warnings only |
 | `ConfirmDanger`, `ArchText` | `title`, `message`, `word`, `action`, `onConfirm` | in the arch; the danger fill enables when the word matches |
 | `toast.ok/info/error`, `Toaster` | `(title, detail?, {actions?, ms?})` | bottom left; a title, a line at most, buttons when there is something to do (Undo, Install Kiln); 2.6 s, 8 s with buttons; errors stay until closed; a button closes its toast |
-| `TaskProgress`, `TaskTray`, `Cones`, `Cone`, `runTask` | `step` | pyrometric cones in place of a progress bar (upright, bending, slumped); the tray is the header's label and three small cones |
+| `TaskProgress`, `TaskTray`, `StepTrack`, `StepPip`, `runTask` | `step`, `count`, `small`, `end`, `label`, `indeterminate`, `percent` | a step track in place of a progress bar: one slim channel per step, cut from the start bar's well. Every state differs by shape as well as colour (the same in greyscale): waiting an empty channel with a hot rim (3:1 on the surfaces); running part-filled molten ember with a sheen; done filled gold; failed filled strong red (`#e0301f`, not the salmon `--k-err` of the words) with a white cross; canceled an empty grey channel struck through with a dash (the activity head's Minus). With a `label` it is a `progressbar` named by it: "Step 2 of 3" as its value and tooltip (the tooltip sits on a wrapper with `role="presentation"`, so a screen reader does not read it twice); with `indeterminate` no value (or `percent`, 0 to 100); without a label it is decoration (`aria-hidden`). Forced colours: borders and system colours, a × for failed. The tray is the header's label and a small track |
 | `LogView` | `lines \| text`, `follow`, `fill`, `filter` | Inconsolata in a well; [E] iron red, [W] amber, [I] Ash 1, [D] Ash 2; matches get a 22% flame fill; new lines cool from flame to ash in 900 ms |
 | `TickChart`, `Sparkline` | `values`, `onHover` | flame line 2 px, 16% area, gold diamond at the end, faint grid, crosshair; never two y-scales |
 | `EmptyState` | `title`, `hint`, `action`, `page` | in a table: one italic line; `page`: a small unlit arch, Grenze 36, one line, one action |

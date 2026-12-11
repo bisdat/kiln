@@ -6539,7 +6539,12 @@
       "andMore": "{title} e altre {count}",
       "tasks": "Attività",
       "tasksLabel": "Attività: {label}",
-      "clearFinished": "Togli finite"
+      "clearFinished": "Togli finite",
+      "stepOf": "Passaggio {n} di {count}",
+      "stepWaiting": "In attesa",
+      "stepFailed": "Passaggio {n} di {count} non riuscito",
+      "stepCanceled": "Passaggio {n} di {count} annullato",
+      "stepsDone": "Tutti i passaggi completati"
     },
     "toast": {
       "times": " ({count} volte)",

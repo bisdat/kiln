@@ -9,7 +9,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import * as api from "../api/commands";
 import type { KnownAction, ReportDraft, ReportPreview } from "../api/commands";
 import { useT } from "../i18n";
-import { Banner, Button, Cones, Field, KeyValue, Modal, Skeleton, StatusPill, TextArea, TextInput, fmtBytes, toast } from "../ui";
+import { Banner, Button, Field, KeyValue, Modal, Skeleton, StatusPill, StepTrack, TextArea, TextInput, fmtBytes, toast } from "../ui";
 import { INVITE, errKind, openInDiscord, refreshCommunity, sendsAnonymously, showReport, useCommunity, useCommunityUi, useSendOpen } from "./state";
 import { KINDS, discordWords, kindKey, rateText, rejectedWords, versionsLine } from "./parts";
 import { ReportContentsView, SummaryText, leftOutText, replacedInAll, replacedText } from "../components/ReportContents";
@@ -107,7 +107,7 @@ export function SendDialog() {
           <Button variant="primary" data-testid="kc-next" onClick={() => { setTried(true); if (!short) ui.setSend({ step: "check" }); }}>{t("community.send.next")}</Button>
         </>}>
         <div className="k-stack kc-send" style={{ gap: 16 }} data-testid="kc-write">
-          {prep.isLoading && <div className="k-row k-muted"><Cones step={0} count={3} /> {t("community.send.checking")}</div>}
+          {prep.isLoading && <div className="k-row k-muted"><StepTrack step={0} count={3} /> {t("community.send.checking")}</div>}
           {p?.known && <Known known={p.known} onAction={(to) => { close(); nav(to); }} />}
           <Field label={t("community.send.line")} htmlFor="kc-line" error={tried && short ? t("community.send.lineNeeded") : undefined}
             hint={t("community.send.lineCount", { count: d.title.length, max: MAX })}>

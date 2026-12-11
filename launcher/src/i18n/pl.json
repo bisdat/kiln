@@ -6791,7 +6791,12 @@
       "andMore": "{title} i jeszcze {count}",
       "tasks": "Zadania",
       "tasksLabel": "Zadania: {label}",
-      "clearFinished": "Wyczyść zakończone"
+      "clearFinished": "Wyczyść zakończone",
+      "stepOf": "Krok {n} z {count}",
+      "stepWaiting": "Czeka",
+      "stepFailed": "Krok {n} z {count} nie powiódł się",
+      "stepCanceled": "Krok {n} z {count} anulowany",
+      "stepsDone": "Wszystkie kroki gotowe"
     },
     "toast": {
       "times": " (×{count})",

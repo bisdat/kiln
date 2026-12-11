@@ -7,7 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import * as api from "../api/commands";
 import type { CommunityAccount } from "../api/commands";
 import { t as tt, useT } from "../i18n";
-import { Banner, Button, Cones, Modal, toast } from "../ui";
+import { Banner, Button, Modal, StepTrack, toast } from "../ui";
 import { DeckButton, Dialog, Row, Word } from "../deck/ui";
 import { PRIVACY_URL, errKind, refreshCommunity, useCommunity, useCommunityUi, useSendOpen } from "./state";
 import { QrCode, waitWords } from "./parts";
@@ -78,7 +78,7 @@ export function SignInDialog({ resumeSend }: { resumeSend: boolean }) {
       <Modal open onClose={close} title={t("community.signIn.waitingTitle")} width={520}
         footer={<><button type="button" className="k-link" style={{ marginRight: "auto" }} onClick={() => pend && open(pend.url)}>{t("community.signIn.again")}</button><Button onClick={close}>{t("common.cancel")}</Button></>}>
         <div className="k-stack" style={{ gap: 12 }} data-testid="kc-signin-wait">
-          <div className="k-row" style={{ gap: 12 }}><Cones step={0} count={3} /><span className="k-sc kc-waiting">{t("community.signIn.waitingWord")}</span></div>
+          <div className="k-row" style={{ gap: 12 }}><StepTrack step={0} count={3} /><span className="k-sc kc-waiting">{t("community.signIn.waitingWord")}</span></div>
           <p className="kc-p">{t("community.signIn.waiting")}</p>
         </div>
       </Modal>

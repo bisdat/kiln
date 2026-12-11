@@ -6601,7 +6601,12 @@
       "andMore": "{title} and {count} more",
       "tasks": "Tasks",
       "tasksLabel": "Tasks: {label}",
-      "clearFinished": "Clear finished"
+      "clearFinished": "Clear finished",
+      "stepOf": "Step {n} of {count}",
+      "stepWaiting": "Waiting",
+      "stepFailed": "Step {n} of {count} failed",
+      "stepCanceled": "Step {n} of {count} canceled",
+      "stepsDone": "All steps done"
     },
     "toast": {
       "times": " ({count} times)",
