@@ -79,7 +79,7 @@ internal static partial class Compiler
             // the beam's VFX stays where the game's is, on the staff's head; its parameters (tint, size, named ones) go into the parameter block, which this
             // template has already (the entity's own block is added)
             var v = VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx", parameters: true), game, add);
-            foreach (var key in v.Select(x => x.Key).Where(k => k.StartsWith("VfxComponent.", StringComparison.Ordinal)).ToList()) v.Remove(key);
+            foreach (var field in v.Select(x => x.Key).Where(k => k.StartsWith("VfxComponent.", StringComparison.Ordinal)).ToList()) v.Remove(field);
             add.Remove(Kiln.Vfx.TemplateParametersComponent);
             Merge(fields, v);
         }
