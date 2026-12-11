@@ -29,6 +29,8 @@
  * drowning and regeneration (no hit), calls that stop before computing (PvP off) and hits whose parts were not read
  * (counted as unmatched: a hit another engine function made). A hit the target blocked comes with BLOCKED and amount 0
  * (the game's block); a target the game makes immune (IMMUNE) takes 0 whatever `amount` says.
+ * Since 0.2.0-dev.32.37 the dispatcher also gets the hit's direct `source` (the pending record's) and the items that
+ * source was made with (`weapon`, `ammunition`: its ImpactItemConfig, recorded by kiln.spawn when the game created it).
  *
  * Threads: the dispatcher runs on the thread that runs the game's impact_hit_conclusion (a worker of the server world's
  * step), inside the simulation step: it must not block or call tick-only functions. set_dispatcher on the tick thread
@@ -91,6 +93,16 @@ typedef struct KilnDamageHit {
     uint8_t game_crit;           /* the game's crit flag: the roll landed and changed a type the target does not negate */
     uint8_t crit;                /* in/out: the hit's Crit flag (starts at game_crit) */
     uint8_t reserved1[2];
+    /* ---- appended since 0.2.0-dev.32.37 (size >= 400): the item the hit came from ---- */
+    KilnEntity source;           /* the pending hit's direct source: a swing's impact, a projectile, an explosion, a zone; 0
+                                    when the record has none */
+    uint32_t weapon;             /* ItemId the source entity was made with (keen::ecs::ImpactItemConfig.usedItem, through
+                                    kiln.spawn's owner_items): the weapon of a swing, the bow of an arrow, the staff of a
+                                    spell, a wand, a thrown item, a perk's carrier. 0 = unknown (a creature's attack, a
+                                    trap, Kiln's RunImpact without items, an entity kiln.spawn has no record of) */
+    uint32_t ammunition;         /* its ammunition (ImpactItemConfig.ammunitionItem): the arrow, the spell; 0 = none or
+                                    unknown */
+    uint32_t reserved2;
 } KilnDamageHit;
 
 /* The dispatcher. `hit` lives on the game's stack for the call only. */
@@ -130,7 +142,8 @@ typedef struct KilnCombatDamageApi {
 } KilnCombatDamageApi;
 
 #ifdef __cplusplus
-static_assert(sizeof(KilnDamageHit) == 384, "KilnDamageHit layout (managed mirror: Kiln.Combat/DamageNative.cs)");
+static_assert(sizeof(KilnDamageHit) == 400 && offsetof(KilnDamageHit, source) == 384,
+              "KilnDamageHit layout (managed mirror: Kiln.Combat/DamageNative.cs)");
 static_assert(sizeof(KilnDamageStatus) == 256, "KilnDamageStatus layout (managed mirror: Kiln.Combat/DamageNative.cs)");
 }
 #endif

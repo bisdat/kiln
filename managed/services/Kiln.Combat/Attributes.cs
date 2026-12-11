@@ -64,7 +64,7 @@ public readonly record struct AttributeReading(uint Id, GameAttribute Kind, int 
 /// Player persistence is unverified: a write is not marked written for saving (Kiln's only mark-written path, kiln.world's,
 /// needs an ECS program's write record), the same as <see cref="Combat.SetHealth"/> (docs/re/combat.md "Attributes").</remarks>
 [ServerOnly]
-public static unsafe class Attributes
+public static unsafe partial class Attributes
 {
     /// <summary>True when the attribute functions work on this build and a world has started (capability
     /// <c>combat.attributes</c>).</summary>

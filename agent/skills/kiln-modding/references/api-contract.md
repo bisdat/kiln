@@ -13,6 +13,7 @@ common ones; the XML docs and the generated API reference ([docs-map.md](docs-ma
 | screen draw functions, crafting panels, `Ui.Frame`, `Hud.Show` text functions | render thread, every frame: draw only |
 | `EcsPrograms.Bind` callbacks (dev.20+), `Systems.Wrap` stages and `Systems.Define` handlers (dev.29+) | game worker thread; declared component/event access only |
 | `Combat.OnDamageCalculated` handlers (dev.32.9+, mod API 0.2.37) | the server world's hit-conclusion worker; touch only the hit, post tick-thread work |
+| `Combat.OnCost` and `Combat.OnRegen` handlers (dev.32.37+) | the game's job worker that runs the payer's, the check's or the pool's program (server world, and a client's own checks); touch only the event, post tick-thread work |
 | `Abilities.Natives.Wrap`, `Abilities.OnDamage`, dev.29+ `RegisterSync` natives and `Attach` handlers | the thread that runs the Impact program, inside the sim step: touch only the call |
 | `Context.Tasks.Run` work (dev.29.18+) | Kiln's worker threads: `[AnyThread]` APIs and `WorldConcurrent` only ([tasks.md](tasks.md)) |
 | `OnBoot` (dev.28+) | the boot thread, before the game is entered: no tick, world or service calls ([boot.md](boot.md)) |

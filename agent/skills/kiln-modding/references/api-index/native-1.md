@@ -1,4 +1,4 @@
-# Native ABI rows (mod API 0.2.56): part 1 of 4
+# Native ABI rows (mod API 0.2.55): part 1 of 4
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
@@ -33,7 +33,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_api.h `KilnApi.run_idle` @216 `0.2.48` — run_idle (since 0.2.0-dev.32.24): runs fn(user) now, on the calling thread, while no world of any kind is...
 
 ## services/kiln_abilities.h — service `kiln.abilities`
-### KilnAbilitiesApi — 384 bytes
+### KilnAbilitiesApi — 336 bytes
 - kiln_abilities.h `KilnAbilitiesApi.status` @8 — any thread
 - kiln_abilities.h `KilnAbilitiesApi.set_listener` @16 — NULL removes it
 - kiln_abilities.h `KilnAbilitiesApi.hold_filter` @24 — Narrows HOLD to instances of these programs (count 0 = hold every new instance while HOLD interest is set).
@@ -74,16 +74,10 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_abilities.h `KilnAbilitiesApi.native_ecs_write` @304 `0.2.4` — The same through the other_write accessor with the job's tracker (saved and replicated like the game's own...
 - kiln_abilities.h `KilnAbilitiesApi.item_use` @312 `0.2.13` — since 0.2.0-dev.30.3 (mod API 0.2.13): an item used from a player's slot, check header.size (a table...
 - kiln_abilities.h `KilnAbilitiesApi.buff_apply_item` @320 `0.2.47` — Appended item-aware buff request.
-- kiln_abilities.h `KilnAbilitiesApi.impact_pool` @328 `upcoming` — since 0.2.0-dev.32.37 (kiln#116): impact instances, check header.size (a table without them ends at 328)...
-- kiln_abilities.h `KilnAbilitiesApi.impact_list` @336 `upcoming` — The live instances (program_id 0: every one; else that program's), in the pool's order: *count = how many...
-- kiln_abilities.h `KilnAbilitiesApi.impact_get` @344 `upcoming` — One live instance by id.
-- kiln_abilities.h `KilnAbilitiesApi.impact_release` @352 `upcoming` — Ends one orphan whose impact entity is gone through the game's own end path: impact/ScheduleEnd, the call...
-- kiln_abilities.h `KilnAbilitiesApi.impact_track` @360 `upcoming` — Tracks the instances of a program or a template (track->guid) for 'owner': Kiln records each new one in...
-- kiln_abilities.h `KilnAbilitiesApi.impact_untrack` @368 `upcoming` — NOT_FOUND: no such track.
-- kiln_abilities.h `KilnAbilitiesApi.impact_notes` @376 `upcoming` — The notes since the last call, oldest first: at most 'cap' (each out[i].size set by the caller), *count =...
+- kiln_abilities.h `KilnAbilitiesApi.impact_self` @328 `upcoming` — Appended since 0.2.0-dev.32.37: the entity a live impact instance runs on (its self: a swing's impact, a...
 
 ## services/kiln_action_speed.h — service `kiln.combat.speed`
-### KilnActionSpeedApi — 88 bytes
+### KilnActionSpeedApi — 96 bytes
 - kiln_action_speed.h `KilnActionSpeedApi.set_rates` @8 `0.2.28` — Replaces the whole table: defaults (KILN_ACTION_KINDS rates for every player) and 'count' per-player sets...
 - kiln_action_speed.h `KilnActionSpeedApi.status` @16 `0.2.28`
 - kiln_action_speed.h `KilnActionSpeedApi.item_kinds` @24 `0.2.28` — The classified items of this process (kiln.items' catalog; KILN_ERR_UNAVAILABLE until it is read, as on a...
@@ -92,8 +86,9 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_action_speed.h `KilnActionSpeedApi.weapon_classes` @48 `0.2.37` — The game's weapon classes known here (read from the game's data, or a guest's from the server): *count =...
 - kiln_action_speed.h `KilnActionSpeedApi.set_weapon_classes` @56 `0.2.37` — A guest: the server's classes (count \<= KILN_ACTION_CLASSES; ids 1..32, each once).
 - kiln_action_speed.h `KilnActionSpeedApi.combo_speed` @64 `0.2.37` — How much skill nodes shorten an item's light-attack combo in the game's own data (kiln#172: the game's...
-- kiln_action_speed.h `KilnActionSpeedApi.set_item_rates` @72 `upcoming` — Replaces the mods' item layer: 'count' rows (count \<= KILN_ACTION_ITEM_RATES_MAX, item != 0, no item twice).
-- kiln_action_speed.h `KilnActionSpeedApi.registry_item_rates` @80 `upcoming` — The items registry's factors here (its attackSpeed field, through kiln.internal.actionspeed): *count = how...
+- kiln_action_speed.h `KilnActionSpeedApi.set_rates_n` @72 `upcoming` — set_rates for 'kinds' kinds (KILN_ACTION_KINDS \<= kinds \<= the status' 'kinds'; more is...
+- kiln_action_speed.h `KilnActionSpeedApi.set_item_rates` @80 `upcoming` — Replaces the mods' item layer: 'count' rows (count \<= KILN_ACTION_ITEM_RATES_MAX, item != 0, no item twice).
+- kiln_action_speed.h `KilnActionSpeedApi.registry_item_rates` @88 `upcoming` — The items registry's factors here (its attackSpeed field, through kiln.internal.actionspeed): *count = how...
 
 ## services/kiln_assets.h — service `kiln.assets`
 ### KilnAssetsApi — 296 bytes
@@ -147,7 +142,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_attributes.h `KilnAttributesApi.read_many` @24 `upcoming` — Several attributes of one entity in one call: out[i] for ids[i] (each out[i].size set by the caller).
 
 ## services/kiln_audio.h — service `kiln.audio`
-### KilnAudioApi — 120 bytes
+### KilnAudioApi — 104 bytes
 - kiln_audio.h `KilnAudioApi.status` @8
 - kiln_audio.h `KilnAudioApi.play` @16 — A cue in a scene: 2D (no AT/FOLLOW), at a position, or following an entity.
 - kiln_audio.h `KilnAudioApi.stop` @24 — fade_ns 0 = the game's default (immediate); typical 20..100 ms.
@@ -160,8 +155,6 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_audio.h `KilnAudioApi.voiceover_stop` @80
 - kiln_audio.h `KilnAudioApi.narrate` @88
 - kiln_audio.h `KilnAudioApi.status_json` @96 — Diagnostics as JSON (status, live handles, the game's SoundStart threads). out_len gets the full length.
-- kiln_audio.h `KilnAudioApi.subscribe_vibration` @104 `upcoming` — since 0.2.0-dev.32.37 (mod API 0.2.56): the game's vibration sounds (above); check header.size ----...
-- kiln_audio.h `KilnAudioApi.unsubscribe_vibration` @112 `upcoming`
 
 ## services/kiln_base_count.h — service `kiln.rules.base_count`
 ### KilnBaseCountApi — 24 bytes
@@ -296,7 +289,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_client_skill_input.h `KilnClientSkillInputApi.cancel` @24 `0.2.37` — *cancelled 1 for the caller's latest request while QUEUED; a SENT one cannot be called back (0).
 
 ## services/kiln_combat.h — service `kiln.combat`
-### KilnCombatApi — 232 bytes
+### KilnCombatApi — 224 bytes
 - kiln_combat.h `KilnCombatApi.health` @8 — NOT_FOUND: no such entity or it has no Health component.
 - kiln_combat.h `KilnCombatApi.set_health` @16 — Sets current health (clamped to 0..max) with the attribute system's own add (formulas re-evaluated).
 - kiln_combat.h `KilnCombatApi.heal` @24 — Adds 'amount' (> 0) up to max, silently (no HitEvent). *out_healed = health actually added.
@@ -324,7 +317,6 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat.h `KilnCombatApi.environment_subscribe` @200 `0.2.47` — Environment observations: multicast, owner-scoped and independent of set_listener and hit_subscribe.
 - kiln_combat.h `KilnCombatApi.environment_unsubscribe` @208 `0.2.47`
 - kiln_combat.h `KilnCombatApi.environment_status` @216 `0.2.47`
-- kiln_combat.h `KilnCombatApi.drop_claim` @224 `upcoming` — since 0.2.0-dev.32.37 (kiln#244; appended: check header.size >= offsetof(KilnCombatApi, drop_claim) +...
 
 ## services/kiln_combat_damage.h — service `kiln.combat.damage`
 ### KilnCombatDamageApi — 32 bytes
@@ -342,6 +334,29 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat_hostility.h `KilnCombatHostilityApi.group_of` @48 `0.2.30` — 'owner''s group of 'player', 0 = none.
 - kiln_combat_hostility.h `KilnCombatHostilityApi.census` @56 `0.2.30` — Census of the wrapped natives' callers (labs, docs/re/admin-protect.md 1.2): on = 1 starts it (clears the...
 - kiln_combat_hostility.h `KilnCombatHostilityApi.census_rows` @64 `0.2.30` — Copies up to 'capacity' rows; *out_count = how many there are (BUFFER_TOO_SMALL when more than capacity).
+
+## services/kiln_combat_modattr.h — service `kiln.combat.modattr`
+### KilnCombatModAttrApi — 80 bytes
+- kiln_combat_modattr.h `KilnCombatModAttrApi.define` @8 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.get` @16 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.slots` @24 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.change` @32 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.set_effective` @40 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.changes` @48 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.entities` @56 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.clear` @64 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.status` @72 `upcoming` — any thread.
+
+## services/kiln_combat_release.h — service `kiln.combat.release`
+### KilnCombatReleaseApi — 24 bytes
+- kiln_combat_release.h `KilnCombatReleaseApi.set_dispatcher` @8 `upcoming` — Sets the one dispatcher (fn NULL: none; events keep the game's count from the next one on).
+- kiln_combat_release.h `KilnCombatReleaseApi.status` @16 `upcoming` — What the service is doing now: whether it is available and installed, its counters and why not.
+
+## services/kiln_combat_resources.h — service `kiln.combat.resources`
+### KilnCombatResourcesApi — 32 bytes
+- kiln_combat_resources.h `KilnCombatResourcesApi.set_cost_dispatcher` @8 `upcoming` — Sets the one cost dispatcher (fn NULL: none).
+- kiln_combat_resources.h `KilnCombatResourcesApi.set_regen_dispatcher` @16 `upcoming` — The same for regeneration (combat.regen_rate).
+- kiln_combat_resources.h `KilnCombatResourcesApi.status` @24 `upcoming` — Any thread.
 
 ## services/kiln_combat_shelter.h — service `kiln.combat.shelter`
 ### KilnCombatShelterApi — 56 bytes
@@ -512,24 +527,3 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_eml.h `KilnEmlApi.phase` @16 `0.2.0` — KILN_EML_*
 - kiln_eml.h `KilnEmlApi.state_json` @24 `0.2.0` — The run's result as JSON, the same text as \<game>/kiln/state/eml.json (format 1: mods[] with id, version...
 - kiln_eml.h `KilnEmlApi.stand_aside` @32 `0.2.0` — v2: reserve the startup data writer for a runtime that runs EML itself.
-
-## services/kiln_eml_archive.h — service `kiln.eml.archive`
-### KilnEmlArchiveApiV1 — 152 bytes
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.acquire` @8 `0.2.12` — Four-slot OFFSETS remain 8/16/24/32 (40-byte extent), NOT old call ABI.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.identity` @16 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.resource_json` @24 `0.2.12` — kiln.boot query grammar (boot_service.cpp:210-251): resource:\<lowercase canonical GUID>/\<8 hex qualified...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.release` @32 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.registry_metadata` @40 `0.2.12` — since sfi -- immutable read subset. limit=0: header only (types=[]). first/limit are ordered registry...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.find_resource` @48 `0.2.12` — since sfi -- find/read include finalized staged entries in this generation; list is reference-catalog...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.list_resources` @56 `0.2.12` — capacity/required in ELEMENTS; fixed sizeof(KilnAssetKey) stride.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.read_resource` @64 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.content_read_range` @72 `0.2.12` — Game-reference contents only, never new staged content or arbitrary files.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.list_contents` @80 `0.2.12` — Entire reference-catalog suffix from first, capacity/required in ELEMENTS, fixed sizeof(KilnContentHash)...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.value_decode` @88 `0.2.12` — since sfi -- stateless neutral-tree codecs; registry is an issued view.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.value_encode` @96 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.loaded_field` @104 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_catalog` @112 `0.2.12` — since sfi -- immutable metadata/calculation over caller-owned scalar bits. selector_json has its OWN...
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_resolve` @120 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_evaluate` @128 `0.2.12`
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.error_copy` @136 `0.2.12` — since sfi -- pure immutable error transport, never IO/codec replay.
-- kiln_eml_archive.h `KilnEmlArchiveApiV1.error_release` @144 `0.2.12`

@@ -226,6 +226,10 @@ static readonly Kiln.EquipBonus.WandDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WetTimeReduction -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WoodChopping -> Kiln.EquipBonus!
 static readonly Kiln.GameDelivery.Keep -> Kiln.GameDelivery!
+Kiln.EquipBonus.Attribute.get -> System.Guid
+Kiln.EquipBonus.Attribute.init -> void
+static Kiln.EquipBonus.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.EquipBonus!
+static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!
 static readonly Kiln.Stat.BackstabDamage -> Kiln.Stat!
 static readonly Kiln.Stat.BowDamage -> Kiln.Stat!
 static readonly Kiln.Stat.CritChanceMagic -> Kiln.Stat!

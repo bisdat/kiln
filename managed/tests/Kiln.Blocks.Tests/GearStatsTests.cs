@@ -317,11 +317,12 @@ public sealed class GearStatsTests
     [Fact]
     public void Ready_puts_the_merged_rows_in_the_document_and_sets_the_item_speed_where_a_world_runs()
     {
-        var was = (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed);
+        var was = (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed, GearRuntime.SubscribeRelease);
         var set = new List<(uint, double?)>();
         try
         {
             BlockRuntime.Host = new RowsHost();
+            GearRuntime.SubscribeRelease = _ => null;
             GearRuntime.SetItemSpeed = (_, item, rate) => set.Add((item, rate));
             var mod = NewMod();
             GearRuntime.AddRowMerge(mod, "gear-test.it", new JsonArray(Compiler.Row(0xce1adcb5, "Duration", 0.4, false)));
@@ -343,17 +344,18 @@ public sealed class GearStatsTests
         }
         finally
         {
-            (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed) = was;
+            (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed, GearRuntime.SubscribeRelease) = was;
         }
     }
 
     [Fact]
     public void A_mod_that_unloads_takes_only_its_own_bows_extra_arrows()
     {
-        var was = BlockRuntime.Host;
+        var was = (BlockRuntime.Host, GearRuntime.SubscribeRelease);
         try
         {
             BlockRuntime.Host = new RowsHost();
+            GearRuntime.SubscribeRelease = _ => null;
             var mine = NewMod();
             var other = NewMod();
             GearRuntime.AddExtraArrows(mine, "gear-test.it", 2);
@@ -368,7 +370,73 @@ public sealed class GearStatsTests
         }
         finally
         {
-            BlockRuntime.Host = was;
+            (BlockRuntime.Host, GearRuntime.SubscribeRelease) = was;
+        }
+    }
+
+    [Fact]
+    public void A_bow_block_s_extra_arrows_go_to_its_shots_through_the_release_hook_while_one_has_some()
+    {
+        var was = (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SubscribeRelease);
+        var subscribed = new List<ReleaseHandler>();
+        var disposed = 0;
+        try
+        {
+            BlockRuntime.Host = new RowsHost();
+            GearRuntime.ServerHere = () => true;
+            GearRuntime.SubscribeRelease = h => { subscribed.Add(h); return new Off(() => disposed++); };
+            var mod = NewMod();
+            GearRuntime.AddExtraArrows(mod, "gear-test.it", 2);
+            GearRuntime.Ready(mod, new JsonObject(), p => Assert.Fail(p));
+            GearRuntime.Ready(mod, new JsonObject(), p => Assert.Fail(p));
+            Assert.Single(subscribed);   // once, while some bow has extra arrows
+            GearRuntime.Forget(mod);
+            Assert.Equal(1, disposed);   // and off with the last of them
+            GearRuntime.ServerHere = () => false;   // a game that only joined: the server shoots them
+            GearRuntime.AddExtraArrows(mod, "gear-test.it", 2);
+            GearRuntime.Ready(mod, new JsonObject(), p => Assert.Fail(p));
+            Assert.Single(subscribed);
+            GearRuntime.Forget(mod);
+        }
+        finally
+        {
+            (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SubscribeRelease) = was;
+        }
+    }
+
+    private sealed class Off(Action off) : IDisposable { public void Dispose() => off(); }
+
+    // the handler itself over a release as kiln.combat hands it over: the bow's own arrow gets the extras, free and fanned out; a Multi
+    // Shot skill's arrow, a template's projectile and another weapon's shot keep their counts
+    [Fact]
+    public unsafe void The_release_handler_adds_a_bow_s_extra_arrows_to_its_own_arrow_only()
+    {
+        var was = (BlockRuntime.Host, GearRuntime.SubscribeRelease);
+        try
+        {
+            BlockRuntime.Host = new RowsHost();
+            GearRuntime.SubscribeRelease = _ => null;
+            var mod = NewMod();
+            GearRuntime.AddExtraArrows(mod, "gear-test.it", 2);
+            GearRuntime.Ready(mod, new JsonObject(), p => Assert.Fail(p));
+            const uint Own = ReleaseNative.FlagOwnProjectile | ReleaseNative.FlagProjectile | ReleaseNative.FlagEventConsumes;
+            (int Count, float Spread, bool Consume) Fire(uint weapon, uint flags, uint skill = 0)
+            {
+                var ev = new ReleaseNative.Event { Weapon = weapon, Flags = flags, RequiredSkill = skill, GameCount = 1, Count = 1, Spread = 10f };
+                var e = new ReleaseEvent(&ev);
+                GearRuntime.OnRelease(ref e);
+                return (ev.Count, ev.Spread, ev.Consume != 0);
+            }
+            Assert.Equal((3, GearRuntime.ExtraArrowSpread, false), Fire(0x1234, Own));          // the bow's own arrow: +2, free
+            Assert.Equal((1, 10f, false), Fire(0x1234, Own, skill: 0xbd804792));                // a Multi Shot skill's arrow
+            Assert.Equal((1, 10f, false), Fire(0x1234, ReleaseNative.FlagProjectile));         // a template's projectile
+            Assert.Equal((1, 10f, false), Fire(0x9999, Own));                                   // another weapon
+            GearRuntime.Forget(mod);
+            Assert.Equal((1, 10f, false), Fire(0x1234, Own));                                   // the mod gone: the game's count
+        }
+        finally
+        {
+            (BlockRuntime.Host, GearRuntime.SubscribeRelease) = was;
         }
     }
 

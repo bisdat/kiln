@@ -1,5 +1,12 @@
 # Blocks (Kiln.Blocks): items, part 2 of 2
 
+## LootTableBlock — A table of what drops.
+- `DropsLike { get; init; } -> ItemRef?` — Not a field of a loot table: see `DropPlace.DropsLike`.
+- `Entries { get; init; } -> IReadOnlyList<LootEntry>` — What can come up.
+- `Pick { get; init; } -> LootPick` — What one roll does: every entry tries its own chance, or one entry is picked by weight.
+- `Rolls { get; init; } -> int` — How many times the table rolls, 1..64.
+- `Table { get; init; } -> string?` — Not a field of a loot table: see `DropPlace.Table`.
+
 ## LootTableHandle — What `Blocks.Define` gives back for a loot table: roll it, drop it, give it.
 - `Drop(WorldPosition at, Random? random = null) -> Task<IReadOnlyList<EntityId>>` — Rolls it and drops what comes up as loose pickups around `at` (the game's generic pickup: collected like loot).
 - `Give(EntityId inventory, Random? random = null, GiveOptions options = GiveOptions.None) -> Task<IReadOnlyList<ItemsResult>>` — Rolls it and gives what comes up into an inventory (a chest, a player, a villager), as `Items.Give` does.
@@ -291,7 +298,7 @@ enum: Primary, Heavy, HeavyAir, DodgeAttack, JumpAttack, PlungeAttack, Block, Pa
 - `ChargeTime { get; init; } -> double?` `upcoming` — A staff's charge time in seconds: a cast charges for the longer of the staff's and the spell's (the spell's own is...
 - `Damage { get; init; } -> DamageBlock?` — The kinds it deals.
 - `DrawTime { get; init; } -> double?` `upcoming` — A bow's draw time in seconds (the game's bows: 0.6 and 1.0), times the player's draw-time attribute; the "Draw...
-- `ExtraArrows { get; init; } -> int?` `upcoming` — A bow's extra arrows per shot, at no arrow cost: the game's own "Multishot" row shows it.
+- `ExtraArrows { get; init; } -> int?` `upcoming` — A bow's extra arrows per shot, at no arrow cost, fanned out a little: the game's own "Multishot" row shows it.
 - `FireTime { get; init; } -> double?` `upcoming` — Seconds a shot or cast takes after the draw or charge (the game's bows: 0.5): a bow's, a staff's (the longer of the...
 - `Level { get; init; } -> int` — The tooltip's level; a made weapon has exactly this.
 - `Overcharge { get; init; } -> double?` `upcoming` — Overcharge, a share (0.3: each hit of an attack deals up to 30% more, a new roll every hit): the game's wands roll...

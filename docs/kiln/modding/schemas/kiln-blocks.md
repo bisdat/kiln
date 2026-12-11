@@ -2541,7 +2541,7 @@ A weapon's numbers: the tooltip's, made exactly so.
 | `chargeTime` | number |  | A staff's charge time, seconds: a cast charges for the longer of the staff's and the spell's. A Charge Time row shows it. min 0 |
 | `damage` | [damage](#damage) |  | The kinds it deals: the shares of the kinds that hurt count; wood, stone and metal are exact. |
 | `drawTime` | number |  | A bow's draw time, seconds (the game's: 0.6 and 1.0). The Draw Speed row follows. min 0 |
-| `extraArrows` | integer |  | A bow's extra arrows per shot, at no arrow cost: the Multishot row shows it. Not a mechanism yet: no extra arrow flies until a per-weapon release hook reads it. min 0 max 255 |
+| `extraArrows` | integer |  | A bow's extra arrows per shot, at no arrow cost, fanned out a little (Kiln's release hook, on the server): the Multishot row shows it. min 0 max 255 |
 | `fireTime` | number |  | Seconds a shot or cast takes after the draw or charge (the game's bows: 0.5). No row. min 0 |
 | `level` | [level](#level) |  |  |
 | `overcharge` | number |  | A share: each hit deals up to this much more, a new roll every hit. A wand's own attacks roll it; melee swings never read it. The Overcharge row follows. Not given on a wand: none. min 0 |

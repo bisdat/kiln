@@ -41,30 +41,33 @@ public readonly record struct AttributeId(uint Value)
 
     /// <summary>The game's debug name ("CritChance_Adder_Melee"), the <c>GameAttributes</c> member's name; "0x&lt;id&gt;"
     /// for an id the catalog does not know, "" for <see cref="None"/>.</summary>
-    public string Name => IsNone ? "" : Info?.Name ?? ToString();
+    public string Name => IsNone ? "" : Info?.Name ?? ModAttributeNames.FindIdentity(Value)?.Key ?? ToString();
 
     /// <summary>The name players see, never null or empty: the Attributes screen's label where the game has one (in the
     /// game's text language on a game client, else English), else a name Kiln gives it ("Maximum Stamina Bonus"); "Attribute
     /// 1a2b3c4d" for an id the catalog does not know, "No attribute" for <see cref="None"/>. Any thread; never waits.</summary>
-    public string DisplayName => IsNone ? "No attribute" : Info?.DisplayName ?? $"Attribute {Value:x8}";
+    public string DisplayName => IsNone ? "No attribute" : Info?.DisplayName ?? ModAttributeNames.Find(Value, null)?.Name ?? $"Attribute {Value:x8}";
 
     /// <summary>Where <see cref="DisplayName"/> comes from: <see cref="DisplayNameSource.Game"/> for the game's text of a
     /// screen label, <see cref="DisplayNameSource.Catalog"/> for the English names Kiln ships, else
     /// <see cref="DisplayNameSource.Derived"/>.</summary>
-    public DisplayNameSource DisplayNameSource => IsNone ? DisplayNameSource.Derived : Info?.DisplayNameSource ?? DisplayNameSource.Derived;
+    public DisplayNameSource DisplayNameSource =>
+        IsNone ? DisplayNameSource.Derived : Info?.DisplayNameSource ?? ModAttributeNames.Find(Value, null)?.Source ?? DisplayNameSource.Derived;
 
     /// <summary>The name in <paramref name="language"/> ("de-de"; null or "" for the game's text language), as
     /// <see cref="DisplayName"/>.</summary>
-    public string DisplayNameIn(string? language) => IsNone ? "No attribute" : Info?.DisplayNameIn(language) ?? $"Attribute {Value:x8}";
+    public string DisplayNameIn(string? language) =>
+        IsNone ? "No attribute" : Info?.DisplayNameIn(language) ?? ModAttributeNames.Find(Value, language)?.Name ?? $"Attribute {Value:x8}";
 
     /// <summary>The GUID that refers to this attribute in game data and in blocks: the game's own where its data names one,
     /// else a stand-in with the same FNV-1a (<see cref="AttributeInfo.GuidIsStandIn"/>; computed once for an id the
     /// catalog does not know). <see cref="Guid.Empty"/> for <see cref="None"/>.</summary>
-    public Guid Guid => IsNone ? Guid.Empty : Info?.Guid ?? AttributeGuids.StandIn(Value);
+    public Guid Guid => IsNone ? Guid.Empty : Info?.Guid ?? ModAttributeNames.FindIdentity(Value)?.Guid ?? AttributeGuids.StandIn(Value);
 
     /// <summary>A value of this attribute as the game's Attributes screen shows it ("+25%", "0.5 s", "8 m/s"), by its
     /// <see cref="AttributeFormat"/> (<see cref="AttributeFormat.Number"/> for an id the catalog does not know).</summary>
-    public string DisplayValue(double value) => AttributeFormats.Display(Info?.Format ?? AttributeFormat.Number, value);
+    public string DisplayValue(double value) =>
+        AttributeFormats.Display(Info?.Format ?? ModAttributeNames.FindIdentity(Value)?.Format ?? AttributeFormat.Number, value);
 
     /// <summary>The id the game gives the attribute with this GUID: FNV-1a-32 of its 16 bytes. <see cref="Guid.Empty"/> is
     /// <see cref="None"/>.</summary>

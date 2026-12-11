@@ -1,0 +1,278 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "kiln.combat.resources (0.2.0-dev.32.37): Combat.OnCost and Combat.OnRegen. combat.cost: the game's usage-cost reader (one Sint32 cost of the item's or the sequence event's impactValues, ManaCost x ManaCostMod; called by the payer actor_pay_usage_cost's cost loop and the can-afford check of player sequences), one mid link at its common exit, and the payer's call run (which calls are the payment). combat.regen_rate: the shared regeneration ramp (health, stamina, mana, body heat: acc += Recharge x smootherstep x RechargeMod x rechargeModifier x dt), one mid link where the rate per second is complete (before mulss xmm2, xmm1: x dt), and each regeneration program's call into it (the pool). Same bytes on server 27235125 and client 27234833; evidence in docs/re/combat.md \"Usage costs\" and \"Regeneration rate\". Fixed constants: combat/cost.pushes (the reader's five pushes rbp rdi r12 r14 r15, literal in combat/CostReader's pattern: its entry rsp = rbp - (int8)combat/cost.rbp + pushes), combat/cost.saved_rdi and saved_r12 (the second and third push below the entry rsp), combat/regen.pushes (the ramp's three pushes rsi rdi r14, literal in combat/RegenRamp), and the five cost config ids (impact config ids, FNV-1a of their names; the payer reads them from globals in this order: stamina, mana, fuel, fuel charges, special ability; ManaCost is also captured from the reader's own compare).",
+  "symbols": {
+    "combat/CostReader": {
+      "find": [
+        {
+          "pattern": "48 89 5C 24 08 48 89 74 24 10 44 89 4C 24 {combat/cost.config_home:d8} 55 57 41 54 41 56 41 57 48 8D 6C 24 {combat/cost.rbp:d8} 48 81 EC {combat/cost.frame:d32} 45 33 FF 4D 8B F0 48 8B DA 48 8B F1"
+        }
+      ]
+    },
+    "@combat/CostReader.slots": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/CostReader",
+            "size": 1792
+          },
+          "pattern": "81 7D {combat/cost.config:d8} {combat/cost.id_mana:d32} 8B 79 4C"
+        },
+        {
+          "scope": {
+            "symbol": "combat/CostReader",
+            "size": 1792
+          },
+          "pattern": "48 8B 5D {combat/cost.ctx:d8} 4C 8B 73 {combat/cost.ctx_stamina:d8} 4D 85 F6 74 ?? 41 F6 46 06 01 74 ?? 4C 8B 43 ?? BA 8B AA B6 04"
+        },
+        {
+          "scope": {
+            "symbol": "combat/CostReader",
+            "size": 1792
+          },
+          "pattern": "48 8B 5D {combat/cost.ctx:d8} 4C 8B 73 {combat/cost.ctx_mana:d8} 4D 85 F6 74 ?? 41 F6 46 06 01 74 ?? 4C 8B 43 ?? 48 8D 4D ?? BA 4E 57 A2 6A"
+        }
+      ]
+    },
+    "combat/CostResult": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/CostReader",
+            "size": 1792
+          },
+          "pattern": "89 46 {combat/cost.value:d8} 48 8B C6 4C 8D 9C 24 {combat/cost.frame:d32} 49 8B 5B ?? 49 8B 73 ?? 49 8B E3 41 5F 41 5E 41 5C 5F 5D C3",
+          "offset": 6
+        }
+      ]
+    },
+    "combat/CostPay": {
+      "find": [
+        {
+          "pattern": "40 55 56 41 54 41 56 41 57 48 8D AC 24 ?? ?? ?? ?? B8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 2B E0 4C 8B F2 4C 8B E1 49 8B 90 ?? ?? ?? ?? 49 8B F0 8B 49 {combat/cost.item_id:d8} E8"
+        }
+      ]
+    },
+    "combat/CostPayFirst": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/CostPay",
+            "size": 1024
+          },
+          "pattern": "48 89 BC 24 ?? ?? ?? ?? 48 89 44 24 20 E8 {combat/CostReader:rel32}",
+          "offset": 18
+        }
+      ]
+    },
+    "combat/CostPayLast": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/CostPayFirst",
+            "size": 256
+          },
+          "pattern": "48 8B D3 48 8D 4C 24 ?? E8 {combat/CostReader:rel32} 44 38 6C 24",
+          "offset": 13
+        }
+      ]
+    },
+    "combat/RegenRamp": {
+      "find": [
+        {
+          "pattern": "45 85 C9 0F 8E ?? ?? ?? ?? 48 89 6C 24 18 56 57 41 56 48 83 EC {combat/regen.frame:d8} 48 63 EA 41 8B F1 48 8D 54 24 ?? 48 89 5C 24 ?? 45 8B F0 4C 89 7C 24 ?? 48 8B F9 E8"
+        }
+      ]
+    },
+    "combat/RegenRate": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/RegenRamp",
+            "size": 512
+          },
+          "pattern": "F3 0F 59 D3 F3 0F 59 D1 F3 41 0F 58 57 08 F3 41 0F 11 57 08",
+          "offset": 4
+        }
+      ]
+    },
+    "combat/RegenStaminaProgram": {
+      "find": [
+        {
+          "pattern": "48 89 4C 24 08 55 53 56 57 41 54 41 56 41 57 48 8D 6C 24 ?? 48 81 EC ?? ?? 00 00 41 B8 ?? 00 00 00 48 8D 54 24 ?? 4C 8B E1 E8 ?? ?? ?? ?? 4C 8B 45 ?? 48 8D 4C 24 ?? BA 8B AA B6 04"
+        }
+      ]
+    },
+    "combat/RegenManaProgram": {
+      "find": [
+        {
+          "pattern": "40 55 53 56 57 41 55 41 56 41 57 48 8D 6C 24 ?? 48 81 EC ?? ?? 00 00 41 B8 ?? 00 00 00 48 8D 54 24 ?? 4C 8B E9 E8 ?? ?? ?? ?? 4C 8B 45 ?? 48 8D 4C 24 ?? BA 4E 57 A2 6A"
+        }
+      ]
+    },
+    "combat/RegenBodyHeatProgram": {
+      "find": [
+        {
+          "pattern": "40 55 56 41 54 48 8D 6C 24 ?? 48 81 EC ?? ?? 00 00 41 B8 ?? 00 00 00 48 8D 54 24 ?? 4C 8B E1 E8 ?? ?? ?? ?? 4C 8B 45 ?? 48 8D 4D ?? BA 1D AF AE C7"
+        }
+      ]
+    },
+    "combat/RegenRetHealth": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/RegenProgram",
+            "size": 2048
+          },
+          "pattern": "48 89 44 24 20 E8 {combat/RegenRamp:rel32}",
+          "offset": 10
+        }
+      ]
+    },
+    "combat/RegenRetStamina": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/RegenStaminaProgram",
+            "size": 2048
+          },
+          "pattern": "48 89 44 24 20 E8 {combat/RegenRamp:rel32}",
+          "offset": 10
+        }
+      ]
+    },
+    "combat/RegenRetMana": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/RegenManaProgram",
+            "size": 2048
+          },
+          "pattern": "48 89 44 24 20 E8 {combat/RegenRamp:rel32}",
+          "offset": 10
+        }
+      ]
+    },
+    "combat/RegenRetBodyHeat": {
+      "find": [
+        {
+          "scope": {
+            "symbol": "combat/RegenBodyHeatProgram",
+            "size": 2048
+          },
+          "pattern": "48 89 44 24 20 49 8B CC E8 {combat/RegenRamp:rel32}",
+          "offset": 13
+        }
+      ]
+    }
+  },
+  "constants": {
+    "combat/cost.pushes": {
+      "value": 40
+    },
+    "combat/cost.saved_rdi": {
+      "value": 16
+    },
+    "combat/cost.saved_r12": {
+      "value": 24
+    },
+    "combat/cost.id_stamina": {
+      "value": 1920827256
+    },
+    "combat/cost.id_mana": {
+      "value": 2938334926
+    },
+    "combat/cost.id_fuel": {
+      "value": 3360236544
+    },
+    "combat/cost.id_fuel_charges": {
+      "value": 3919228920
+    },
+    "combat/cost.id_special": {
+      "value": 770044405
+    },
+    "combat/regen.pushes": {
+      "value": 24
+    }
+  },
+  "features": {
+    "combat.cost": {
+      "symbols": [
+        "combat/CostReader",
+        "@combat/CostReader.slots",
+        "combat/CostResult",
+        "combat/CostPay",
+        "combat/CostPayFirst",
+        "combat/CostPayLast",
+        "world/CurrentEntityId"
+      ],
+      "constants": [
+        "combat/cost.config_home",
+        "combat/cost.rbp",
+        "combat/cost.frame",
+        "combat/cost.config",
+        "combat/cost.ctx",
+        "combat/cost.ctx_stamina",
+        "combat/cost.ctx_mana",
+        "combat/cost.item_id",
+        "combat/cost.value",
+        "combat/cost.pushes",
+        "combat/cost.saved_rdi",
+        "combat/cost.saved_r12",
+        "combat/cost.id_stamina",
+        "combat/cost.id_mana",
+        "combat/cost.id_fuel",
+        "combat/cost.id_fuel_charges",
+        "combat/cost.id_special"
+      ]
+    },
+    "combat.regen_rate": {
+      "symbols": [
+        "combat/RegenRamp",
+        "combat/RegenRate",
+        "world/CurrentEntityId"
+      ],
+      "constants": [
+        "combat/regen.frame",
+        "combat/regen.pushes"
+      ]
+    }
+  },
+  "sites": {
+    "combat/CostResult": {
+      "reads": {
+        "rax": [
+          "mov rax, rsi"
+        ],
+        "rbp": [
+          "lea rbp, [rsp-?]"
+        ],
+        "rsp": [
+          "call rel"
+        ]
+      }
+    },
+    "combat/RegenRate": {
+      "reads": {
+        "xmm1": [
+          "cvtpd2ps xmm1, xmm0"
+        ],
+        "xmm2": [
+          "mulss xmm2, xmm3"
+        ],
+        "rdi": [
+          "mov rdi, rcx"
+        ],
+        "rsp": [
+          "call rel"
+        ]
+      },
+      "writes": {
+        "xmm2": [
+          "use: mulss xmm2, xmm1"
+        ]
+      }
+    }
+  }
+}

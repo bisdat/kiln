@@ -1,4 +1,6 @@
 #nullable enable
+Kiln.ActionKind.Staff = 3 -> Kiln.ActionKind
+Kiln.ActionKind.Wand = 4 -> Kiln.ActionKind
 Kiln.AttributeFormat
 Kiln.AttributeFormat.MetersPerSecond = 8 -> Kiln.AttributeFormat
 Kiln.AttributeFormat.Milliseconds = 6 -> Kiln.AttributeFormat

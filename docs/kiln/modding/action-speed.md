@@ -33,7 +33,10 @@ That is all: no config sync, no hooks, no clean-up. When the mod unloads, its va
 | `ActionSpeed.Available`, `ActionSpeed.Status` | what works in this game, and why a part does not |
 
 - **Kinds:** `ActionKind.Melee` (light and heavy attacks, combos, recovery), `ActionKind.Bow` (bow draw and fire
-  durations and the shot; staffs and wands keep their timing), `ActionKind.Tool` (axe, pickaxe and the like).
+  durations and the shot), `ActionKind.Tool` (axe, pickaxe and the like), and since 0.2.0-dev.32.37 `ActionKind.Staff`
+  (a staff's cast: charge and fire durations after the game's own Quick Charge, and the cast animation) and
+  `ActionKind.Wand` (a wand's shot, its hold attack too). Casting speed from a mod attribute is one line per kind:
+  `ActionSpeed.Set(player, ActionKind.Staff, 1 + haste)`. Details: [combat.md](../services/combat.md), "Staffs and wands".
 - **Range:** a value is 0.5 to 10 (`ActionSpeed.Min`, `ActionSpeed.Max`). 1.0 is the game's timing. Anything else
   (and NaN or infinity) throws `ArgumentOutOfRangeException`.
 - **Several mods:** each mod keeps its own values; Kiln multiplies them and clamps the product to [0.5, 10]. Two mods

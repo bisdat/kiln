@@ -398,4 +398,5 @@ pub struct KilnAbilitiesApi {
     pub impact_track: Option<unsafe extern "C" fn(KilnOwner, *const KilnImpactTrack, *mut KilnHandle) -> KilnResult>,
     pub impact_untrack: Option<unsafe extern "C" fn(KilnHandle) -> KilnResult>,
     pub impact_notes: Option<unsafe extern "C" fn(*mut KilnImpactNote, u32, *mut u32) -> KilnResult>,
+    pub impact_self: Option<unsafe extern "C" fn(u32, *mut KilnEntity) -> KilnResult>,
 }
