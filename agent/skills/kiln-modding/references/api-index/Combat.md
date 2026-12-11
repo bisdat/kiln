@@ -87,7 +87,9 @@
 - `static IsInvulnerable(EntityId entity) -> bool` — Kiln god mode is on for the entity (`Combat.SetInvulnerable`, any mod).
 - `static IsSheltered(EntityId entity) -> bool` `0.2.34` — The player is sheltered now (`Combat.Shelter`, any mod).
 - `static Kill(EntityId target, EntityId attacker = default(EntityId), DamageOptions? options = null) -> Task<HitResult>` — Kills `target` with a hit of exactly its current health (a killing blow; kill credit for `attacker`).
+- `static OnCost(CostHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` on every usage cost the game reads (stamina, mana, fuel, special ability) for an action: it may...
 - `static OnDamageCalculated(DamageCalculationHandler handler, int priority = 0) -> IDisposable` `0.2.37` — Runs `handler` once for every hit that lands, with the parts the game's damage computation built it from...
+- `static OnRegen(RegenHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` on every regeneration step of health, stamina, mana and body heat: it may change the...
 - `static RaiseMaxHealth(EntityId entity, int atLeast) -> MaxHealthResult` `0.2.39` — Raises `entity`'s maximum health to at least `atLeast`, server side, through the game's own max-health modifier (the...
 - `static ReleaseMaxHealth(EntityId entity) -> MaxHealthResult` `0.2.39` — Ends the calling mod's `Combat.RaiseMaxHealth` of `entity`: its maximum falls back to another mod's raise or to its...
 - `static SetHealth(EntityId entity, int value) -> int` — Sets current health (clamped to 0..max) silently.
@@ -142,6 +144,28 @@ enum: Game, Kiln, Other
 - `Regeneration { get; init; } -> bool` — Natural regeneration reaches `EntityHealEvent`.
 - `RegenSeen { get; init; } -> ulong` — Natural regeneration events kiln.combat saw (see `EntityHealEvent`).
 - `RepeatHits { get; init; } -> ulong` — Held hits not reported because they repeat an impact on a target that the engine skips.
+
+## CostEvent `upcoming` — One usage cost as the game reads it (`Combat.OnCost`): who pays, from which pool, the game's amount, and the `CostEvent.Amount` the game pays or checks.
+- `Amount { get; set; } -> int` — What the game pays or checks: starts at `CostEvent.GameAmount`, or at what the handler before this one left.
+- `ConfigId { get; } -> uint` — The game's config id of the cost (the impactValues entry: ManaCost 0xaf236ece, StaminaCost 0x727d7f78, ...): what...
+- `Entity { get; } -> EntityId` — Who pays: the payer's entity on a payment; on a check, the player whose pools the game checks (among the world's...
+- `GameAmount { get; } -> int` — What the game read, in its own unit (whole points; ManaCost already times ManaCostMod).
+- `HasItem { get; } -> bool` — True when `CostEvent.Item` names the cost item.
+- `IsPayment { get; } -> bool` — True on the payment: the pool is lowered by `CostEvent.Amount` right after.
+- `Item { get; } -> ItemId` — The cost item on a payment (the spell a staff casts, the wand, an ability's cost item); default when the sequence...
+- `Resource { get; } -> CostResource` — The pool the cost takes from.
+
+## CostHandler `upcoming` — A handler of `Combat.OnCost`: reads one usage cost the game is about to pay or check and may change its `CostEvent.Amount`.
+- `Invoke(ref CostEvent cost) -> void`
+
+## CostResource `upcoming` — Which pool a usage cost takes from (`CostEvent.Resource`).
+enum: Other, Stamina, Mana, Fuel, FuelCharges, SpecialAbility
+
+## CostResources `upcoming` — The `CostResource` values and their names.
+Extension members (C# 14): call them on the receiver (`CostResource.X`), not on `CostResources`.
+- `static All { get; } -> IReadOnlyList<CostResource>` — Every cost resource.
+- `CostResource.DisplayName { get; } -> string`
+- `static DisplayNameOf(CostResource resource) -> string` — The resource's readable name ("Stamina", "Mana", "Special ability"); never null: a value outside the enum reads...
 
 ## DamageAmounts `0.2.37` — Read-only whole health points per damage type, after mitigation and handler edits.
 - `this[DamageType type] { get; } -> int` — Points of one type; 0 for a value outside the enum.
@@ -437,6 +461,25 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `Player { get; } -> EntityId` — The player that is alive again.
 - `Position { get; } -> WorldPosition` — Where the player is (metres).
 - `Step { get; } -> ulong` — The sim step the respawn was reported for.
+
+## RegenEvent `upcoming` — One step of a pool's regeneration (`Combat.OnRegen`): whose pool, the game's rate now, and the `RegenEvent.Rate` the game applies.
+- `DeltaSeconds { get; } -> float` — The step's length in seconds (the game multiplies `RegenEvent.Rate` by it).
+- `Entity { get; } -> EntityId` — Whose pool regenerates.
+- `GameRate { get; } -> float` — The game's rate this step, in points per second (the ramp, the pool's RechargeMod and the balancing factor included).
+- `Pool { get; } -> RegenPool` — Which pool.
+- `Rate { get; set; } -> float` — The rate the game applies this step, in points per second: starts at `RegenEvent.GameRate`, or at what the handler...
+
+## RegenHandler `upcoming` — A handler of `Combat.OnRegen`: reads one regeneration step and may change its `RegenEvent.Rate`.
+- `Invoke(ref RegenEvent step) -> void`
+
+## RegenPool `upcoming` — A pool the game regenerates (`RegenEvent.Pool`).
+enum: Health, Stamina, Mana, BodyHeat
+
+## RegenPools `upcoming` — The `RegenPool` values and their names.
+Extension members (C# 14): call them on the receiver (`RegenPool.X`), not on `RegenPools`.
+- `static All { get; } -> IReadOnlyList<RegenPool>` — Every pool `Combat.OnRegen` sees.
+- `RegenPool.DisplayName { get; } -> string`
+- `static DisplayNameOf(RegenPool pool) -> string` — The pool's readable name ("Health", "Body heat"); never null: a value outside the enum reads "Pool n".
 
 ## WeaponCategory `0.2.37` — One of the game's weapon classes, which the game calls weapon categories: one-handed swords, greatswords, daggers, bows and the others the game's data has...
 - `WeaponCategory()` — A class by the game's name of it (`"GreatSword"`).
