@@ -31,6 +31,37 @@ Host tests: `native/services/players/tests/character_name_test.cpp` and kiln-emf
 The native reader tests cover whole-character cuts, malformed UTF-8, controls, dependency failures and thread rules;
 managed wrappers were compiled, not run in a game. Joined-player behavior remains for the merged check.
 
+## Invisible players (0.2.0-dev.32.37)
+
+`Players.SetInvisible(player, true)` makes a player invisible to everyone, `false` lets go of the calling mod's hold;
+`Players.IsInvisible(player)` says whether any mod or status holds them so. A status block does the same with
+`"invisible": true` ([blocks.md](../modding/blocks.md#statuses)). Capability `players.invisible` (kiln.world and the
+game's reflection). Server world only (a dedicated server or a host); on a joined client the server decides.
+
+```csharp
+Players.SetInvisible(player, true);   // gone from sight, for every client
+// ...
+Players.SetInvisible(player, false);  // this mod's hold ends; visible again when no other mod or status holds them
+```
+
+It is the game's own invisibility, so every client sees it, one without Kiln too: Kiln writes the player's
+`Actor.defaultVisibleState` false, the game then sets the `Invisible` state every step and hides the player on every
+client (its replicated `Hide`). Not drawn: the body, the armour, the rings, the held weapon and shield, the VFX on the
+player; not played: their sounds. The player's **own** Kiln client draws them see-through so they can play (feature
+`ui.self_invisible`); a client without Kiln shows them nothing of themselves.
+
+| | |
+|---|---|
+| Holds | one per mod (calling `true` twice is one hold) and one per status; the player is invisible while any is held |
+| Ends | `SetInvisible(player, false)`; all of a mod's holds when it unloads; all holds on a player when they leave; a status's when it ends (its time, a removal, `breakOnAction`), at the holder's death, or when its mod unloads. Death does not end a mod's hold: that is the mod's choice |
+| Takes effect | at the next server step; other clients see it with the game's next update of that player |
+| Enemies | **not** affected: the game's AI does not read the state. For "enemies can't see you" add `Combat.Shelter(player)` (or a status's `"shelter": true`): enemies drop the player as a target, and no creature's hit lands |
+| Hits, movement | unchanged: the player's "invisible" colliders are their normal ones |
+| Name plate | still shown above the player for other players (the game draws it from its player list, not the body) |
+| Flight, mounts | Kiln's character flight keeps its pose (only the drawing is off); a mount is its own creature and stays visible |
+
+How it works and what was checked: `docs/re/player-state.md` "Invisible players".
+
 ## What you get
 
 `Player` (a record, as of the start of the current server-world step):

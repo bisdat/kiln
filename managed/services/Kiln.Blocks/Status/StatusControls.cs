@@ -8,6 +8,11 @@
 // A holder that dies, leaves (a player) or is gone from the world (unloaded, despawned) is let go even when no end signal comes: ids are reused.
 // A creature's stuns share one hold, let go when the last of them ends. Nothing subscribes until a block needs it, and the hurt event (which holds every hit
 // one step) only while a loaded status has a shield; it runs at EventPriority.Lowest, after the handlers that change or cancel a hit.
+// Since 0.2.0-dev.32.37 (More Spells' Greater Invisibility, K14), on a player holder, with the same start and end:
+//  - invisible: Players.SetInvisible's hold under the status's own key (the game's invisibility; docs/re/player-state.md "Invisible players");
+//  - shelter: a Combat.Shelter hold (no one's target);
+//  - breakOnAction: the status's buff is taken off when its holder attacks, casts or uses an item (PlayerActionEvent) or deals a hit (EntityDamagedEvent),
+//    from the second step after it started (the action that applied it does not count).
 namespace Kiln;
 
 internal static class StatusControls
@@ -19,7 +24,17 @@ internal static class StatusControls
     /// <param name="Types">The damage it absorbs; null: every type.</param>
     /// <param name="OnAbsorb">The program that runs OnAbsorb on whoever dealt the hit (its target variable is the configs' <see cref="EffectEmitter.CfgTarget"/>).</param>
     /// <param name="Stun">A creature that has it is held still.</param>
-    internal sealed record Spec(string Mod, string Status, int? Absorb, DamageType[]? Types, Guid? OnAbsorb, bool Stun);
+    internal sealed record Spec(string Mod, string Status, int? Absorb, DamageType[]? Types, Guid? OnAbsorb, bool Stun)
+    {
+        /// <summary>A player who has it is invisible (<see cref="StatusBlock.Invisible"/>).</summary>
+        public bool Invisible { get; init; }
+        /// <summary>A player who has it is sheltered (<see cref="StatusBlock.Shelter"/>).</summary>
+        public bool Shelter { get; init; }
+        /// <summary>It ends when its holder acts (<see cref="StatusBlock.BreakOnAction"/>).</summary>
+        public bool BreakOnAction { get; init; }
+        /// <summary>The status's buff, what a break takes off.</summary>
+        public Guid Buff { get; init; }
+    }
 
     /// <summary>One holder of one status, while it lasts.</summary>
     internal sealed class Held
@@ -27,6 +42,10 @@ internal static class StatusControls
         public int Pool;
         /// <summary>When it started, against the holder's other statuses: shields take a hit in the order they started.</summary>
         public long Order;
+        /// <summary>The step it started in (the service tick's): an action breaks it from two steps later.</summary>
+        public ulong Since;
+        /// <summary>A break asked the game to take it off.</summary>
+        public bool Breaking;
     }
 
     /// <summary>The signal tags of statuses: <c>0xB113....</c> (<see cref="SignalTags.Status"/>; 0xB10E until the 32.37 merge, which overlapped the
@@ -36,6 +55,9 @@ internal static class StatusControls
     /// <summary>Steps between checks that every holder is still in the world.</summary>
     internal const int PruneSteps = 120;
 
+    /// <summary>Steps after a status starts in which its holder's actions don't break it (breakOnAction): the action that applied it.</summary>
+    internal const ulong BreakGraceSteps = 2;
+
     private static readonly object Gate = new();
     private static readonly Dictionary<string, uint> Tags = new(StringComparer.Ordinal);
     private static readonly Dictionary<uint, Spec> Specs = new();
@@ -44,7 +66,9 @@ internal static class StatusControls
     private static readonly Dictionary<uint, ControlLeaseId> Holds = new();
     private static long _order;
     private static bool _leaseWatch;
-    private static IDisposable? _tick, _signals, _hurt, _deaths, _left;
+    private static IDisposable? _tick, _signals, _hurt, _deaths, _left, _actions, _dealt;
+    /// <summary>The Combat.Shelter hold of each player holder of a status with <c>shelter</c>.</summary>
+    private static readonly Dictionary<(uint Entity, uint Tag), IDisposable> Shelters = new();
 
     private static bool ServerSide => Client.IsDedicatedServer || Client.IsHosting;
 
@@ -59,6 +83,18 @@ internal static class StatusControls
 
     /// <summary>Tests: the game's long stun as a stun starts (Kiln.Combat by default).</summary>
     internal static Action<EntityId, Spec> LongStun { get; set; } = GameLongStun;
+
+    /// <summary>Tests: holds a player invisible under a key, or lets go (Kiln.Players by default).</summary>
+    internal static Action<EntityId, string, bool> Invisibility { get; set; } = GameInvisibility;
+
+    /// <summary>Tests: a player's Combat.Shelter hold; null when none was taken.</summary>
+    internal static Func<EntityId, Spec, IDisposable?> TakeShelter { get; set; } = GameShelter;
+
+    /// <summary>Tests: takes the status off its holder (Kiln.Abilities by default).</summary>
+    internal static Action<EntityId, Spec> TakeOff { get; set; } = GameTakeOff;
+
+    /// <summary>The key a status's invisibility is held under (one per status: two statuses hold a player each on their own).</summary>
+    internal static string InvisibleKey(uint tag) => $"status:{tag:x8}";
 
     /// <summary>The tag a status's program signals with: the same for the same mod and status, a clash takes the next one.</summary>
     public static uint TagOf(string mod, string key)
@@ -87,19 +123,22 @@ internal static class StatusControls
     internal static void Forget(string mod)
     {
         List<ControlLeaseId> release;
+        List<(uint Entity, uint Tag, Spec Spec)> ends = [];
         lock (Gate)
         {
-            var gone = Specs.Where(x => x.Value.Mod == mod).Select(x => x.Key).ToHashSet();
-            foreach (var t in gone) Specs.Remove(t);
+            var gone = Specs.Where(x => x.Value.Mod == mod).ToDictionary(x => x.Key, x => x.Value);
+            foreach (var t in gone.Keys) Specs.Remove(t);
             var entities = new HashSet<uint>();
-            foreach (var k in Holders.Keys.Where(k => gone.Contains(k.Tag)).ToList())
+            foreach (var k in Holders.Keys.Where(k => gone.ContainsKey(k.Tag)).ToList())
             {
                 Holders.Remove(k);
                 entities.Add(k.Entity);
+                ends.Add((k.Entity, k.Tag, gone[k.Tag]));
             }
             release = Unwanted(entities);
         }
         foreach (var l in release) Release(l);
+        EndExtras(ends);
     }
 
     /// <summary>For tests: what the runtime holds for an entity's status.</summary>
@@ -131,8 +170,8 @@ internal static class StatusControls
             if (Specs.Count == 0)
             {
                 // nothing loaded asks for it: no handler stays, and no hit is held for a shield that isn't there
-                foreach (var d in new[] { _signals, _hurt, _deaths, _left }) if (d != null) off.Add(d);
-                _signals = _hurt = _deaths = _left = null;
+                foreach (var d in new[] { _signals, _hurt, _deaths, _left, _actions, _dealt }) if (d != null) off.Add(d);
+                _signals = _hurt = _deaths = _left = _actions = _dealt = null;
                 prune = false;
             }
             else
@@ -145,6 +184,16 @@ internal static class StatusControls
                 {
                     off.Add(_hurt);
                     _hurt = null;
+                }
+                if (Specs.Values.Any(s => s.BreakOnAction))
+                {
+                    _actions ??= Events.On<PlayerActionEvent>(OnAction, EventPriority.Monitor);
+                    _dealt ??= Events.On<EntityDamagedEvent>(OnDealt, EventPriority.Monitor);
+                }
+                else
+                {
+                    foreach (var d in new[] { _actions, _dealt }) if (d != null) off.Add(d);
+                    _actions = _dealt = null;
                 }
                 prune = Holders.Count > 0 && step % PruneSteps == 6;
             }
@@ -167,12 +216,31 @@ internal static class StatusControls
     {
         if (entity.IsNone) return;
         ControlLeaseId? release = null;
+        List<(uint Entity, uint Tag, Spec Spec)> ends = [];
         lock (Gate)
         {
-            foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList()) Holders.Remove(k);
+            foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList())
+            {
+                Holders.Remove(k);
+                if (Specs.TryGetValue(k.Tag, out var spec)) ends.Add((k.Entity, k.Tag, spec));
+            }
             if (Holds.Remove(entity.Value, out var l)) release = l;
         }
         if (release is { } lease) Release(lease);
+        EndExtras(ends);
+    }
+
+    // What a status held on a player beside its pool and stun (invisibility, shelter) ends with it. Outside Gate: Kiln.Players and Kiln.Combat take their own locks.
+    private static void EndExtras(List<(uint Entity, uint Tag, Spec Spec)> ends)
+    {
+        foreach (var (entity, tag, spec) in ends)
+        {
+            if (spec.Invisible) Invisibility(new EntityId(entity), InvisibleKey(tag), false);
+            IDisposable? shelter = null;
+            lock (Gate)
+                if (Shelters.Remove((entity, tag), out var s)) shelter = s;
+            shelter?.Dispose();
+        }
     }
 
     // The holds of these entities that no running stun wants any more, taken out of Holds (under Gate).
@@ -212,10 +280,115 @@ internal static class StatusControls
                 if (!Holders.TryGetValue((holder.Value, tag), out var held))
                     Holders[(holder.Value, tag)] = held = new Held { Order = ++_order };
                 held.Pool = spec.Absorb ?? 0;
+                held.Since = ServiceTick.Step;
+                held.Breaking = false;
             }
         }
         if (release != null) foreach (var l in release) Release(l);
-        if (!ended && spec.Stun) Stun(holder, spec);
+        if (ended)
+        {
+            EndExtras([(holder.Value, tag, spec)]);
+            return;
+        }
+        if (spec.Stun) Stun(holder, spec);
+        if (holder.IsPlayer) StartExtras(holder, tag, spec);
+    }
+
+    // A player holder of an invisible or sheltering status: the holds start (a start while it runs keeps the ones in place).
+    private static void StartExtras(EntityId holder, uint tag, Spec spec)
+    {
+        if (spec.Invisible)
+        {
+            try
+            {
+                Invisibility(holder, InvisibleKey(tag), true);
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
+            {
+                BlocksBridge.Log(LogLevel.Warn, $"blocks: {spec.Mod}: status {spec.Status}: {holder} is not made invisible: {e.Message}");
+            }
+        }
+        if (!spec.Shelter) return;
+        lock (Gate)
+            if (Shelters.ContainsKey((holder.Value, tag))) return;
+        if (TakeShelter(holder, spec) is not { } hold) return;
+        bool keep;
+        lock (Gate)
+        {
+            // the status may have ended while the hold was taken
+            keep = Holders.ContainsKey((holder.Value, tag)) && !Shelters.ContainsKey((holder.Value, tag));
+            if (keep) Shelters[(holder.Value, tag)] = hold;
+        }
+        if (!keep) hold.Dispose();
+    }
+
+    private static void GameInvisibility(EntityId player, string key, bool invisible) => Players.SetInvisibleBy(key, player, invisible);
+
+    private static IDisposable? GameShelter(EntityId player, Spec spec)
+    {
+        try
+        {
+            return Combat.Shelter(player);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: {spec.Mod}: status {spec.Status}: {player} is not sheltered: {e.Message}");
+            return null;
+        }
+    }
+
+    // ---- breakOnAction ----
+
+    /// <summary>The game's actions that break a status with breakOnAction: attacks, casts and item use (primary, heavy, secondary) and the special ability.</summary>
+    internal static bool Breaks(PlayerStateId trigger) => trigger is PlayerStateId.ActionPrimary or PlayerStateId.ActionPrimary_Tap or
+        PlayerStateId.ActionPrimary_Hold or PlayerStateId.ActionHeavy or PlayerStateId.ActionSecondary or PlayerStateId.ActionSpecialAbility;
+
+    internal static void OnAction(PlayerActionEvent e)
+    {
+        if (e.Canceled || !Breaks(e.Trigger)) return;
+        Break(e.Player.Entity);
+    }
+
+    internal static void OnDealt(EntityDamagedEvent e)
+    {
+        var by = e.OwnerPlayer.IsNone ? e.Attacker : e.OwnerPlayer;
+        if (by.IsNone || by == e.Target || by == e.RootTarget || e.Amount <= 0) return;
+        Break(by);
+    }
+
+    // Takes off every breakOnAction status of the holder that started two steps ago or more (once per start).
+    private static void Break(EntityId holder)
+    {
+        if (holder.IsNone) return;
+        List<Spec>? off = null;
+        lock (Gate)
+        {
+            var now = ServiceTick.Step;
+            foreach (var (key, held) in Holders)
+            {
+                if (key.Entity != holder.Value || held.Breaking || now < held.Since + BreakGraceSteps) continue;
+                if (!Specs.TryGetValue(key.Tag, out var spec) || !spec.BreakOnAction) continue;
+                held.Breaking = true;
+                (off ??= []).Add(spec);
+            }
+        }
+        if (off != null) foreach (var spec in off) TakeOff(holder, spec);
+    }
+
+    private static void GameTakeOff(EntityId holder, Spec spec)
+    {
+        try
+        {
+            var t = Abilities.RemoveBuff(holder, spec.Buff);
+            t.ContinueWith(r =>
+            {
+                if (r.IsFaulted) BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: not taken off {holder}: {r.Exception?.GetBaseException().Message}");
+            }, TaskScheduler.Default);
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: not taken off {holder}: {e.Message}");
+        }
     }
 
     // A creature (not a player: the game has no hold for a player's input yet, and its status roots it) stands still: the game's long stun now, the hold from when its

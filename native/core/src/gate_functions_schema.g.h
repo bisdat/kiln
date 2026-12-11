@@ -403,6 +403,12 @@ inline constexpr KilnSigArg kParams_Render_OutlineSetGroups[] = {
     {{"groups", 6}, KILN_SIG_PTR, 8u},
 };
 
+inline constexpr KilnSigArg kParams_Render_OutlineSetTransparency[] = {
+    {{"renderer", 8}, KILN_SIG_PTR, 8u},
+    {{"handles", 7}, KILN_SIG_PTR, 8u},
+    {{"values", 6}, KILN_SIG_PTR, 8u},
+};
+
 inline constexpr KilnSigArg kParams_Render_OutlineInstance[] = {
     {{"renderer", 8}, KILN_SIG_PTR, 8u},
     {{"handle", 6}, KILN_SIG_U32, 4u},
@@ -3581,6 +3587,7 @@ inline constexpr FuncDesc kFunctions[] = {
     {"ui.bindImage", "UI Bind Image", "ui/BindImage", "ui.native_images", 0x0036003au, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_RENDER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"ui.imageUnregister", "UI Image Unregister", "ui/UiImageUnregister", "ui.native_images", 0x0036003bu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"render.outlineSetGroups", "Outline Set Groups", "outline/SetGroups", "ui.world_outline", 0x0036003cu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
+    {"render.outlineSetTransparency", "Outline Set Transparency", "outline/SetTransparency", "ui.self_invisible", 0x0036024au, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"render.outlineInstance", "Outline Instance Lookup", "outline/Instance", "", 0x0036003du, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_CLIENT_MAIN, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 3u, 0u, KILN_SIG_PTR, 8u, false, nullptr, 0u},
     {"render.passDeclareUse", "Render Pass Declare Resource Use", "upscale/client.DeclareUse", "ui.world_faces.depth", 0x0036003eu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_RENDER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 4u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"render.passFlushBarriers", "Render Pass Flush Barriers", "upscale/client.FlushBarriers", "", 0x0036003fu, KILN_GF_SIDE_CLIENT, KILN_GF_THREAD_RENDER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_CALL, 2u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
@@ -4171,6 +4178,7 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 3u, kParams_Ui_BindImage, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 2u, kParams_Ui_ImageUnregister, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 3u, kParams_Render_OutlineSetGroups, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 3u, kParams_Render_OutlineSetTransparency, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 3u, kParams_Render_OutlineInstance, KILN_SIG_PTR, 8u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 4u, kParams_Render_PassDeclareUse, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 2u, kParams_Render_PassFlushBarriers, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},

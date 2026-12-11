@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -2079,6 +2079,38 @@
         },
         {
           "name": "groups",
+          "type": "constOpaquePtr",
+          "reg": "r8"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "id": "render.outlineSetTransparency",
+      "displayName": "Outline Set Transparency",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "outline/SetTransparency",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "ui.self_invisible",
+      "doc": "Sets the see-through amount (0 opaque) of a span of render model instance handles, as the game's camera fade of props does; Kiln's self view of an invisible player.",
+      "params": [
+        {
+          "name": "renderer",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "handles",
+          "type": "constOpaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "values",
           "type": "constOpaquePtr",
           "reg": "r8"
         }

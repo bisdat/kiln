@@ -76,6 +76,74 @@ inline CallResult<void> invoke_for_test(void* renderer, const void* handles, con
 
 }  // namespace render::outlineSetGroups
 
+namespace render::outlineSetTransparency {
+
+inline constexpr const char* kId = "render.outlineSetTransparency";
+inline constexpr uint32_t kStableId = 0x0036024au;
+inline constexpr const char* kSymbol = "outline/SetTransparency";
+inline constexpr uint32_t kSide = KILN_GF_SIDE_CLIENT;
+inline constexpr uint32_t kThread = KILN_GF_THREAD_CLIENT_MAIN;
+inline constexpr uint32_t kModes = KILN_GF_MODE_CALL;
+inline constexpr uint32_t kStability = KILN_GF_STABILITY_INTERNAL;
+
+inline bool is_resolved(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::is_resolved(kStableId, api);
+}
+inline uintptr_t address(const KilnGateFunctionsApi* api = bound()) noexcept {
+    return kiln::gate::functions::address_of(kStableId, api);
+}
+
+struct Event {
+    void* const renderer;
+    const void* const handles;
+    const void* const values;
+    uintptr_t caller() const noexcept { return caller_; }
+    bool cancelled() const noexcept { return (flags_ & KILN_GF_CALL_CANCELLED) != 0; }
+    explicit Event(const KilnGameFuncCall* kiln_call_) noexcept
+        : renderer(detail::read_arg<void*, 0>(kiln_call_->frame)), handles(detail::read_arg<const void*, 1>(kiln_call_->frame)), values(detail::read_arg<const void*, 2>(kiln_call_->frame)), caller_(kiln_call_->caller), flags_(kiln_call_->flags) {}
+
+private:
+    uintptr_t caller_;
+    uint32_t flags_;
+};
+
+inline CallResult<void> call(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* renderer, const void* handles, const void* values) noexcept {
+    return detail::call_impl<void, 0, true>(kiln_api_, kiln_owner_, kStableId, std::index_sequence<0, 1, 2>{}, renderer, handles, values);
+}
+inline CallResult<void> call(KilnOwner kiln_owner_, void* renderer, const void* handles, const void* values) noexcept {
+    return call(bound(), kiln_owner_, renderer, handles, values);
+}
+inline CallResult<void> call_unhooked(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, void* renderer, const void* handles, const void* values) noexcept {
+    return detail::call_ex_impl<void, 0, true>(kiln_api_, kiln_owner_, kStableId, 0, KILN_GF_CALL_EX_BYPASS_ALL, std::index_sequence<0, 1, 2>{}, renderer, handles, values);
+}
+inline CallResult<void> call_unhooked(KilnOwner kiln_owner_, void* renderer, const void* handles, const void* values) noexcept {
+    return call_unhooked(bound(), kiln_owner_, renderer, handles, values);
+}
+inline CallResult<void> call_downstream(const KilnGateFunctionsApi* kiln_api_, KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* renderer, const void* handles, const void* values) noexcept {
+    return detail::call_ex_impl<void, 0, true>(kiln_api_, kiln_owner_, kStableId, kiln_below_priority_, KILN_GF_CALL_EX_DOWNSTREAM, std::index_sequence<0, 1, 2>{}, renderer, handles, values);
+}
+inline CallResult<void> call_downstream(KilnOwner kiln_owner_, int32_t kiln_below_priority_, void* renderer, const void* handles, const void* values) noexcept {
+    return call_downstream(bound(), kiln_owner_, kiln_below_priority_, renderer, handles, values);
+}
+
+template <typename Fn> requires std::invocable<Fn&, void*, const void*, const void*>
+inline ScopedFake set_fake(const KilnGateFunctionsApi* api, Fn&& fn) {
+    return detail::set_fake_impl<void>(api, kStableId, detail::TypeList<void*, const void*, const void*>{}, std::index_sequence<0, 1, 2>{}, std::forward<Fn>(fn));
+}
+template <typename Fn> requires std::invocable<Fn&, void*, const void*, const void*>
+inline ScopedFake set_fake(Fn&& fn) {
+    return set_fake(bound(), std::forward<Fn>(fn));
+}
+
+inline CallResult<void> invoke_for_test(const KilnGateFunctionsApi* kiln_api_, void* renderer, const void* handles, const void* values, uintptr_t kiln_caller_ = 0) noexcept {
+    return detail::invoke_test_impl<void, 0>(kiln_api_, kStableId, kiln_caller_, std::index_sequence<0, 1, 2>{}, renderer, handles, values);
+}
+inline CallResult<void> invoke_for_test(void* renderer, const void* handles, const void* values, uintptr_t kiln_caller_ = 0) noexcept {
+    return invoke_for_test(bound(), renderer, handles, values, kiln_caller_);
+}
+
+}  // namespace render::outlineSetTransparency
+
 namespace render::outlineInstance {
 
 inline constexpr const char* kId = "render.outlineInstance";

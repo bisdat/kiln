@@ -59,6 +59,7 @@ internal static unsafe class PlayersCaps
         PlayerAim.ReportCapability();  // players.aim (kiln.playerstate's aim functions)
         JumpNative.ReportCapability();  // players.jump_selection: installed, not just a resolved signature
         Players.ReportCharacterNameCapability();
+        Players.ReportInvisibleCapability();  // players.invisible (0.2.0-dev.32.37): kiln.world and the game's reflection
         var players = Players.TableHere;
         if (!players) ServiceCaps.LowerFeatures(Service, Features);
         if (!global::Kiln.Progression.TableHere) ServiceCaps.LowerFeatures(Progression, ProgressionFeatures);

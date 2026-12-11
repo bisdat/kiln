@@ -408,6 +408,37 @@
       "confidence": "checked",
       "note": "reads the one-byte bool PlayerInput.fromClientIsReadyForGameplay of each in-game player's entity (the game's reflection by name, width checked) in the server world's Pre; nothing is written"
     },
+    "players.invisible": {
+      "kind": "managed-row",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "Kiln.Players",
+      "class": 3,
+      "inputs": {
+        "capabilities": [
+          "kiln.world"
+        ]
+      },
+      "writes": [
+        {
+          "what": "a held player's Actor.defaultVisibleState (0 while held, 1 again after) and the Invisible bit of Actor.currentState cleared when it ends",
+          "at": "managed/services/Kiln.Players/PlayerInvisible.cs:266"
+        }
+      ],
+      "api": [
+        "Players.SetInvisible",
+        "Players.IsInvisible",
+        "StatusBlock.Invisible"
+      ],
+      "evidence": [
+        "managed/services/Kiln.Players/PlayerInvisible.cs:24",
+        "managed/services/Kiln.Players/PlayerInvisible.cs:95"
+      ],
+      "confidence": "guess",
+      "note": "the game's own invisibility (actor_simulation_start sets Invisible while defaultVisibleState is false; actor_hide's Hide replicates to every client); layout from kiln.types; not run in a game yet"
+    },
     "players.bans": {
       "kind": "managed-row",
       "sides": [

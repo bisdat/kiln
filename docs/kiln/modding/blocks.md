@@ -213,6 +213,22 @@ root with a haste add up: `move-speed` -1 plus +0.5 is still no moving, plus +2 
 `Flinch = Flinch.LongStun` (`"flinch": "longStun"`; also `boss`, `trapStun`, `throwIntoAir`) is the game's own hit reaction, with
 no damage a stun that hurts nothing.
 
+**Invisible, shelter, break on action** (since 0.2.0-dev.32.37). `Invisible = true` (`"invisible": true`) makes a player who
+has it invisible while it lasts: the game's own invisibility (`Players.SetInvisible`, [players.md](../services/players.md#invisible-players-020-dev3237)),
+so every client draws nothing of them, a game without Kiln too: body, armour, held weapon, the VFX on them, their sounds. Their own
+Kiln client draws them see-through so they can play. It is only the look: enemies still see them. `Shelter = true`
+(`"shelter": true`) is the enemy side: the player is no one's target while it lasts (`Combat.Shelter`: enemies let go of them,
+and no creature's hit or debuff lands on them). The two are apart on purpose: a cloak that only hides, or a calm zone that only
+shelters. Both end with the status, at the holder's death or leaving, and when the mod unloads; a creature that has the status is
+not touched. `BreakOnAction = true` (`"breakOnAction": true`) takes the status off as soon as its holder acts: a player attacks,
+casts or uses an item (the game's primary, heavy and secondary actions) or their special ability, or the holder deals a hit that
+takes health. Moving, jumping, dodging, gliding and interacting don't break it, nor does the action that applied it. It is taken
+off as `Abilities.RemoveBuff` does, so `OnExpire` runs. Not yet: the name plate over an invisible player still shows for others.
+
+```json
+"vanish": { "name": "Vanish", "kind": "buff", "seconds": 10, "invisible": true, "shelter": true, "breakOnAction": true }
+```
+
 ## Spells
 `Cast` (`ManaCost`, `StaminaCost`, `Charges`, `Animation`, `ReleaseAt`), `Delivery`, `OnCast`, `Level`, `MaxCharges`, `Recipe`, `Description` (yours or none: never the text of the game spell it starts from). A cast takes its costs and `Charges` from the stack: 1 by default, 0 for a spell that is never used up. The tooltip's rows follow from the spell: mana, stamina, charge time, the first status's time, the first area's radius.
 

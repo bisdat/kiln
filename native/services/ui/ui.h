@@ -491,6 +491,8 @@ const void* render_table();            // the KilnRenderApi
 
 // ---- outline.cpp (kiln.render v2's outlines: the game's highlight on an entity's model; outline_core.h) ----
 bool outline_init();                   // plugin main: what sigdb found (feature ui.world_outline); nothing is hooked here
+// self_invisible.cpp (0.2.0-dev.32.37): the local player's own body drawn see-through while the server holds it invisible
+bool self_invisible_init();            // plugin main: feature ui.self_invisible; the client Pre wraps only when needed
 KilnResult KILN_CALL outline_add(KilnOwner owner, KilnEntity entity, const KilnRenderOutline* opts, KilnHandle* out);
 KilnResult KILN_CALL outline_info(KilnHandle handle, KilnRenderOutlineInfo* out);
 KilnResult KILN_CALL outline_remove(KilnHandle handle);

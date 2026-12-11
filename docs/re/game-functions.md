@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.15, experimental (KILNX035)
+- Version: 0.1.16, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -76,6 +76,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.bindImage` | UI Bind Image | client | render | internal | call | `ui.native_images` | `ui/BindImage` | - |
 | `ui.imageUnregister` | UI Image Unregister | client | clientMain | internal | call | `ui.native_images` | `ui/UiImageUnregister` | - |
 | `render.outlineSetGroups` | Outline Set Groups | client | clientMain | internal | call | `ui.world_outline` | `outline/SetGroups` | - |
+| `render.outlineSetTransparency` | Outline Set Transparency | client | clientMain | internal | call | `ui.self_invisible` | `outline/SetTransparency` | - |
 | `render.outlineInstance` | Outline Instance Lookup | client | clientMain | internal | call | `-` | `outline/Instance` | - |
 | `render.passDeclareUse` | Render Pass Declare Resource Use | client | render | internal | call | `ui.world_faces.depth` | `upscale/client.DeclareUse` | - |
 | `render.passFlushBarriers` | Render Pass Flush Barriers | client | render | internal | call | `-` | `upscale/client.FlushBarriers` | - |
@@ -1248,6 +1249,16 @@ Assigns highlight outline group indices to a span of render model instance handl
 - Symbol: `outline/SetGroups` (client, clientMain, win64)
 - Stability: internal; capability: `ui.world_outline`
 - Parameters: renderer: opaquePtr (rcx), handles: constOpaquePtr (rdx), groups: constOpaquePtr (r8)
+- Returns: `void`
+
+### `render.outlineSetTransparency`
+
+Sets the see-through amount (0 opaque) of a span of render model instance handles, as the game's camera fade of props does; Kiln's self view of an invisible player.
+
+- Stable id: `0x0036024a`
+- Symbol: `outline/SetTransparency` (client, clientMain, win64)
+- Stability: internal; capability: `ui.self_invisible`
+- Parameters: renderer: opaquePtr (rcx), handles: constOpaquePtr (rdx), values: constOpaquePtr (r8)
 - Returns: `void`
 
 ### `render.outlineInstance`

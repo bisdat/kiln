@@ -8859,7 +8859,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.15",
+      "version": "0.1.16",
       "since": "0.1.0",
       "history": [
         {
@@ -8909,6 +8909,9 @@
         },
         {
           "version": "0.1.15"
+        },
+        {
+          "version": "0.1.16"
         }
       ],
       "fields": {
@@ -24575,6 +24578,28 @@
             "costItem:opaquePtr@rcx",
             "event:opaquePtr@rdx",
             "iterator:opaquePtr@r8"
+          ],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": []
+        },
+        "render.outlineSetTransparency": {
+          "id": 586,
+          "since": "0.1.16",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "outline/SetTransparency",
+          "modes": [
+            "call"
+          ],
+          "taps": [],
+          "thread": "clientMain",
+          "params": [
+            "renderer:opaquePtr@rcx",
+            "handles:constOpaquePtr@rdx",
+            "values:constOpaquePtr@r8"
           ],
           "returns": "void",
           "returnSize": 0,
