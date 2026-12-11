@@ -6,13 +6,14 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as api from "../api/commands";
-import type { ModKind } from "../api/commands";
+import type { LibraryRef, ModKind } from "../api/commands";
 import { useGame, useGameStatus, useNexusEnabled, useSettings } from "../api/hooks";
 import * as nx from "../api/nexus";
 import * as up from "../api/updates";
 import type { CheckReport, ModUpdateStatus, UpdatesRequest, UpdatesSpec } from "../api/updates";
 import { Badge, Banner, Button, Field, KeyValue, Modal, Select, Skeleton, TextInput, errorText, fmtAgo, toast, useTasks } from "../ui";
 import { t, useT } from "../i18n";
+import { CrucibleUpdateModal } from "./CrucibleUpdate";
 
 const inFlight = new Map<string, Promise<CheckReport>>();
 
@@ -149,12 +150,23 @@ export function watchLibrary(qc: QueryClient, run: () => unknown = () => {
 }
 
 /** A mod row's update notice, in the row's note line. An update is a link to its page (the browser opens it; nothing
- *  is downloaded); a check that could not tell is words only, and never says "up to date". */
-export function UpdateBadge({ status, installed }: { status: ModUpdateStatus | undefined; installed?: string }) {
+ *  is downloaded); a check that could not tell is words only, and never says "up to date". An update a Crucible pack
+ *  offers (a mod with no source of its own) opens its dialog instead: where it comes from, and Install. `onUse`: switch
+ *  the row's profile to a version the dialog installed. */
+export function UpdateBadge({ status, installed, onUse }: { status: ModUpdateStatus | undefined; installed?: string; onUse?: (ref: LibraryRef) => void }) {
   const t = useT();
+  const [crucible, setCrucible] = useState(false);
   if (!noticeable(status, installed)) return null;
   const w = up.updateWords(status);
   const url = up.pageOf(status);
+  const pack = up.crucibleOf(status);
+  if (pack && up.hasUpdate(status) && rowOffered(status, installed)) {
+    return (<>
+      <button type="button" className="k-link k-mod-update" data-crucible-badge title={t("updates.crucible.badgeTip", { detail: w.detail, from: up.crucibleFromWords(pack) })}
+        aria-label={t("updates.crucible.badgeAria", { word: w.word, name: status.name })} onClick={() => setCrucible(true)}>{w.word}</button>
+      {crucible && <CrucibleUpdateModal status={status} onClose={() => setCrucible(false)} onUse={onUse} />}
+    </>);
+  }
   if (!up.hasUpdate(status) || !rowOffered(status, installed) || !url) return <span className="k-tone-idle k-mod-update" title={w.detail}>{status.state === "unknown" ? (status.stale ? t("shell.modUpdates.stale") : t("shell.modUpdates.unknown")) : w.word}</span>;
   return (
     <button type="button" className="k-link k-mod-update" title={t("shell.modUpdates.badgeTip", { detail: w.detail })} aria-label={t("shell.modUpdates.badgeAria", { word: w.word, name: status.name })}
@@ -189,9 +201,9 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   useEffect(() => {
-    // a fresh dialog for each mod: the form starts from the source it has
+    // a fresh dialog for each mod: the form starts from the source it has (a Crucible pack is no source of its own)
     const src = status?.source;
-    setProvider(src?.provider ?? "github");
+    setProvider(src?.provider === "nexus" ? "nexus" : "github");
     setRepository(src?.provider === "github" ? src.destination : "");
     const nx = src?.provider === "nexus" ? src.destination.split("/") : [];
     setModId(nx[1] ?? ""); setFileChainId(nx[2] ?? "");
@@ -238,7 +250,7 @@ export function UpdateSourceModal({ target, onClose }: { target: { kind: ModKind
             [t("shell.modUpdates.state"), <span key="s"><Badge tone={words.tone}>{words.word}</Badge> <span className="k-hint">{words.detail}</span></span>],
             [t("shell.modUpdates.installed"), status.installedVersion],
             status.candidateVersion && [t("shell.modUpdates.published"), status.candidateVersion],
-            [t("shell.modUpdates.source"), status.source ? t("shell.modUpdates.sourceValue", {
+            [t("shell.modUpdates.source"), status.source?.provider === "crucible" ? (status.source.crucible ? up.crucibleFromWords(status.source.crucible) : status.source.destination) : status.source ? t("shell.modUpdates.sourceValue", {
               provider: status.source.provider === "github" ? "GitHub" : "Nexus Mods",
               destination: status.source.destination,
               origin: status.source.origin === "manual" ? t("shell.modUpdates.originManual") : status.source.origin === "receipt" ? t("shell.modUpdates.originReceipt") : t("shell.modUpdates.originManifest"),

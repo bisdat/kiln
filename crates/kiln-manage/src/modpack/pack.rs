@@ -1006,7 +1006,7 @@ fn home_dirs() -> Vec<String> {
 }
 
 /// The text a captured override carries.
-fn capture(config_dir: &Path, spec: &OverrideSpec, notes: &mut Vec<String>) -> Result<(OverrideMode, Vec<u8>)> {
+pub(crate) fn capture(config_dir: &Path, spec: &OverrideSpec, notes: &mut Vec<String>) -> Result<(OverrideMode, Vec<u8>)> {
     if !override_path_ok(&spec.path) {
         return Err(Error::invalid(format!("{}: only settings files below the config folder can be overrides (not .schema/, not native.json)", spec.path)));
     }
@@ -1150,8 +1150,17 @@ enum Src {
 /// input gives the same bytes. Writes `<out_dir>/<id>-<version>.kilnpack` and checks it with [`read`].
 #[cfg(feature = "zip")]
 pub fn build(dirs: &DataDirs, req: &BuildRequest, out_dir: &Path, progress: &mut dyn Progress) -> Result<BuiltPack> {
-    use std::io::Write;
     let profile = crate::profile::get(dirs, &req.profile)?;
+    let config_dir = dirs.profile(&profile.id).join("config");
+    build_from(dirs, &profile, &config_dir, req, out_dir, progress)
+}
+
+/// [`build`] from a profile that need not be saved (0.2.0-dev.32.37: a server's mods for its players' pack,
+/// `server::players_pack`), its overrides captured from `config_dir`. `req.profile` is not read.
+#[cfg(feature = "zip")]
+pub fn build_from(dirs: &DataDirs, profile: &crate::profile::Profile, config_dir: &Path, req: &BuildRequest, out_dir: &Path, progress: &mut dyn Progress)
+    -> Result<BuiltPack> {
+    use std::io::Write;
     let name = req.name.clone().unwrap_or_else(|| profile.name.clone()).trim().to_string();
     let id = req.id.clone().unwrap_or_else(|| crate::profile::id_from_name(&name));
     let mut notes = Vec::new();
@@ -1282,10 +1291,9 @@ pub fn build(dirs: &DataDirs, req: &BuildRequest, out_dir: &Path, progress: &mut
         index.layer = Some(PackLayer { id: index.layer_id(), version: index.version.clone(), path: LAYER_PATH.into(), hash, file: None });
     }
     // overrides
-    let config_dir = dirs.profile(&profile.id).join("config");
     let mut total_override = 0u64;
     for spec in &req.overrides {
-        let (mode, bytes) = capture(&config_dir, spec, &mut notes)?;
+        let (mode, bytes) = capture(config_dir, spec, &mut notes)?;
         total_override += bytes.len() as u64;
         if bytes.len() as u64 > MAX_OVERRIDE || total_override > MAX_OVERRIDES {
             return Err(err(ErrorCode::Refused, "overrides: 64 KiB a file, 1 MiB in all"));
@@ -1351,6 +1359,13 @@ pub fn build(dirs: &DataDirs, req: &BuildRequest, out_dir: &Path, progress: &mut
 #[cfg(not(feature = "zip"))]
 pub fn build(dirs: &DataDirs, req: &BuildRequest, out_dir: &Path, progress: &mut dyn Progress) -> Result<BuiltPack> {
     let _ = (dirs, req, out_dir, progress);
+    Err(err(ErrorCode::Unsupported, "kiln-manage was built without the zip feature"))
+}
+
+#[cfg(not(feature = "zip"))]
+pub fn build_from(dirs: &DataDirs, profile: &crate::profile::Profile, config_dir: &Path, req: &BuildRequest, out_dir: &Path, progress: &mut dyn Progress)
+    -> Result<BuiltPack> {
+    let _ = (dirs, profile, config_dir, req, out_dir, progress);
     Err(err(ErrorCode::Unsupported, "kiln-manage was built without the zip feature"))
 }
 

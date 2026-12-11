@@ -28,6 +28,7 @@ import { PICK, PackSection, useServerDrop } from "./ServerModsDrop";
 import { packSections } from "./serverAddMods";
 import { sk, useServer } from "./serverApi";
 import { RentedLinkDialog, TrustCard } from "./RentedLink";
+import { WorldResetCardView } from "../../admin/pages/WorldResetCard";
 import {
   changeCounts, changePath, kilnOffer, needsSecret, needsStopped, rentedApply, rentedBackups, rentedDiscard, rentedDropPlan, rentedGet, rentedKilnPlan,
   rentedPlan, rentedSecret, rentedStatus, rentedTrust, rk, trustOf, unreachable,
@@ -439,6 +440,9 @@ export default function RentedServer({ id }: { id: string }) {
             </Card>
           </>
         )}
+        {/* (0.2.0-dev.32.37) Reset world: the game host's panel does it (the launcher writes only kiln/ and mods/ there) */}
+        <WorldResetCardView reset={{ kind: "rented", name, running: false, busy: false, reset: async () => false,
+          openPanel: spec?.panelUrl ? () => void api.appOpenUrl(spec.panelUrl!) : undefined }} />
       </div>
       {plan && <PlanReview plan={plan} busy={writing} onWrite={() => void write()} onCancel={() => void cancel()} />}
       {drop && <DropReview plan={drop} onCancel={() => setDrop(null)} onNext={() => {

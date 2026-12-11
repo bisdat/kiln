@@ -32,6 +32,7 @@ import { RemoteAddNote, ServerAddDialog, ServerDropVeil, pickMods, useServerDrop
 import { isRemote } from "./serverAddMods";
 import { WEB_PANEL_MOD_IDS } from "./webPanelMod";
 import { copyText, openServerPath } from "./ServerFolder";
+import { CrucibleCodeButton, ServerCrucibleCode } from "./ServerCrucibleCode";
 import { AskHost, DragChip, EffectBadges, LibraryPane, MatchDialog, PaneDrop, VersionDialog, useModDrag, type DragLoad, type PaneName } from "./ServerModsPanes";
 import { addToServer, applyMatch, removeFromServer, switchMod, type ModsServer } from "./serverModsFlows";
 import {
@@ -96,6 +97,7 @@ function ModsView({ id, live, liveError, ops }: { id: string; live: KilnMod[] | 
   const [libPicked, setLibPicked] = useState<Set<string>>(new Set());
   const [version, setVersion] = useState<{ title: string; name: string; choices: { version: LibraryVersion; current: boolean }[]; onPick: (v: LibraryVersion) => void } | null>(null);
   const [matching, setMatching] = useState(false);
+  const [coding, setCoding] = useState(false);
   const [busy, setBusy] = useState(false);
   const srv = useServer(id);
   const st = useServerStatus(id);
@@ -108,7 +110,7 @@ function ModsView({ id, live, liveError, ops }: { id: string; live: KilnMod[] | 
     if (remote) toast.info(t("servers.addMods.remoteTitle"), t("servers.addMods.remote", { host: srv.data?.remote?.host ?? "?" }));
     else if (paths.length) setAdding(paths);
   };
-  const drop = useServerDrop(take, !adding && !version && !matching);
+  const drop = useServerDrop(take, !adding && !version && !matching && !coding);
   const kilnwarden = !!live?.some((m) => (WEB_PANEL_MOD_IDS as readonly string[]).includes(m.id) && m.state === "Loaded");
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [];
@@ -249,7 +251,7 @@ function ModsView({ id, live, liveError, ops }: { id: string; live: KilnMod[] | 
   return (
     <div ref={drop.ref} className="k-srv-drop" data-drop {...drop.props}>
     <Page fill>
-      <PageHeader title={t("servers.mods.title")} sub={say} actions={<div className="k-row" style={{ gap: 8 }}>{matchButton}{addButton}</div>} />
+      <PageHeader title={t("servers.mods.title")} sub={say} actions={<div className="k-row" style={{ gap: 8 }}>{matchButton}<CrucibleCodeButton disabled={!canWrite} onClick={() => setCoding(true)} />{addButton}</div>} />
       {remote && <RemoteAddNote id={id} host={srv.data?.remote?.host ?? null} kilnwarden={kilnwarden} />}
       {!remote && <span className="k-hint">{t("servers.addMods.dropHint", { name })}</span>}
       {liveError && <Banner tone="warn" title="Kiln.Admin">{liveError}</Banner>}
@@ -291,6 +293,7 @@ function ModsView({ id, live, liveError, ops }: { id: string; live: KilnMod[] | 
       </div>
       {adding && <ServerAddDialog id={id} name={name} paths={adding} onClose={() => setAdding(null)} />}
       {version && <VersionDialog title={version.title} name={version.name} choices={version.choices} onPick={version.onPick} onClose={() => setVersion(null)} />}
+      {coding && <ServerCrucibleCode id={id} name={name} onClose={() => setCoding(false)} />}
       {matching && <MatchDialog id={id} server={name} onClose={() => setMatching(false)} onApply={(_, choice) => applyMatch(ms, choice)} />}
       <AskHost />
       <DragChip at={drag.at} />

@@ -12,6 +12,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { pickGameNames } from "../admin/pick/names";
 import { useAssetsStatus } from "../components/GameArt";
 import { useOwnSettings } from "../pages/servers/ownSettings";
+import { useWorldReset } from "../pages/servers/worldReset";
 import { configureAdmin, type AdminHost, type AdminTransport } from "./admin";
 import {
   adminCall, adminConnect, adminDisconnect, adminSubscribe, adminUnsubscribe, isTauri, logsCrashReports, onKilnEvent, serverRestart,
@@ -59,6 +60,9 @@ export const launcherAdminHost: AdminHost = {
   /** "Use my settings" on the Configs page's "Locked for players": the player's own client configs, copied to a server on
    *  this PC (pages/servers/ownSettings.ts) */
   useOwnSettings,
+  /** "Reset the world" on the World rules page (0.2.0-dev.32.37): stop, back up, delete the world, start again, as one
+   *  flow in the server's activity (pages/servers/worldReset.ts) */
+  useWorldReset,
 };
 
 configureAdmin({ transport: tauriAdminTransport, host: launcherAdminHost });

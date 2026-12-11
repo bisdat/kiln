@@ -48,7 +48,7 @@ impl CheckItem {
             UpdatesSpec::Github { repository, .. } => repository.clone(),
             UpdatesSpec::Nexus { .. } => id.destination,
         };
-        SourceInfo { provider: id.provider, destination, origin: self.origin, authenticated, spec: Some(self.spec.clone()) }
+        SourceInfo { provider: id.provider, destination, origin: self.origin, authenticated, spec: Some(self.spec.clone()), crucible: None }
     }
 
     /// The item's status before anything is known: `unknown / not_checked`.
@@ -79,12 +79,20 @@ impl CheckOptions {
     }
 }
 
-/// One provider: GitHub, Nexus Mods.
+/// One provider: GitHub, Nexus Mods, Crucible.
 pub trait UpdateProvider {
     fn provider(&self) -> Provider;
     /// One status per item, in the items' order. A failed request is a status (`unknown`, or stale), not an `Err`;
     /// `Err` is for a canceled check and for local failures (a file that cannot be written).
     fn check(&self, items: &[CheckItem], opts: &CheckOptions, progress: &mut dyn Progress) -> Result<Vec<ModUpdateStatus>>;
+    /// The mods with no source of their own (no mapping, no receipt that names one, no `updates` in the manifest, no
+    /// source accepted before): one answer per target, in order. None: nothing found, the mod stays `unsupported`. Only
+    /// a provider that looks for such mods answers (Crucible's packs, `crate::crucible::mod_updates`); the others,
+    /// by default, find nothing. A mod with a source of its own is never handed here.
+    fn check_unsourced(&self, targets: &[Target], opts: &CheckOptions, progress: &mut dyn Progress) -> Result<Vec<Option<ModUpdateStatus>>> {
+        let _ = (opts, progress);
+        Ok(vec![None; targets.len()])
+    }
 }
 
 /// The result set of one check: the value behind `kiln updates check --json` and the launcher's list.
@@ -224,15 +232,24 @@ pub fn check_targets(dirs: &DataDirs, targets: Vec<Target>, providers: &[&dyn Up
     // Installs made before receipts existed. A catalog file that cannot be read costs those mods their receipt, not
     // the check.
     let _ = receipt::migrate_nexus_installs(dirs);
-    let resolved: Vec<Resolution> = receipt::update(dirs, |file| {
+    // (resolution, whether the mod has never had a source accepted either): only those are handed to check_unsourced
+    let resolved: Vec<(Resolution, bool)> = receipt::update(dirs, |file| {
         let mut changed = false;
-        let all = targets.iter().map(|t| resolve(file, t, opts.now, &mut changed)).collect();
+        let all = targets.iter().map(|t| {
+            let r = resolve(file, t, opts.now, &mut changed);
+            let sourceless = matches!(r, Resolution::Unsupported) && file.source(t.library_ref.kind, &t.library_ref.id).is_none();
+            (r, sourceless)
+        }).collect();
         (changed, all)
     })?;
 
     let mut statuses: Vec<Option<ModUpdateStatus>> = Vec::with_capacity(resolved.len());
     let mut items: Vec<(usize, CheckItem)> = Vec::new();
-    for (i, (t, r)) in targets.iter().zip(resolved).enumerate() {
+    let mut sourceless: Vec<usize> = Vec::new();
+    for (i, (t, (r, none))) in targets.iter().zip(resolved).enumerate() {
+        if none {
+            sourceless.push(i);
+        }
         statuses.push(match r {
             Resolution::Unsupported => {
                 let mut s = ModUpdateStatus::new(t.library_ref.clone(), &t.name, None).with_state(UpdateState::Unsupported);
@@ -267,6 +284,28 @@ pub fn check_targets(dirs: &DataDirs, targets: Vec<Target>, providers: &[&dyn Up
         };
         for (i, s) in at.into_iter().zip(answers) {
             statuses[i] = Some(s);
+        }
+    }
+    // last: the mods with no source of their own, to the providers that look for those (Crucible's packs). An answer
+    // must name that provider as its source; anything else leaves the mod `unsupported`.
+    if !sourceless.is_empty() {
+        let batch: Vec<Target> = sourceless.iter().map(|&i| targets[i].clone()).collect();
+        for provider in providers.iter().filter(|p| p.provider() == Provider::Crucible) {
+            if progress.canceled() {
+                return Err(Error::new(ErrorCode::Canceled, "canceled"));
+            }
+            let got = provider.check_unsourced(&batch, opts, progress)?;
+            if got.len() != batch.len() {
+                return Err(Error::new(ErrorCode::Internal, format!("the {} provider answered for {} of {} mods", provider.provider().as_str(), got.len(), batch.len())));
+            }
+            for ((&i, t), s) in sourceless.iter().zip(&batch).zip(got) {
+                let Some(s) = s else { continue };
+                let ok = s.is_consistent() && s.library_ref == t.library_ref
+                    && s.source.as_ref().is_some_and(|x| x.provider == provider.provider() && x.origin == SourceOrigin::Crucible);
+                if ok {
+                    statuses[i] = Some(s);
+                }
+            }
         }
     }
     let mods = statuses.into_iter().flatten().collect();
@@ -425,6 +464,46 @@ mod tests {
         let t = target(ModKind::Kiln, "glow", "1.0.0", Some(github("author/glow")));
         let r = check_targets(&dirs, vec![t], &[&Liar], &opts(), &mut NoProgress).unwrap();
         assert_eq!((of(&r, "glow").state, of(&r, "glow").reason), (UpdateState::Unknown, Some(UnknownReason::NotChecked)));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A provider for mods with no source (Crucible's role): records what it was handed, answers "available" for
+    /// `ok` and an answer that names another provider for `liar`.
+    struct Packs(Mutex<Vec<String>>);
+    impl UpdateProvider for Packs {
+        fn provider(&self) -> Provider {
+            Provider::Crucible
+        }
+        fn check(&self, _: &[CheckItem], _: &CheckOptions, _: &mut dyn Progress) -> Result<Vec<ModUpdateStatus>> {
+            panic!("no mod has Crucible as its own source")
+        }
+        fn check_unsourced(&self, targets: &[Target], _: &CheckOptions, _: &mut dyn Progress) -> Result<Vec<Option<ModUpdateStatus>>> {
+            self.0.lock().unwrap().extend(targets.iter().map(|t| t.library_ref.id.clone()));
+            Ok(targets.iter().map(|t| {
+                let (provider, origin) = if t.library_ref.id == "liar" { (Provider::Github, SourceOrigin::Manifest) } else { (Provider::Crucible, SourceOrigin::Crucible) };
+                let src = SourceInfo { provider, destination: "Ember run".into(), origin, authenticated: false, spec: None, crucible: None };
+                (t.library_ref.id != "none").then(|| ModUpdateStatus::new(t.library_ref.clone(), &t.name, Some(src)).with_state(UpdateState::Available))
+            }).collect())
+        }
+    }
+
+    #[test]
+    fn only_mods_with_no_source_of_their_own_go_to_the_crucible_provider() {
+        let (dirs, root) = tmp("unsourced");
+        let (gh, packs) = (Recorder(Provider::Github, Mutex::default()), Packs(Mutex::default()));
+        let targets = vec![target(ModKind::Kiln, "authored", "1.0.0", Some(github("author/authored"))), target(ModKind::Kiln, "ok", "1.0.0", None),
+            target(ModKind::Kiln, "none", "1.0.0", None), target(ModKind::Kiln, "liar", "1.0.0", None)];
+        let r = check_targets(&dirs, targets.clone(), &[&gh, &packs], &opts(), &mut NoProgress).unwrap();
+        assert_eq!(*packs.0.lock().unwrap(), ["ok", "none", "liar"], "a mod with a source of its own keeps its own provider");
+        assert_eq!(of(&r, "authored").source.as_ref().unwrap().provider, Provider::Github);
+        let ok = of(&r, "ok");
+        assert_eq!((ok.state, ok.source.as_ref().map(|s| s.provider)), (UpdateState::Available, Some(Provider::Crucible)));
+        // nothing found, or an answer that does not name Crucible as a pack's: the mod stays without a source
+        assert_eq!((of(&r, "none").state, of(&r, "none").source.as_ref()), (UpdateState::Unsupported, None));
+        assert_eq!((of(&r, "liar").state, of(&r, "liar").source.as_ref()), (UpdateState::Unsupported, None));
+        // without the provider (Crucible off): no change at all
+        let r = check_targets(&dirs, targets, &[&gh], &opts(), &mut NoProgress).unwrap();
+        assert_eq!(of(&r, "ok").state, UpdateState::Unsupported);
         let _ = std::fs::remove_dir_all(root);
     }
 

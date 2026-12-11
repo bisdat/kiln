@@ -217,7 +217,8 @@ pub fn create(instance: &ServerInstance, progress: &mut dyn Progress) -> Result<
     tarball(instance, progress)
 }
 
-fn tarball(instance: &ServerInstance, progress: &mut dyn Progress) -> Result<ServerBackup> {
+/// A kilnctl tarball of the savegame folder and kiln/data (also the first step of reset::reset_world).
+pub(super) fn tarball(instance: &ServerInstance, progress: &mut dyn Progress) -> Result<ServerBackup> {
     let server = instance.local_dir()?;
     let save = super::run::save_dir(instance)?;
     if !save.is_dir() {

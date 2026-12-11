@@ -358,6 +358,16 @@ pub fn server_backup_restore_to(sink: &Sink, server_id: String, name: String) ->
     })
 }
 
+/// (0.2.0-dev.32.37) Reset world: the stopped server's world backed up (a tarball, checked), then deleted, so the next
+/// start makes a fresh one (kiln_manage::server::reset). The World page's flow stops the server first. Not offered to the
+/// AI assistants (destructive).
+#[tauri::command]
+pub async fn server_world_reset(app: AppHandle, server_id: String) -> Result<TaskId, Error> {
+    Ok(spawn_task(&app, "server_world_reset", format!("Resetting the world of {server_id}"), move |p| {
+        to_value(kiln_manage::server::reset::reset_world(&instance::get(&server_id)?, p)?)
+    }))
+}
+
 #[tauri::command]
 pub async fn server_query(server_id: String) -> Result<ServerQuery, Error> {
     blocking(move || {

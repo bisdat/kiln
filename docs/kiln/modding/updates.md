@@ -23,6 +23,18 @@ The sample `mods/samples/Hello` has the key (with a made-up repository).
 - A mod on Nexus Mods needs nothing: an install from the launcher's Catalog is recorded and checked with the
   player's sign-in. (`"provider": "nexus"` in a manifest names the file to follow; it is checked for installs the
   Catalog made.)
+- A mod with none of these may still get a notice from a Crucible pack that carries a newer version of it (below).
+  That is the pack creator's copy: give your mod a source of its own and that is what players are checked against.
+
+## Mods with no source: Crucible packs (0.2.0-dev.32.37)
+For a mod with no source of its own (no `updates`, no mapping, no install record that names one), the check looks in
+the Crucible packs the player installed and in Crucible's public search for the same kind and id at a higher version
+([../launcher/crucible.md](../launcher/crucible.md), "Update checks from Crucible packs"). Such a status has
+`source.provider: "crucible"`, `source.origin: "crucible"`, the pack's name as `destination` and `source.crucible`
+(`packId`, `packName`, `versionId`, `packVersion`, `creator`, `credit`, `installed`, `size`). The launcher shows it
+with the pack and its creator and installs it only when the player says so, asking again when the new version's
+manifest names other authors. A mod with a GitHub or Nexus Mods source is never checked against a pack. Crucible off in
+a build, or an offline check: nothing is asked.
 
 ## How the newest release is chosen (GitHub)
 1. The release list is read: 100 per page, at most 5 pages. Drafts never count.
@@ -93,12 +105,16 @@ digest: `current`. Equal version and another digest: `new-upload`. No record (a 
   still sees the connection's address and which repositories were asked about.
 - To Nexus Mods: only the launcher's signed-in check, for mods installed from its Catalog. `kiln updates check` makes
   no request to Nexus Mods and shows what the launcher last saw.
+- To Crucible (mods with no source only, when Crucible is on in the build): `head` and the pack view of each installed
+  pack, `GET /search?q=<mod name>` for at most 40 mods a check, and the signed indexes of at most 3 packs a mod (kept
+  by version id). Remembered in `<data>/crucible/mod-updates.json`.
 - On disk: `<data>/updates/cache.json` (the last answer per source, its ETag, waits after failures and request
   limits; at most 10 MiB, rebuilt when unreadable). A source answered within 30 minutes is not asked again by a manual
   check (within a day by the daily one); `--refresh` asks anyway. After a failed request the next try waits 5 minutes,
   doubling up to a day. Each request has a 10-second total deadline, including its connection and answer.
 
 ## Not there yet
-- Kiln does not install an update: get it from its page and add it like any mod.
+- Kiln does not install an update from GitHub or Nexus Mods by itself: get it from its page and add it like any mod.
+  (A Crucible pack's candidate is the one install the update dialog does, on the player's Install.)
 - GitHub only for manifests; other hosts and feed URLs are not read.
 - Not verified against the real GitHub: the provider is tested against recorded-style answers only.

@@ -22,7 +22,7 @@ default export also works on its own route (`withAdmin` adds a provider from `us
 | `zones` | protection zones: list, add/edit (centre from a player, picked on the map or as numbers; a radius slider, on Kilnwarden a sphere or a box with a size per side; refused actions; owners from the player picker; admins), remove, the build's hooks | zones_list, zones_add, zones_remove, gameplay_status |
 | `items` | the server's item list with icon, category and rarity; the selected item's form: give to a player (quantity and level steppers, rarity choice), drop into the world | item_search, give_item, spawn_item |
 | `spawn` | the creature picker (the server's catalog + a local catalog + types the server saw; a GUID as the raw id), any positive Int32 count next to a player or at coords, spread, Level, Health and Damage (as Raids' lines: empty is the game's own; a host's creature browser fills them with the creature; a Kiln.Admin from before them is told so in a toast), labels, remove spawned | spawn, enemies, despawn_spawned, creature_catalog |
-| `world` | time of day (presets, slider, HH:MM, game-clock reset), weather reset, broadcast, live world settings (the game's ranges), make permanent | time_get, time_set, weather_reset, broadcast, settings_get, settings_set, settings_save |
+| `world` | time of day (presets, slider, HH:MM, game-clock reset), weather reset, broadcast, live world settings (the game's ranges), make permanent; (0.2.0-dev.32.37) "Reset the world", the host's (`AdminHost.useWorldReset`, below), also while the server is stopped | time_get, time_set, weather_reset, broadcast, settings_get, settings_set, settings_save; none for the reset (the host's) |
 | `combat` | players' health, heal/god/kill; any entity by id (health, damage, kill); creatures near a player or coords; deaths with the killer | health, heal, god, kill, damage, enemies, state.combatDeaths |
 | `creatures` | Kiln.Creatures: catalog search with spawn (at a player or coords, any positive Int32 count), creatures nearby, inspect (state, level, values, home, loot) with set/reset through a typed control per field and commands (stay, heal, moveto, attack, guard, stopguard; the target from a player picker); changes are Kiln.Admin's layers  | creature_status, creature_catalog, creature_near, creature_inspect, creature_set, creature_reset, creature_spawn, creature_command |
 | `gamedata` | kiln.gamedata: the entry picker over every section (templates, arsenals, sequences, buffs, perks, skills, items) or one section's list, an entry's values as typed rows (the game's value, reset per field, reset the entry); advanced: set a path to a pack value by hand, the raw JSON; changes are Kiln.Admin's layers  | gamedata_status, gamedata_search, gamedata_get, gamedata_set, gamedata_reset, template_fields |
@@ -528,6 +528,18 @@ launcher's `config_copy` from the active profile to the server). The Configs pag
 mod the server has, the configs the server lacks or has only as defaults with a "Use my settings" button that calls `copy`;
 `undefined` (a remote server, no active profile) or no hook (Kilnwarden): no button. It is not an op, and the package
 (`@kiln/admin-ui`) never reaches the launcher's commands: the hook is the launcher's (`pages/servers/ownSettings.ts`).
+
+`AdminHost.useWorldReset(serverId)` (a hook, 0.2.0-dev.32.37; the launcher only) answers `AdminWorldReset | undefined`:
+`kind` (`"local"`: the host resets it; `"rented"`: the game host's panel does, `openPanel()` when its address is known;
+`"remote"`: on that machine, words only), `name`, `running`, `busy` (another action of the server runs) and
+`reset({startAfter})` (a promise of true when every step is done). The World rules page shows a "Reset the world" card
+outside its op gates, so a stopped server has it too (`admin/pages/WorldResetCard.tsx`): one sentence and a red button;
+the dialog (`ConfirmDanger`, the server's name typed, as Kill does) names the server and says what happens in order (the
+stop only when it runs: players are disconnected; the backup, found on the Backups tab; the world deleted, a fresh one at
+the next start), with "Start the server again afterwards" (on). `undefined` or no hook (Kilnwarden): no card. The launcher's
+hook (`pages/servers/worldReset.ts`) runs one flow in the server's activity, kind `reset`: [stop] -> `server_world_reset`
+-> [start]; the done toast names the backup, with Backups and, when the server was not started again, Start. A rented
+server's own page (`RentedServer.tsx`) shows the same card with kind `"rented"`.
 
 `AdminHost.usePlayerActivity()` (a hook; Kilnwarden only) answers `AdminPlayerActivity[]`: per player `steamId`, `name`,
 `online`, `joins`, `playedSeconds` and `playedDays` (the window they cover), `sessionSeconds` (while online),

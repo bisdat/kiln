@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 pub enum Provider {
     Github,
     Nexus,
+    /// A newer version found in a Crucible pack, for a mod with no source of its own (`crate::crucible::mod_updates`).
+    Crucible,
 }
 
 impl Provider {
@@ -20,6 +22,7 @@ impl Provider {
         match self {
             Provider::Github => "github",
             Provider::Nexus => "nexus",
+            Provider::Crucible => "crucible",
         }
     }
 }
@@ -32,6 +35,9 @@ pub enum SourceOrigin {
     Manual,
     Receipt,
     Manifest,
+    /// Not the mod's own source: a Crucible pack carries a newer version of a mod that has none
+    /// (`crate::crucible::mod_updates`). Shown with the pack, its creator and its credit; never installed silently.
+    Crucible,
 }
 
 /// The source a status was checked against.
@@ -39,7 +45,8 @@ pub enum SourceOrigin {
 #[serde(rename_all = "camelCase")]
 pub struct SourceInfo {
     pub provider: Provider,
-    /// `owner/repo` for GitHub; `enshrouded/<mod id>/<file chain id>` for Nexus Mods.
+    /// `owner/repo` for GitHub; `enshrouded/<mod id>/<file chain id>` for Nexus Mods; the pack's name for Crucible
+    /// (`crucible` says which pack).
     pub destination: String,
     pub origin: SourceOrigin,
     /// True when the check uses the player's account at the provider (Nexus Mods); false for an anonymous read.
@@ -48,6 +55,33 @@ pub struct SourceInfo {
     /// reading an older result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec: Option<crate::manifest::UpdatesSpec>,
+    /// Crucible only: the pack the candidate comes from, who made it and whom its index credits for the mod.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crucible: Option<CrucibleSource>,
+}
+
+/// Where a Crucible candidate comes from: one version of one pack on Crucible, as its signed index names it. Text from
+/// the pack's creator: show it, never run it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrucibleSource {
+    /// The pack's id on Crucible (pck_...).
+    pub pack_id: String,
+    /// The pack's title.
+    pub pack_name: String,
+    /// The pack version whose signed index carries the candidate (pv_...): what an install reads again.
+    pub version_id: String,
+    /// The pack's own version (SemVer).
+    pub pack_version: String,
+    /// The pack creator's name on Crucible, when the service gave one.
+    pub creator: Option<String>,
+    /// The index's credit for this mod (author and an https link to where the mod comes from), when it has one.
+    pub credit: Option<crate::modpack::pack::Credit>,
+    /// One of the packs this player installed (its instance); false: found by Crucible's public search.
+    pub installed: bool,
+    /// The candidate's archive on Crucible's CDN: its size in bytes (its sha256 is the candidate's
+    /// `artifactSha256`).
+    pub size: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -278,7 +312,7 @@ mod tests {
 
     fn status() -> ModUpdateStatus {
         let r = LibraryRef { kind: ModKind::Kiln, id: "m".into(), version: "1.0.0".into(), hash: "kdh1:0".into() };
-        let source = SourceInfo { provider: Provider::Github, destination: "example/mod".into(), origin: SourceOrigin::Manifest, authenticated: false, spec: None };
+        let source = SourceInfo { provider: Provider::Github, destination: "example/mod".into(), origin: SourceOrigin::Manifest, authenticated: false, spec: None, crucible: None };
         ModUpdateStatus::new(r, "M", Some(source))
     }
 

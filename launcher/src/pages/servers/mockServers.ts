@@ -93,6 +93,8 @@ const backups = [
   { name: "20261104-075346-launcher", created: "2026-11-04T07:53:46Z", bytes: 412_000, source: "kiln" },
   { name: "lab-savegame-20261103-201500Z.tar.gz", created: "2026-11-03T20:15:00Z", bytes: 398_112, source: "kilnctl" },
 ];
+/** (0.2.0-dev.32.37) server_world_reset's backup goes on the Backups list (mock.ts), newest first. */
+export const serverBackupsMockHooks = { add: (b: { name: string; created: string; bytes: number; source: string }) => void backups.unshift(b) };
 
 // "Open web panel" (0.2.0-dev.31.14): the web panel mod on the mock server, Kilnwarden (`kilnwarden`) or its old name
 // Kiln Web Admin (`kiln-webadmin`, the 0.1.0 test builds), or both (tests: `__kilnMock.webPanelMods`). None until a test

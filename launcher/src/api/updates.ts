@@ -4,11 +4,12 @@
 // answers from ./mockUpdates.ts. The same value arrives as the event `kiln://mod-updates` after every check.
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { t } from "../i18n";
-import { isTauri, loadMock, toKilnError, type LibraryRef, type ModKind } from "./commands";
+import { isTauri, loadMock, toKilnError, type KilnError, type LibraryRef, type ModKind, type TaskId } from "./commands";
 
 export const MOD_UPDATES_EVENT = "kiln://mod-updates";
 
-export type UpdateProviderName = "github" | "nexus";
+/** `crucible`: a newer version in a Crucible pack, for a mod with no source of its own (never the mod's own source). */
+export type UpdateProviderName = "github" | "nexus" | "crucible";
 export type UpdateState = "available" | "new-upload" | "current" | "unknown" | "unsupported" | "disabled";
 export type UnknownReason = "incomplete_list" | "invalid_metadata" | "missing_asset" | "ambiguous_asset" | "ambiguous_release" | "non_semver"
   | "same_version_unbound" | "network" | "source_conflict" | "rate_limited" | "not_found" | "not_checked" | "release_removed";
@@ -17,11 +18,29 @@ export interface UpdateSourceInfo {
   provider: UpdateProviderName;
   /** `owner/repo`, or `enshrouded/<mod id>/<file id>` on Nexus Mods. */
   destination: string;
-  origin: "manual" | "receipt" | "manifest";
+  origin: "manual" | "receipt" | "manifest" | "crucible";
   /** The check uses the player's account at the provider (Nexus Mods); false: an anonymous read. */
   authenticated: boolean;
   /** Complete settings for the source dialog; optional in older results. */
   spec?: UpdatesSpec;
+  /** Crucible only: the pack the candidate comes from (kiln_manage::updates::CrucibleSource). */
+  crucible?: CrucibleSource;
+}
+
+/** Where a Crucible candidate comes from. Text from the pack's creator: shown as text, never as markup. */
+export interface CrucibleSource {
+  packId: string;
+  packName: string;
+  /** The pack version whose signed index carries the candidate (pv_...). */
+  versionId: string;
+  packVersion: string;
+  creator: string | null;
+  /** The index's credit for this mod. */
+  credit: { author: string; source: string; match?: string } | null;
+  /** A pack this player installed; false: found by Crucible's public search. */
+  installed: boolean;
+  /** The archive's size in bytes (its sha256: `candidateIdentity.artifactSha256`). */
+  size: number;
 }
 
 export interface CandidateIdentity {
@@ -144,10 +163,76 @@ export function updateWords(s: ModUpdateStatus): UpdateWords {
   }
 }
 
-/** A page the launcher may open for a status: only one Kiln builds itself, on the two provider sites. */
+/** A page the launcher may open for a status: only one Kiln builds itself, on the provider sites (a Crucible pack's
+ *  page on frostdev.io). */
 export function pageOf(s: ModUpdateStatus): string | null {
   const u = s.pageUrl;
-  return u && (u.startsWith("https://github.com/") || u.startsWith("https://www.nexusmods.com/")) && !/[\s<>"'\\]/.test(u) ? u : null;
+  return u && (u.startsWith("https://github.com/") || u.startsWith("https://www.nexusmods.com/") || u.startsWith("https://frostdev.io/kiln/crucible/")) && !/[\s<>"'\\]/.test(u) ? u : null;
+}
+
+// ---------------------------------------------------------------- updates from Crucible packs
+
+/** The pack a Crucible candidate comes from, when the status is one (an update a pack offers for a mod with no source
+ *  of its own). */
+export function crucibleOf(s: ModUpdateStatus | undefined | null): CrucibleSource | null {
+  return s?.source?.provider === "crucible" && s.source.crucible ? s.source.crucible : null;
+}
+
+/** The player's Install of a Crucible candidate (updates_crucible_install). */
+export interface CrucibleInstallRequest {
+  kind: ModKind;
+  id: string;
+  versionId: string;
+  /** The archive the notice named: an index that names another one is refused. */
+  sha256: string;
+  /** Yes to a version whose manifest names other authors than the installed one. */
+  acceptAuthors?: boolean;
+}
+
+/** kiln_manage::crucible::mod_updates::InstallResult. */
+export interface CrucibleInstallResult {
+  from: LibraryRef;
+  libraryRef: LibraryRef;
+  imported: boolean;
+  downloaded: number;
+  authorsChanged: boolean;
+}
+
+/** The request that installs what a status offers; null when the status is no installable Crucible candidate. */
+export function crucibleInstallRequest(s: ModUpdateStatus, acceptAuthors = false): CrucibleInstallRequest | null {
+  const c = crucibleOf(s);
+  const sha = s.candidateIdentity?.artifactSha256;
+  if (!c || !sha || !/^[0-9a-f]{64}$/.test(sha) || !/^pv_[A-Za-z0-9]{1,37}$/.test(c.versionId) || !hasUpdate(s)) return null;
+  return { kind: s.libraryRef.kind, id: s.libraryRef.id, versionId: c.versionId, sha256: sha, ...(acceptAuthors ? { acceptAuthors: true } : {}) };
+}
+
+/** The authors an install was refused over (`conflict` with both lists in detail): what the second yes shows. null:
+ *  another error. */
+export function authorsConflict(e: unknown): { installed: string[]; candidate: string[] } | null {
+  const k = e as KilnError | null;
+  if (!k || k.code !== "conflict" || !k.detail || typeof k.detail !== "object") return null;
+  const d = k.detail as { installed?: unknown; candidate?: unknown };
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  return { installed: list(d.installed), candidate: list(d.candidate) };
+}
+
+/** A pack credit's link, when it is a plain https address (the signed index requires https; nothing else is a link). */
+export function creditLink(source: string | undefined | null): string | null {
+  return source && /^https:\/\/[^\s<>"'\\]+$/.test(source) && source.length <= 300 ? source : null;
+}
+
+/** "Ember run by Emberfox" or just the pack's name: who a Crucible candidate comes from. */
+export function crucibleFromWords(c: CrucibleSource): string {
+  return c.creator ? t("updates.crucible.fromBy", { pack: c.packName, creator: c.creator }) : t("updates.crucible.from", { pack: c.packName });
+}
+
+export async function updatesCrucibleInstall(request: CrucibleInstallRequest): Promise<TaskId> {
+  try {
+    return isTauri() ? await tauriInvoke<TaskId>("updates_crucible_install", { request })
+      : await (await loadMock()).mockInvoke<TaskId>("updates_crucible_install", { request });
+  } catch (e) {
+    throw toKilnError(e);
+  }
 }
 
 const SEMVER = /^[vV]?(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?(?:\.(0|[1-9]\d*))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;

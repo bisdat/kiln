@@ -261,6 +261,63 @@ after, so players joining get the same version through the existing join offer.
 A pack dropped on a server's Mods page (0.2.0-dev.32.3) is not this: it adds the pack's server mods only, through the
 Add mods plan, and applies no layer, overrides or settings ([servers.md](servers.md), Add mods).
 
+## A server's pack for its players (0.2.0-dev.32.37)
+Asked for by Pawz: "grab pack code, installs all mods, join server, get all settings". A server the launcher manages on
+this PC makes one Crucible code that installs everything a player needs to join it, so nobody has to connect first to
+learn what is missing. Code: `crates/kiln-manage/src/server/players_pack.rs` (what goes in), `crucible::share_server`
+and `crucible::shared_server` (the share), Tauri `server_players_pack`, `server_players_pack_set`,
+`crucible_share_server`, `crucible_server_shared` (commands/crucible.rs), the page `pages/servers/ServerPlayersPack.tsx`
+on the server's Modpack page ([servers.md](servers.md), modpack).
+
+What the pack holds (`players_pack::source`, an unsaved profile built with `pack::build_from`, the same build as any
+pack: allowlist, sizes, secret scan, deterministic):
+- **the server's mods** the launcher put there (their `.kiln-source.json` names the Library entry), switched-on ones
+  only. `env`: required on both sides, or for a mod whose manifest says `clients: none` or `kiln` (a server-only mod such as
+  Kilnwarden) unsupported on clients. A mod put there by hand has no Library entry and is left out (`leftOut`, why
+  `by-hand`); so is one whose Library entry is gone (`not-in-library`). Kiln's own copies (Kiln.Admin, the receipt's
+  files) never travel. A pack layer the server runs (`pack.<id>`, a pack put on it earlier) becomes this pack's layer
+  (its content, a new manifest); a second one is left out (`layer`);
+- **the mods only players need**, picked by the owner (client-only mods: a dedicated server never runs them, so they
+  are not in its folder): `<data>/servers/players-pack/<server id>.json` `{clientMods: [{kind, id}]}`, each taken from
+  the Library's newest version (not a kept earlier one) at every share. `env`: required on clients, unsupported on
+  servers;
+- **every setting of those mods** in the server's `kiln/config`: each file whose schema snapshot names a mod of the
+  pack, or whose name is `<id>.json`, `<id>-<name>.json` (`-client`, `-server`...) of one, client configs included (a
+  dedicated server only has them as files, copied there with the Configs page's "Use my settings",
+  [server-locked-settings.md](../server-locked-settings.md)). Side `both`: players get them as their defaults whether
+  the server locks them or not, and a server the pack is put on gets them too; `<id>-server.json` and Kiln's lock
+  rules (`locked-settings.json`) go to servers only. A file of no mod of the pack is left out (`not-in-pack`); a file
+  the build refuses (too large, private-looking keys: the build's message) is left out with that reason, never the
+  whole pack; past 1 MB of settings the rest is left out (`full`);
+- **the server's game settings** (`enshrouded_server.json` `gameSettings`, never its name, ports, groups, passwords or
+  bans).
+
+The share is the profile share's flow (`share_source`): link-only, only the files Crucible lacks uploaded, kept in
+`shared.json` under `server:<id>` (profile ids never hold a colon, so the two never meet; the owner key likewise). The
+next share of the same server is the pack's next version under the same code; its change note counts mods added,
+updated and removed and "settings changed". `shared_server` compares the mods and the settings files as captured now
+(path, side, sha256) with the shared index: `changed.settings` says a setting changed since. Pack name
+"<server name> (server pack)". Remote and rented servers have no folder here and no such card.
+
+## A Crucible code put on a server (0.2.0-dev.32.37)
+Asked for by Pawz: put a pack on a server from its code, not only from a `.kilnpack` file. The server Mods page's "Use
+a Crucible code" ([servers.md](servers.md)) takes a code, a share link or a kiln:// link:
+- `crucible::server_preview(dirs, c, server, target)` (Tauri `crucible_server_preview`, a task): the pack's preview (as
+  Got a code? reads it: signature, checks, creator), then `fetch_for_server`: what a server uses of the version (every
+  mod not marked unsupported on servers, the layer, the overrides) downloaded where the Library lacks it and put
+  together as `<data>/crucible/packs/<vid>.server.kilnpack` (a client-only mod is never downloaded for a server), then
+  `pack::plan_server` on it: what goes on, what comes off, what the server does not take. The server does not change.
+  The answer adds the settings files it writes into `kiln/config` (both and server sides) and whether it carries game
+  settings.
+- `crucible::put_on_server(dirs, c, server, versionId, answers)` (Tauri `crucible_server_put`, a task; `consent` must
+  be true): `pack::install_server` on that file, the same as Pack Studio's "Put on a server" (the server part above)
+  without the player modpack: the server's mods become the pack's server part, the launcher's others go into its
+  backups with Undo, the overrides into `kiln/config`, the game settings into enshrouded_server.json. Refused while the
+  server runs (the page runs it as a flow: stop, put on, start again, after asking); the asks (skill costs, characters,
+  copies put there by hand) are `ExactOptions` as for Pack Studio.
+`install_server` reads only what it uses (`read_partial`), so the server pack without client-only mods passes every
+check the full pack would.
+
 ## Checks and the pack analysis
 `kiln_manage::modpack::check::check(Input, &CheckOptions) -> CheckReport` (`kilnctl pack check`) is the analysis Crucible
 runs on every upload (DESIGN.md section 6) and the launcher can show before an install; one code path for both. It reads
@@ -330,6 +387,10 @@ Tauri commands (launcher/src-tauri/src/commands/pack.rs; the network side is "Th
 | `pack_diff` | `oldPath, newPath` | `PackDiff` | `pack::diff` |
 | `pack_server_install` (task) | `serverId, ServerInstallRequest {source, consent, allowHttp?, optional?, settings?, modpackOut?, answers?}` | `ServerInstallResult {mods[], imported[], overrides[], settings, leftOut[], modpack?, removed[], backup?, kept[], notes[]}` | `pack::install_server` |
 | `pack_secret_scan` | `file, text` | `string[]` | `pack::secret_findings` (Pack Studio's live warning) |
+| `crucible_server_preview` (task) | `serverId, target` | `ServerPreview {preview, plan, gameSettings, settings[]}` (0.2.0-dev.32.37) | `crucible::server_preview` |
+| `crucible_server_put` (task) | `serverId, versionId, consent, answers?` | `ServerInstallResult` (0.2.0-dev.32.37) | `crucible::put_on_server` |
+| `server_players_pack`, `server_players_pack_set` | `serverId[, clientMods]` | `players_pack::Plan`, `Setup` (0.2.0-dev.32.37) | `server::players_pack` |
+| `crucible_share_server` (task), `crucible_server_shared` | `serverId[, title]` | `ShareResult`, `SharedState \| null` (0.2.0-dev.32.37) | `crucible::share_server`, `shared_server` |
 
 Routing a dropped zip: `pack::peek_format(path)` is 1 (the server modpack consent) or 2 (the pack preview).
 
@@ -422,7 +483,7 @@ Code: `crates/kiln-manage/src/crucible/` (`mod.rs` client and flows, `sign.rs` t
 - **Game clients take no server-only mods**: `fetch` downloads and assembles (`pack::assemble_for` with
   `pack::client_skips`, `<data>/crucible/packs/<vid>.client.kilnpack`) only what a client uses; the preview's sizes count
   the same. `pack::read_partial` reads such a file (`ReadPack.absent` names what it leaves out), install and update take
-  it; the server part needs the whole pack (`pack server` with a full .kilnpack) and says so.
+  it; the server part needs the whole pack (`pack server` with a full .kilnpack) and says so; from a code, `fetch_for_server` puts together what a server uses (0.2.0-dev.32.37, above).
 - **A dropped or opened file is checked here**: the preview of a .kilnpack runs the pack analysis
   (`pack_check` = `modpack::check::check` on the file, the code Crucible runs on uploads) and shows its errors in red
   (they block Install) and its warnings in yellow, "Checks: passed" otherwise.
@@ -456,6 +517,47 @@ Code: `crates/kiln-manage/src/crucible/` (`mod.rs` client and flows, `sign.rs` t
   `cdn.crucible.test`) that `crucible::dev::LocalTransport` sends to 127.0.0.1 with the Host header the service signed
   for. `CRUCIBLE_DIR=<service repo> node launcher/scripts/crucible-e2e.mjs` starts MinIO, the fake relay and the service and
   runs the launcher's ignored end-to-end test against it.
+
+## Update checks from Crucible packs (0.2.0-dev.32.37)
+Most mods have no update source Kiln can read (no `updates` in their manifest, not installed from the Catalog): a mod
+downloaded by hand from Nexus Mods shows "No update source". Crucible keeps every mod of every shared pack as an archive
+named by its signed index, so a pack that carries a newer version of such a mod can say so
+(`kiln_manage::crucible::mod_updates`, a provider of the launcher's and `kiln updates check`'s update check).
+
+- **Which mods.** Only Library mods with no source of their own: no manual mapping, no install receipt that names a
+  source, no `updates` in the manifest, no source accepted before. A mod with a GitHub or Nexus Mods source keeps its
+  own provider (with Nexus Mods off in this build it stays "disabled", it is never handed to Crucible). A pack's own
+  layer (`pack.<id>`, `local.<pid>`) and a mod whose installed version is no SemVer never get a candidate.
+- **What is asked.** First the packs this player installed: per instance, `GET /packs/<id>/head` and `GET /packs/<id>`
+  (title and creator), then that version's signed index. Then, for a mod none of them carries newer, Crucible's
+  existing public search, `GET /search?q=<the mod's name>`: the first 3 packs not read yet, their latest version's
+  signed index. At most 40 mods are searched per check and a check stops asking after 30 seconds; a mod not reached keeps
+  what an earlier check found. No new service endpoint and nothing about the player is sent (the search text is the
+  mod's name). Indexes are opened with the keys compiled in, exactly as for an install, and kept by version id under
+  `<data>/crucible/indexes/<pv_...>.json` (a version never changes; a kept copy is opened and checked again each time).
+- **What a candidate is.** The same kind and id with a higher SemVer than the installed version (a lower or equal one,
+  or the very same kdh1, is none). The highest wins; a pack the player installed wins a tie. The status is
+  `available` with `source.provider: "crucible"`, `origin: "crucible"`, `destination`: the pack's name, and
+  `source.crucible`: `{packId, packName, versionId, packVersion, creator, credit, installed, size}`;
+  `candidateIdentity.releaseId` is the pack version, `artifactSha256` the archive's; `coverage` is always
+  `incomplete` (a search never reads all of Crucible) and `compatibility` `unknown`; `pageUrl` the pack's page.
+- **Trust.** A candidate is the pack creator's copy, not the author's release, and is never installed by a check. The
+  launcher's notice opens a dialog that names the pack, its creator, the pack's credit for the mod (author and link)
+  and whether the pack is one the player installed or a public one found by search. **Install** (`updates_crucible_install`,
+  a task) reads the signed index again, refuses an index that no longer names the archive the notice showed, a mod that
+  has a source of its own by now and a version that is not newer, downloads the archive with `Crucible::download` (CDN
+  only, size and sha256 checked) into `<data>/crucible/cache/f/`, and compares the authors of the archive's manifest with
+  the installed version's (case and order aside): when they differ the install is refused with `conflict` (both lists in
+  `detail`) and the dialog asks a second time ("Install anyway" sends `acceptAuthors`). The mod then goes into the
+  Library as a pack's mods do (a pack of this one mod, every kdh1 checked) with an archive receipt that names no source.
+  No profile changes: the dialog offers "Use <version>" (the previous version stays in the Library).
+- **Off.** Crucible off in this build (no signing key): no provider, no request, no remembered answer shown. An offline
+  check (`--offline`, the launcher's offline reads, the Catalog page, which asks Nexus Mods only) makes no request and
+  shows what the last check found (`<data>/crucible/mod-updates.json`), marked stale after a day; the daily check does
+  not ask again about a mod asked within the day; when Crucible cannot be reached the remembered answers stay, stale.
+- **Limits.** Search is by name: a pack that carries the mod under another name in its text is found only if the
+  service's search matches it. A pack that renamed a mod's id is not a candidate. Packaged `.kiln` mods whose archive
+  has no manifest at its root read as "authors unknown" and so always ask the second time.
 
 ## Not done here (later briefs)
 - engine mods whose settings live in their own folder (not the configDir) cannot carry overrides yet;

@@ -731,3 +731,137 @@ fn a_failed_backup_before_a_start_without_mods_refuses_the_start() {
     assert!(e.message.contains("the server's policy back to ask") && e.message.contains("dedicated-servers.md"), "{}", e.message);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+// ---------------------------------------------------------------- reset world (0.2.0-dev.32.37, reset.rs)
+
+/// A fake server with an id of its own (no run record of another test or a real server), a world in it, Kiln's world
+/// records of it, and files that are not the world (a mod, another kiln/data folder).
+fn reset_instance(root: &std::path::Path) -> ServerInstance {
+    let id = format!("reset-{}", &crate::util::uuid_v4().unwrap()[..8]);
+    let instance = ServerInstance { id, ..fake_instance(root, ServerRunner::Windows) };
+    let dir = instance.dir.clone().unwrap();
+    fake_world(&dir, b"world");
+    std::fs::write(dir.join("savegame/3ad85aea_info"), b"info").unwrap();
+    std::fs::create_dir_all(dir.join("kiln/data/worldtables/worlds")).unwrap();
+    std::fs::write(dir.join("kiln/data/worldtables/worlds/3ad85aea.json"), b"{}").unwrap();
+    std::fs::create_dir_all(dir.join("kiln/data/kiln.terrain/3ad85aea")).unwrap();
+    std::fs::write(dir.join("kiln/data/kiln.terrain/3ad85aea/t.bin"), b"t").unwrap();
+    std::fs::create_dir_all(dir.join("kiln/data/some.mod")).unwrap();
+    std::fs::write(dir.join("kiln/data/some.mod/settings.json"), b"{}").unwrap();
+    std::fs::create_dir_all(dir.join("kiln/mods/m")).unwrap();
+    std::fs::write(dir.join("kiln/mods/m/mod.json"), b"{}").unwrap();
+    instance
+}
+
+fn world_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut f: Vec<_> = ["savegame", "kiln/data/worlds", "kiln/data/worldtables/worlds", "kiln/data/kiln.terrain"].iter()
+        .flat_map(|d| walkdir(&dir.join(d))).collect();
+    f.sort();
+    f
+}
+
+/// A reset backs the world up first (a tarball on the Backups list that holds the save and Kiln's records), then
+/// deletes the save's contents and Kiln's world records, and nothing else; the backup puts the world back.
+#[test]
+fn a_world_reset_backs_up_first_then_deletes_only_the_world() {
+    let root = scratch("server-reset");
+    let instance = reset_instance(&root);
+    let dir = instance.dir.clone().unwrap();
+    let before = world_files(&dir);
+    assert_eq!(before.len(), 5);
+    let r = super::reset::reset_world(&instance, &mut Lines::default()).expect("reset");
+    assert_eq!(r.removed, ["savegame", "kiln-worlds", "kiln-worldtables", "kiln-terrain"]);
+    assert_eq!(r.files, 5);
+    assert_eq!(r.backup.source, "kilnctl");
+    assert!(r.backup.bytes > 0);
+    assert!(super::backup::list(&instance).unwrap().iter().any(|b| b.name == r.backup.name), "on the Backups list");
+    let tar = std::process::Command::new("tar").arg("-tzf").arg(root.join("server.backups").join(&r.backup.name)).output().unwrap();
+    let listed = String::from_utf8_lossy(&tar.stdout).to_string();
+    for want in ["savegame/3ad85aea", "savegame/3ad85aea_info", "kiln/data/worlds/3ad85aea/7/world.json", "kiln/data/kiln.terrain/3ad85aea/t.bin"] {
+        assert!(listed.lines().any(|l| l == want), "{want} in the backup: {listed}");
+    }
+    // the world is gone, its folders stay; the rest of the server is untouched
+    assert!(world_files(&dir).is_empty(), "{:?}", world_files(&dir));
+    assert!(dir.join("savegame").is_dir());
+    for keep in [super::game::EXE, "kiln/data/some.mod/settings.json", "kiln/mods/m/mod.json"] {
+        assert!(dir.join(keep).is_file(), "{keep} kept");
+    }
+    // nothing left to reset
+    let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::NotFound);
+    assert!(e.message.starts_with("no world yet"), "{}", e.message);
+    // the backup restores the world
+    super::backup::restore(&instance, &r.backup.name, &mut Lines::default()).unwrap();
+    assert_eq!(std::fs::read(dir.join("savegame/3ad85aea")).unwrap(), b"world");
+    assert!(dir.join("kiln/data/worlds/3ad85aea/7/world.json").is_file());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A savegame folder that is the server folder, holds it, or holds the server's files is refused before anything is
+/// backed up or deleted: a reset never deletes a server folder.
+#[test]
+fn a_world_reset_refuses_a_savegame_folder_that_is_a_server_folder() {
+    let root = scratch("server-reset-guard");
+    let instance = reset_instance(&root);
+    let dir = instance.dir.clone().unwrap();
+    let before = walkdir(&root);
+    std::fs::create_dir_all(dir.join("saves/kiln")).unwrap();
+    for (save_dir, why) in [(".", "is the server folder"), ("./", "is the server folder"), ("..", "holds the server folder"),
+                            ("./saves", "holds kiln")] {
+        std::fs::write(dir.join(super::game::CONFIG), format!(r#"{{"queryPort": 15637, "saveDirectory": "{save_dir}"}}"#)).unwrap();
+        let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgument, "{save_dir}: {}", e.message);
+        assert!(e.message.contains(why), "{save_dir}: {}", e.message);
+    }
+    std::fs::remove_file(dir.join(super::game::CONFIG)).unwrap();
+    std::fs::remove_dir_all(dir.join("saves")).unwrap();
+    assert_eq!(walkdir(&root), before, "nothing backed up or deleted");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A backup that fails leaves the world as it is.
+#[test]
+fn a_world_reset_whose_backup_fails_deletes_nothing() {
+    let root = scratch("server-reset-fail");
+    let mut instance = reset_instance(&root);
+    let dir = instance.dir.clone().unwrap();
+    std::fs::write(root.join("not-a-folder"), b"").unwrap();
+    instance.backup_dir = Some(root.join("not-a-folder"));
+    let before = world_files(&dir);
+    assert!(super::reset::reset_world(&instance, &mut Lines::default()).is_err());
+    assert_eq!(world_files(&dir), before);
+    assert_eq!(std::fs::read(dir.join("savegame/3ad85aea")).unwrap(), b"world");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A rented server (the host's panel) and a remote one (its own machine) are not reset from here.
+#[test]
+fn a_world_reset_of_a_rented_or_remote_server_is_refused() {
+    let root = scratch("server-reset-kinds");
+    let mut instance = reset_instance(&root);
+    let dir = instance.dir.clone().unwrap();
+    for (runner, says) in [(ServerRunner::Rented, "host's panel"), (ServerRunner::Remote, "on that machine")] {
+        instance.runner = runner;
+        let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+        assert_eq!(e.code, ErrorCode::Unsupported, "{runner:?}");
+        assert!(e.message.contains(says), "{runner:?}: {}", e.message);
+    }
+    assert_eq!(world_files(&dir).len(), 5);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+/// A running server's world is not reset (the launcher's flow stops it first).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_world_reset_is_refused_while_the_server_runs() {
+    let root = scratch("server-reset-running");
+    let instance = adopt_instance(&root, ServerRunner::Steam);
+    let _clean = Cleanup(instance.clone(), root.clone());
+    let dir = instance.dir.clone().unwrap();
+    fake_world(&dir, b"world");
+    let _server = FakeServer::start(&dir);
+    let e = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Conflict, "{}", e.message);
+    assert_eq!(std::fs::read(dir.join("savegame/3ad85aea")).unwrap(), b"world");
+    assert!(!root.join("server.backups").exists(), "no backup either");
+}

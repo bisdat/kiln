@@ -411,6 +411,28 @@ export interface AdminHost {
    *  (0.2.0-dev.32.37). Absent, or undefined for this server (a remote one, or no profile): no such button. Kilnwarden has
    *  none. Called on every render of that view, whatever the answer. */
   useOwnSettings?: (serverId: ServerId) => AdminOwnSettings | undefined;
+  /** A hook: "Reset the world" on the World rules page (0.2.0-dev.32.37), for a server the host manages; shown while the
+   *  server is stopped too. Absent, or undefined for this server (not loaded yet): no such card. Kilnwarden has none.
+   *  Called on every render of the page. */
+  useWorldReset?: (serverId: ServerId) => AdminWorldReset | undefined;
+}
+
+/** What the World rules page's "Reset the world" card needs from the host (AdminHost.useWorldReset). */
+export interface AdminWorldReset {
+  /** "local": the host resets it (stop, back up, delete the world, start again); "rented": the game host's panel does;
+   *  "remote": it is done on that machine (the card says so, no button). */
+  kind: "local" | "rented" | "remote";
+  /** The server's name: the dialog names it and asks for it typed. */
+  name: string;
+  /** It runs now: the reset stops it first (players are disconnected). */
+  running: boolean;
+  /** Another action of this server runs: the button waits. */
+  busy: boolean;
+  /** Opens the game host's panel (a rented server whose panel address is known). */
+  openPanel?: () => void;
+  /** Runs the reset (kind "local"): a stop when it runs, the backup and the reset, a start when `startAfter`. Resolves
+   *  true when every step is done; the host shows the progress and the result. */
+  reset: (o: { startAfter: boolean }) => Promise<boolean>;
 }
 
 const noArtStatus = (): AdminArtStatus | undefined => undefined;

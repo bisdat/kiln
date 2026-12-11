@@ -18,6 +18,8 @@
 
 pub mod dev;
 pub mod links;
+/// Update checks for Library mods with no source of their own: newer versions in Crucible packs, and their install.
+pub mod mod_updates;
 /// Pack Studio's publish: a version of a pack source, its credits, link-only or public.
 pub mod publish;
 mod ownership;
@@ -36,7 +38,7 @@ use crate::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sign::PublicKey;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Crucible's API.
@@ -621,11 +623,15 @@ pub struct ShareChanges {
     pub added: Vec<String>,
     pub updated: Vec<String>,
     pub removed: Vec<String>,
+    /// (0.2.0-dev.32.37) Settings files changed, came or went since the share (a server's pack; a profile's Play share
+    /// does not track them).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settings: bool,
 }
 
 impl ShareChanges {
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.updated.is_empty() && self.removed.is_empty()
+        self.added.is_empty() && self.updated.is_empty() && self.removed.is_empty() && !self.settings
     }
     /// "+1 added, 1 updated": the automatic change note of a new version.
     pub fn summary(&self) -> String {
@@ -634,6 +640,9 @@ impl ShareChanges {
             if n > 0 {
                 out.push(format!("{n} {word}"));
             }
+        }
+        if self.settings {
+            out.push("settings changed".into());
         }
         out.join(", ")
     }
@@ -860,16 +869,28 @@ pub fn preview_of(dirs: &DataDirs, pack: CruciblePack, version: CrucibleVersion,
 /// (`<data>/crucible/packs/<vid>.client.kilnpack`; reused while it is there): mods only a server uses are neither
 /// downloaded nor put in (`pack::client_skips`). Progress 0..1 over the bytes to download.
 pub fn fetch(dirs: &DataDirs, c: &Crucible, version_id: &str, progress: &mut dyn Progress) -> Result<(PackIndex, pack::Assembled, u64)> {
+    fetch_with(dirs, c, version_id, &pack::client_skips, "client", progress)
+}
+
+/// (0.2.0-dev.32.37, Pawz) [`fetch`] for a server: what a server uses of a version (the mods not marked unsupported on
+/// servers, the layer, the overrides), as `<data>/crucible/packs/<vid>.server.kilnpack`; `pack::install_server` reads
+/// what it uses of it (a client-only mod it leaves out is not needed there).
+pub fn fetch_for_server(dirs: &DataDirs, c: &Crucible, version_id: &str, progress: &mut dyn Progress) -> Result<(PackIndex, pack::Assembled, u64)> {
+    fetch_with(dirs, c, version_id, &pack::server_skips, "server", progress)
+}
+
+fn fetch_with(dirs: &DataDirs, c: &Crucible, version_id: &str, skip: &dyn Fn(&pack::PackMod) -> bool, side: &str, progress: &mut dyn Progress)
+    -> Result<(PackIndex, pack::Assembled, u64)> {
     progress.report(Some(0.0), "reading the pack");
     let (ix, raw) = c.index(version_id)?;
-    let out = root(dirs).join("packs").join(format!("{version_id}.client.{}", pack::EXTENSION));
+    let out = root(dirs).join("packs").join(format!("{version_id}.{side}.{}", pack::EXTENSION));
     if out.is_file()
-        && let Ok(r) = pack::read_partial(&out, None, None, &pack::client_skips)
+        && let Ok(r) = pack::read_partial(&out, None, None, skip)
         && r.index == ix
     {
         return Ok((ix, pack::Assembled { file: out, sha256: r.sha256, size: r.size, ..Default::default() }, 0));
     }
-    let lacking = pack::lacking_for(dirs, &ix, &pack::client_skips)?;
+    let lacking = pack::lacking_for(dirs, &ix, skip)?;
     // saturating: sizes come from the index, and a wrapped sum would pass the limit
     let total: u64 = lacking.iter().map(|(_, f)| f.size).chain(ix.overrides.iter().map(|o| o.size.unwrap_or(0))).fold(0u64, u64::saturating_add);
     if total > MAX_PACK {
@@ -879,7 +900,7 @@ pub fn fetch(dirs: &DataDirs, c: &Crucible, version_id: &str, progress: &mut dyn
     let (archives, _) = download_parts(dirs, c, &ix, &raw, &lacking, total, &mut got, progress)?;
     let blobs = override_blobs(dirs, c, &ix, &raw, &mut got)?;
     progress.report(Some(0.85), "checking the pack");
-    let done = pack::assemble_for(dirs, &ix, &pack::client_skips, &archives, &blobs, &out)?;
+    let done = pack::assemble_for(dirs, &ix, skip, &archives, &blobs, &out)?;
     progress.report(Some(0.9), "pack checked");
     Ok((ix, done, got))
 }
@@ -1400,6 +1421,57 @@ pub fn update_now(dirs: &DataDirs, c: &Crucible, req: &UpdateRequest, running: &
     Ok(pack::UpdateOutcome { updated: Some(r), activated, not_activated, downloaded: thin.downloaded, took_ms: t0.elapsed().as_millis() as u64, ..pack::empty_outcome() })
 }
 
+// ================================================================================================= a code onto a server
+
+/// (0.2.0-dev.32.37, Pawz) A Crucible pack by its code, put on a server: the preview and what it changes there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerPreview {
+    pub preview: Preview,
+    /// What putting it on the server changes there (nothing changed yet).
+    pub plan: pack::ServerInstallPlan,
+    /// The pack carries game settings for the server.
+    pub game_settings: bool,
+    /// Settings files it writes into the server's `kiln/config` (both and server sides).
+    pub settings: Vec<String>,
+}
+
+/// (0.2.0-dev.32.37, Pawz: "put a Crucible pack on a server from its code") The preview of a code, link or kiln:// link
+/// for a server: the pack (as Got a code? shows it), its server part downloaded (only what the Library lacks) and
+/// planned on the server: the mods that go on, the launcher's mods that come off, what the server does not take.
+pub fn server_preview(dirs: &DataDirs, c: &Crucible, server: &crate::server::instance::ServerInstance, target: &str, progress: &mut dyn Progress)
+    -> Result<ServerPreview> {
+    server.local_dir()?;
+    let (preview, _) = preview(dirs, c, target, None)?;
+    let (ix, file, _) = fetch_for_server(dirs, c, &preview.version.id, &mut Scaled { inner: progress, from: 0.0, to: 0.7 })?;
+    let plan = pack::plan_server(dirs, server, &server_request(&file, Default::default()), &mut Scaled { inner: progress, from: 0.7, to: 1.0 })?;
+    let settings = ix.overrides.iter().filter(|o| o.side != pack::PartSide::Client).map(|o| o.path.clone()).collect::<BTreeSet<_>>().into_iter().collect();
+    let game_settings = ix.server.as_ref().and_then(|s| s.settings.as_ref()).is_some();
+    Ok(ServerPreview { preview, plan, game_settings, settings })
+}
+
+/// Puts version `version_id` of a Crucible pack on a server: `pack::install_server` (the server's mods become exactly
+/// the pack's server part, the launcher's other mods into its backups with Undo, the overrides into `kiln/config`, the
+/// game settings into enshrouded_server.json; `answers` are the asks the preview showed). Refused while the server runs
+/// (its settings file).
+pub fn put_on_server(dirs: &DataDirs, c: &Crucible, server: &crate::server::instance::ServerInstance, version_id: &str,
+                     answers: crate::server::manage::ExactOptions, progress: &mut dyn Progress) -> Result<pack::ServerInstallResult> {
+    let (_, file, _) = fetch_for_server(dirs, c, version_id, &mut Scaled { inner: progress, from: 0.0, to: 0.5 })?;
+    pack::install_server(dirs, server, &server_request(&file, answers), &mut Scaled { inner: progress, from: 0.5, to: 1.0 })
+}
+
+fn server_request(file: &pack::Assembled, answers: crate::server::manage::ExactOptions) -> pack::ServerInstallRequest {
+    pack::ServerInstallRequest {
+        source: ModpackSource::Path { path: file.file.clone(), sha256: Some(file.sha256.clone()) },
+        consent: true,
+        allow_http: false,
+        optional: BTreeMap::new(),
+        settings: true,
+        modpack_out: None,
+        answers,
+    }
+}
+
 // ================================================================================================= sharing
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -1443,26 +1515,59 @@ fn next_version(prev: Option<&str>) -> String {
     }
 }
 
-/// Builds the pack of a profile and the archives Crucible stores (one per mod, the layer, each override).
-fn prepare(dirs: &DataDirs, req: &ShareRequest, rec: Option<&SharedPack>, game: Option<&GameInstall>, progress: &mut dyn Progress) -> Result<ShareFiles> {
+/// What a share builds (0.2.0-dev.32.37): a profile's pack, or a server's pack for its players
+/// (crate::server::players_pack). `key` names it in shared.json and the owner keys: the profile's id, or
+/// `server:<id>` (profile ids never hold a colon).
+pub(crate) struct ShareSource {
+    pub(crate) key: String,
+    pub(crate) profile: crate::profile::Profile,
+    pub(crate) config_dir: PathBuf,
+    /// The build's request without its id, version and change note (the share sets them).
+    pub(crate) request: pack::BuildRequest,
+    /// The settings as captured now (path, side, sha256), when the source tracks them: a share then also counts changed
+    /// settings as a change (a server's pack). None: only the mods count (a profile's Play share).
+    pub(crate) settings: Option<Vec<(String, pack::PartSide, String)>>,
+}
+
+impl ShareSource {
+    fn of_profile(dirs: &DataDirs, req: &ShareRequest) -> Result<ShareSource> {
+        let profile = crate::profile::get(dirs, &req.profile)?;
+        let config_dir = dirs.profile(&profile.id).join("config");
+        Ok(ShareSource { key: req.profile.clone(), profile, config_dir,
+            request: pack::BuildRequest { overrides: req.overrides.clone(), ..Default::default() }, settings: None })
+    }
+
+    /// What changed since `ix` was shared: the mods, and (a server's pack) the settings files.
+    fn changes(&self, ix: &PackIndex) -> ShareChanges {
+        let mut c = changes_since(&self.profile, ix);
+        if let Some(now) = &self.settings {
+            let then: BTreeSet<(String, pack::PartSide, String)> = ix.overrides.iter().map(|o| (o.path.clone(), o.side, o.sha256.clone())).collect();
+            let now: BTreeSet<(String, pack::PartSide, String)> = now.iter().cloned().collect();
+            if now != then {
+                c.settings = true;
+            }
+        }
+        c
+    }
+}
+
+/// Builds the pack of a share's source and the archives Crucible stores (one per mod, the layer, each override).
+fn prepare(dirs: &DataDirs, src: &ShareSource, title: Option<&str>, rec: Option<&SharedPack>, game: Option<&GameInstall>, progress: &mut dyn Progress) -> Result<ShareFiles> {
     let out = root(dirs).join("out");
     let builds: Vec<u64> = game.and_then(|g| g.build_id.as_deref()).and_then(|b| b.trim().parse().ok()).into_iter().collect();
-    let changes = rec.and_then(|r| crate::profile::get(dirs, &req.profile).ok().map(|p| changes_since(&p, &r.index).summary())).filter(|s| !s.is_empty());
-    let built = pack::build(
-        dirs,
-        &pack::BuildRequest {
-            profile: req.profile.clone(),
-            id: rec.map(|r| r.index.id.clone()),
-            name: req.title.clone().filter(|t| !t.trim().is_empty()),
-            version: next_version(rec.map(|r| r.index.version.as_str())),
-            changes,
-            overrides: req.overrides.clone(),
-            game_builds: builds,
-            ..Default::default()
-        },
-        &out,
-        &mut Scaled { inner: progress, from: 0.0, to: 0.2 },
-    )?;
+    let changes = rec.map(|r| src.changes(&r.index).summary()).filter(|s| !s.is_empty());
+    let mut req = src.request.clone();
+    req.profile = src.profile.id.clone();
+    req.id = rec.map(|r| r.index.id.clone());
+    if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
+        req.name = Some(t.to_string());
+    }
+    req.version = next_version(rec.map(|r| r.index.version.as_str()));
+    req.changes = changes;
+    if req.game_builds.is_empty() {
+        req.game_builds = builds;
+    }
+    let built = pack::build_from(dirs, &src.profile, &src.config_dir, &req, &out, &mut Scaled { inner: progress, from: 0.0, to: 0.2 })?;
     let result = archives(dirs, &built, progress);
     let _ = std::fs::remove_file(&built.file);
     result
@@ -1554,13 +1659,51 @@ fn file_list(ix: &PackIndex) -> Vec<Value> {
 /// Crucible lacks uploaded. New signed-out shares use a native-only owner capability; existing account shares keep
 /// their authenticated route. Neither creating an anonymous share nor receiving it needs a Discord session.
 pub fn share(dirs: &DataDirs, c: &Crucible, req: &ShareRequest, game: Option<&GameInstall>, progress: &mut dyn Progress) -> Result<ShareResult> {
+    let src = ShareSource::of_profile(dirs, req)?;
+    share_source(dirs, c, &src, req.title.as_deref(), game, progress)
+}
+
+/// (0.2.0-dev.32.37, Pawz) Share a server's pack for its players (crate::server::players_pack): its mods, the client-only
+/// mods picked for players, every setting of those mods and its game settings, as a link-only pack whose code players
+/// install before they join. The same flow as a profile's share (the next share is the pack's next version), kept in
+/// shared.json under `server:<id>`.
+pub fn share_server(dirs: &DataDirs, c: &Crucible, server: &crate::server::instance::ServerInstance, title: Option<&str>, game: Option<&GameInstall>,
+                    progress: &mut dyn Progress) -> Result<ShareResult> {
+    let p = crate::server::players_pack::source(dirs, server)?;
+    if p.plan.mods.is_empty() && p.plan.layer.is_none() {
+        return Err(err(ErrorCode::Refused, "This server has no mods from the Library to share yet."));
+    }
+    let src = ShareSource { key: server_key(&server.id), profile: p.profile.clone(), config_dir: p.config_dir.clone(), request: p.request.clone(),
+        settings: Some(p.captured.clone()) };
+    share_source(dirs, c, &src, title, game, progress)
+}
+
+/// The shared.json key of a server's pack.
+pub fn server_key(server_id: &str) -> String {
+    format!("server:{server_id}")
+}
+
+/// The share of a server's pack, as the server's Modpack page shows it (the settings count as a change too).
+pub fn shared_server(dirs: &DataDirs, server: &crate::server::instance::ServerInstance) -> Result<Option<SharedState>> {
+    let key = server_key(&server.id);
+    let all = shared_all(dirs);
+    let Some(rec) = all.profiles.get(&key) else { return Ok(None) };
+    let p = crate::server::players_pack::source(dirs, server)?;
+    let src = ShareSource { key: key.clone(), profile: p.profile.clone(), config_dir: p.config_dir.clone(), request: p.request.clone(), settings: Some(p.captured.clone()) };
+    let c = src.changes(&rec.index);
+    Ok(Some(SharedState { profile: key, pack: rec.pack.clone(), version: rec.version.clone(), changed: (!c.is_empty()).then_some(c), pending: rec.pending,
+        requires_sign_in: rec.pack.owner.as_ref().is_none_or(|o| !o.id.is_empty()) }))
+}
+
+fn share_source(dirs: &DataDirs, c: &Crucible, src: &ShareSource, title: Option<&str>, game: Option<&GameInstall>, progress: &mut dyn Progress) -> Result<ShareResult> {
     static SHARING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _lock = SHARING.lock().map_err(|_| err(ErrorCode::Busy, "Another share stopped unexpectedly. Restart Kiln and try again."))?;
     let mut all = shared_all(dirs);
-    let rec = all.profiles.get(&req.profile).cloned();
+    let key = &src.key;
+    let rec = all.profiles.get(key).cloned();
     let anonymous = rec.as_ref().map(|r| r.pack.owner.as_ref().is_some_and(|o| o.id.is_empty())).unwrap_or(!c.signed_in());
     let mut owner = if anonymous {
-        let kept = ownership::load(dirs, &c.ep.api, &req.profile)?;
+        let kept = ownership::load(dirs, &c.ep.api, key)?;
         let kept = kept.filter(|o| o.pack.as_deref() == rec.as_ref().map(|r| r.pack.id.as_str()));
         match kept {
             Some(o) => Some(o),
@@ -1568,8 +1711,8 @@ pub fn share(dirs: &DataDirs, c: &Crucible, req: &ShareRequest, game: Option<&Ga
             None => {
                 let o = ownership::Owner { pack: None, key: crate::hash::hex(&crate::util::random_bytes::<32>()?) };
                 // Persist before the first request, so a failed local write never creates an unmanageable share.
-                ownership::retire(dirs, &c.ep.api, &req.profile)?;
-                ownership::save(dirs, &c.ep.api, &req.profile, &o)?;
+                ownership::retire(dirs, &c.ep.api, key)?;
+                ownership::save(dirs, &c.ep.api, key, &o)?;
                 Some(o)
             }
         }
@@ -1581,12 +1724,11 @@ pub fn share(dirs: &DataDirs, c: &Crucible, req: &ShareRequest, game: Option<&Ga
     let c = &scoped;
     let prefix = if anonymous { "/anonymous" } else { "" };
     let mut expired_fallback = None;
-    let profile = crate::profile::get(dirs, &req.profile)?;
     // the same profile, unchanged, with files still to send: finish that share
-    let resume = rec.as_ref().filter(|r| r.pending && changes_since(&profile, &r.index).is_empty());
+    let resume = rec.as_ref().filter(|r| r.pending && src.changes(&r.index).is_empty());
     let (files, answer) = if let Some(r) = resume {
         // the same profile, unchanged, zips to the same archives (they are deterministic): only their paths are needed
-        let files = prepare(dirs, req, None, game, progress)?;
+        let files = prepare(dirs, src, title, None, game, progress)?;
         let plan = if anonymous {
             c.call(Method::Post, &format!("/anonymous/versions/{}/uploads", r.version.id), Some(&serde_json::json!({})), true)?
         } else {
@@ -1597,8 +1739,8 @@ pub fn share(dirs: &DataDirs, c: &Crucible, req: &ShareRequest, game: Option<&Ga
         answer.version = r.version.clone();
         (ShareFiles { index: r.index.clone(), paths: files.paths, total: files.total }, answer)
     } else {
-        let files = prepare(dirs, req, rec.as_ref(), game, progress)?;
-        let body = serde_json::json!({ "index": files.index, "title": req.title.clone().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| files.index.name.clone()) });
+        let files = prepare(dirs, src, title, rec.as_ref(), game, progress)?;
+        let body = serde_json::json!({ "index": files.index, "title": title.filter(|t| !t.trim().is_empty()).map(str::to_string).unwrap_or_else(|| files.index.name.clone()) });
         progress.report(Some(0.32), "asking Crucible for upload slots");
         let answer = match &rec {
             Some(r) => match c.call(Method::Post, &format!("{prefix}/packs/{}/versions", r.pack.id), Some(&serde_json::json!({ "index": files.index, "changes": files.index.changes })), true) {
@@ -1620,8 +1762,8 @@ pub fn share(dirs: &DataDirs, c: &Crucible, req: &ShareRequest, game: Option<&Ga
                     // all existing account-owned updates keep their refusal; no anonymous reset of an old pack.
                     Err(e) if !anonymous && e.code == ErrorCode::AuthFailed => {
                         let o = ownership::Owner { pack: None, key: crate::hash::hex(&crate::util::random_bytes::<32>()?) };
-                        ownership::retire(dirs, &c.ep.api, &req.profile)?;
-                        ownership::save(dirs, &c.ep.api, &req.profile, &o)?;
+                        ownership::retire(dirs, &c.ep.api, key)?;
+                        ownership::save(dirs, &c.ep.api, key, &o)?;
                         let ac = Crucible { ep: c.ep, transport: c.transport, session: None, owner_key: Some(o.key.clone()), agent: c.agent.clone() };
                         let v = ac.call(Method::Post, "/anonymous/quickshare", Some(&body), true)?;
                         owner = Some(o);
@@ -1639,10 +1781,10 @@ pub fn share(dirs: &DataDirs, c: &Crucible, req: &ShareRequest, game: Option<&Ga
     let pack_view = answer.pack.clone().ok_or_else(|| err(ErrorCode::Network, "Crucible sent an answer Kiln cannot read."))?;
     if let Some(o) = owner.as_mut() {
         o.pack = Some(pack_view.id.clone());
-        ownership::save(dirs, &c.ep.api, &req.profile, o)?;
+        ownership::save(dirs, &c.ep.api, key, o)?;
     }
     // remember it at once: the link works when the upload finishes, and a stopped upload resumes from here
-    all.profiles.insert(req.profile.clone(), SharedPack { pack: pack_view.clone(), version: answer.version.clone(), index: files.index.clone(), shared: crate::util::now_rfc3339(), pending: !answer.uploads.is_empty() });
+    all.profiles.insert(key.clone(), SharedPack { pack: pack_view.clone(), version: answer.version.clone(), index: files.index.clone(), shared: crate::util::now_rfc3339(), pending: !answer.uploads.is_empty() });
     shared_save(dirs, &all)?;
     let to_send = send(c, &answer.uploads, &files, "canceled: the share continues the next time you press Share", progress)?;
     let version = c.call(Method::Get, &format!("/versions/{}", answer.version.id), None, false)
@@ -1650,7 +1792,7 @@ pub fn share(dirs: &DataDirs, c: &Crucible, req: &ShareRequest, game: Option<&Ga
         .and_then(|v| v.get("version").cloned())
         .and_then(|v| serde_json::from_value::<CrucibleVersion>(v).ok())
         .unwrap_or(answer.version.clone());
-    if let Some(r) = all.profiles.get_mut(&req.profile) {
+    if let Some(r) = all.profiles.get_mut(key) {
         r.pending = false;
         r.version = version.clone();
     }

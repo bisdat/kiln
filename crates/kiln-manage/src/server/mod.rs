@@ -22,10 +22,15 @@ pub mod instance;
 /// there by hand replaced on the player's yes, and the plan that makes a server's mods match a profile.
 pub mod manage;
 /// /proc lookups of server processes, UDP ports, signals (kilnctl's procs.rs).
+/// (0.2.0-dev.32.37) A server's Crucible pack for its players: its mods, the client-only mods picked for players, every
+/// setting of those mods and its game settings.
+pub mod players_pack;
 pub mod procs;
 /// Steam installs started without Steam: the Proton build, prefix and launch options Steam would use.
 pub mod proton;
 pub mod query;
+/// (0.2.0-dev.32.37) Reset world: the world backed up (checked), then deleted, for a fresh one at the next start.
+pub mod reset;
 pub mod remote;
 /// Rented servers' records (the transfers: crate::rented, feature `rented`).
 pub mod rented;

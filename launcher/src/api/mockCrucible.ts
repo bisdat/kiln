@@ -20,7 +20,7 @@ import type {
   Activation, BuiltPack, CrucibleInstallRequest, CrucibleInstallResult, CruciblePack, CruciblePreview, CrucibleShareRequest, CrucibleShareResult,
   CrucibleChecks, CrucibleShared, CrucibleStatus, CrucibleTrust, CrucibleUpdate, CrucibleUpdatePlan, CrucibleUpdateRequest, CrucibleUpdateResult, CrucibleVersion,
   ImportReport, KilnError, LibraryEntry, LibraryRef, ModKind, PackIndex, PackInstallRequest, PackInstallResult, PackInstance, PackLacking, PackMod, PackPreview,
-  PackQueued, PackRepairResult, PackUpdateOutcome, PackUpdatePlan, OwnPack, OwnUpdateResult, Profile, SaveBackup,
+  PackQueued, PackRepairResult, PackUpdateOutcome, PackUpdatePlan, OwnPack, OwnUpdateResult, PlayersPackPlan, Profile, SaveBackup,
 } from "./commands";
 import { MOD_KINDS, emptyMods } from "./kinds";
 
@@ -132,6 +132,9 @@ for (const p of packs) p.pack.mods = p.versions.at(-1)?.mods.length ?? 0;
 interface Shared { pack: CruciblePack; version: CrucibleVersion; snapshot: string[] }
 const shared = new Map<string, Shared>();
 const instances = new Map<string, PackInstance>();
+/** (0.2.0-dev.32.37) Server players' packs: the picked client-only mods, and what each server's pack was shared as. */
+const serverSetups = new Map<string, { kind: ModKind; id: string }[]>();
+const serverShared = new Map<string, Shared>();
 /** Packs installed from a file that is no pack of the mock Crucible (by slug). */
 const filePacks = new Map<string, MockPack>();
 const undos = new Map<string, { profile: Profile; instance: PackInstance }>();
@@ -419,6 +422,33 @@ export function crucibleMockHandlers(d: CrucibleMockDeps): Record<string, Handle
     return added.length || removed.length || updated.length ? { added, updated, removed } : null;
   };
 
+  /** (0.2.0-dev.32.37) A server's players' pack as kiln_manage::server::players_pack::plan answers it: the server's on
+   *  mods from the Library, the picked client-only mods, a settings file per Kiln mod, the lock rules to servers only. */
+  const serverPack = (sid: string): PlayersPackPlan => {
+    const rows = (d.handlers.server_mods?.({ serverId: sid }) as { id: string; kind?: ModKind; name?: string; version?: string; enabled: boolean; clients?: string; source?: LibraryRef | null }[] | undefined) ?? [];
+    const mods: PlayersPackPlan["mods"] = [];
+    const leftOut: PlayersPackPlan["leftOut"] = [];
+    for (const r of rows.filter((x) => x.enabled && x.id !== "kiln-admin")) {
+      const kind = r.kind ?? "kiln";
+      if (!r.source) { leftOut.push({ kind, id: r.id, name: r.name ?? null, why: "by-hand" }); continue; }
+      mods.push({ kind, id: r.id, version: r.source.version, hash: r.source.hash, name: r.name ?? d.library.find((e) => e.kind === kind && e.id === r.id)?.name ?? null, from: "server", needs: r.clients === "none" ? "server" : "both" });
+    }
+    const picks = serverSetups.get(sid) ?? [];
+    for (const x of picks) {
+      if (mods.some((y) => y.kind === x.kind && y.id === x.id)) continue;
+      const e = d.library.find((l) => l.kind === x.kind && l.id === x.id);
+      if (!e?.versions.length) { leftOut.push({ kind: x.kind, id: x.id, name: null, why: "not-in-library" }); continue; }
+      mods.push({ kind: x.kind, id: x.id, version: e.versions[0].version, hash: e.versions[0].hash, name: e.name || null, from: "players", needs: "players" });
+    }
+    const settings: PlayersPackPlan["settings"] = [
+      ...mods.filter((x) => x.kind === "kiln").map((x) => ({ path: x.id + (x.from === "players" ? "-client" : "") + ".json", mod: x.id, side: "both" as const })),
+      { path: "locked-settings.json", mod: null, side: "server" as const },
+    ];
+    return { name: "Lab server (server pack)", mods, leftOut, settings, settingsLeftOut: [{ path: "old-mod.json", why: "not-in-pack" }], gameSettings: true, layer: null,
+      setup: { clientMods: clone(picks) } };
+  };
+  const serverSnap = (plan: PlayersPackPlan) => [...plan.mods.map((x) => x.kind + "/" + x.id + "@" + x.version), ...plan.settings.map((x) => "cfg:" + x.path)].sort();
+
   /** A dropped .kilnpack: "cinder-trails-1.2.0.kilnpack" is Cinder Trails, anything else a small pack of its name. */
   const fromFile = (path: string): MockPack => {
     const name = (path.split(/[\\/]/).pop() ?? path).replace(/\.kilnpack$/i, "");
@@ -620,6 +650,71 @@ export function crucibleMockHandlers(d: CrucibleMockDeps): Record<string, Handle
       const s = shared.get(pid);
       if (!s) return null;
       return { profile: pid, pack: clone(s.pack), version: clone(s.version), changed: changedOf(pid), requiresSignIn: !!s.pack.owner?.id };
+    },
+    // (0.2.0-dev.32.37, Pawz) a server's pack for its players, and a Crucible code put on a server
+    server_players_pack: (a) => serverPack(String(a.serverId)),
+    server_players_pack_set: (a) => {
+      const sid = String(a.serverId);
+      const picks = (a.clientMods ?? []) as { kind: ModKind; id: string }[];
+      for (const x of picks) if (!d.library.some((e) => e.kind === x.kind && e.id === x.id)) err("not_found", x.kind + " " + x.id + " is not in the Library");
+      const seen = new Set<string>();
+      const clientMods = picks.filter((x) => !seen.has(x.kind + "/" + x.id) && !!seen.add(x.kind + "/" + x.id));
+      serverSetups.set(sid, clientMods);
+      return { clientMods: clone(clientMods) };
+    },
+    crucible_share_server: (a) => {
+      const sid = String(a.serverId);
+      if (!online) err("network", "Kiln can't reach Crucible.");
+      const plan = serverPack(sid);
+      if (!plan.mods.length) err("refused", "This server has no mods from the Library to share yet.");
+      return d.startTask("crucible_share_server", "Share " + plan.name, ["Packing the mods", "Uploading"], (): CrucibleShareResult => {
+        const was = serverShared.get(sid);
+        const n = (was?.version.number ?? 0) + 1;
+        const code = was?.pack.code ?? "S" + String(++codeSeq).padStart(3, "0") + "V-RPCK";
+        const p: CruciblePack = was?.pack ?? { ...pack("pk_srv_" + sid, "srv-" + sid, code, plan.name, "", null, 0, []), owner: { id: "", name: "" } };
+        const ver: CrucibleVersion = { id: "pv_srv" + sid.replace(/[^a-z0-9]/gi, "") + n, number: n, version: n + ".0.0", changes: was ? "Updated by the launcher." : null, size: 9 * MB, published: now(), status: "ready", checks: passed() };
+        serverShared.set(sid, { pack: p, version: ver, snapshot: serverSnap(plan) });
+        return { pack: clone(p), version: ver, files: plan.mods.length + plan.settings.length + 1, uploaded: 6 * MB, skipped: 3 * MB, copied: false };
+      }, 200);
+    },
+    crucible_server_shared: (a): CrucibleShared | null => {
+      const sid = String(a.serverId);
+      const s = serverShared.get(sid);
+      if (!s) return null;
+      const now2 = serverSnap(serverPack(sid));
+      const was = new Set(s.snapshot), is = new Set(now2);
+      const idOf = (x: string) => x.split("/")[1].split("@")[0];
+      const added = now2.filter((x) => !was.has(x) && !x.startsWith("cfg:")).map(idOf);
+      const removed = s.snapshot.filter((x) => !is.has(x) && !x.startsWith("cfg:")).map(idOf);
+      const settings = now2.filter((x) => x.startsWith("cfg:")).join() !== s.snapshot.filter((x) => x.startsWith("cfg:")).join();
+      const changed = added.length || removed.length || settings ? { added, updated: [], removed, ...(settings ? { settings } : {}) } : null;
+      return { profile: "server:" + sid, pack: clone(s.pack), version: clone(s.version), changed, requiresSignIn: false };
+    },
+    crucible_server_preview: (a) => {
+      if (!online) err("network", "Kiln can't reach Crucible.");
+      const sid = String(a.serverId);
+      const { p, v } = find(String(a.target ?? ""));
+      const pv = preview(p, v);
+      const running = (d.handlers.server_status?.({ serverId: sid }) as { state?: string } | undefined)?.state === "running";
+      const onServer = (d.handlers.server_mods?.({ serverId: sid }) as { id: string; folder: string; kind?: ModKind; name?: string; version?: string; source?: unknown }[] | undefined) ?? [];
+      return d.startTask("crucible_server_preview", "Reading the Crucible pack " + p.pack.code, ["reading the pack", "downloading the server part"], () => ({
+        preview: pv, gameSettings: true, settings: (pv.index.overrides ?? []).filter((o) => o.side !== "client").map((o) => o.path),
+        plan: {
+          name: p.pack.title, version: v.version, running, leftOut: [], notNeeded: [], refused: [],
+          add: v.mods.filter((x) => x.kind === "kiln" || x.kind === "native").map((x) => ({ entry: refOf(x), name: x.name, action: "new", to: "kiln/" + (x.kind === "kiln" ? "mods" : "native") + "/" + x.id, side: "both", clients: "mod" })),
+          remove: onServer.filter((x) => x.source && !v.mods.some((y) => y.id === x.id)).map((x) => ({ kind: x.kind ?? "kiln", folder: x.folder, id: x.id, name: x.name ?? x.id, version: x.version ?? null, byHand: false, serverOnly: false, offInProfile: false })),
+        },
+      }), 150);
+    },
+    crucible_server_put: (a) => {
+      if (!a.consent) err("consent_required", "This pack contains mods, including code, from other people: confirm first.");
+      const sid = String(a.serverId);
+      const { p, v } = find(String(a.versionId));
+      const running = (d.handlers.server_status?.({ serverId: sid }) as { state?: string } | undefined)?.state === "running";
+      if (running) err("conflict", "the server is running and rewrites its settings file: stop it first (or leave the game settings out)");
+      return d.startTask("crucible_server_put", "Putting " + p.pack.title + " on the server", ["downloading the server part", "placing the mods on the server"], () => ({
+        mods: [], imported: [], overrides: (indexOf(p, v).overrides ?? []).map((o) => o.path), settings: true, leftOut: [], modpack: null, removed: [], backup: null, kept: [], notes: [],
+      }), 200);
     },
     crucible_trust: () => clone(trust),
     crucible_trust_set: (a) => {
