@@ -295,4 +295,5 @@ pub struct KilnCombatApi {
     pub environment_subscribe: Option<unsafe extern "C" fn(KilnOwner, KilnEnvironmentDamageFn, *mut core::ffi::c_void, *mut KilnHandle) -> KilnResult>,
     pub environment_unsubscribe: Option<unsafe extern "C" fn(KilnOwner, KilnHandle) -> KilnResult>,
     pub environment_status: Option<unsafe extern "C" fn(*mut u32) -> KilnResult>,
+    pub drop_claim: Option<unsafe extern "C" fn(KilnEntity, *mut KilnCombatEvent) -> KilnResult>,
 }

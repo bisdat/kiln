@@ -11,7 +11,7 @@ namespace DocSnippets.docs_modding_registries_randomLoot_1
         {
             if (!Kiln.Registry.Registries.Available) return;
             var registry = Kiln.Registry.Registries.For(context);
-#line 79 "docs/kiln/modding/registries/randomLoot.md"
+#line 85 "docs/kiln/modding/registries/randomLoot.md"
 registry.Alter(stage =>
 {
     foreach (var table in stage.RandomLoot.Select("game:labels_*"))             // enemies and generic containers

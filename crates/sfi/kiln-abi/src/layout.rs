@@ -1361,7 +1361,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnEnvironmentDamage, flags) == 28);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnEnvironmentDamage, position) == 32);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnEnvironmentDamage, display_name) == 56);
-    assert!(core::mem::size_of::<crate::services::kiln_combat::KilnCombatApi>() == 224);
+    assert!(core::mem::size_of::<crate::services::kiln_combat::KilnCombatApi>() == 232);
     assert!(core::mem::align_of::<crate::services::kiln_combat::KilnCombatApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatApi, health) == 8);
@@ -1391,6 +1391,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatApi, environment_subscribe) == 200);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatApi, environment_unsubscribe) == 208);
     assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatApi, environment_status) == 216);
+    assert!(core::mem::offset_of!(crate::services::kiln_combat::KilnCombatApi, drop_claim) == 224);
     assert!(core::mem::size_of::<crate::services::kiln_combat_damage::KilnDamageHit>() == 384);
     assert!(core::mem::align_of::<crate::services::kiln_combat_damage::KilnDamageHit>() == 4);
     assert!(core::mem::offset_of!(crate::services::kiln_combat_damage::KilnDamageHit, size) == 0);
