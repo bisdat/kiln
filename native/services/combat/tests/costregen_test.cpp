@@ -444,6 +444,8 @@ static void test_candidates_concurrent() {
         for (uint32_t i = 0; i < n; ++i) list[i] = Candidate{gen, static_cast<uint32_t>(gen + i)};
         cand.publish(list, n);
     }
+    // the publishes can all be done before a reader thread has run once (16 fast CPUs, no TSan): let them read the end
+    while (reads.load() < 4) std::this_thread::yield();
     stop = true;
     for (auto& t : readers) t.join();
     CHECK(torn.load() == 0);
