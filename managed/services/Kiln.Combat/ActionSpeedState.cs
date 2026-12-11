@@ -5,8 +5,11 @@
 //
 // Server or host: the view is computed from the mods' values; Kiln pushes it to the native table and sends it to joined
 // Kiln clients. Since 0.2.0-dev.32.9 (kiln#172) a view also holds the weapon class layers (by the game's class name;
-// ActionSpeedClasses maps names to the ids of the game's data), multiplied the same way. A joined client: the view is the server's (ActionSpeedRelay), pushed to its own native table, which
-// applies it to the local player's prediction and presentation only; its own mods cannot write.
+// ActionSpeedClasses maps names to the ids of the game's data), multiplied the same way. Since 0.2.0-dev.32.37 a view
+// also holds the item factors: the mods' (SetItem) multiplied, and, for reads and the relay, times the items registry's
+// attackSpeed factor that kiln.combat.speed holds (its registry_item_rates; the native table multiplies the two itself,
+// so only the mods' layer is pushed). A joined client: the view is the server's (ActionSpeedRelay), pushed to its own
+// native table, which applies it to the local player's prediction and presentation only; its own mods cannot write.
 namespace Kiln;
 
 internal static unsafe class ActionSpeedState
@@ -34,9 +37,24 @@ internal static unsafe class ActionSpeedState
 
         public bool HasClasses => ClassDefaults.Count > 0 || ClassPlayers.Count > 0;
 
+        /// <summary>The effective item factors (since 0.2.0-dev.32.37): every mod's value and the items registry's
+        /// multiplied, clamped. Only items whose factor is not 1. On a joined client: the server's.</summary>
+        public IReadOnlyDictionary<uint, double> ItemRates { get; init; } = NoItems;
+
+        /// <summary>What goes to the native item layer: on a server or host the mods' factors alone (the native table
+        /// multiplies the registry's itself); on a joined client the server's effective ones.</summary>
+        public IReadOnlyDictionary<uint, double> NativeItemRates { get; init; } = NoItems;
+
+        public double ItemRate(uint item) => ItemRates.TryGetValue(item, out var v) ? v : 1.0;
+
+        public bool HasItems => ItemRates.Count > 0 || NativeItemRates.Count > 0;
+
         public bool IsIdentity => Defaults.All(d => d == 1) && Players.Values.All(r => r.All(x => x == 1)) &&
-                                  ClassDefaults.Values.All(x => x == 1) && ClassPlayers.Values.All(c => c.Values.All(x => x == 1));
+                                  ClassDefaults.Values.All(x => x == 1) && ClassPlayers.Values.All(c => c.Values.All(x => x == 1)) &&
+                                  ItemRates.Values.All(x => x == 1);
     }
+
+    internal static readonly IReadOnlyDictionary<uint, double> NoItems = new Dictionary<uint, double>();
 
     internal static readonly IReadOnlyDictionary<string, double> NoClasses =
         new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -47,7 +65,9 @@ internal static unsafe class ActionSpeedState
         public readonly Dictionary<uint, double?[]> Players = new();
         public readonly Dictionary<string, double> ClassDefault = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<uint, Dictionary<string, double>> ClassPlayers = new();
-        public bool Empty => Default.All(d => d is null) && Players.Count == 0 && ClassDefault.Count == 0 && ClassPlayers.Count == 0;
+        public readonly Dictionary<uint, double> Items = new();  // since 0.2.0-dev.32.37: SetItem
+        public bool Empty => Default.All(d => d is null) && Players.Count == 0 && ClassDefault.Count == 0 && ClassPlayers.Count == 0 &&
+                             Items.Count == 0;
     }
 
     private static readonly object Gate = new();
@@ -58,6 +78,11 @@ internal static unsafe class ActionSpeedState
     private static View _computed = View.Empty, _remote = View.Empty, _applied = View.Empty;
     private static bool _joined, _warnedNative;
     private static int _pushedClasses = -1;  // how many game classes were known at the last push (a later read re-pushes)
+    private static int _pushedItems;         // rows in the native item layer since the last push (none: no push needed)
+    private static bool _warnedItems, _warnedItemLimit;
+    // the items registry's factors as kiln.combat.speed last reported them, and that report's generation
+    private static IReadOnlyDictionary<uint, double> _registry = NoItems;
+    private static uint? _registryGen;
     private static readonly HashSet<string> WarnedNames = new(StringComparer.OrdinalIgnoreCase);
     private static IDisposable? _leftSub, _tick;
 
@@ -130,6 +155,22 @@ internal static unsafe class ActionSpeedState
     public static double Get(EntityId player, ActionKind kind, WeaponCategory category) =>
         Clamp(Get(player, kind) * Get(player, category));
 
+    /// <summary>The effective item factor (every mod's and the items registry's, multiplied, clamped; 1.0 when none).</summary>
+    public static double GetItem(ItemId item) => item.IsNone ? 1.0 : Current.ItemRate(item.Value);
+
+    /// <summary>The rate a classified action of this kind with this item runs at: kind times the item's class times the
+    /// item factor, clamped.</summary>
+    public static double GetForItem(EntityId player, ActionKind kind, ItemId item)
+    {
+        var k = (int)kind;
+        if (k is < 0 or >= Kinds || !player.IsPlayer) return 1.0;
+        var view = Current;
+        var c = 1.0;
+        if (!item.IsNone && ActionSpeedClasses.ClassOf(item.Value) is var id and > 0 && ActionSpeedClasses.ById(id) is { } info)
+            c = view.ClassRate(player.Value, info.Name);
+        return Clamp(view.Rate(player.Value, k) * c * (item.IsNone ? 1.0 : view.ItemRate(item.Value)));
+    }
+
     public static bool Available
     {
         get
@@ -167,6 +208,8 @@ internal static unsafe class ActionSpeedState
             reasons.Add(SpeedNative.HasClasses(SpeedNative.T)
                 ? "the game's weapon classes are not known yet: class multipliers apply once they are"
                 : "this kiln-combat.dll has no weapon classes (update Kiln)");
+        if (!SpeedNative.HasItemRates(SpeedNative.T) && Current.HasItems)
+            reasons.Add("this kiln-combat.dll has no item factors (update Kiln): ActionSpeed.SetItem changes nothing here");
         return new ActionSpeedStatus(seq, graph, bow, sampling, prediction, reasons.Count == 0 ? null : string.Join("; ", reasons))
         {
             WeaponCategories = classes,
@@ -261,6 +304,32 @@ internal static unsafe class ActionSpeedState
         Apply();
     }
 
+    /// <summary>An item factor of the calling mod (multiplier null: clear it). Since 0.2.0-dev.32.37.</summary>
+    public static void WriteItem(string api, ItemId item, double? multiplier)
+    {
+        Refuse(api);
+        if (item.IsNone) throw new ArgumentException($"ActionSpeed.{api}: an item factor needs an item (not ItemId.None)", nameof(item));
+        if (multiplier is { } m && (!double.IsFinite(m) || m < ActionSpeed.Min || m > ActionSpeed.Max))
+            throw new ArgumentOutOfRangeException(nameof(multiplier), m,
+                $"ActionSpeed.{api}: a multiplier is {ActionSpeed.Min} to {ActionSpeed.Max} (1.0 is the game's timing)");
+        Services.RequireTickThread($"ActionSpeed.{api}");
+        var mod = ModContext.CurrentMod;
+        lock (Gate)
+        {
+            Watch(mod);
+            var key = (object?)mod ?? NoMod;
+            if (!ByMod.TryGetValue(key, out var v))
+            {
+                if (multiplier is null) return;
+                ByMod[key] = v = new Values();
+            }
+            if (multiplier is { } x) v.Items[item.Value] = x;
+            else if (!v.Items.Remove(item.Value)) return;
+            if (v.Empty) ByMod.Remove(key);
+        }
+        Apply();
+    }
+
     public static void ClearPlayer(EntityId player)
     {
         Refuse("Clear");
@@ -338,7 +407,57 @@ internal static unsafe class ActionSpeedState
             }
             classPlayers[e] = own;
         }
-        return new View(defaults, players) { ClassDefaults = classDefaults, ClassPlayers = classPlayers };
+        // the item factors: per item, every mod's value multiplied (the native table's mods' layer), then times the items
+        // registry's factor for the effective view (reads, the relay)
+        var modItems = new Dictionary<uint, double>();
+        foreach (var item in ByMod.Values.SelectMany(v => v.Items.Keys).Distinct())
+        {
+            var p = 1.0;
+            foreach (var v in ByMod.Values) p *= v.Items.TryGetValue(item, out var x) ? x : 1.0;
+            if (Clamp(p) is var c && c != 1.0) modItems[item] = c;
+        }
+        RefreshRegistryLocked();
+        var items = new Dictionary<uint, double>();
+        foreach (var item in modItems.Keys.Union(_registry.Keys))
+        {
+            var e = Clamp((modItems.TryGetValue(item, out var m) ? m : 1.0) * (_registry.TryGetValue(item, out var r) ? r : 1.0));
+            if (e != 1.0) items[item] = e;
+        }
+        return new View(defaults, players)
+        {
+            ClassDefaults = classDefaults, ClassPlayers = classPlayers, ItemRates = items, NativeItemRates = modItems,
+        };
+    }
+
+    /// <summary>The items registry's factors from kiln.combat.speed, read again when its generation moved (under Gate).</summary>
+    private static bool RefreshRegistryLocked()
+    {
+        var t = SpeedNative.T;
+        if (!SpeedNative.HasItemRates(t) || t->RegistryItemRates == null) return false;
+        uint count = 0, gen = 0;
+        if (t->RegistryItemRates(null, 0, &count, &gen) != SpeedNative.Ok || gen == _registryGen) return false;
+        var buf = new SpeedNative.ItemRate[Math.Min(count, (uint)SpeedNative.MaxItemRates)];
+        var map = new Dictionary<uint, double>();
+        fixed (SpeedNative.ItemRate* p = buf)
+            if (buf.Length == 0 || t->RegistryItemRates(p, (uint)buf.Length, &count, &gen) == SpeedNative.Ok)
+                for (var i = 0; i < Math.Min(count, (uint)buf.Length); i++)
+                    if (p[i].Item != 0 && float.IsFinite(p[i].Rate) && p[i].Rate != 1f) map[p[i].Item] = Clamp(p[i].Rate);
+        _registry = map;
+        _registryGen = gen;
+        return true;
+    }
+
+    /// <summary>A server or host, each service tick (the relay's): the items registry's factors changed (a registry layer
+    /// came or went), so the effective view and the joined clients' copy follow.</summary>
+    internal static void CheckRegistry()
+    {
+        var t = SpeedNative.T;
+        if (!SpeedNative.HasItemRates(t) || t->RegistryItemRates == null) return;
+        uint count = 0, gen = 0;
+        if (t->RegistryItemRates(null, 0, &count, &gen) != SpeedNative.Ok) return;
+        lock (Gate)
+            if (gen == _registryGen) return;
+        Apply();
     }
 
     internal static double Clamp(double v) => Math.Clamp(v, ActionSpeed.Min, ActionSpeed.Max);
@@ -361,26 +480,33 @@ internal static unsafe class ActionSpeedState
 
     /// <summary>A client: the server's view arrived (or went: <see cref="View.Empty"/>). It applies once the client is
     /// in game: a joining client gets it on its loading screen, so the side is watched from here on (CheckSide).</summary>
-    internal static void SetRemote(View view) => SetRemoteParts(view, kinds: true, classes: false);
+    internal static void SetRemote(View view) => SetRemoteParts(view, kinds: true, classes: false, items: false);
 
     /// <summary>A client: the server's class layers arrived (its kinds stay as they were).</summary>
-    internal static void SetRemoteClasses(View view) => SetRemoteParts(view, kinds: false, classes: true);
+    internal static void SetRemoteClasses(View view) => SetRemoteParts(view, kinds: false, classes: true, items: false);
 
-    /// <summary>A client left its server: the server's view goes, kinds and classes.</summary>
+    /// <summary>A client: the server's effective item factors arrived (since 0.2.0-dev.32.37; the rest stays).</summary>
+    internal static void SetRemoteItems(View view) => SetRemoteParts(view, kinds: false, classes: false, items: true);
+
+    /// <summary>A client left its server: the server's view goes, kinds, classes and items.</summary>
     internal static void ClearRemote()
     {
         ActionSpeedRelay.ForgetRemote();
-        SetRemoteParts(View.Empty, kinds: true, classes: true);
+        SetRemoteParts(View.Empty, kinds: true, classes: true, items: true);
     }
 
-    private static void SetRemoteParts(View view, bool kinds, bool classes)
+    private static void SetRemoteParts(View view, bool kinds, bool classes, bool items)
     {
         View next;
         lock (Gate)
         {
             var k = kinds ? view : _remote;
             var c = classes ? view : _remote;
-            _remote = new View(k.Defaults, k.Players) { ClassDefaults = c.ClassDefaults, ClassPlayers = c.ClassPlayers };
+            var i = items ? view : _remote;
+            _remote = new View(k.Defaults, k.Players)
+            {
+                ClassDefaults = c.ClassDefaults, ClassPlayers = c.ClassPlayers, ItemRates = i.ItemRates, NativeItemRates = i.ItemRates,
+            };
             _joined = IsJoinedClient();
             next = _joined ? _remote : _computed;
         }
@@ -422,6 +548,39 @@ internal static unsafe class ActionSpeedState
                 : $"kiln.combat.speed refused the rates (error {rc})");
         }
         PushClasses(t, v);
+        PushItems(t, v);
+    }
+
+    /// <summary>The item layer to the native table (since 0.2.0-dev.32.37): the mods' factors on a server or host, the
+    /// server's effective ones on a joined client. Nothing while no item factor was ever pushed.</summary>
+    private static void PushItems(SpeedNative.Table* t, View v)
+    {
+        var rows = v.NativeItemRates;
+        lock (Gate)
+            if (rows.Count == 0 && _pushedItems == 0) return;
+        if (!SpeedNative.HasItemRates(t) || t->SetItemRates == null)
+        {
+            lock (Gate)
+                if (rows.Count > 0 && !_warnedItems)
+                {
+                    _warnedItems = true;
+                    SpeedLog.Warn("this kiln-combat.dll has no item factors (update Kiln): ActionSpeed.SetItem changes nothing here");
+                }
+            return;
+        }
+        var arr = rows.Where(kv => kv.Key != 0).OrderBy(kv => kv.Key).Take(SpeedNative.MaxItemRates)
+            .Select(kv => new SpeedNative.ItemRate { Item = kv.Key, Rate = (float)kv.Value }).ToArray();
+        if (rows.Count > SpeedNative.MaxItemRates)
+            lock (Gate)
+                if (!_warnedItemLimit)
+                {
+                    _warnedItemLimit = true;
+                    SpeedLog.Warn($"{rows.Count} items have a factor: the first {SpeedNative.MaxItemRates} by id apply");
+                }
+        int rc;
+        fixed (SpeedNative.ItemRate* p = arr) rc = t->SetItemRates(p, (uint)arr.Length);
+        lock (Gate) _pushedItems = arr.Length;
+        if (rc != SpeedNative.Ok && rc != SpeedNative.ErrUnavailable) SpeedLog.Warn($"kiln.combat.speed refused the item factors (error {rc})");
     }
 
     /// <summary>The class layers to the native table, by the ids of the game's classes known here. A name the game does not
@@ -599,6 +758,10 @@ internal static unsafe class ActionSpeedState
             _computed = _remote = _applied = View.Empty;
             _joined = _warnedNative = false;
             _pushedClasses = -1;
+            _pushedItems = 0;
+            _warnedItems = _warnedItemLimit = false;
+            _registry = NoItems;
+            _registryGen = null;
             WarnedNames.Clear();
             _leftSub?.Dispose();
             _tick?.Dispose();

@@ -759,9 +759,10 @@ public sealed unsafe class ActionSpeedClassTests : FakeTableTest
         Assert.Throws<ArgumentException>(() => ActionSpeed.GameComboSpeedOf(new EntityId(5000), new ItemId(0x52)));
         // no light-attack combo (a tool, a bow), or a kiln-combat.dll without the read: null
         Assert.Null(ActionSpeed.GameComboSpeedWith(new ItemId(0x54), []));
-        _table->Header.Size = (uint)(sizeof(SpeedNative.Table) - sizeof(nint));
+        _table->Header.Size = (uint)(sizeof(ServiceHeader) + 7 * sizeof(nint));  // a 0.2.0-dev.32.9 table without combo_speed
         Assert.Null(ActionSpeed.GameComboSpeedWith(new ItemId(0x52), []));
         Assert.True(SpeedNative.HasClasses(_table));  // the class members are there still
+        Assert.False(SpeedNative.HasItemRates(_table));
     }
 
     [Fact]
@@ -834,5 +835,278 @@ public sealed unsafe class ActionSpeedClassTests : FakeTableTest
         ActionSpeedRelay.Receive(new ActionSpeedRelay.ClassesMsg([(11, 1u, "GreatSword")], [(0x52u, (byte)11)]));
         Assert.Equal(1.1, ActionSpeed.GetCategory(P1, Great), 6);
         Assert.Empty(SetClasses);
+    }
+}
+
+/// <summary>Kiln.ActionSpeed's item factors (since 0.2.0-dev.32.37) on a fake kiln.combat.speed table: each mod's item
+/// values and their product, the items registry's factor multiplying them, the native push (the mods' layer only on the
+/// authority), clamping, unload, a joined client's refusal and the server's effective copy, kind x class x item, the
+/// kiln:speed ItemRates message, and an older kiln-combat.dll.</summary>
+[Collection("action speed")]
+public sealed unsafe class ActionSpeedItemTests : FakeTableTest
+{
+    private static readonly List<(uint Item, float Rate)[]> ItemPushes = [];
+    private static (uint Item, float Rate)[] _registry = [];
+    private static uint _registryGen;
+    private static (byte Id, uint Category, string Name)[] _classes = [];
+    private static (uint Item, byte Kind, byte Class)[] _items = [];
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeSetRates(float* defaults, SpeedNative.Rate* players, uint count) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeStatus(SpeedNative.Status* s)
+    {
+        s->Parts = SpeedNative.Sequence | SpeedNative.Graph | SpeedNative.Bow | SpeedNative.Wraps | SpeedNative.Items | SpeedNative.Classes;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeSetClassRates(SpeedNative.ClassRate* rows, uint count) => 0;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeWeaponClasses(SpeedNative.WeaponClassInfo* out_, uint capacity, uint* count)
+    {
+        *count = (uint)_classes.Length;
+        for (var i = 0; i < Math.Min(capacity, (uint)_classes.Length); i++)
+        {
+            out_[i].Id = _classes[i].Id;
+            out_[i].Category = _classes[i].Category;
+            var b = System.Text.Encoding.UTF8.GetBytes(_classes[i].Name);
+            for (var k = 0; k < b.Length; k++) out_[i].Name[k] = b[k];
+        }
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeItemKinds(SpeedNative.ItemKind* out_, uint capacity, uint* count)
+    {
+        *count = (uint)_items.Length;
+        for (var i = 0; i < Math.Min(capacity, (uint)_items.Length); i++)
+            out_[i] = new SpeedNative.ItemKind { Item = _items[i].Item, Kind = _items[i].Kind, WeaponClass = _items[i].Class };
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeSetItemRates(SpeedNative.ItemRate* rows, uint count)
+    {
+        var a = new (uint, float)[count];
+        for (var i = 0; i < count; i++) a[i] = (rows[i].Item, rows[i].Rate);
+        ItemPushes.Add(a);
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeRegistryItemRates(SpeedNative.ItemRate* out_, uint capacity, uint* count, uint* generation)
+    {
+        *count = (uint)_registry.Length;
+        if (generation != null) *generation = _registryGen;
+        for (var i = 0; i < Math.Min(capacity, (uint)_registry.Length); i++)
+            out_[i] = new SpeedNative.ItemRate { Item = _registry[i].Item, Rate = _registry[i].Rate };
+        return 0;
+    }
+
+    private readonly ModContext _other;
+    private SpeedNative.Table* _table;
+    private bool _joined, _hosting;
+    private static readonly EntityId P1 = new(1), P2 = new(2);
+    private static readonly ItemId Sword = new(0x51), Great = new(0x52), BowItem = new(0x53), Pick = new(0x54);
+
+    public ActionSpeedItemTests()
+    {
+        ItemPushes.Clear();
+        _registry = [];
+        _registryGen = 1;
+        _classes = [(3, 0x53b27f39u, "OneHandSword"), (5, 0x526639cfu, "RangedBow"), (11, 0x1573ffb0u, "GreatSword")];
+        _items = [(0x51, 0, 3), (0x52, 0, 11), (0x53, 1, 5), (0x54, 2, 0)];
+        var t = Alloc<SpeedNative.Table>();
+        t->Header = new ServiceHeader { Size = (uint)sizeof(SpeedNative.Table), Version = 1 };
+        t->SetRates = &FakeSetRates;
+        t->GetStatus = &FakeStatus;
+        t->ItemKinds = &FakeItemKinds;
+        t->SetClassRates = &FakeSetClassRates;
+        t->WeaponClasses = &FakeWeaponClasses;
+        t->SetItemRates = &FakeSetItemRates;
+        t->RegistryItemRates = &FakeRegistryItemRates;
+        _table = t;
+        Serve("kiln.combat.speed", t, typeof(SpeedNative), "_t");
+        ActionSpeedState.Reset();
+        ActionSpeedClasses.Reset();
+        Swap(typeof(ActionSpeedState), nameof(ActionSpeedState.IsJoinedClient), (Func<bool>)(() => _joined));
+        Swap(typeof(ActionSpeedState), nameof(ActionSpeedState.IsHosting), (Func<bool>)(() => _hosting));
+        Swap(typeof(ActionSpeedState), nameof(ActionSpeedState.Roster), (Func<IEnumerable<uint>>)(() => [1, 2]));
+        Swap(typeof(ActionSpeedClasses), nameof(ActionSpeedClasses.UseRemote), (Func<bool>)(() => _joined));
+        _other = HostAccess.CreateContext(new ModInfo("other", "Other", "1.0.0", "."), 80, ".");
+    }
+
+    public override void Dispose()
+    {
+        ActionSpeedState.Reset();
+        ActionSpeedClasses.Reset();
+        base.Dispose();
+    }
+
+    private void As(ModContext mod) => HostAccess.Current = mod;
+
+    [Fact]
+    public void No_item_factor_is_one_and_nothing_is_pushed()
+    {
+        Assert.Equal(1.0, ActionSpeed.GetItem(Sword));
+        Assert.Equal(1.0, ActionSpeed.GetItem(ItemId.None));
+        ActionSpeed.SetDefault(ActionKind.Melee, 2.0);
+        Assert.Empty(ItemPushes);  // a table without item factors is never touched
+        Assert.Equal(2.0, ActionSpeed.GetEffectiveForItem(P1, ActionKind.Melee, Sword));
+    }
+
+    [Fact]
+    public void Item_values_multiply_across_mods_clamp_and_go_with_their_mod()
+    {
+        ActionSpeed.SetItem(Great, 1.2);
+        Assert.Equal(1.2, ActionSpeed.GetItem(Great), 6);
+        Assert.Equal(1.0, ActionSpeed.GetItem(Sword));
+        Assert.Equal([(0x52u, 1.2f)], ItemPushes[^1]);
+        As(_other);
+        ActionSpeed.SetItem(Great, 1.5);
+        Assert.Equal(1.8, ActionSpeed.GetItem(Great), 6);
+        ActionSpeed.SetItem(Sword, 8.0);
+        As(Mod);
+        ActionSpeed.SetItem(Sword, 4.0);
+        Assert.Equal(ActionSpeed.Max, ActionSpeed.GetItem(Sword));  // 32, clamped
+        Assert.Contains((0x51u, 10f), ItemPushes[^1]);
+        ActionSpeed.ClearItem(Great);
+        Assert.Equal(1.5, ActionSpeed.GetItem(Great), 6);  // the other mod's value stays
+        ActionSpeed.ClearItem(Great);                       // nothing of this mod's left: no change
+        ActionSpeedState.Retire(_other);
+        Assert.Equal(1.0, ActionSpeed.GetItem(Great));
+        Assert.Equal(4.0, ActionSpeed.GetItem(Sword));
+        Assert.Equal([(0x51u, 4f)], ItemPushes[^1]);
+        ActionSpeed.ClearItem(Sword);
+        Assert.Empty(ItemPushes[^1]);  // the native layer is emptied once
+    }
+
+    [Theory]
+    [InlineData(0.49)]
+    [InlineData(10.01)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void An_item_multiplier_outside_the_range_throws_and_changes_nothing(double bad)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => ActionSpeed.SetItem(Sword, bad));
+        Assert.Throws<ArgumentException>(() => ActionSpeed.SetItem(ItemId.None, 1.5));
+        Assert.Throws<ArgumentException>(() => ActionSpeed.ClearItem(ItemId.None));
+        Assert.Equal(1.0, ActionSpeed.GetItem(Sword));
+        Assert.Empty(ItemPushes);
+    }
+
+    [Fact]
+    public void Kind_class_and_item_multiply_for_an_action_with_the_item()
+    {
+        ActionSpeed.SetDefault(ActionKind.Melee, 2.0);
+        ActionSpeed.SetCategoryDefault(new WeaponCategory("OneHandSword"), 1.5);
+        ActionSpeed.SetItem(Sword, 1.2);
+        Assert.Equal(3.6, ActionSpeed.GetEffectiveForItem(P1, ActionKind.Melee, Sword), 6);
+        Assert.Equal(2.0, ActionSpeed.GetEffectiveForItem(P1, ActionKind.Melee, Great), 6);   // another class, no factor
+        Assert.Equal(1.8, ActionSpeed.GetEffectiveForItem(P1, ActionKind.Tool, Sword), 6);    // the tool kind is 1: class x item
+        Assert.Equal(1.0, ActionSpeed.GetEffectiveForItem(new EntityId(5000), ActionKind.Melee, Sword));
+        ActionSpeed.SetItem(Pick, 9.0);
+        ActionSpeed.SetDefault(ActionKind.Tool, 3.0);
+        Assert.Equal(ActionSpeed.Max, ActionSpeed.GetEffectiveForItem(P2, ActionKind.Tool, Pick));
+    }
+
+    [Fact]
+    public void The_items_registry_s_factor_multiplies_reads_and_the_relay_but_not_the_native_push()
+    {
+        _registry = [(0x52, 1.25f), (0x53, 0.8f)];
+        _registryGen = 2;
+        ActionSpeed.SetItem(Great, 1.2);
+        Assert.Equal(1.5, ActionSpeed.GetItem(Great), 5);   // 1.2 x 1.25
+        Assert.Equal(0.8, ActionSpeed.GetItem(BowItem), 5); // the registry alone
+        Assert.Equal([(0x52u, 1.2f)], ItemPushes[^1]);      // kiln.combat.speed multiplies the registry's itself
+        var msg = ActionSpeedRelay.ToItemMsg(ActionSpeedState.Compute());
+        Assert.Equal([0x52u, 0x53u], msg.Items.Select(i => i.Item));
+        Assert.Equal(1.5f, msg.Items[0].Rate, 5);
+        // the registry changes (a registry layer came or went): the service tick picks it up
+        _registry = [(0x52, 2f)];
+        _registryGen = 3;
+        ActionSpeedState.CheckRegistry();
+        Assert.Equal(2.4, ActionSpeed.GetItem(Great), 5);
+        Assert.Equal(1.0, ActionSpeed.GetItem(BowItem));
+        var n = ItemPushes.Count;
+        ActionSpeedState.CheckRegistry();  // same generation: nothing to do
+        Assert.Equal(n, ItemPushes.Count);
+    }
+
+    [Fact]
+    public void A_joined_client_cannot_write_and_runs_the_server_s_effective_factors()
+    {
+        _joined = true;
+        _registry = [(0x52, 3f)];  // this client's own registry: never applied over the server's
+        Assert.Throws<InvalidOperationException>(() => ActionSpeed.SetItem(Great, 1.1));
+        Assert.Throws<InvalidOperationException>(() => ActionSpeed.ClearItem(Great));
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.RatesMsg(1, [2f, 1f, 1f], []));
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.ItemRatesMsg(1, [(0x52u, 1.5f)]));
+        Assert.Equal(1.5, ActionSpeed.GetItem(Great), 6);
+        Assert.Equal([(0x52u, 1.5f)], ItemPushes[^1]);  // to the native layer as they came (the registry's included)
+        // a later Rates keeps the item factors, ItemRates keeps the kinds
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.RatesMsg(1, [3f, 1f, 1f], []));
+        Assert.Equal(1.5, ActionSpeed.GetItem(Great), 6);
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.ItemRatesMsg(1, []));
+        Assert.Equal(1.0, ActionSpeed.GetItem(Great));
+        Assert.Equal(3.0, ActionSpeed.Get(P1, ActionKind.Melee));
+        Assert.Empty(ItemPushes[^1]);
+        // a disconnect forgets the server's factors
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.ItemRatesMsg(1, [(0x52u, 1.5f)]));
+        ActionSpeedState.ClearRemote();
+        Assert.Equal(1.0, ActionSpeed.GetItem(Great));
+    }
+
+    [Fact]
+    public void A_host_drops_the_server_s_item_copies()
+    {
+        _hosting = true;
+        ActionSpeed.SetItem(Great, 1.1);
+        ActionSpeedRelay.Receive(new ActionSpeedRelay.ItemRatesMsg(1, [(0x52u, 5f)]));
+        Assert.Equal(1.1, ActionSpeed.GetItem(Great), 6);
+    }
+
+    [Fact]
+    public void The_item_message_round_trips_and_bad_ones_are_refused_or_cleaned()
+    {
+        ActionSpeed.SetItem(Great, 1.2);
+        ActionSpeed.SetItem(Sword, 0.75);
+        var w = new NetWriter();
+        ActionSpeedRelay.EncodeItemRates(w, ActionSpeedRelay.ToItemMsg(ActionSpeedState.Compute()));
+        var r = new NetReader(w.WrittenSpan);
+        var back = ActionSpeedRelay.FromItemMsg(ActionSpeedRelay.DecodeItemRates(ref r));
+        Assert.Equal(1.2, back.ItemRate(0x52), 6);
+        Assert.Equal(0.75, back.ItemRate(0x51), 6);
+        Assert.Equal(1.0, back.ItemRate(0x53));
+        var v = ActionSpeedRelay.FromItemMsg(new ActionSpeedRelay.ItemRatesMsg(1, [(0u, 2f), (0x51u, 50f), (0x52u, float.NaN), (0x53u, 0.1f), (0x54u, 1f)]));
+        Assert.Equal([0x51u, 0x53u], v.ItemRates.Keys.Order());
+        Assert.Equal(10.0, v.ItemRate(0x51));
+        Assert.Equal(0.5, v.ItemRate(0x53));
+        var bad = new NetWriter().Byte(2).UInt32(0);
+        Assert.Throws<NetFormatException>(() =>
+        {
+            var br = new NetReader(bad.WrittenSpan);
+            ActionSpeedRelay.DecodeItemRates(ref br);
+        });
+        var many = new NetWriter().Byte(1).UInt32(8193);
+        Assert.Throws<NetFormatException>(() =>
+        {
+            var br = new NetReader(many.WrittenSpan);
+            ActionSpeedRelay.DecodeItemRates(ref br);
+        });
+    }
+
+    [Fact]
+    public void An_older_kiln_combat_dll_keeps_the_values_and_says_why_nothing_scales()
+    {
+        Assert.True(SpeedNative.HasItemRates(SpeedNative.T));  // the wrapper caches the table first
+        _table->Header.Size = (uint)(sizeof(ServiceHeader) + 8 * sizeof(nint));  // then it reads as 0.2.0-dev.32.9's
+        ActionSpeed.SetItem(Great, 1.2);
+        Assert.Equal(1.2, ActionSpeed.GetItem(Great), 6);
+        Assert.Empty(ItemPushes);
+        Assert.Contains("no item factors", ActionSpeed.Status.Reason ?? "");
     }
 }

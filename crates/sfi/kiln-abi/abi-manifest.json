@@ -468,6 +468,14 @@
           },
           "size": 8
         },
+        "KilnActionItemRate": {
+          "align": 4,
+          "fields": {
+            "item": 0,
+            "rate": 4
+          },
+          "size": 8
+        },
         "KilnActionRate": {
           "align": 4,
           "fields": {
@@ -482,14 +490,16 @@
             "combo_speed": 64,
             "header": 0,
             "item_kinds": 24,
+            "registry_item_rates": 80,
             "set_class_rates": 40,
             "set_item_kinds": 32,
+            "set_item_rates": 72,
             "set_rates": 8,
             "set_weapon_classes": 56,
             "status": 16,
             "weapon_classes": 48
           },
-          "size": 72
+          "size": 88
         },
         "KilnActionSpeedStatus": {
           "align": 8,
@@ -523,7 +533,7 @@
           "size": 44
         }
       },
-      "sha256": "48ee652ded5d2f0b0a048eb458c5b79d6a1312fe57f500bbb02d07fc3b5da3fa"
+      "sha256": "85897360c1c2f3e3e2dcffc7ed578905bfc2687cac637166cae748095ad08027"
     },
     "native/core/abi/services/kiln_assets.h": {
       "function_macros": [],
@@ -14596,9 +14606,9 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "e13ef0349bd534026d3c171bc64cb01e659825734b3f8d891fec7d2367aaa88a",
+    "src/layout.rs": "30e0c252fc33c0e5a9c288b85149a30a47df38653b0c8defaa42531a3edcf311",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
-    "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
+    "src/services/kiln_action_speed.rs": "00de570d71c3c5cdde1f5ce3ddb5f0b1b2bac0c3d8aaa734f297487d41cf8c4d",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
     "src/services/kiln_assets_vfx.rs": "90ed8ce5ad512bbf4f002db3277bc3b439d648ca437a58d4477eac4ce46c3b81",
     "src/services/kiln_audio.rs": "52a49e9a14975f3abecbe7200bb2dce40c0af7fd54f50faf7890befe559d8d7c",

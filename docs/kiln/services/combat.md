@@ -526,10 +526,10 @@ multipliers for melee, bow and tool actions. Players see nothing new until a mod
 
 | Layer | What |
 |---|---|
-| C table | `kiln.combat.speed` v1 (`native/core/abi/services/kiln_action_speed.h`): `set_rates` (the whole effective table), `status`, `item_kinds`, `set_item_kinds`; since 0.2.0-dev.32.9 (appended) `set_class_rates`, `weapon_classes`, `set_weapon_classes`, `combo_speed` |
+| C table | `kiln.combat.speed` v1 (`native/core/abi/services/kiln_action_speed.h`): `set_rates` (the whole effective table), `status`, `item_kinds`, `set_item_kinds`; since 0.2.0-dev.32.9 (appended) `set_class_rates`, `weapon_classes`, `set_weapon_classes`, `combo_speed`; since 0.2.0-dev.32.37 (appended) `set_item_rates`, `registry_item_rates`. Kiln-internal beside it: `kiln.internal.actionspeed` v1 (`native/services/combat/actionspeed_internal.h`, the items registry's `attackSpeed` back-end) |
 | Native | `native/services/combat/action_speed.cpp` (links, wraps, items), `speed_core.h` (the logic, host-tested by `tests/speed_test.cpp`) and the melee sampler's `sampler_core.h` / `sampler_bind.h` / `sampler_seh.cpp` (host-tested by `tests/sampler_test.cpp`, ASan/UBSan and TSan), in kiln-combat.dll |
 | Symbols | `sigdb/symbols/server.d/combat-speed.json`, `client.d/combat-speed.json` (features `combat.action_speed`, `combat.action_speed.client`, `combat.bow_timing`, `combat.melee_sampling`); checks `tools/sigport/tests/test_combat_speed.py` |
-| Managed | `Kiln.ActionSpeed` in Kiln.Combat (`ActionSpeed.cs`, `ActionSpeedState.cs`, `ActionSpeedRelay.cs`, `ActionSpeedCaps.cs`; since 0.2.0-dev.32.9 `WeaponCategory.cs`, `ActionSpeedClasses.cs`); tests `managed/tests/Kiln.Contract.Tests/ActionSpeedTests.cs` |
+| Managed | `Kiln.ActionSpeed` in Kiln.Combat (`ActionSpeed.cs`, `ActionSpeedState.cs`, `ActionSpeedRelay.cs`, `ActionSpeedCaps.cs`; since 0.2.0-dev.32.9 `WeaponCategory.cs`, `ActionSpeedClasses.cs`); tests `managed/tests/Kiln.Contract.Tests/ActionSpeedTests.cs` (since 0.2.0-dev.32.37 `ActionSpeedItemTests` for the item factors) |
 
 ### The API
 ```csharp
@@ -592,6 +592,43 @@ WeaponCategory? held = ActionSpeed.WeaponCategoryOf(item);         // an item's 
   says whether this layer works. `KilnActionComboSpeed.skills` holds at most 8 node ids.
 - **kiln.log:** `weapon classes: 16 from the game's data (OneHandAxe, ..., GreatSword); N of the classified items have
   one`, or `weapon classes are off: <reason> (the action kinds work as before)`.
+
+### Item factors: per-weapon attack speed (since 0.2.0-dev.32.37)
+A third layer, per item (mod API 0.2.56). The classifier already reads each action's used item
+(`ActionSequence.triggerContext.usedItem.itemId`, +0x38), so one weapon can be faster than the rest of its category:
+```csharp
+var sword = new ItemId(GameItems.Ids.Weapon_T1_2H_GreatSword_01);   // any ItemId
+ActionSpeed.SetItem(sword, 1.2);                     // this mod's factor for that item, every player, now and later joins
+ActionSpeed.ClearItem(sword);
+double f = ActionSpeed.GetItem(sword);               // the effective item factor: every mod's and the items registry's
+double r = ActionSpeed.GetEffectiveForItem(player, ActionKind.Melee, sword);   // kind x category x item, clamped
+```
+- **What it multiplies:** the rate of a classified step is `clamp(kind x category x item, 0.5, 10)`, for melee, bow and
+  tool actions alike. The bow site takes the item of the bow the clock last classified for that player (as for the
+  category). An action Kiln does not classify (a block, a parry, a spell) keeps its timing whatever the item's factor.
+- **Two sources, multiplied:** the mods' `SetItem` values (each mod its own, multiplied across mods) and the items
+  registry's `attackSpeed` field (`kiln.internal.actionspeed`, which kiln-content's registry back-end writes). The item
+  factor is `clamp(mods x registry)`; `GetItem` reads that product (a registry change shows from Kiln's next service tick).
+- **The tooltip:** the items registry's `attackSpeed` writes the item's "Attack Speed" row (`0x63d242a0`) and sets this
+  factor, so the row and the timing agree. `ActionSpeed.SetItem` alone changes the timing only and leaves the tooltip as it
+  is. Evidence for the row being display only: `docs/re/action-speed.md` and the attr-research notes (magic-melee 4.1).
+- **Per mod, authority, unload, range:** as for the kinds (server or host, tick thread; `InvalidOperationException` on a
+  joined client; `ArgumentOutOfRangeException` outside [0.5, 10], NaN or infinity; `ArgumentException` for
+  `ItemId.None`; a mod's values go when it unloads). No per-player item values in this version: use `Set` or `SetCategory`
+  for one player. `Changed` reports the kinds only, not item factors.
+- **Multiplayer:** `kiln:speed` message 5 (`ItemRates`) sends the effective item factors (mods and registry, at most 8192)
+  with every rates message, to each client on join, and again when the registry's factors change. A joined client runs
+  them as they came and leaves its own items registry's factors out (kiln.client's session REMOTE), so its prediction runs
+  the server's rates. A client of an older Kiln drops message 5 and predicts without item factors; the server stays in
+  charge. Disconnecting clears them.
+- **Native:** `set_item_rates(rows, count)` replaces the mods' layer (`KilnActionItemRate {item, rate}`, at most
+  `KILN_ACTION_ITEM_RATES_MAX` 8192 rows, item non-zero and once each; rows at 1 are dropped); `registry_item_rates(out,
+  capacity, count, generation)` reads the registry's factors with a generation that moves on every change. The two tables
+  are fixed storage under a sequence lock (`ItemRates` in `speed_core.h`): no allocation and no lock on the hooks' path. The
+  melee sampler's gate takes the highest item factor into account. `kiln.internal.actionspeed` v1:
+  `set_registry_item_rate(item, rate, owner)` (tick thread; 0.5..10, 1 or a value <= 0 removes; `KILN_ERR_BUFFER_TOO_SMALL`
+  when 8192 items have a factor) and `registry_item_rate(item, &owner)`.
+- **Older kiln-combat.dll:** the values are kept and `Status.Reason` says the DLL has no item factors.
 
 ### The game's own speed skills (Heavy Hitter, Swift Blades)
 They are not multipliers in the game, so no factor can be read from it (kiln#172). The weapons' own sequences carry

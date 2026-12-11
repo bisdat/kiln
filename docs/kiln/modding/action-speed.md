@@ -78,6 +78,33 @@ public sealed class OneHandedSpeed : Mod
   so once. You can set one in `OnLoad`, before a world loaded; it applies once the game's categories are known.
 - **Multiplayer and unload** work as for the kinds; a joined client gets the server's categories and values.
 
+## By item: per-weapon attack speed (since 0.2.0-dev.32.37)
+One weapon (or tool, or bow) can have a factor of its own (mod API 0.2.56):
+```csharp
+using Kiln;
+
+public sealed class FasterGreatsword : Mod
+{
+    public override void OnLoad()
+    {
+        if (Client.IsRemote) return;
+        ActionSpeed.SetItem(new ItemId(GameItems.Ids.Weapon_T1_2H_GreatSword_01), 1.2);   // this greatsword 20% faster; the rest unchanged
+    }
+}
+```
+| Call | What |
+|---|---|
+| `ActionSpeed.SetItem(item, m)` / `ClearItem(item)` | your mod's value for that item, every player |
+| `ActionSpeed.GetItem(item)` | the effective item factor (every mod's and the items registry's, multiplied) |
+| `ActionSpeed.GetEffectiveForItem(player, kind, item)` | what an action of that kind with that item runs at: kind x category x item |
+
+- **It multiplies the kind and the category:** a greatsword swing runs at Melee x GreatSword x the item, clamped to 0.5 to 10.
+- **The tooltip stays.** `SetItem` changes how fast the weapon is, not its "Attack Speed" row. To change both, give the
+  item an `attackSpeed` in the items registry (or Kiln.Blocks' `WeaponStats.AttackSpeed`): it writes the row and sets
+  the same factor. Both multiply when a mod uses both.
+- **Multiplayer and unload** work as for the kinds; a joined client gets the server's item factors. No per-player item
+  values: use `Set` or `SetCategory` for one player.
+
 ## The game's speed skills
 Heavy Hitter and Swift Blades are not speed multipliers in the game. The weapons' own combo data has an earlier hand-over
 to the next swing for each of them (the swing and its hit keep their time), so a mod that copies one with `ActionSpeed`

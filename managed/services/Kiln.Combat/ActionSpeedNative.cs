@@ -18,6 +18,17 @@ internal static unsafe class SpeedNative
     // KILN_ACTION_CLASSES, KILN_ACTION_CLASS_RATES_MAX (since 0.2.0-dev.32.9)
     public const int MaxClasses = 32, MaxClassRates = 65 * MaxClasses;
 
+    // KILN_ACTION_ITEM_RATES_MAX (since 0.2.0-dev.32.37)
+    public const int MaxItemRates = 8192;
+
+    /// <summary>KilnActionItemRate (since 0.2.0-dev.32.37).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ItemRate
+    {
+        public uint Item;
+        public float Rate;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct Rate
     {
@@ -79,6 +90,9 @@ internal static unsafe class SpeedNative
         public delegate* unmanaged[Cdecl]<WeaponClassInfo*, uint, int> SetWeaponClasses;
         // ---- the game's own combo speed: appended since 0.2.0-dev.32.9 (check Header.Size: HasCombo) ----
         public delegate* unmanaged[Cdecl]<uint, uint*, uint, ComboSpeed*, int> ComboSpeed;
+        // ---- item factors: appended since 0.2.0-dev.32.37 (check Header.Size: HasItemRates) ----
+        public delegate* unmanaged[Cdecl]<ItemRate*, uint, int> SetItemRates;
+        public delegate* unmanaged[Cdecl]<ItemRate*, uint, uint*, uint*, int> RegistryItemRates;
     }
 
     /// <summary>KilnActionComboSpeed.</summary>
@@ -91,11 +105,17 @@ internal static unsafe class SpeedNative
         public fixed uint Skills[8];
     }
 
+    // the table's size through its n-th function pointer
+    private static uint Through(int members) => (uint)(sizeof(ServiceHeader) + members * sizeof(nint));
+
     /// <summary>The table has combo_speed (a kiln-combat.dll of 0.2.0-dev.32.9 or later).</summary>
-    public static bool HasCombo(Table* t) => t != null && t->Header.Size >= (uint)sizeof(Table);
+    public static bool HasCombo(Table* t) => t != null && t->Header.Size >= Through(8);
 
     /// <summary>The table has the weapon class members (a kiln-combat.dll of 0.2.0-dev.32.9 or later).</summary>
-    public static bool HasClasses(Table* t) => t != null && t->Header.Size >= (uint)(sizeof(Table) - sizeof(nint));
+    public static bool HasClasses(Table* t) => t != null && t->Header.Size >= Through(7);
+
+    /// <summary>The table has the item factor members (a kiln-combat.dll of 0.2.0-dev.32.37 or later).</summary>
+    public static bool HasItemRates(Table* t) => t != null && t->Header.Size >= Through(10);
 
     public static string NameOf(WeaponClassInfo* c)
     {

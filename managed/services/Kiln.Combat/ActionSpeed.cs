@@ -47,6 +47,9 @@ public sealed record ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming
 /// <para>Since 0.2.0-dev.32.9 (mod API 0.2.37) a mod can also set a multiplier per weapon category
 /// (<see cref="SetCategory"/>, <see cref="SetCategoryDefault"/>, <see cref="GetEffective"/>) and read what the game's own
 /// speed skills do to a weapon's combo (<see cref="GameComboSpeedOf"/>).</para>
+/// <para>Since 0.2.0-dev.32.37 (mod API 0.2.56) a mod can set a multiplier per item too (<see cref="SetItem"/>,
+/// <see cref="GetItem"/>, <see cref="GetEffectiveForItem"/>): per-weapon attack speed. The items registry's
+/// <c>attackSpeed</c> field feeds the same layer.</para>
 /// <para>What is classified: a player's light and heavy melee attacks and their combos (a melee weapon's Primary and
 /// Heavy triggers), tool swings (axes, pickaxes and the other tools, their skill swings included), and a bow's draw and
 /// shot (while the player's ranged weapon is a bow; staffs and wands keep their timing). Blocks, dodges, spells, a
@@ -193,6 +196,54 @@ public static class ActionSpeed
     /// the kind's effective multiplier times the class's, clamped to [<see cref="Min"/>, <see cref="Max"/>]. Any thread.</summary>
     [AnyThread]
     public static double GetEffective(EntityId player, ActionKind kind, WeaponCategory category) => ActionSpeedState.Get(player, kind, category);
+
+    // ---- item factors (since 0.2.0-dev.32.37). Names of their own, not overloads (docs/kiln/modding/contract.md, "Additive
+    // in source") ----
+
+    /// <summary>Sets this mod's multiplier for one item for every player, now and later joins. It multiplies the action
+    /// kind's and the weapon class's multipliers for every classified action that uses the item (a greatsword's swings at
+    /// Melee x GreatSword x the item), clamped to [<see cref="Min"/>, <see cref="Max"/>]. Server or host only, tick
+    /// thread.</summary>
+    /// <remarks>Since Kiln 0.2.0-dev.32.37 (mod API 0.2.56). Across mods the item's values multiply, and with the items
+    /// registry's <c>attackSpeed</c> factor. This changes the timing only: the item's "Attack Speed" tooltip row stays as
+    /// it is (the items registry's <c>attackSpeed</c> field writes that row). A mod's values go when it unloads.</remarks>
+    /// <param name="item">The item (melee weapon, tool or bow).</param>
+    /// <param name="multiplier">This mod's factor, <see cref="Min"/> to <see cref="Max"/>; 1.0 is the game's timing.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="multiplier"/> is outside [<see cref="Min"/>,
+    /// <see cref="Max"/>], NaN or infinite.</exception>
+    /// <exception cref="ArgumentException"><paramref name="item"/> is <see cref="ItemId.None"/>.</exception>
+    /// <exception cref="InvalidOperationException">Called on a joined client.</exception>
+    [TickThreadOnly]
+    public static void SetItem(ItemId item, double multiplier) => ActionSpeedState.WriteItem(nameof(SetItem), item, multiplier);
+
+    /// <summary>Removes this mod's multiplier for one item. Server or host only, tick thread.</summary>
+    /// <remarks>Since Kiln 0.2.0-dev.32.37 (mod API 0.2.56).</remarks>
+    /// <param name="item">The item.</param>
+    /// <exception cref="ArgumentException"><paramref name="item"/> is <see cref="ItemId.None"/>.</exception>
+    /// <exception cref="InvalidOperationException">Called on a joined client.</exception>
+    [TickThreadOnly]
+    public static void ClearItem(ItemId item) => ActionSpeedState.WriteItem(nameof(ClearItem), item, null);
+
+    /// <summary>The effective factor of one item: every mod's value and the items registry's <c>attackSpeed</c> factor
+    /// multiplied, clamped to [<see cref="Min"/>, <see cref="Max"/>]; 1.0 when none. Readable on any side (a joined client:
+    /// the server's). Any thread.</summary>
+    /// <remarks>Since Kiln 0.2.0-dev.32.37 (mod API 0.2.56). A change of the registry's factor shows here from Kiln's next
+    /// service tick.</remarks>
+    /// <param name="item">The item.</param>
+    [AnyThread]
+    public static double GetItem(ItemId item) => ActionSpeedState.GetItem(item);
+
+    /// <summary>The multiplier an action of <paramref name="kind"/> with <paramref name="item"/> runs at for a player: the
+    /// kind's effective multiplier times the item's weapon class's (<see cref="WeaponCategoryOf"/>) times the item's
+    /// (<see cref="GetItem"/>), clamped to [<see cref="Min"/>, <see cref="Max"/>]. Any thread.</summary>
+    /// <remarks>Since Kiln 0.2.0-dev.32.37 (mod API 0.2.56). Only actions Kiln classifies are scaled (see
+    /// <see cref="ActionSpeed"/>): a block with a sword keeps the game's timing whatever this says.</remarks>
+    /// <param name="player">The player.</param>
+    /// <param name="kind">The action kind.</param>
+    /// <param name="item">The used item.</param>
+    [AnyThread]
+    public static double GetEffectiveForItem(EntityId player, ActionKind kind, ItemId item) =>
+        ActionSpeedState.GetForItem(player, kind, item);
 
     // ---- the game's own combo speed (since 0.2.0-dev.32.9, kiln#172) ----
 

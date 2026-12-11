@@ -109,6 +109,10 @@ thread; Kiln sends the values to joined Kiln clients. Ask `ActionSpeed.Available
   `WeaponCategoryOf(item)`. A category multiplies the kind's value. Name a `WeaponCategory` by the game's own name
   (`new WeaponCategory("OneHandSword")`, also `GreatSword`, `Dagger`, `RangedBow`, ...; list them with `WeaponCategories`; case does not
   matter; a name the game lacks changes nothing and kiln.log says so once). Set one in `OnLoad`: it applies once the categories are known.
+- **Per item (mod API 0.2.56):** `SetItem(item, m)` / `ClearItem(item)` (every player), `GetItem(item)` (every mod's value times the
+  items registry's `attackSpeed` factor), `GetEffectiveForItem(player, kind, item)` (kind x category x item, clamped). Per-weapon
+  attack speed: `SetItem` changes the timing only; the item's "Attack Speed" tooltip row follows the items registry's `attackSpeed`
+  (Kiln.Blocks `WeaponStats.AttackSpeed`), which sets the same factor. No per-player item values.
 - **The game's speed skills** (Heavy Hitter, Swift Blades) are earlier combo hand-overs per weapon, not multipliers, so a copy made
   with `ActionSpeed` gets close, not equal. `ActionSpeed.GameComboSpeedOf(player, weapon)` returns a `GameComboSpeed?` (a sealed class:
   `Factor`, `Combo`, `DefaultCombo`, `Links`, `DefaultLinks`, `SkillNames`, `SkillNodes`) with what the player's own nodes do to that

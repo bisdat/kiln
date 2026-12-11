@@ -37,6 +37,13 @@
  * kind's rate for the actions of items of that class: the rate of a classified step is
  * clamp(rate(kind) x class_rate(class), MIN, MAX). KILN_SPEED_CLASSES says the classes were read here (or arrived from
  * the server). Evidence: docs/re/action-speed.md, "Weapon classes".
+ *
+ * Item factors (since 0.2.0-dev.32.37; members after combo_speed, version stays 1: check header.size): a factor per item
+ * (the action's used item, ActionSequence.triggerContext.usedItem; a bow's from the clock's last classified draw). The
+ * item factor is clamp(mods x registry, MIN, MAX): the mods' layer (set_item_rates, Kiln.ActionSpeed.SetItem) times the
+ * items registry's attackSpeed factor (kiln.internal.actionspeed, Kiln-internal). On a guest (kiln.client's session
+ * REMOTE) the registry's factors here are not applied: set_item_rates holds the server's effective factors, registry
+ * included. The rate of a classified step is clamp(rate(kind) x class_rate(class) x item factor, MIN, MAX).
  */
 #ifndef KILN_ACTION_SPEED_H
 #define KILN_ACTION_SPEED_H
@@ -124,6 +131,15 @@ typedef struct KilnActionClassRate {
     float rate;           /* the effective class multiplier: 1 = no change */
 } KilnActionClassRate;
 
+/* One item factor (since 0.2.0-dev.32.37): it multiplies the rate of every classified action that uses the item. */
+typedef struct KilnActionItemRate {
+    uint32_t item; /* ItemId (FNV-1a-32 of the item's GUID; the same on every side) */
+    float rate;    /* the item factor: 1 = no change */
+} KilnActionItemRate;
+
+/* set_item_rates' row limit, and the items registry's (kiln.internal.actionspeed): ItemKinds' limit. */
+#define KILN_ACTION_ITEM_RATES_MAX 8192u
+
 typedef struct KilnActionSpeedStatus {
     uint32_t size;                    /* set by the caller: sizeof(KilnActionSpeedStatus) */
     uint32_t parts;                   /* KILN_SPEED_* that can work here */
@@ -181,6 +197,17 @@ typedef struct KilnActionSpeedApi {
      * KILN_ERR_NOT_FOUND: no such item, or it has no light-attack chain; KILN_ERR_UNAVAILABLE: kiln.assets or the
      * reflection of these types is missing (the status' detail says which). */
     KilnResult(KILN_CALL* combo_speed)(uint32_t item, const uint32_t* nodes, uint32_t count, KilnActionComboSpeed* out);
+
+    /* ---- item factors: appended since 0.2.0-dev.32.37 (version stays 1). Check header.size ---- */
+
+    /* Replaces the mods' item layer: `count` rows (count <= KILN_ACTION_ITEM_RATES_MAX, item != 0, no item twice). Rates
+     * are clamped to [MIN, MAX]; a row at 1 is dropped; NaN or infinity is KILN_ERR_INVALID_ARGUMENT. On the authority the
+     * rows are the mods' values (Kiln.ActionSpeed.SetItem, multiplied); on a guest the server's effective item factors.
+     * The first table with a rate other than 1 installs the links, as set_rates. Same threads as set_rates. */
+    KilnResult(KILN_CALL* set_item_rates)(const KilnActionItemRate* rows, uint32_t count);
+    /* The items registry's factors here (its attackSpeed field, through kiln.internal.actionspeed): *count = how many;
+     * up to `capacity` copied, in item order; *generation (optional) changes with every change. Any thread. */
+    KilnResult(KILN_CALL* registry_item_rates)(KilnActionItemRate* out, uint32_t capacity, uint32_t* count, uint32_t* generation);
 } KilnActionSpeedApi;
 
 /* set_class_rates' row limit: a default and 64 players for each of the 32 classes. */

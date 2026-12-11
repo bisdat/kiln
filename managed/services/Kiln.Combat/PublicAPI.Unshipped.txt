@@ -1,1 +1,5 @@
 #nullable enable
+static Kiln.ActionSpeed.ClearItem(Kiln.ItemId item) -> void
+static Kiln.ActionSpeed.GetEffectiveForItem(Kiln.EntityId player, Kiln.ActionKind kind, Kiln.ItemId item) -> double
+static Kiln.ActionSpeed.GetItem(Kiln.ItemId item) -> double
+static Kiln.ActionSpeed.SetItem(Kiln.ItemId item, double multiplier) -> void
