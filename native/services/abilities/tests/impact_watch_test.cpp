@@ -579,6 +579,114 @@ static void test_track_scenario() {
     check(t.remove_owner(77) == 1 && !t.any_covers(melee, nullptr), "the mod unloads: its track goes");
 }
 
+// review fixes (kiln#116): what a look decides comes from the slot's instance now, never from what was recorded of an
+// older instance of the same id; the pool walk goes on where the last one stopped; kiln.world's word on a gone entity.
+static void test_watch_look() {
+    Tracks<4> t;
+    t.add(77, kMelee, orphan_bit(Orphan::EntityGone), 1000);
+    t.t[0].kind = TrackKind::Program;
+    const uint32_t melee = fnv_guid(kMelee);
+    const uint32_t id = 0x01000007, hit = 5001, next_hit = 5002;
+    WatchTable<16, 8> wt;
+    bool fresh = false;
+    Watched* r = wt.put(key_of(1, id), id, &fresh);
+    restart(r, melee, hit);
+    // the recorded hit entity is gone: an orphan, noted once, ended after the rule's wait
+    uint32_t lives_asked = 0;
+    auto gone = [](uint32_t) { return Fate::Gone; };
+    auto no_entity = [&](uint32_t) { return ++lives_asked, false; };
+    WatchLook l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    check(!l.erase && l.noted && !l.release && r->reason == static_cast<uint8_t>(Orphan::EntityGone), "noted, not yet due");
+    l = watch_look(*r, t, 600, melee, hit, kInitialized, gone, no_entity);
+    check(!l.noted && !l.release, "noted once; still waiting");
+    lives_asked = 0;
+    l = watch_look(*r, t, 1100, melee, hit, kInitialized, gone, no_entity);
+    check(l.release && l.rule == &t.t[0] && lives_asked == 1, "due: released by the track, the entity asked again first");
+    // the generation wrap: the slot's id now names a NEW melee instance whose own hit entity lives and runs it. The entry
+    // still says hit 5001 (gone): judging by it would end an instance its entity runs (inert entity). The look drops it.
+    restart(r, melee, hit);
+    r->orphan_ms = 100;
+    bool fate_asked = false;
+    l = watch_look(*r, t, 5000, melee, next_hit, kInitialized,
+                   [&](uint32_t e) { return fate_asked = true, e == next_hit ? Fate::Owned : Fate::Gone; }, no_entity);
+    check(l.erase && !l.release && !l.noted && !fate_asked, "another impact entity in the slot: the entry goes, nothing ended");
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 5000, fnv_guid(kStamina), hit, kInitialized, gone, no_entity);
+    check(l.erase && !l.release, "another program in the slot: the entry goes");
+    // an id given to another entity while it waited: never ended (its shutdown code would run under that entity)
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    l = watch_look(*r, t, 2000, melee, hit, kInitialized, gone, [](uint32_t) { return true; });
+    check(!l.release && r->reason == static_cast<uint8_t>(Orphan::ImpactGone), "an entity of its id lives at the call: not ended");
+    l = watch_look(*r, t, 2300, melee, hit, kInitialized, gone, no_entity);
+    check(l.release, "that entity gone too: ended at the next look");
+    // replaced (its entity lives and runs another instance) and owned: never ended; owned resets the orphan time
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, [](uint32_t) { return Fate::Replaced; }, no_entity);
+    l = watch_look(*r, t, 9000, melee, hit, kInitialized, [](uint32_t) { return Fate::Replaced; }, no_entity);
+    check(!l.release && r->reason == static_cast<uint8_t>(Orphan::Replaced), "replaced: noted, never ended by a rule");
+    l = watch_look(*r, t, 9100, melee, hit, kInitialized, [](uint32_t) { return Fate::Owned; }, no_entity);
+    check(!l.release && !l.erase && r->orphan_ms == kNever && r->reason == 0, "owned again: not orphaned");
+    // ending already / not set up / released once: nothing
+    l = watch_look(*r, t, 9200, melee, hit, kInitialized | kShutdownScheduled, [](uint32_t) { return Fate::Ending; }, no_entity);
+    check(!l.release && !l.noted, "ending: nothing to do");
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, 0, gone, no_entity);
+    l = watch_look(*r, t, 5000, melee, hit, 0, gone, no_entity);
+    check(!l.release, "not Initialized: the game's own callback skips it too");
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    r->released = 1;
+    l = watch_look(*r, t, 5000, melee, hit, kInitialized, gone, no_entity);
+    check(!l.release, "asked once only");
+    // its track went
+    t.clear();
+    restart(r, melee, hit);
+    l = watch_look(*r, t, 100, melee, hit, kInitialized, gone, no_entity);
+    check(l.erase, "no track covers it any more: the entry goes");
+    // a creation of an id with an entry: the entry is the new instance's, fresh
+    restart(r, melee, hit);
+    r->orphan_ms = 5, r->released = 1, r->has_template = 1, r->root = 9;
+    restart(r, melee, next_hit);
+    check(r->id == id && r->key == key_of(1, id) && r->self == next_hit && r->orphan_ms == kNever && !r->released &&
+              !r->has_template && !r->root && wt.used() == 1,
+          "restart keeps the key and id, nothing else of the older instance");
+}
+
+static void test_sweep_cursor() {
+    SweepCursor c;
+    auto walk = [&](uint32_t slots, uint32_t budget, uint32_t* first) {
+        uint32_t looked = 0;
+        *first = UINT32_MAX;
+        c.begin();
+        for (uint32_t s = 0; s < slots; ++s) {
+            if (!c.take()) continue;
+            if (looked >= budget) {
+                c.stop();
+                continue;
+            }
+            if (*first == UINT32_MAX) *first = s;
+            ++looked;
+        }
+        c.end();
+        return looked;
+    };
+    uint32_t first = 0;
+    check(walk(10, 4, &first) == 4 && first == 0 && c.from == 4, "a walk over budget stops; the next goes on there");
+    check(walk(10, 4, &first) == 4 && first == 4 && c.from == 8, "and on");
+    check(walk(10, 4, &first) == 2 && first == 8 && c.from == 0, "one that reaches the end starts at the first slot next time");
+    check(walk(3, 4, &first) == 3 && first == 0 && c.from == 0, "a walk within budget looks at every slot");
+    c.from = 50;
+    check(walk(10, 4, &first) == 0 && c.from == 0, "a pool that shrank under the cursor: back to the first slot");
+}
+
+static void test_world_entity_word() {
+    check(world_entity_says_alive(0) && world_entity_says_alive(101) && world_entity_says_alive(102) && world_entity_says_alive(103),
+          "kiln.world finds it (or it moved, or could not be read): alive, end none");
+    check(!world_entity_says_alive(2) && !world_entity_says_alive(3) && !world_entity_says_alive(1) && !world_entity_says_alive(104),
+          "not found, or kiln.world reads nothing here: kiln.spawn's word stands");
+}
+
 int main() {
     test_layout();
     test_thresholds();
@@ -605,12 +713,15 @@ int main() {
     test_note_ring();
     test_release_queue();
     test_track_scenario();
+    test_watch_look();
+    test_sweep_cursor();
+    test_world_entity_word();
     if (g_fail) {
         std::printf("impact_watch_test: %d failure(s)\n", g_fail);
         return 1;
     }
     std::puts("impact_watch_test: layout check, thresholds, top programs, oldest pick, age table, control words, fates, creation "
               "ring, sampling, makers, maker table, counts by program and maker, orphan suspects, the cleanup's pick, the second look; tracks, orphan reasons, release verdicts, the watch table, "
-              "notes, release requests, the track scenario");
+              "notes, release requests, the track scenario, a look by the slot's instance now, the walk's cursor, kiln.world's word");
     return 0;
 }

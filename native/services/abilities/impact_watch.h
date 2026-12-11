@@ -728,7 +728,7 @@ struct Tracks {
 struct Watched {
     uint64_t key = 0;  // key_of(1, id); 0: free
     uint32_t id = 0, program = 0, self = 0, root = 0, parent = 0, target = 0;
-    uint32_t made_ms = 0, orphan_ms = kNever;  // orphan_ms: when Kiln first saw it orphaned
+    uint32_t orphan_ms = kNever;  // when Kiln first saw it orphaned
     uint8_t has_template = 0, reason = 0, released = 0, pad = 0;
     uint8_t tmpl[16] = {};
 };
@@ -783,6 +783,81 @@ struct WatchTable {
         for (auto& x : e) x = Watched{};
         n = 0;
         full = 0;
+    }
+};
+
+// An entry recorded afresh for a new instance (a creation Kiln saw): an entry its id already has is an older instance's
+// (the id's 128 generations came round under churn, freed slots coming back first), never this one's.
+inline void restart(Watched* r, uint32_t program, uint32_t self) {
+    const uint64_t key = r->key;
+    const uint32_t id = r->id;
+    *r = Watched{};
+    r->key = key, r->id = id, r->program = program, r->self = self;
+}
+
+// kiln.world entity_open's answer for an entity kiln.spawn does not find (impact_watch.cpp entity_exists): true when it
+// says the entity is there (KILN_OK; KILN_ECS_ERR_STALE: it moved while read) or could not tell (KILN_ECS_ERR_UNREADABLE,
+// KILN_ECS_ERR_BUSY: end none); false for KILN_ERR_NOT_FOUND (two probes agree: no such id) and for the answers of a
+// kiln.world that reads no entities here (unavailable, unsupported, refused), where kiln.spawn's word stands.
+constexpr int32_t kWorldOk = 0, kWorldStale = 101, kWorldUnreadable = 102, kWorldBusy = 103;  // kiln_api.h / kiln_world.h
+inline bool world_entity_says_alive(int32_t r) { return r == kWorldOk || r == kWorldStale || r == kWorldUnreadable || r == kWorldBusy; }
+
+// What one look at a tracked instance does (watch_check, every 250 ms): drop its entry, note it orphaned (the first time),
+// end it by a track's rule.
+struct WatchLook {
+    bool erase = false, noted = false, release = false;
+    const Track* rule = nullptr;  // the track whose rule ends it
+};
+// r: the entry; program and entity: read now from the slot its id finds (the id's generation matched). fate(entity): the
+// instance's fate from that entity's Impact; lives(entity): an entity of that id exists. Only what is read now decides:
+// a slot whose instance is not the one recorded (another program, or another impact entity: the id came round) drops the
+// entry (the pool walk records the new one), so an old instance's gone entity never makes a new one look orphaned.
+template <class TracksT, class FateFn, class LivesFn>
+WatchLook watch_look(Watched& r, const TracksT& tracks, uint32_t now, uint32_t program, uint32_t entity, uint8_t flags,
+                     FateFn&& fate, LivesFn&& lives) {
+    WatchLook out;
+    if (program != r.program || entity != r.self) return out.erase = true, out;
+    const uint8_t* tmpl = r.has_template ? r.tmpl : nullptr;
+    if (!tracks.any_covers(program, tmpl)) return out.erase = true, out;  // its track went
+    const Fate f = fate(entity);
+    if (!orphaned(f)) {
+        if (f == Fate::Owned) r.orphan_ms = kNever, r.reason = 0;
+        return out;
+    }
+    if (r.orphan_ms == kNever) {
+        r.orphan_ms = now;
+        r.reason = static_cast<uint8_t>(orphan_of(f, f == Fate::Gone && lives(entity)));
+        out.noted = true;
+    }
+    if (r.released || f != Fate::Gone) return out;  // a rule ends entity-gone orphans only (Replaced: its entity lives)
+    const Track* rule = tracks.rule(program, tmpl, Orphan::EntityGone);
+    if (!rule || now - r.orphan_ms < rule->after_ms) return out;
+    // asked again right before the game's call: the world may have given the id out since it was first seen
+    const bool alive = lives(entity);
+    r.reason = static_cast<uint8_t>(alive ? Orphan::ImpactGone : Orphan::EntityGone);
+    if (release_verdict(f, flags, alive) != Verdict::Release) return out;
+    out.release = true;
+    out.rule = rule;
+    return out;
+}
+
+// The pool walk's place (watch_sweep): it records at most kSweepLooks instances a walk; the next walk goes on from the slot
+// where the last one stopped, so instances beyond the budget (a template track looks at every instance it may cover) are
+// all reached in turn instead of the first slots every time.
+struct SweepCursor {
+    uint64_t from = 0;  // slots (in the walk's order) the next walk skips
+    uint64_t at = 0;    // slots seen by this walk
+    bool stopped = false;
+    void begin() { at = 0, stopped = false; }
+    // Called for each live slot in order: true when this walk looks at it.
+    bool take() { return !stopped && at++ >= from; }
+    // The walk's budget ran out at this slot: the next walk starts here.
+    void stop() {
+        if (!stopped) stopped = true, from = at - 1;
+    }
+    // The walk ended: one that reached the end starts from the first slot next time.
+    void end() {
+        if (!stopped) from = 0;
     }
 };
 

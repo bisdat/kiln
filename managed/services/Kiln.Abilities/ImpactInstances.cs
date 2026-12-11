@@ -32,7 +32,8 @@ public enum ImpactOrphanReason
     /// <summary>No entity of its impact entity's id is left (the leaked melee hits of kiln#116).</summary>
     EntityGone = 1,
     /// <summary>An entity of that id lives but has no Impact component: the component was removed, or the world gave the
-    /// id to another entity.</summary>
+    /// id to another entity (also an instance that never had an impact entity, <see cref="ImpactInstanceInfo.Self"/>
+    /// none).</summary>
     ImpactGone = 2,
     /// <summary>Its impact entity lives, and its Impact component runs another instance now.</summary>
     Replaced = 3,
@@ -374,7 +375,7 @@ public sealed class ImpactPressureWatch : IDisposable
     /// <summary>The threshold, in percent of the pool's capacity.</summary>
     public double Percent { get; }
 
-    /// <summary>The usage it must fall below before the watch fires again.</summary>
+    /// <summary>The usage it must fall below before the watch fires again (0: it fires once).</summary>
     public double RearmBelow { get; }
 
     /// <summary>The pool reached <see cref="Percent"/> (also posted as <see cref="ImpactPoolPressureEvent"/>), in this
@@ -588,13 +589,14 @@ public static unsafe partial class Abilities
 
         /// <summary>Watches the pool's usage: <see cref="ImpactPoolPressureEvent"/> (and
         /// <see cref="ImpactPressureWatch.Crossed"/>) when it reaches <paramref name="percent"/> of the capacity, again
-        /// after it fell below <paramref name="rearmBelow"/> (default: 5 points under the threshold). Read every 12 steps
-        /// (about 0.5 s on a dedicated server) while a watch exists. The watch is the calling mod's.</summary>
+        /// after it fell below <paramref name="rearmBelow"/> (default: 5 points under the threshold, or half of a threshold
+        /// of 5 % or less; 0: it fires once). Read every 12 steps (about 0.5 s on a dedicated server) while a watch exists.
+        /// The watch is the calling mod's.</summary>
         [ServerOnly, TickThreadOnly, RequiresCapability("impact.pool")]
         public static ImpactPressureWatch WatchPressure(double percent, double? rearmBelow = null)
         {
-            if (!(percent > 0 && percent <= 100)) throw new ArgumentOutOfRangeException(nameof(percent), "1 to 100");
-            var below = rearmBelow ?? Math.Max(0, percent - 5);
+            if (!(percent > 0 && percent <= 100)) throw new ArgumentOutOfRangeException(nameof(percent), "above 0, at most 100");
+            var below = rearmBelow ?? DefaultRearm(percent);
             if (!(below >= 0 && below <= percent)) throw new ArgumentOutOfRangeException(nameof(rearmBelow), "0 to the threshold");
             Game.AssertTickThread();
             Require(nameof(AbilitiesNative.TableV3.ImpactPool), "impact.pool");
@@ -602,6 +604,9 @@ public static unsafe partial class Abilities
             ImpactTracking.Add(w);
             return w;
         }
+
+        // 5 points of hysteresis; a low threshold re-arms at half of it (percent - 5 would be 0 there: it would never re-arm)
+        internal static double DefaultRearm(double percent) => percent > 5 ? percent - 5 : percent / 2;
 
         private static AbilitiesNative.TableV3* Require(string member, string row)
         {

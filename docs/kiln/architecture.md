@@ -90,7 +90,7 @@ subscriber by owner), `pre_parts` (the eight slowest Pre subscribers) and `worst
 apart). Since 0.2.0-dev.29.19 a server-world gap of a second or more that the world's clock did not cover (a
 single-player world stands still while the game's menu is open) goes into `paused_ms` (count, total, max), written only
 when there was one, and not into `interval_ms`: a stall shows as a long interval with `clock_rate` staying at 60 (the
-clock catches up), a pause as `paused_ms`. Since 0.2.0-dev.29.19 each server and client world line ends with `impact` (the game's impact memory pool: `used_pct`, `peak_pct`, `capacity_mib`, `live`, `live_peak`; [services/abilities.md](services/abilities.md#impact-memory-watch)). Since 0.2.0-dev.32.9 the server world's line ends with `net`, written by kiln.net through the core's
+clock catches up), a pause as `paused_ms`. Since 0.2.0-dev.29.19 the server world's line ends with `impact` (the game's impact memory pool; a client world has none: `used_pct`, `peak_pct`, `capacity_mib`, `live`, `live_peak`; [services/abilities.md](services/abilities.md#impact-memory-watch)). Since 0.2.0-dev.32.9 the server world's line ends with `net`, written by kiln.net through the core's
 Kiln-internal `kiln.internal.tickstats` table (no mod or plugin can use it; one section per service key, after every older field): `pool` (the game's network
 packet pool: `used` now, `max` in the minute, the game's all-time `peak`, `cap`, `full_ms` at 98% or more,
 `allocs` in the minute), `game` (the game's own trouble lines in the minute: `pool_empty`, `ack_full`, `prune_fail`,

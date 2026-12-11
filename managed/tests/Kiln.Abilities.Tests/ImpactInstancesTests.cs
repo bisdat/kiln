@@ -267,6 +267,29 @@ public sealed class ImpactInstancesTests : IDisposable
         Assert.Equal(2, crossed.Count);
     }
 
+    // review fix: a threshold of 5 % or less used to default to re-arm below 0 %, so it fired once and never again
+    [Fact]
+    public void ALowThresholdReArmsAtHalfOfIt()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Step();
+        var mod = Mod("impact-pressure-low", 0x7105);
+        var watch = As(kiln, mod, () => Abilities.Impacts.WatchPressure(4));
+        Assert.Equal(2, watch.RearmBelow);
+        Assert.Equal(45, Abilities.Impacts.DefaultRearm(50));
+        var crossed = new List<ImpactPoolPressureEvent>();
+        watch.Crossed += crossed.Add;
+        kiln.Impacts.UsedBytes = 1L << 20;        // 6.25 %
+        kiln.Step(30);
+        kiln.Impacts.UsedBytes = 1L << 18;        // 1.56 %: under 2 %, re-armed
+        kiln.Step(30);
+        kiln.Impacts.UsedBytes = 1L << 20;
+        kiln.Step(30);
+        Assert.Equal(2, crossed.Count);
+        var once = As(kiln, mod, () => Abilities.Impacts.WatchPressure(4, 0));
+        Assert.Equal(0, once.RearmBelow);
+    }
+
     [Fact]
     public void WithoutAServerWorldTheMembersSaySo()
     {

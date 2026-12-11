@@ -354,7 +354,8 @@ enum {
     KILN_IMPACT_ORPHAN_NONE = 0,
     KILN_IMPACT_ORPHAN_ENTITY_GONE = 1, /* no entity of its impact entity's id is left */
     KILN_IMPACT_ORPHAN_IMPACT_GONE = 2, /* an entity of that id lives but has no Impact component (the component was
-                                           removed, or the id names another entity now) */
+                                           removed, or the id names another entity now; also an instance with no impact
+                                           entity at all, self 0) */
     KILN_IMPACT_ORPHAN_REPLACED = 3,    /* its impact entity lives and its Impact runs another instance */
 };
 
@@ -673,7 +674,9 @@ typedef struct KilnAbilitiesApi {
     /* NOT_FOUND: no such track. */
     KilnResult(KILN_CALL* impact_untrack)(KilnHandle track);
     /* The notes since the last call, oldest first: at most `cap` (each out[i].size set by the caller), *count = how
-     * many were written; the rest stay for the next call. Kiln keeps 1024 (older ones go when it is full). */
+     * many were written; the rest stay for the next call. Kiln keeps 1024 (older ones go when it is full). One queue for
+     * the process: a note is handed out once, to the first caller (Kiln.Abilities drains it in its tick for every mod's
+     * trackers; a native plugin that calls this takes the notes it gets from them). */
     KilnResult(KILN_CALL* impact_notes)(KilnImpactNote* out, uint32_t cap, uint32_t* count);
 } KilnAbilitiesApi;
 enum { KILN_NATIVE_ECS_ATTRIBUTE = 1u << 0 };

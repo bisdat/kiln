@@ -219,9 +219,16 @@ internal static unsafe class AbilitiesNative
     public const uint UnknownMs = uint.MaxValue;
 
     /// <summary>True when the native table reaches the member <paramref name="field"/> of <see cref="TableV3"/>.</summary>
-    public static bool HasV3(Table* t, string field) =>
-        t != null && t->Header.Size >= (uint)Marshal.OffsetOf<TableV3>(field) + (uint)sizeof(nint) &&
-        ((nint*)((byte*)t + (int)Marshal.OffsetOf<TableV3>(field)))[0] != 0;
+    public static bool HasV3(Table* t, string field)
+    {
+        if (t == null) return false;
+        var off = V3Offset(field);
+        return t->Header.Size >= (uint)off + (uint)sizeof(nint) && ((nint*)((byte*)t + off))[0] != 0;
+    }
+
+    // Marshal.OffsetOf reflects on every call; V3 is asked in every Pre (the notes' drain): each offset is looked up once
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> V3Offsets = new();
+    private static int V3Offset(string field) => V3Offsets.GetOrAdd(field, static f => (int)Marshal.OffsetOf<TableV3>(f));
 
     /// <summary>The table with the dev.32.37 members up to <paramref name="field"/>, or null.</summary>
     public static TableV3* V3(string field)

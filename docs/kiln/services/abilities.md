@@ -1126,7 +1126,7 @@ Fuzen777's report on kiln#116 showed 875 such melee hits (`0c3a7176-…`) whose 
   entity's template, its hierarchy root and that one's template, its position, and how long after the world's load and
   after the last teleport (kiln.gameplay) it was made. At most 32 a step; beyond that an even sample (the rest are
   counted as not sampled). The detour itself only adds a wait-free ring write (no lock, no allocation).
-- **Orphan counts.** Once a minute each world's pool is walked (at most 8,192 instances, one component read each). While
+- **Orphan counts.** Once a minute the server world's pool is walked (at most 8,192 instances, one component read each). While
   there are orphans, `kiln.log` says (a warning):
   `impact pool (server world): 875 of 1458 live impact instances are orphaned (+96 in the last minute): the game never
   ends these (860 with their impact entity gone, 15 whose impact entity runs another instance; 3 more are on the game's
@@ -1217,7 +1217,8 @@ public override void OnLoad()
 - `ImpactFate`: `Owned` (its impact entity's `Impact` names it: the game ends it when the entity goes), `Ending` (on the
   game's end list: gone in the game's next impact step), `Orphaned` (nothing names it: the game never ends it).
   `ImpactOrphanReason`: `EntityGone` (no entity of its entity's id is left: the melee leak of kiln#116), `ImpactGone` (an
-  entity of that id lives without an `Impact` component: it was removed, or the id names another entity now), `Replaced`
+  entity of that id lives without an `Impact` component: it was removed, or the id names another entity now; also an
+  instance that never had an impact entity, `Self` none), `Replaced`
   (its entity lives and its `Impact` runs another instance).
 
 **Track.** `Abilities.Impacts.Track(guid, options)`, `Track(templateName, options)` → `ImpactTracker` (`Key`,
@@ -1246,7 +1247,11 @@ goes when that mod unloads (Kiln.Abilities drops it, and the native service drop
   orphaned that long (0: at the next look, within 250 ms), asking again right before the call whether an entity of the
   id lives, through the same path, and posts `ImpactReleasedEvent` with `Track` set and the tracker's `Released`.
   Several tracks covering one instance: the shortest wait ends it.
-- Never an instance whose entity lives (dev32/out/rea-impacts/REPORT.md section 5). One its entity still runs would go
+- Never an instance whose entity lives (dev32/out/rea-impacts/REPORT.md section 5). "Gone" means both kiln.spawn's
+  lookup and kiln.world's entity table (two probes that agree) miss the id; where kiln.world reads no entities, kiln.spawn's
+  word stands, and one kiln.world could not read counts as alive. What decides is read from the instance's slot right
+  then (its program and its own impact entity), never what Kiln recorded earlier: a slot's id takes 128 generations and
+  freed slots come back first, so an id held long enough names a newer instance, which is judged on its own. One its entity still runs would go
   inert: its `Impact.impactId` would name a freed slot that the game never sets up again (and after 128 reuses of the
   slot names another instance). An orphan with an entity of its id alive would run its shutdown code under a live
   owner: the shutdown code is what reverts an impact's attribute and skill changes, so ended equipment impacts strip
@@ -1268,7 +1273,8 @@ with its mod.
 **Costs.** With no track the createImpactInstance detour and the Pre are as before. With tracks: each new instance a track
 may cover is looked at once in the next Pre (a kiln.spawn lookup and three component reads; 1,024 a step at most, the
 walk finds the rest), the covered ones are looked at every 250 ms (one instance lookup and one component read each,
-4,096 a look at most), and the pool is walked every 10 s. Fixed tables (8,192 tracked instances, 1,024 notes, 1,024
+4,096 a look at most), and the pool is walked every 10 s (2,048 instances recorded a walk; the next walk goes on from
+the slot where the last one stopped). Fixed tables (8,192 tracked instances, 1,024 notes, 1,024
 release requests a step): no allocation in a step. Kiln.Abilities drains the notes in its tick with a fixed buffer.
 kiln.log, once a minute while something happened: `impact tracks (server world): 1 tracks cover 37 live instances; since
 the last line 12 tracked instances were seen orphaned, 12 ended by a track's release rule and 0 by a mod's release call`.
