@@ -209,16 +209,34 @@ internal static class ContentNames
     internal static Guid? GuidOf(uint id) => Find(id)?.Guid;
 
     /// <summary>Kiln.Items' items registry names ask this (by reflection, since 0.2.0-dev.32.37) for the item a registry add made
-    /// under a mod's Kiln id (<c>"my-mod:frost_lance"</c>): its item id, or null (none, or the listing is being read: a miss reads
-    /// it again in the background, as <see cref="Find"/>). Never waits.</summary>
+    /// under a mod's Kiln id (<c>"my-mod:frost_lance"</c>): its item id, or null (none, or another thread is reading the listing).
+    /// A miss reads the listing again on this thread, at most every <see cref="Stale"/> (one native copy of the definitions, no
+    /// waiting on another thread): the registry's DisplayName of an item added a moment ago is its own at the first ask, not a
+    /// name made from its id that Kiln.Api would keep for ten seconds (lane G review, lab run6).</summary>
     internal static uint? ItemOfRegistryId(string kilnId)
     {
         lock (Gate)
         {
-            foreach (var d in _defs.Values)
-                if (d.RegistryId == kilnId) return d.Id;
+            if (RegistryItem(kilnId) is { } hit) return hit;
+            if (_reading != null || (_readAt != 0 && Clock() - _readAt < Stale)) return null;
+            _reading = Task.CompletedTask;  // this thread reads (Read clears it); Find/FindNow meanwhile see a read under way
         }
-        _ = Find(0);  // a miss: read the listing again (at most every Stale)
+        try
+        {
+            Read();
+        }
+        finally
+        {
+            lock (Gate)
+                if (ReferenceEquals(_reading, Task.CompletedTask)) _reading = null;
+        }
+        lock (Gate) return RegistryItem(kilnId);
+    }
+
+    private static uint? RegistryItem(string kilnId)  // Gate held
+    {
+        foreach (var d in _defs.Values)
+            if (d.RegistryId == kilnId) return d.Id;
         return null;
     }
 
