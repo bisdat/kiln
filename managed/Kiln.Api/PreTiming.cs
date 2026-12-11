@@ -97,9 +97,8 @@ internal static class PreTiming
     internal static string WarnText(string name, double ms, double gcMs) =>
         gcMs < NoteMs
             ? $"{name} took {ms:F0} ms in Pre"
-            : string.Create(System.Globalization.CultureInfo.InvariantCulture,
-                $"{name} took {ms:F0} ms in Pre ({gcMs:F0} ms of this step were GC pauses: a collection stops every managed thread, and " +
-                "under Wine that waits for wineserver, which a slow file create or rename on a busy disk holds)");
+            : $"{name} took {ms:F0} ms in Pre ({gcMs:F0} ms of this step were GC pauses: a collection stops every managed thread, and " +
+              "under Wine that waits for wineserver, which a slow file create or rename on a busy disk holds)";
 
     // ---- what the tick thread runs now, for another thread to name ----
     // HTR, 2026-12-10: a service tick handler that waited seconds for the disk held the hosted world, and Kiln.Host's
