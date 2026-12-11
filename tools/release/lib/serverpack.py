@@ -188,7 +188,9 @@ def left_out_exe(path):
 def server_components(manifest):
     """The components kilnctl deploy --bundle installs on a server: the defaults of the side plus what they require."""
     comps = manifest.get("components") or {}
-    want = sorted(n for n, c in comps.items() if c.get("default", True) and SIDE in (c.get("sides") or []))
+    # defaultSides (0.2.0-dev.32.37): a default only on the sides it names (admin: the server; optional on a client)
+    want = sorted(n for n, c in comps.items() if c.get("default", True) and SIDE in (c.get("sides") or [])
+                  and SIDE in c.get("defaultSides", [SIDE]))
     i = 0
     while i < len(want):
         for r in comps[want[i]].get("requires") or []:

@@ -130,6 +130,12 @@ class FixtureTests(Base):
         self.rewrite(rt, manifest=lambda m: m["components"]["admin"].pop("default"))
         _, result = self.build(rt)
         self.assertEqual(result["components"], ["admin", "core", "emf", "sigdb-server"])
+        # defaultSides (32.37): admin is a default on the server only, offered on a client
+        self.rewrite(rt, manifest=lambda m: m["components"]["admin"].update(sides=["server", "client"], defaultSides=["server"]))
+        self.assertEqual(self.build(rt)[1]["components"], ["admin", "core", "emf", "sigdb-server"])
+        self.rewrite(rt, manifest=lambda m: m["components"]["emf"].update(defaultSides=["client"]))
+        self.assertEqual(self.build(rt)[1]["components"], ["admin", "core", "sigdb-server"])
+        self.rewrite(rt, manifest=lambda m: m["components"]["emf"].pop("defaultSides"))
         self.rewrite(rt, manifest=lambda m: m["builds"]["server"][0].pop("verified"))
         out, _ = self.build(rt)
         with zipfile.ZipFile(out) as z:

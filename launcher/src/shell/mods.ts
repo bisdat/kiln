@@ -353,8 +353,11 @@ function foundWord(state: FoundMod["state"]): { text: string; tone: NoteTone } {
     case "cannotRun": return { text: t("shell.mods.foundCannotRun"), tone: "idle" };
   }
 }
-function foundNote(f: FoundMod): ModNote {
+export function foundNote(f: FoundMod): ModNote {
   if (f.reason === "package-folder-conflict") return { text: t("shell.mods.folderWins"), tone: "warn", title: t("shell.mods.folderWins") };
+  // a hand copy of a runtime part's mod (kiln/mods/kiln-admin without the admin part): updates and Repair leave it,
+  // so it may be from an older Kiln; adding the part (Runtime, or Play for a mod that needs it) replaces it
+  if (f.partCopy) return { text: t("shell.mods.partCopy", { part: f.partCopy }), tone: "warn", title: t("shell.mods.partCopyTip", { part: f.partCopy }) };
   return { ...foundWord(f.state), title: f.reason };
 }
 

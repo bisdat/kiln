@@ -142,6 +142,11 @@ pub struct InstallOptions {
     /// (`kilnctl --without greeneye`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub without: Vec<String>,
+    /// (0.2.0-dev.32.37) Parts added to the automatic selection, as [`install_adding`] adds them: the player's parts
+    /// stay, these come in with what they require and stop counting as turned off. The launcher sends the runtime parts
+    /// a switched-on mod needs ([`crate::runtime_parts`]: the admin part for Kilnwarden on a game client).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub add: Vec<String>,
     /// Move ShroudForge's dinput8.dll to the backup (never chained) instead of refusing. Its dbghelp.dll, winmm.dll
     /// and `shroudforge/` stay in place (Kiln's ShroudForge plugin drives the installed runtime).
     #[serde(default)]
@@ -197,6 +202,34 @@ pub struct InstallState {
     /// (it knows the runtime it ships); [`status`] leaves it None.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch_back: Option<SwitchBack>,
+    /// (0.2.0-dev.32.37) The Kiln version of `kiln/kiln-core.dll` as it is in the game now: its own marker
+    /// ([`crate::pe::core_version`]), else, for a core from before the marker, the receipt's runtime version while the
+    /// file is still the receipt's. None: no core, or one that cannot be told. Runtime shows it in the load chain beside
+    /// the proxy's version (`proxy.version`): the last start's boot.json says only which core ran then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core_version: Option<String>,
+}
+
+/// kiln-core.dll, relative to the game.
+pub const CORE: &str = "kiln/kiln-core.dll";
+
+/// [`InstallState::core_version`].
+pub fn core_version(game_dir: &Path, receipt: Option<&InstallReceipt>, modified: &[String]) -> Option<String> {
+    let path = game_dir.join(CORE);
+    if let Some(v) = crate::pe::core_version(&path) {
+        return Some(v);
+    }
+    let r = receipt?;
+    (path.is_file() && r.files.iter().any(|f| f.path == CORE) && !modified.iter().any(|m| m == CORE)).then(|| r.runtime.version.clone())
+}
+
+/// The proxy and the core in the game say different Kiln versions (both known): one of them was not replaced, or was
+/// put back by hand. Runtime says so and offers Repair; a start would run a core with a proxy of another build.
+pub fn versions_differ(st: &InstallState) -> bool {
+    match (st.proxy.as_ref().and_then(|p| p.version.as_deref()), st.core_version.as_deref()) {
+        (Some(p), Some(c)) => p != c,
+        _ => false,
+    }
 }
 
 /// (dev.29) Kiln from a test build in a game whose launcher went back to the release: `from` the game has, `to` the
@@ -366,7 +399,8 @@ pub fn status(dirs: &DataDirs, install: &GameInstall) -> Result<InstallState> {
             .map(|b| b.version)
     });
     crate::filecache::flush();
-    Ok(InstallState { installed: receipt.is_some(), receipt, proxy, modified, missing_files, repair_blocked, upgrade_available, missing_parts, switch_back: None })
+    let core_version = core_version(&install.path, receipt.as_ref(), &modified);
+    Ok(InstallState { installed: receipt.is_some(), receipt, proxy, modified, missing_files, repair_blocked, upgrade_available, missing_parts, switch_back: None, core_version })
 }
 
 /// The components `requested` (None: defaults) for `side`, with everything they require.
@@ -384,7 +418,7 @@ pub fn select_components(manifest: &RuntimeManifest, side: RunSide, requested: O
         None => manifest
             .components
             .iter()
-            .filter(|(_, c)| c.default && c.sides.contains(&side))
+            .filter(|(_, c)| c.is_default_for(side))
             .map(|(n, _)| n.clone())
             .collect(),
     };
@@ -463,7 +497,7 @@ pub fn resolve_choice(manifest: &RuntimeManifest, side: RunSide, old: Option<&In
         r => r,
     };
     let defaults: Vec<&String> =
-        manifest.components.iter().filter(|(_, c)| c.default && c.sides.contains(&side)).map(|(n, _)| n).collect();
+        manifest.components.iter().filter(|(_, c)| c.is_default_for(side)).map(|(n, _)| n).collect();
     let old = old.filter(|o| o.side == side);
     let before: Vec<String> = old.and_then(|o| o.runtime.deselected.clone()).unwrap_or_default();
     let components = match (requested, old) {
@@ -1130,6 +1164,8 @@ fn install_report_adding(dirs: &DataDirs, install: &GameInstall, bundle: &Path, 
         return Err(Error::new(ErrorCode::Conflict, format!("the receipt says {} side, this is a {} install", side_name(o.side), side_name(side))));
     }
     let mut choice = resolve_choice(&manifest, side, old.as_ref(), options.components.as_deref(), &options.without)?;
+    let additions: Vec<String> = additions.iter().chain(&options.add).cloned().collect();
+    let additions = &additions[..];
     if !additions.is_empty() {
         choice.components.extend_from_slice(additions);
         choice.components = select_components(&manifest, side, Some(&choice.components))?;

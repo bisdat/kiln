@@ -612,6 +612,11 @@ pub struct ResolvePreview {
     /// ([`resolve_preview_in`]) only the Library's mods count, not the game's emf/mods folder.
     #[serde(default)]
     pub emf: Vec<crate::emf_deps::EmfDepProblem>,
+    /// (0.2.0-dev.32.37) Runtime parts the game lacks that a switched-on mod needs ([`crate::runtime_parts::needed`]:
+    /// the admin part for Kilnwarden on a game client). Their mods count as there in `kiln`, since Play adds the parts
+    /// first (`InstallOptions::add`). Empty without a game.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_parts: Vec<String>,
 }
 
 /// A client's `side: "server"` Kiln mod in the launcher: it starts with the player's own world, not in the menu, and
@@ -1219,6 +1224,16 @@ fn preview_with(dirs: &DataDirs, profile: &Profile, side: RunSide, hosted: bool,
             Err(e) => candidates.push(Candidate { dir, manifest: None, error: Some(e.message) }),
         }
     }
+    // Kiln.Host resolves kiln/mods drop-ins together with the profile's mods (BootCandidates, Kiln.Host/BootPhase.cs),
+    // and Play adds the runtime parts a switched-on mod needs: both provide dependencies, so both are candidates here,
+    // and neither is a row of the preview (taken out again below)
+    let (extra, runtime_parts) = match game {
+        Some(g) => game_candidates(dirs, profile, side, g, &candidates),
+        None => (Vec::new(), Vec::new()),
+    };
+    let extra_dirs: std::collections::BTreeSet<String> = extra.iter().map(|c| c.dir.clone()).collect();
+    let extra_ids: std::collections::BTreeSet<String> = extra.iter().map(Candidate::id).collect();
+    candidates.extend(extra);
     let mut kiln = crate::resolver::resolve(&candidates, &environment(side))?;
     let mut starts_with_world = Vec::new();
     if side == RunSide::Client {
@@ -1260,6 +1275,9 @@ fn preview_with(dirs: &DataDirs, profile: &Profile, side: RunSide, hosted: bool,
         } else { None };
         starts_with_world = with_world(&mut kiln, world.as_ref(), &server_dirs);
     }
+    kiln.order.retain(|id| !extra_ids.contains(id));
+    kiln.rejected.retain(|r| !extra_dirs.contains(&r.dir));
+    starts_with_world.retain(|id| !extra_ids.contains(id));
     kiln.rejected.extend(disabled);
     // native mods: the same rules over their native.json
     let mut ncands = Vec::new();
@@ -1352,7 +1370,41 @@ fn preview_with(dirs: &DataDirs, profile: &Profile, side: RunSide, hosted: bool,
         }
     }
     let emf = crate::emf_deps::profile_problems(dirs, profile, side, game);
-    Ok(ResolvePreview { side, kiln, native: ordered, warnings, with_world: starts_with_world, emf })
+    Ok(ResolvePreview { side, kiln, native: ordered, warnings, with_world: starts_with_world, emf, runtime_parts })
+}
+
+/// The preview's candidates from the game folder: the Kiln mods of the runtime parts Play adds
+/// ([`crate::runtime_parts::needed`]), as the bundle holds them, and the `kiln/mods/<folder>` drop-ins Kiln.Host loads
+/// with this profile (Kiln drop-ins on; a folder with kiln.mod.json, no `.disabled`, an id the profile does not list;
+/// BootCandidates in Kiln.Host/BootPhase.cs). A drop-in with the id of a part's mod is left out: the part's install
+/// replaces it. `.kiln` packages in kiln/mods are not read here (their manifest is inside the zip). Also the parts.
+fn game_candidates(dirs: &DataDirs, profile: &Profile, side: RunSide, game: &Path, listed: &[Candidate]) -> (Vec<Candidate>, Vec<String>) {
+    let on: Vec<&crate::manifest::KilnManifest> = listed.iter().filter_map(|c| c.manifest.as_ref()).collect();
+    let absent = crate::runtime_parts::absent(dirs, game, side);
+    let needed = crate::runtime_parts::needed(&on, &absent);
+    let parts = crate::runtime_parts::parts_of(&needed);
+    let mut out: Vec<Candidate> = needed.iter()
+        .map(|p| Candidate { dir: game.join(&p.folder).display().to_string(), manifest: Some(p.manifest.clone()), error: None })
+        .collect();
+    if profile.dropins_file().names(ModKind::Kiln) {
+        let ids: std::collections::BTreeSet<&str> = profile.mods.kiln.iter().map(|m| m.id.as_str())
+            .chain(needed.iter().map(|p| p.manifest.id.as_str())).collect();
+        let mods = game.join(crate::paths::game::KILN).join("mods");
+        let mut dirs_in: Vec<PathBuf> = std::fs::read_dir(&mods).into_iter().flatten().flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).collect();
+        dirs_in.sort();
+        for d in dirs_in {
+            if !d.join(crate::manifest::KILN_MANIFEST).is_file() || d.join(".disabled").exists() {
+                continue;
+            }
+            if let Ok(m) = crate::manifest::read_kiln(&d)
+                && !ids.contains(m.id.as_str())
+            {
+                out.push(Candidate { dir: d.display().to_string(), manifest: Some(m), error: None });
+            }
+        }
+    }
+    (out, parts)
 }
 
 fn game_or_copy(host: &Path, install: &GameInstall, mode: PathMode, rel: impl FnOnce() -> String) -> Result<String> {

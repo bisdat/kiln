@@ -153,6 +153,49 @@ class CheckTests(unittest.TestCase):
         (stage / "greeneye" / "kiln/plugins/kiln-greeneye.dll").unlink()
         self.assertEqual(self.check(str(stage)), 1)
 
+    def test_a_plugin_part_that_is_default_on_one_side_only_fails(self):
+        comps = json.loads(json.dumps(COMPONENTS))
+        comps["eml"]["defaultSides"] = ["server"]
+        components, files = pl.from_zip(runtime(self.dir / "rt.zip", self.exp, components=comps))
+        self.assertIn("kiln/plugins/kiln-eml.dll: component eml is not installed by default on client",
+                      pl.problems(self.exp, components, files))
+
+    def versioned(self, name, version, proxy, core):
+        """A runtime zip with a version, dinput8.dll and kiln/kiln-core.dll (None: left out)."""
+        extra = {p: b for p, b in ((pl.PROXY, proxy), (pl.CORE, core)) if b is not None}
+        files = [{"path": p, "component": c, "size": 4, "sha256": "0" * 64} for p, c in self.exp]
+        files += [{"path": p, "component": "core", "size": len(b), "sha256": "0" * 64} for p, b in extra.items()]
+        path = self.dir / name
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("kiln-runtime.json", json.dumps({"format": 1, "version": version, "components": COMPONENTS, "files": files}))
+            for p, b in extra.items():
+                z.writestr(p, b)
+        return str(path)
+
+    def test_proxy_and_core_must_say_the_runtimes_version(self):
+        """32.36's Runtime page showed proxy 32.36 next to core 32.32: the release now checks both files' markers."""
+        v = "0.2.0-dev.32.37"
+        good = self.versioned("good.zip", v, b"MZ..KilnProxy/2 " + v.encode() + b"\0", b"MZ..KilnCore/1 " + v.encode() + b"\0")
+        _, files = pl.from_zip(good)
+        self.assertEqual(pl.version_problems(v, pl.read_file(good, pl.PROXY, files), pl.read_file(good, pl.CORE, files)), [])
+        self.assertEqual(pl.manifest_version(good), v)
+        stale = self.versioned("stale.zip", v, b"KilnProxy/2 " + v.encode() + b"\0", b"KilnCore/1 0.2.0-dev.32.32\0")
+        self.assertEqual(self.check(stale), 1)
+        _, files = pl.from_zip(stale)
+        self.assertEqual(pl.version_problems(v, pl.read_file(stale, pl.PROXY, files), pl.read_file(stale, pl.CORE, files)),
+                         ["kiln/kiln-core.dll: says 0.2.0-dev.32.32, the runtime is 0.2.0-dev.32.37 (a stale file from another build)"])
+        old_core = self.versioned("old.zip", v, b"KilnProxy/2 " + v.encode() + b"\0", b"MZ core without a marker")
+        self.assertEqual(self.check(old_core), 1)
+        self.assertEqual(pl.version_problems(v, None, b"KilnCore/1 " + v.encode()),
+                         [f"dinput8.dll: missing (the runtime's version {v} cannot be checked)"])
+        self.assertEqual(pl.version_problems(v, b"KilnProxy/2 0.2.0-dev.32.36", b"KilnCore/1 " + v.encode()),
+                         [f"dinput8.dll: says 0.2.0-dev.32.36, the runtime is {v} (a stale file from another build)"])
+
+    def test_the_core_marker_is_in_the_source(self):
+        common = (ROOT / "native/core/src/common.h").read_text()
+        self.assertIn('#define KILN_CORE_MARKER_PREFIX "KilnCore/1 "', common)
+        self.assertIn("kCoreMarker + sizeof(KILN_CORE_MARKER_PREFIX) - 1", common)
+
 
 def services_step():
     """stage.sh's native services step: what follows the kiln-core install, up to the host's copy."""

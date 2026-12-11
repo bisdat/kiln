@@ -682,6 +682,12 @@ public sealed class StagingTests : IDisposable
         Assert.Equal(new[] { "admin" }, off);
         receipt = (JsonObject)JsonNode.Parse("""{"runtime": {"components": ["samples"]}}""")!;
         Assert.Equal(new[] { "admin", "core", "samples" }, Staging.ResolveComponents(manifest, receipt, out _).Order());
+        // defaultSides (32.37): a default only on the sides it names; admin stays a server default
+        manifest["components"]!["admin"]!["sides"] = new JsonArray("server", "client");
+        manifest["components"]!["admin"]!["defaultSides"] = new JsonArray("server");
+        Assert.Equal(new[] { "admin", "core", "samples" }, Staging.ResolveComponents(manifest, receipt, out _).Order());
+        manifest["components"]!["admin"]!["defaultSides"] = new JsonArray("client");
+        Assert.Equal(new[] { "core", "samples" }, Staging.ResolveComponents(manifest, receipt, out _).Order());
     }
 
     [Fact]
