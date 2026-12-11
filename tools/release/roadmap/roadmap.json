@@ -6420,6 +6420,12 @@
           "gamePending": true
         },
         {
+          "title": "Mods clean up their leftover impacts",
+          "text": "Mods see how full the game's impact pool is and end their own impacts whose entity is gone, through the game's own end call (kiln#116, reported by Fuzen777).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Mod windows show their mod's icon",
           "text": "A mod's game-look windows and screens show the mod's own icon in the title row instead of Kiln's mark, with an experimental UiTitleMark option to pick another image or Kiln's mark (#256, requested by crypticjunk).",
           "area": "api",
