@@ -6408,6 +6408,18 @@
           "gamePending": true
         },
         {
+          "title": "Skill tree mods edit the game's own nodes",
+          "text": "Kiln provides the framework for skill-tree mods that change or hide the game's own nodes and add sections of their own; a server and its Kiln players compare tree layouts at the join, a server whose tree differs from the game's refuses players without Kiln, and removing such a mod repairs characters' trees with refunds instead of resetting them (kiln#236, requested by cykel-far).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "All of the game's attributes for mods",
+          "text": "Mods read and change any of the game's 307 attributes by name, and read a player's whole Attributes screen.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Mod windows show their mod's icon",
           "text": "A mod's game-look windows and screens show the mod's own icon in the title row instead of Kiln's mark, with an experimental UiTitleMark option to pick another image or Kiln's mark (#256, requested by crypticjunk).",
           "area": "api",
