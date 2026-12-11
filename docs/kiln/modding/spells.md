@@ -195,7 +195,8 @@ cast from its own copy, so a vanilla client of a server that edits a game spell'
 - Seen in a lab (server 27235125, a lab bot, no game client): a builder spell's cast launching its projectile and hitting; its
   eternal twin doing the same at its own level, with its item of its own, an affix added and a rarity step; a cloned item's
   `placedTemplate` and `ability` launching the cloned projectile from the cloned cast; a spell's `Bonus` reaching the player
-  with a staff in hand. The lab plays the spell's cast sequence with the spell as the used item; a staff's charge needs a
+  with a staff in hand; `items.debuff` and `debuffDuration` (since 0.2.0-dev.32.37): a cloned Fireball whose blast put Burning
+  on a Vukah for the item's 7 s, and a cloned Ice Bolt on the Fireball's projectile that put Poisoned for its 4 s. The lab plays the spell's cast sequence with the spell as the used item; a staff's charge needs a
   player's held input, so the staff's own state machine was not run.
 - Not yet seen: an eternal twin not being used up (the lab's use takes no charge of the plain spell either: a staff's cast
   consumes its ammunition, which the lab's use has none of; the twin starts from a game eternal, whose own sequence the game

@@ -180,6 +180,12 @@ attribute, the tooltip-only `0x63d242a0`, the Shroud time `0xbc3567e0`).
   Every reader of a `BuffTypeReference` (applyBuff, getBuffType) takes the FNV-1a of its 16 bytes and looks the id up, so Kiln
   now writes 16 bytes with that FNV-1a for a buff it knows by its id (`registry/buff_ref.h`, the same bytes as Kiln.Abilities'
   `Buffs.GuidWithId`).
+- **Lab [rt]** (server 27235125, lab `dev32-dph-spells`, `mods/tests/spells-test`, a lab bot's item use of the spell): a cloned
+  Fireball I (`items` add, `debuff` Burning `0x25e2886a`, `debuffDuration` 7) holds the reference `6059524b-…-91986977b728`
+  (FNV-1a `0x25e2886a`) in its configs, and its hit's explosion (program `0x7a120ee8`) called
+  `applyBuff(0x25e2886a, Vukah, 7 s)` (then its unset `DebuffType1`), Burning's own program (`0x72c71373`) ran on the Vukah; a
+  cloned Ice Bolt launching the cloned Fireball projectile (`debuff` Poisoned, 4 s) gave `applyBuff(0x5f425faf, Vukah, 4 s)` from
+  the same explosion and Poisoned stood on the Vukah with 3.95 s left.
 
 The damage number is not in any program. ApplyDamage (`0x17cf80`) combines:
 - the config `Damage`, written as above;
