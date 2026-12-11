@@ -1,5 +1,22 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
+## ProjectileLook — What a projectile and its impact look and sound like.
+- `ProjectileLook(string Key, string Projectile, string Impact, string HandItem)`
+- `static readonly Fireball -> ProjectileLook` — The Fireball staff spell's projectile, impact and hand item.
+- `HandItem { get; init; } -> string` — The game's own spell item that shows in the hand, by name.
+- `static readonly IceBolt -> ProjectileLook` — The Ice Bolt staff spell's projectile, impact and hand item.
+- `Impact { get; init; } -> string` — The game's own template that plays where it stops, by name.
+- `Key { get; init; } -> string` — The name JSON gives this look (`"ice-bolt"`, `"fireball"`).
+- `Projectile { get; init; } -> string` — The game's own projectile template it flies as, by name.
+
+## `ResolvedBlock<T>` `0.2.3` — What a `BlockRef` stands for: the identity of the block, copied.
+- `GameName { get; init; } -> string` — The debug name the block has in the game: what `Content.Items.Get`, `Items.Give` and data packs take.
+- `Guid { get; init; } -> Guid` — The GUID of what the block became in the game.
+- `Id { get; init; } -> uint` — The game's id of it (FNV-1a of the GUID).
+- `KindId { get; init; } -> string` — The block's kind: `kiln:item` for a built-in, `provider-mod:kind` for an external one.
+- `ModId { get; init; } -> string` — The id of the mod that defined the block.
+- `Name { get; init; } -> string` — The block's name in that mod.
+
 ## ResourceListAppend `0.2.7` — Values a resource patch adds to the end of a list (`ResourcePatchBlock.Append`).
 - `AboveLast { get; init; } -> bool` — Only a value greater than the list's last (the last one added counts) is added: a sorted list stays sorted, and...
 - `Values { get; init; } -> List<ResourceValue>` — The values, in order: numbers, bools or enum members' names (a change such as `ResourceValue.Times` is refused...
@@ -233,6 +250,13 @@ enum: Debuff, Buff
 - `static implicit operator StatusRef(string name) -> StatusRef` — A status by name: a block of this mod, or `"other-mod:name"` for another mod's.
 - `Inline { get; } -> StatusBlock?` — The status itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The status's name: `mod:name` when made from a handle.
+
+## TeleportBlock `upcoming` — A teleport (`EffectBlock.Teleport`): the effect's target, or with `EffectBlock.On` = caster the caster, is moved by the game's own teleport (as fast travel moves a...
+- `Sight { get; init; } -> bool` — True (the default): the way there has to be open.
+- `To { get; init; } -> TeleportTo` — Where to: the caster's aim (the default) or the effect's place.
+
+## TeleportTo `upcoming` — Where a `TeleportBlock` moves its target to.
+enum: Aim, Place, Respawn
 
 ## TemplateRef — Something to spawn: a `GameTemplates` constant, or a template's GUID.
 - `TemplateRef()`

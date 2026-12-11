@@ -538,7 +538,8 @@ How a spell or an ability is cast: animation, timing, costs.
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
-| `animation` | `"fast-bolt"` \| `"lob"` or object |  | The motion. A spell's default is fast-bolt; an ability's, none. On a spell an object changes it: like (a premade; default fast-bolt), animation, hitAt (the release, as releaseAt). |
+| `animation` | `"fast-bolt"` \| `"lob"` \| `"channel"` or object |  | The motion. A spell's default is fast-bolt; an ability's, none. On a spell an object changes it: like (a premade; default fast-bolt), animation, hitAt (the release, as releaseAt). |
+| `channel` | object |  | Hold to cast (a spell only): the game's channel motion, the beam lasts while it is held, and the game takes mana while it is held. The delivery is a beam. Since 0.2.0-dev.32.37. |
 | `charges` | integer |  | How many a cast takes of a spell's stack or an ability's item. 0: none, used for ever. Default 1. min 0 |
 | `manaCost` | integer |  | min 0 |
 | `releaseAt` | number |  | Seconds into the animation the spell leaves the staff. |
@@ -1328,6 +1329,7 @@ It flies. What it strikes gets onHit, and where it stops onImpact happens.
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `count` | integer |  | How many fly at each shot, fanned out by spread: a staff spell's, a wand attack's or an arrow's (default 1). Extra ones are free. Since 0.2.0-dev.32.37. min 1 max 255 |
 | `gravity` | number |  | 0 flies straight, 1 falls like a thrown stone (default 0.1). |
 | `homing` | object |  | It turns toward what it was aimed at, as the game's homing projectiles do. |
 | `look` | `"ice-bolt"` \| `"fireball"` |  |  |
@@ -1336,6 +1338,7 @@ It flies. What it strikes gets onHit, and where it stops onImpact happens.
 | `pierce` | integer |  | How many creatures it flies through, each struck once (onHit on each), before the next one stops it. Needs onHit. Anything that is not a creature stops it at once. min 0 max 8 |
 | `range` | number |  | Metres before it fizzles (default 150). |
 | `speed` | number |  | Metres per second (default 30). |
+| `spread` | number |  | Degrees between the extra ones: +spread, -spread, +2 x spread, ... (default 5). Since 0.2.0-dev.32.37. |
 | `tweak` | [tweak](#tweak) |  |  |
 | `type` | `"projectile"` | yes |  |
 | `vfx` | [vfx](#vfx) |  |  |

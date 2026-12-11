@@ -202,6 +202,7 @@ enum: Item, Weapon, Spell, Status, Effect
 ## CastAnimation — A cast animation with its timing.
 - `CastAnimation(string Key, string Sequence, double ChargeSeconds)`
 - `Animation { get; init; } -> MoveAnimation?` — The state the cast plays, as `MoveBlock.Animation` takes it: the full-body cast state when the motion has one, else...
+- `static readonly Channel -> CastAnimation` `upcoming` — The held channel (Shroud Beam's): what a `CastBlock.Channel` plays, and only it.
 - `ChargeSeconds { get; init; } -> double` — The charge time the spell's tooltip shows, in seconds.
 - `static readonly FastBolt -> CastAnimation` — The quick bolt from the staff (Ice Bolt's).
 - `HitAt { get; init; } -> double?` — Seconds into the cast the spell leaves the staff, as `CastBlock.ReleaseAt` (give one of them, or the same number).
@@ -211,11 +212,15 @@ enum: Item, Weapon, Spell, Status, Effect
 
 ## CastBlock — How a spell is cast.
 - `Animation { get; init; } -> CastAnimation?` — The motion.
+- `Channel { get; init; } -> ChannelBlock?` `upcoming` — Hold to cast: the spell plays the game's channel motion (`CastAnimation.Channel`), its delivery lasts for as long as...
 - `Charges { get; init; } -> int?` — How many a cast takes of the spell's stack, or of an ability's item.
 - `ManaCost { get; init; } -> int` — Mana one cast takes.
 - `ReleaseAt { get; init; } -> double?` — Seconds into the animation the spell leaves the staff (cost, sound and effects move with it).
 - `StaminaCost { get; init; } -> int` — Stamina one cast takes.
 - `Vfx { get; init; } -> VfxRef?` — A VFX on the caster's hand, when the animation has its own: it takes that one's place and moment.
+
+## ChannelBlock `upcoming` — A held cast (`CastBlock.Channel`): the game's own channel, as its Shroud Beam's.
+- `ManaPerSecond { get; init; } -> int` — Mana each second the cast is held, 0 or more.
 
 ## ClientsLevel — What a mod asks of players' games, lowest first: nothing, Kiln (definitions by the content sync), the mod itself (its own assets).
 enum: None, Kiln, Mod
@@ -251,15 +256,29 @@ enum: None, Kiln, Mod
 - `Total { get; } -> float` — The kinds that hurt, added up.
 - `Wood { get; init; } -> int` — Damage to wood, the game's own `woodDamage` in the hit's damage distribution.
 
+## DigBlock `upcoming` — A dig (`EffectBlock.Dig`): the ground at the effect's place is blasted out once, the way a bomb's crater is, by the game's own terraforming (its hardness rules, drops...
+- `Along { get; init; } -> bool` — True: along the line from the caster's chest to the place, a blast every `DigBlock.Radius` metres (at most 16), a...
+- `Keep { get; init; } -> bool` — True (the default): the crater stays after a restart outside a base, as a player's digging does.
+- `Radius { get; init; } -> float` — Metres, 0.25 to 8.
+- `Strength { get; init; } -> DigStrength` — How hard it digs.
+
+## DigStrength `upcoming` — How hard a `DigBlock` digs: the game's own blasts (`TerrainStrength`'s presets).
+enum: Meteor, Soft, Tnt, TntT3, TntT4, Mine, Barrel
+
 ## EffectBlock — What happens.
+- `AimRange { get; init; } -> float?` `upcoming` — With `EffectBlock.At` = `PlaceAt.Aim` or `EffectBlock.Teleport` to the aim: how far the caster's view reaches, in...
 - `Applies { get; init; } -> StatusApply?` — A status put on the target.
 - `Area { get; init; } -> AreaBlock?` — Everything around the place the effect happens gets `AreaBlock.Effects`.
+- `At { get; init; } -> PlaceAt` `upcoming` — Where the effect's place is: where it happens (`PlaceAt.Here`, the default), or the point the caster aims at...
 - `Casts { get; init; } -> AbilityRef?` — An ability the target casts, as if from code: its costs and cooldown apply, and a cast that is refused does nothing.
 - `Chance { get; init; } -> double?` — 0..1: the whole effect happens this often.
 - `Damage { get; init; } -> DamageBlock?` — Damage to the target.
+- `Dig { get; init; } -> DigBlock?` `upcoming` — The ground at the effect's place is dug out, the way a bomb's crater is (the game's terraforming), owned by the...
 - `Flinch { get; init; } -> Flinch` — How the target flinches.
+- `Gives { get; init; } -> GiveBlock?` `upcoming` — Items given to the target (with `EffectBlock.On` = caster, the caster)...
 - `Heal { get; init; } -> int?` — Health given to the target.
 - `Knockback { get; init; } -> Knockback` — How far the hit pushes the target.
+- `Leech { get; init; } -> LeechBlock?` `upcoming` — The caster gets back shares of the damage the hit that triggered this effect actually dealt (after armour, what the...
 - `On { get; init; } -> EffectOn` — Who it is for: what the trigger gives it (what was hit, who has the status), or the caster, whoever wields the...
 - `Removes { get; init; } -> IReadOnlyList<StatusRef>?` — Statuses taken off the target: blocks of a mod, or `GameBuffs` constants.
 - `Restores { get; init; } -> RestoreBlock?` — Mana, stamina and health given to the target.
@@ -267,6 +286,7 @@ enum: None, Kiln, Mod
 - `Screen { get; init; } -> ScreenRef?` — A full-screen effect for the target, when it is a player, or for the players near the place.
 - `Sound { get; init; } -> SoundRef?` — A sound at the target or the place, for everyone near it who has Kiln.
 - `Spawns { get; init; } -> TemplateRef?` — Spawned at the target, or at the place: a `GameTemplates` constant or a template's GUID.
+- `Teleport { get; init; } -> TeleportBlock?` `upcoming` — The target (with `EffectBlock.On` = caster, the caster) is moved: to the caster's aim, or to the effect's place, by...
 - `Then { get; init; } -> IReadOnlyList<EffectRef>?` — More effects, run after this one on the same target.
 - `Vfx { get; init; } -> VfxRef?` — A VFX at the target or the place.
 
@@ -282,6 +302,10 @@ enum: Target, Caster
 
 ## Flinch — How hard a hit makes its target flinch: the game's hit reaction, by its number.
 enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming`, TrapStun `upcoming`, ThrowIntoAir `upcoming`
+
+## GiveBlock `upcoming` — Items an effect gives (`EffectBlock.Gives`): to the target, or with `EffectBlock.On` = caster to the caster.
+- `Count { get; init; } -> int` — How many, 1 to 65535.
+- `Item { get; init; } -> string` — The item: an item block of this mod by name, `"other-mod:name"`, or one of the game's items by its name...
 
 ## IBlock — Something `Blocks.Define` takes: a spell, a weapon, a status, an effect.
 
@@ -311,7 +335,16 @@ enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming
 ## Knockback — How far a hit pushes its target: the game's push-back strength, by its number.
 enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 
+## LeechBlock `upcoming` — Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back (`EffectBlock.Leech`): 0.25 is a quarter.
+- `Health { get; init; } -> float` — Share given back as health.
+- `Mana { get; init; } -> float` — Share given back as mana.
+- `Stamina { get; init; } -> float` — Share given back as stamina.
+
+## PlaceAt `upcoming` — Where an effect's place, a zone or a summon is (`EffectBlock.At`, `ZoneBlock.At`, `SummonBlock.At`).
+enum: Here, Aim
+
 ## ProjectileBlock — A projectile: it flies, and where it stops `ProjectileBlock.OnImpact` happens.
+- `Count { get; init; } -> int` `upcoming` — How many fly at each shot, fanned out by `ProjectileBlock.Spread` around the aim: a staff spell's, a wand attack's...
 - `Gravity { get; init; } -> float` — 0 flies straight, 1 falls like a thrown stone.
 - `Homing { get; init; } -> HomingBlock?` — It turns toward what it was aimed at.
 - `Look { get; init; } -> ProjectileLook` — What the projectile and its impact look and sound like.
@@ -320,22 +353,6 @@ enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 - `Pierce { get; init; } -> int` — How many creatures it flies through, each struck once (`ProjectileBlock.OnHit` on each), before the next one stops it.
 - `Range { get; init; } -> float` — Metres before it fizzles.
 - `Speed { get; init; } -> float` — Metres per second.
+- `Spread { get; init; } -> float` `upcoming` — Degrees between the extra ones (`ProjectileBlock.Count`): the first turns by +Spread, the second by -Spread, the...
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the template it flies as...
 - `Vfx { get; init; } -> VfxRef?` — A VFX on the projectile while it flies, in place of the `ProjectileBlock.Look`'s.
-
-## ProjectileLook — What a projectile and its impact look and sound like.
-- `ProjectileLook(string Key, string Projectile, string Impact, string HandItem)`
-- `static readonly Fireball -> ProjectileLook` — The Fireball staff spell's projectile, impact and hand item.
-- `HandItem { get; init; } -> string` — The game's own spell item that shows in the hand, by name.
-- `static readonly IceBolt -> ProjectileLook` — The Ice Bolt staff spell's projectile, impact and hand item.
-- `Impact { get; init; } -> string` — The game's own template that plays where it stops, by name.
-- `Key { get; init; } -> string` — The name JSON gives this look (`"ice-bolt"`, `"fireball"`).
-- `Projectile { get; init; } -> string` — The game's own projectile template it flies as, by name.
-
-## `ResolvedBlock<T>` `0.2.3` — What a `BlockRef` stands for: the identity of the block, copied.
-- `GameName { get; init; } -> string` — The debug name the block has in the game: what `Content.Items.Get`, `Items.Give` and data packs take.
-- `Guid { get; init; } -> Guid` — The GUID of what the block became in the game.
-- `Id { get; init; } -> uint` — The game's id of it (FNV-1a of the GUID).
-- `KindId { get; init; } -> string` — The block's kind: `kiln:item` for a built-in, `provider-mod:kind` for an external one.
-- `ModId { get; init; } -> string` — The id of the mod that defined the block.
-- `Name { get; init; } -> string` — The block's name in that mod.
