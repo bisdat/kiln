@@ -1369,8 +1369,16 @@ ensure_routers, route_program, dispatch_routed; the thunk puts the numbered site
 `native/services/abilities/tests/registration_test.cpp` (174 natives of 6 mods and Kiln through 7 router keys, unload
 and load again, another argc, declared before registered, a full registry, routers called on three threads while the
 tick thread registers, routes and unloads: also under TSan), `route_tsan_test.cpp`, `natives_test.cpp`,
-`programs_test.cpp` (a routed program across worlds), `managed/tests/Kiln.Blocks.Tests/NativeRoutingTests.cs`; lab
-`mods/tests/native-pool-test` with `native-pool-helper` (50 `[ImpactNative]` natives).
+`programs_test.cpp` (a routed program across worlds), `managed/tests/Kiln.Blocks.Tests/NativeRoutingTests.cs`. Lab
+(server 27235125, player-free; `mods/tests/native-pool-test` with `native-pool-helper`, 50 `[ImpactNative]` natives of 1 to 6
+arguments): 16 PASS, 0 FAIL, among them `PASS the game's native registry holds 107 of the 128 keys it takes: the game's 107
+and 0 router(s), nothing per native (21 left)`, `program 6e617469-… registered …: 965 code words, max stack depth 6, 103
+call(s) of Kiln natives routed`, `PASS loaded: one program calls all 50 natives through the routers: 50 right answers
+between Kiln's kiln.Signal at both ends (52 signals)`, `PASS … every answer in the program's start step`, `PASS …
+kiln.Signal sees the program's own call sites, not the routed ones`, `PASS after native-pool-helper's unload … its 50
+natives are taken off (50 Dead)`, `PASS unloaded: the program's opening kiln.Signal arrives and it stops at the first
+removed native`, `PASS loaded again: … 50 right answers …`, `PASS loaded again: the routes stay as they were (103)`; at the
+end 6 routers (`kiln.Route1` to `kiln.Route6`) and the registry at 113 of 128 keys.
 
 ### kiln.AimPoint (since 0.2.0-dev.32.37)
 `kiln.AimPoint` gives a program the point a player aims at: the answer of

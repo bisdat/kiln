@@ -62,8 +62,8 @@ public sealed class NativePoolTestMod : Mod
             var u0 = Abilities.Natives.Usage;
             await TestAllAnswer("loaded", at);
             var u1 = Abilities.Natives.Usage;
-            Check(u0 is not null && u1 is not null && u1.RoutedCalls - u0.RoutedCalls >= 102,
-                $"the routers handed {u1?.RoutedCalls - u0?.RoutedCalls} call(s) to Kiln natives for one run (50 natives, 51 kiln.Signal, 1 kiln.Log)");
+            Check(u0 is not null && u1 is not null && u1.RoutedCalls - u0.RoutedCalls >= 103,
+                $"the routers handed {u1?.RoutedCalls - u0?.RoutedCalls} call(s) to Kiln natives for one run (50 natives, 52 kiln.Signal, 1 kiln.Log)");
             Abilities.Programs.Register(program, out _);
             Check(Abilities.Natives.Usage is { } u2 && u2.Routes == u1!.Routes,
                 $"the same program bytes again: no new route ({u1?.Routes} before, {Abilities.Natives.Usage?.Routes} after)");
