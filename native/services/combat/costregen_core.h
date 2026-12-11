@@ -159,7 +159,7 @@ struct CostEnv {
 inline bool cost_read(uintptr_t result, uintptr_t rbp, const CostEnv& env, PayerCache& cache, KilnCostRead* out) {
     const CostLayout& L = *env.L;
     uint8_t err = 1;
-    // kiln-game-value: the result's error byte is its first field (Result<T>: `mov byte [rsi], ...` with no displacement)
+    // kiln-game-value: kept: the reader's Result<T> error byte is its first field (`mov byte [rsi], r15b` / `0x1f`, no displacement, both pinned builds; reviewed in attr-custom-costregen)
     if (!rd(env.read, result, &err) || err != 0) return false;
     int32_t value = 0;
     uint32_t config = 0;

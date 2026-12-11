@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+// gate: raw-function reads return-address anchors (combat/CostPayFirst, CostPayLast, RegenRet*) only to compare them with a stack slot; nothing is called or hooked through them
 // gate: binder creatureState (kiln.combat.resources, 0.2.0-dev.32.37: two mid links, the cost reader's exit writes the decided cost into the game's result and the regeneration ramp's rate tap replaces the rate per second in xmm2, decided by Kiln.Combat's handlers, not game data a mod writes)
 // kiln.combat.resources (native/core/abi/services/kiln_combat_resources.h; Kiln.Combat's Combat.OnCost and
 // Combat.OnRegen): the game's usage costs and regeneration rates. Published by kiln-combat.dll next to kiln.combat.

@@ -701,7 +701,7 @@
         {
           "symbol": "combat/RegenRate",
           "mode": "steer",
-          "at": "native/services/combat/costregen.cpp:248"
+          "at": "native/services/combat/costregen.cpp:249"
         }
       ],
       "writes": [
@@ -710,14 +710,14 @@
           "via": [
             "combat/RegenRate"
           ],
-          "at": "native/services/combat/costregen.cpp:183"
+          "at": "native/services/combat/costregen.cpp:184"
         }
       ],
       "api": [
         "Combat.OnRegen"
       ],
       "evidence": [
-        "native/services/combat/costregen.cpp:402",
+        "native/services/combat/costregen.cpp:403",
         "managed/services/Kiln.Combat/CostRegen.cs:257"
       ],
       "confidence": "checked",
@@ -741,7 +741,7 @@
         {
           "symbol": "combat/CostResult",
           "mode": "steer",
-          "at": "native/services/combat/costregen.cpp:230"
+          "at": "native/services/combat/costregen.cpp:231"
         }
       ],
       "writes": [
@@ -750,14 +750,14 @@
           "via": [
             "combat/CostResult"
           ],
-          "at": "native/services/combat/costregen.cpp:165"
+          "at": "native/services/combat/costregen.cpp:166"
         }
       ],
       "api": [
         "Combat.OnCost"
       ],
       "evidence": [
-        "native/services/combat/costregen.cpp:400",
+        "native/services/combat/costregen.cpp:401",
         "managed/services/Kiln.Combat/CostRegen.cs:216"
       ],
       "confidence": "checked",
