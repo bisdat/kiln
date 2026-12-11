@@ -172,6 +172,10 @@ public sealed class AimEffectsTestMod : Mod
             await TestRecall(bot);
             await Kiln.Teleport.To(bot.Entity, save with { X = save.X + 12 }, new TeleportOptions { FindGround = true });
             await Steps(120);
+            // room in the bag for onFail's twig (TestGives filled it with logs)
+            var held = Count(bot, Logs);
+            if (Items.Lookup(Logs) is { } logItem && held > 0)
+                Info($"logs taken out of the bag: {await Items.Take(bot.Entity, logItem.Id, held)}");
             await TestDoorBlink(bot);
             await TestNoFooting(bot);
             await TestResist(bot);
@@ -549,22 +553,29 @@ public sealed class AimEffectsTestMod : Mod
         if (!Check(guid != Guid.Empty, $"the kill-gift perk's program: {guid}")) return;
         var perk = await Abilities.RunProgram(guid, World.Position(bot.Entity)!.Value, new ImpactOptions { Root = bot.Entity });
         _spawned.Add(perk);
-        if (await Site(bot, 2.0, 10) is not { } spot) { Check(false, "ground for the zone's Vukah"); return; }
+        if (await Site(bot, 2.0, 5) is not { } spot) { Check(false, "ground for the zone's Vukah"); return; }
         var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
         _spawned.Add(vukah);
         await Steps(20);
         var hp = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
-        if (hp > 30) await Combat.Damage(vukah, (int)hp - 20, default, new DamageOptions { NoCredit = true });
+        if (hp > 30) Info($"the Vukah brought low: {await Combat.Damage(vukah, (int)hp - 20, default, new DamageOptions { NoCredit = true })}");
         await Steps(6);
-        await Look(bot, World.Position(vukah)!.Value);
+        var low1 = Abilities.Attributes.Get(vukah, AbilityResource.Health);
+        var aimAt = World.Position(vukah)!.Value;
+        await Look(bot, aimAt);
         var scraps = Count(bot, Scraps);
         lock (_damaged) _damaged.Clear();
-        await Cast(bot, "kill-zone", 150);
+        lock (_started) _started.Clear();
+        var cast = await Cast(bot, "kill-zone", 20);
+        List<ImpactRef> zones;
+        lock (_started) zones = _started.Where(z => z.Impact.Root == bot.Entity).Select(z => z.Impact).ToList();
+        Info($"kill-zone cast {cast}; the Vukah at {aimAt} with {low1} health; the bot's impacts: {string.Join("; ", zones.Select(z => $"{z} at {World.Position(z.Self)}"))}; aim {Players.AimPoint(bot.Entity, 40)}");
+        await Steps(200);
         var dead = !World.Exists(vukah) || (Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0) <= 0;
         string seen;
         lock (_damaged) seen = string.Join("; ", _damaged.Where(d => d.Target == vukah).Select(d => $"{d.Amount} by {d.Attacker}"));
         var gained = Count(bot, Scraps) - scraps;
-        Info($"zone kill: the Vukah had {hp} health, then {Abilities.Attributes.Get(vukah, AbilityResource.Health)}; dead {dead}; hits {seen}; scraps +{gained}");
+        Info($"zone kill: the Vukah had {hp} health, {low1} before the zone, then {Abilities.Attributes.Get(vukah, AbilityResource.Health)}; dead {dead}; hits {seen}; scraps +{gained}");
         Check(dead && gained == 1, $"a kill by a zone's tick fires a perk's onKill for the zone's caster: dead {dead}, scraps +{gained}");
         Spawn.Destroy(perk);
     }

@@ -363,7 +363,10 @@ internal static class EffectActions
                         Note(spec, $"gives: no item {spec.Item} in the game's items");
                         return;
                     }
-                    _ = Items.GiveOrDrop(who, item.Id, spec.Count);
+                    // as the block's mod, on its scheduler: GiveOrDrop awaits the give and then drops the rest, which must come back to the
+                    // tick thread (lab 12-11: from here, with no scheduler, the drop of a full bag threw "Spawn.Inspect must be called on the
+                    // tick thread" in a pool continuation and nothing dropped)
+                    Run(spec, "gives", () => _ = Items.GiveOrDrop(who, item.Id, spec.Count));
                     return;
                 }
                 case Kind.Fail:  // the program found no aim: its target (the caster where it has none)
