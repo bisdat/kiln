@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.9",
+      "version": "0.1.10",
       "since": "0.1.0",
       "history": [
         {
@@ -8678,6 +8678,9 @@
         },
         {
           "version": "0.1.9"
+        },
+        {
+          "version": "0.1.10"
         }
       ],
       "fields": {
@@ -21662,7 +21665,9 @@
           "symbol": "items/ActorSpawnUpdate",
           "modes": [],
           "taps": [
-            "spawnWearCall"
+            "spawnWearCall",
+            "releaseCount",
+            "releaseSpawn"
           ],
           "thread": "jobWorker",
           "params": [],
@@ -21686,6 +21691,31 @@
               "writes": [
                 "delta:s32@r8d"
               ]
+            },
+            {
+              "name": "releaseCount",
+              "mode": "modify",
+              "checked": true,
+              "reads": [
+                "count:s32@eax",
+                "event:opaquePtr@rbx",
+                "subSequence:opaquePtr@rdi",
+                "programCtx:opaquePtr@r12",
+                "frameBase:opaquePtr@rbp"
+              ],
+              "writes": [
+                "count:s32@eax"
+              ]
+            },
+            {
+              "name": "releaseSpawn",
+              "mode": "observe",
+              "checked": true,
+              "reads": [
+                "params:opaquePtr@rdx",
+                "event:opaquePtr@rbx"
+              ],
+              "writes": []
             }
           ]
         },

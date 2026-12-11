@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2053,
-    "constants": 2153,
-    "features": 443
+    "symbols": 2057,
+    "constants": 2156,
+    "features": 444
   },
   "features": {
     "abilities.attributes": true,
@@ -92,6 +92,7 @@
     "combat.pvp": true,
     "combat.pvp.masks": true,
     "combat.regen": true,
+    "combat.release": true,
     "combat.shelter.buffs": true,
     "content.drops": true,
     "content.items": true,
@@ -664,6 +665,8 @@
     "combat/PendingPush": "0x1273fc0",
     "combat/RegenAdd": "0x23cf01",
     "combat/RegenProgram": "0x23c890",
+    "combat/ReleaseCount": "0x22b5dc",
+    "combat/ReleaseSpawn": "0x22b692",
     "combat/TriggerKnowledgeOnKill": "0x422ea0",
     "combat/pvp.FactionOf": "0x3ead50",
     "combat/pvp.FilterFaction": "0x3e6f10",
@@ -2116,6 +2119,9 @@
     "combat/pvp.list_mgr": "0x110",
     "combat/pvp.root_field": "0x4",
     "combat/pvp.var_offset": "0xe",
+    "combat/release.actor": "0x390",
+    "combat/release.params_consume": "0xe0",
+    "combat/release.params_rot": "0x30",
     "combat/shelter.applied": "0x1",
     "combat/shelter.ctx_data": "0x10",
     "combat/shelter.ctx_iter": "0x30",
@@ -5270,6 +5276,25 @@
       "features": {
         "combat.pvp": "static",
         "combat.pvp.masks": "static"
+      }
+    },
+    "combat-release": {
+      "level": "static",
+      "date": "2026-12-10",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@combat/ReleaseActor": "static",
+        "@combat/ReleaseParams": "static",
+        "combat/ReleaseCount": "static",
+        "combat/ReleaseSpawn": "static"
+      },
+      "constants": {
+        "combat/release.actor": "static",
+        "combat/release.params_consume": "static",
+        "combat/release.params_rot": "static"
+      },
+      "features": {
+        "combat.release": "static"
       }
     },
     "combat-shelter": {

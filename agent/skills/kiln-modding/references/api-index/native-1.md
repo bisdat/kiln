@@ -325,6 +325,11 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat_hostility.h `KilnCombatHostilityApi.census` @56 `0.2.30` — Census of the wrapped natives' callers (labs, docs/re/admin-protect.md 1.2): on = 1 starts it (clears the...
 - kiln_combat_hostility.h `KilnCombatHostilityApi.census_rows` @64 `0.2.30` — Copies up to 'capacity' rows; *out_count = how many there are (BUFFER_TOO_SMALL when more than capacity).
 
+## services/kiln_combat_release.h — service `kiln.combat.release`
+### KilnCombatReleaseApi — 24 bytes
+- kiln_combat_release.h `KilnCombatReleaseApi.set_dispatcher` @8 `upcoming` — Sets the one dispatcher (fn NULL: none; events keep the game's count from the next one on).
+- kiln_combat_release.h `KilnCombatReleaseApi.status` @16 `upcoming` — What the service is doing now: whether it is available and installed, its counters and why not.
+
 ## services/kiln_combat_shelter.h — service `kiln.combat.shelter`
 ### KilnCombatShelterApi — 56 bytes
 - kiln_combat_shelter.h `KilnCombatShelterApi.hold` @8 `0.2.34` — tick.

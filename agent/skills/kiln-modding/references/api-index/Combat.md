@@ -88,6 +88,7 @@
 - `static IsSheltered(EntityId entity) -> bool` `0.2.34` — The player is sheltered now (`Combat.Shelter`, any mod).
 - `static Kill(EntityId target, EntityId attacker = default(EntityId), DamageOptions? options = null) -> Task<HitResult>` — Kills `target` with a hit of exactly its current health (a killing blow; kill credit for `attacker`).
 - `static OnDamageCalculated(DamageCalculationHandler handler, int priority = 0) -> IDisposable` `0.2.37` — Runs `handler` once for every hit that lands, with the parts the game's damage computation built it from...
+- `static OnRelease(ReleaseHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` once for every spawn event of a shot that fires (a bow's arrow, a wand's bolt, a staff's spell, a...
 - `static RaiseMaxHealth(EntityId entity, int atLeast) -> MaxHealthResult` `0.2.39` — Raises `entity`'s maximum health to at least `atLeast`, server side, through the game's own max-health modifier (the...
 - `static ReleaseMaxHealth(EntityId entity) -> MaxHealthResult` `0.2.39` — Ends the calling mod's `Combat.RaiseMaxHealth` of `entity`: its maximum falls back to another mod's raise or to its...
 - `static SetHealth(EntityId entity, int value) -> int` — Sets current health (clamped to 0..max) silently.
@@ -437,6 +438,31 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `Player { get; } -> EntityId` — The player that is alive again.
 - `Position { get; } -> WorldPosition` — Where the player is (metres).
 - `Step { get; } -> ulong` — The sim step the respawn was reported for.
+
+## ReleaseEvent `upcoming` — One spawn event of a shot (`Combat.OnRelease`): who fires, with which weapon and ammunition, from which sequence and event, how many projectiles the game rolled, and...
+- `Ammo { get; } -> ItemId` — The ammunition: the arrow, or the staff's spell.
+- `Chance { get; } -> float` — The event's chance (1: it always fires; the Multi Shot events' 0.2 and 0.25).
+- `Consume { get; set; } -> bool` — Whether the extra projectiles spend the used item as the game's own do.
+- `Count { get; set; } -> int` — How many projectiles the event fires.
+- `const DefaultSpread = 5 -> float` — The `ReleaseEvent.Spread` a release starts with: 5 degrees between extra projectiles.
+- `EventConsumes { get; } -> bool` — The game's own projectiles of this event spend the used item (one arrow each): regular and special arrows.
+- `EventIndex { get; } -> int` — This event among the playing sequence part's spawn events, in their order (0-based): the `k` of the registry's...
+- `GameCount { get; } -> int` — The count the game rolled for this event (1 for every vanilla projectile).
+- `IsOwnProjectile { get; } -> bool` — The event spawns the used item's own projectile (its template is empty): an arrow, a spell, a wand's bolt, a thrown...
+- `IsProjectile { get; } -> bool` — The event is a projectile (the game wears the weapon once after it fires).
+- `IsSequence(Guid sequence) -> bool` — True when the playing sequence is the one with this ActorSequenceResource GUID.
+- `IsSkillGated { get; } -> bool` — The event needs a skill: an extra a skill adds (the Multi Shot events), not the shot's own projectile.
+- `const MaxCount = 255 -> int` — The most projectiles one event can fire (the game's own count fields are 8-bit): 255.
+- `RequiredSkill { get; } -> uint` — The skill node the event needs (the game's node id: FNV-1a-32 of the node's GUID), 0 for none.
+- `SequenceId { get; } -> uint` — The playing action sequence: FNV-1a-32 of its ActorSequenceResource GUID (the id `Abilities.PlaySequence`'s...
+- `static SequenceIdOf(Guid sequence) -> uint` — The game's id of an action sequence: FNV-1a-32 of its GUID's 16 bytes (the GUID's own byte order).
+- `Shooter { get; } -> EntityId` — The actor whose sequence fires: the player (or a creature, whose ranged attacks are spawn events too).
+- `ShotItem { get; } -> ItemId` — The item whose projectile the shot fires when `ReleaseEvent.IsOwnProjectile`: `ReleaseEvent.Ammo` when there is one...
+- `Spread { get; set; } -> float` — Degrees of yaw between the extra projectiles: the first extra turns by +Spread, the second by -Spread, the third by...
+- `Weapon { get; } -> ItemId` — The weapon the shot is made with: the held bow, wand or staff, or the thrown item (the game's used item).
+
+## ReleaseHandler `upcoming` — A handler of `Combat.OnRelease`: reads one shot's spawn event and may change its `ReleaseEvent.Count`, `ReleaseEvent.Spread` and `ReleaseEvent.Consume`.
+- `Invoke(ref ReleaseEvent release) -> void`
 
 ## WeaponCategory `0.2.37` — One of the game's weapon classes, which the game calls weapon categories: one-handed swords, greatswords, daggers, bows and the others the game's data has...
 - `WeaponCategory()` — A class by the game's name of it (`"GreatSword"`).

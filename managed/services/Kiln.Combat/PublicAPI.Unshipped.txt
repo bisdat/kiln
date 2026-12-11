@@ -79,22 +79,51 @@ Kiln.ModAttributeValues.Slots.get -> double
 Kiln.ModAttributeValues.Slots.init -> void
 Kiln.ModAttributeValues.Value.get -> double
 Kiln.ModAttributeValues.Value.init -> void
+Kiln.ReleaseEvent
+Kiln.ReleaseEvent.Ammo.get -> Kiln.ItemId
+Kiln.ReleaseEvent.Chance.get -> float
+Kiln.ReleaseEvent.Consume.get -> bool
+Kiln.ReleaseEvent.Consume.set -> void
+Kiln.ReleaseEvent.Count.get -> int
+Kiln.ReleaseEvent.Count.set -> void
+Kiln.ReleaseEvent.EventConsumes.get -> bool
+Kiln.ReleaseEvent.EventIndex.get -> int
+Kiln.ReleaseEvent.GameCount.get -> int
+Kiln.ReleaseEvent.IsOwnProjectile.get -> bool
+Kiln.ReleaseEvent.IsProjectile.get -> bool
+Kiln.ReleaseEvent.IsSequence(System.Guid sequence) -> bool
+Kiln.ReleaseEvent.IsSkillGated.get -> bool
+Kiln.ReleaseEvent.ReleaseEvent() -> void
+Kiln.ReleaseEvent.RequiredSkill.get -> uint
+Kiln.ReleaseEvent.SequenceId.get -> uint
+Kiln.ReleaseEvent.Shooter.get -> Kiln.EntityId
+Kiln.ReleaseEvent.ShotItem.get -> Kiln.ItemId
+Kiln.ReleaseEvent.Spread.get -> float
+Kiln.ReleaseEvent.Spread.set -> void
+Kiln.ReleaseEvent.Weapon.get -> Kiln.ItemId
+Kiln.ReleaseHandler
+const Kiln.ReleaseEvent.DefaultSpread = 5 -> float
+const Kiln.ReleaseEvent.MaxCount = 255 -> int
 override Kiln.ModAttribute.ToString() -> string!
 override Kiln.ModAttributeChangedEvent.ToString() -> string!
 override Kiln.ModAttributeOptions.Equals(object? obj) -> bool
 override Kiln.ModAttributeOptions.GetHashCode() -> int
 override Kiln.ModAttributeOptions.ToString() -> string!
 override Kiln.ModAttributeValues.GetHashCode() -> int
+override Kiln.ReleaseEvent.ToString() -> string!
 static Kiln.Attributes.Define(string! name, Kiln.ModAttributeOptions? options = null) -> Kiln.ModAttribute!
 static Kiln.Attributes.FindMod(Kiln.AttributeId id) -> Kiln.ModAttribute?
 static Kiln.Attributes.FindMod(string! key) -> Kiln.ModAttribute?
 static Kiln.Attributes.ModValue(Kiln.EntityId entity, Kiln.AttributeId id) -> double?
 static Kiln.Attributes.Mods.get -> System.Collections.Generic.IReadOnlyList<Kiln.ModAttribute!>!
+static Kiln.Combat.OnRelease(Kiln.ReleaseHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.ModAttribute.implicit operator Kiln.AttributeId(Kiln.ModAttribute! attribute) -> Kiln.AttributeId
 static Kiln.ModAttributeOptions.operator !=(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
 static Kiln.ModAttributeOptions.operator ==(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
 static Kiln.ModAttributeValues.operator !=(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
 static Kiln.ModAttributeValues.operator ==(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
+static Kiln.ReleaseEvent.SequenceIdOf(System.Guid sequence) -> uint
 virtual Kiln.AttributeFormula.Invoke(in Kiln.AttributeFormulaInput input) -> double
+virtual Kiln.ReleaseHandler.Invoke(ref Kiln.ReleaseEvent release) -> void
 ~override Kiln.ModAttributeValues.Equals(object obj) -> bool
 ~override Kiln.ModAttributeValues.ToString() -> string

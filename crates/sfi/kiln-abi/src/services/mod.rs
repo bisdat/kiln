@@ -22,6 +22,7 @@ pub mod kiln_combat;
 pub mod kiln_combat_damage;
 pub mod kiln_combat_hostility;
 pub mod kiln_combat_modattr;
+pub mod kiln_combat_release;
 pub mod kiln_combat_shelter;
 pub mod kiln_component_changes;
 pub mod kiln_content;
