@@ -37,9 +37,9 @@ public sealed class SummonLifecycleTestMod : Mod
         });
         Blocks.Define("ally", new AbilityBlock
         {
-            Name = "Allied Vukah", Delivery = new SummonBlock { Template = Vukah, Side = Faction.PlayerAlly, DespawnWith = SummonDespawn.Never },
+            Name = "Allied Vukah", Delivery = new SummonBlock { Template = Vukah, Side = Faction.PlayerAlly },
         });
-        Blocks.Define("imp-free", new AbilityBlock { Name = "Never linked", Delivery = new SummonBlock { Template = Bunny, DespawnWith = SummonDespawn.Never } });
+        Blocks.Define("imp-free", new AbilityBlock { Name = "Never linked", Delivery = new SummonBlock { Template = Bunny, DespawnWith = SummonDespawn.Never, Max = 5 } });  // a cap: tracked, let go on leave
         _ = Run();
     }
 
@@ -73,7 +73,9 @@ public sealed class SummonLifecycleTestMod : Mod
 
     private static double Xp(EntityId bot) => Players.Find(bot)?.Attributes()?.Experience.Value ?? double.NaN;
 
-    private static HashSet<uint> Near(WorldPosition at) => Spawn.FindByName("", at, 10, 2000).Select(e => e.Value).ToHashSet();
+    // every entity with a CurrentTransform within 10 m (a drop is one): one pass over the entity map, fine in a lab
+    private static HashSet<uint> Near(WorldPosition at) =>
+        World.Find("CurrentTransform").Where(e => World.Position(e) is { } q && q.DistanceTo(at) < 10).Select(e => e.Value).ToHashSet();
 
     // Kills `victim` with `killer` as the attacker; what came into the world near it after and the bot's experience change
     private async Task<(int New, string Names, double Xp)> Death(EntityId bot, EntityId victim, EntityId killer, string what)
