@@ -215,7 +215,10 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
         var a = Math.Abs(value);
         if (double.IsNaN(value)) return "?";
         if (Subtract) return sign + (a * 100).ToString("0.##", c) + "%";
-        return Id.Info?.Format switch
+        var format = Id.Info?.Format ?? (Attributes.FindMod(Id) is { } mod  // a mod's own attribute (Attributes.Define)
+            ? mod.GuidOf(ModAttributeSlot.Multiplier) == Attribute ? AttributeFormat.Share : mod.Format
+            : (AttributeFormat?)null);
+        return format switch
         {
             AttributeFormat.Points => sign + a.ToString(Whole ? "0" : "0.##", c),
             AttributeFormat.Milliseconds => sign + (a / 1000).ToString("0.###", c) + " s",
@@ -512,6 +515,84 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// <summary>The keys of the premades added in 0.2.0-dev.32.37 (from <see cref="ManaCost"/> on): their <see cref="DisplayName"/> is
     /// their attribute's, where the older premades keep their keys' words.</summary>
     private static readonly FrozenSet<string> AttributeNamed = All[Array.IndexOf(All, ManaCost)..].Select(x => x.Key).ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>A mod's own attribute as a stat (<see cref="Attributes.Define"/>): a perk, a status, a talent, an affix or a
+    /// skill node that names it grants it through the game's own modifier, as it grants the game's attributes
+    /// (<c>Modifies = { [Stat.Of(echo)] = 0.15 }</c>). By default a modifier changes the attribute's Adder (a plain add to
+    /// its value: the stat names the attribute itself, <see cref="ModAttribute.Guid"/>); <paramref name="slot"/> picks its
+    /// Base or its Multiplier instead. Its key is the attribute's (<c>"mymod:spell-echo"</c>, with <c>":base"</c> or
+    /// <c>":multiplier"</c> for those slots), which JSON takes too. Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="attribute"/> is null.</exception>
+    public static Stat Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value)
+    {
+        ArgumentNullException.ThrowIfNull(attribute);
+        var adder = slot is ModAttributeSlot.Value or ModAttributeSlot.Adder;
+        return new Stat(adder ? attribute.Key : attribute.Key + ":" + slot.ToString().ToLowerInvariant(),
+            attribute.GuidOf(adder ? ModAttributeSlot.Value : slot), Whole: attribute.Whole && slot != ModAttributeSlot.Multiplier);
+    }
+
+    /// <summary>A mod attribute's stat named by its key (<c>"mymod:spell-echo"</c>, <c>"mymod:spell-echo:base"</c>); null
+    /// when the text is no such key. A data file is read before mod code runs, so a key no mod has defined yet still names
+    /// its attribute (the ids come from the key alone); a key that no loaded mod defines once the mods are in is logged
+    /// (<see cref="ModAttributeKeys"/>).</summary>
+    internal static Stat? OfModKey(string? key)
+    {
+        if (string.IsNullOrEmpty(key) || !key.Contains(':')) return null;
+        if (Attributes.FindMod(key) is { } whole) return Of(whole);
+        var at = key.LastIndexOf(':');
+        if (at > 0 && Attributes.FindMod(key[..at]) is { } a &&
+            Enum.TryParse<ModAttributeSlot>(key[(at + 1)..], ignoreCase: true, out var slot) && slot != ModAttributeSlot.Value)
+            return Of(a, slot);
+        if (!ModAttribute.TryParseKey(key, out var name, out var s)) return null;
+        ModAttributeKeys.Watch(name);
+        var g = ModAttribute.MakeGuid(name, (int)(s == ModAttributeSlot.Adder ? ModAttributeSlot.Value : s));
+        return new Stat(s is ModAttributeSlot.Value or ModAttributeSlot.Adder ? name : name + ":" + s.ToString().ToLowerInvariant(), g);
+    }
+}
+
+/// <summary>Mod attribute keys data files named before any mod defined them: once the mods are in (about 20 s of steps
+/// after the first), each one no loaded mod defines is logged once, since it grants nothing (a typo, or the mod that
+/// defines it is missing).</summary>
+internal static class ModAttributeKeys
+{
+    private static readonly object Gate = new();
+    private static readonly HashSet<string> Keys = new(StringComparer.Ordinal);
+    private static IDisposable? _tick;
+    private static int _steps;
+    internal const int CheckAfterSteps = 500;
+
+    internal static void Watch(string key)
+    {
+        lock (Gate)
+        {
+            if (!Keys.Add(key) || _tick is not null) return;
+            _steps = 0;
+            try { _tick = ServiceTick.Add("kiln mod attribute keys", static (in TickInfo _) => Step()); }
+            catch (Exception) { /* no tick (a tool or a test): nothing is checked */ }
+        }
+    }
+
+    private static void Step()
+    {
+        if (++_steps < CheckAfterSteps) return;
+        Check();
+    }
+
+    /// <summary>Logs the keys no mod defines and stops watching (tests call it directly). Returns them.</summary>
+    internal static List<string> Check()
+    {
+        List<string> missing;
+        lock (Gate)
+        {
+            missing = Keys.Where(k => Attributes.FindMod(k) is null).ToList();
+            Keys.Clear();
+            _tick?.Dispose();
+            _tick = null;
+        }
+        foreach (var k in missing)
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: a data file names the mod attribute \"{k}\", which no loaded mod defines (Attributes.Define): it grants nothing");
+        return missing;
+    }
 }
 
 internal sealed class TemplateRefConverter : JsonConverter<TemplateRef>
@@ -586,8 +667,8 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
 // its id ("0xaca624c1"), or a GUID for an attribute with no premade (taken as a share; in C#, new Stat(...) says which)
 internal sealed class StatConverter : JsonConverter<Stat>
 {
-    private static Stat Parse(string? s) => Stat.FromKey(s) ?? throw new JsonException(
-        $"\"{s}\" is not a stat: a premade's key ({string.Join(", ", Stat.All.Select(x => x.Key))}), a GameAttributes name (\"CritChance_Adder_Melee\"), \"0x\" and 8 hex digits, or a GUID");
+    private static Stat Parse(string? s) => Stat.FromKey(s) ?? Stat.OfModKey(s) ?? throw new JsonException(
+        $"\"{s}\" is not a stat: a premade's key ({string.Join(", ", Stat.All.Select(x => x.Key))}), a GameAttributes name (\"CritChance_Adder_Melee\"), \"0x\" and 8 hex digits, a GUID, or a mod attribute's key (\"mymod:spell-echo\")");
 
     public override Stat Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => Parse(r.GetString());
     public override void Write(Utf8JsonWriter w, Stat v, JsonSerializerOptions o) => w.WriteStringValue(v.Key);

@@ -678,6 +678,13 @@ typedef struct KilnAbilitiesApi {
      * the process: a note is handed out once, to the first caller (Kiln.Abilities drains it in its tick for every mod's
      * trackers; a native plugin that calls this takes the notes it gets from them). */
     KilnResult(KILN_CALL* impact_notes)(KilnImpactNote* out, uint32_t cap, uint32_t* count);
+
+    /* Appended since 0.2.0-dev.32.37: the entity a live impact instance runs on (its self: a swing's impact, a projectile),
+     * for code that holds only the instance's id (a native's context, a hit record's impactId; kiln.combat.damage finds a
+     * hit's weapon by it). On the server world's thread or its impact job threads inside the step, as kiln.abilities' own
+     * native calls read it (the game's instance lookup, a guarded read). NOT_FOUND (*self 0): no such live instance, or
+     * no lookup on this build. Old tables end at 384 (before the kiln#116 members: 328). */
+    KilnResult(KILN_CALL* impact_self)(uint32_t impact_id, KilnEntity* self);
 } KilnAbilitiesApi;
 enum { KILN_NATIVE_ECS_ATTRIBUTE = 1u << 0 };
 

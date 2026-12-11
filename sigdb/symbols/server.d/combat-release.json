@@ -1,0 +1,91 @@
+{
+  "format": 1,
+  "side": "server",
+  "comment": "Combat.OnRelease (kiln.combat.release, since 0.2.0-dev.32.37): the projectile count and spread of an action sequence's SpawnEntityEvent (bows, wands, staffs, throwables), in the actor sequence spawner items/ActorSpawnUpdate's SpawnEntityEvent branch (type hash 0x51e20bf3; server 27235125 0x47097, client 27234833 0x22b497, instruction for instruction the same). Two mid links: the count the game rolled (RollCount(min, max) returns in eax; the handler's count goes back in eax before the spawn loop) and each spawn of that loop (the call to spawn/ActorSpawnEntity with rdx = its ActorSpawnParams), where Kiln turns the extra projectiles by the spread and clears their consume flag. Register contract at both sites: rbx = the event's data (SpawnEntityEvent), r12 = the program iterator passed to ActorSpawnEntity, rdi = the playing sub-sequence (from the sub-sequence lookup right after the Actor pointer load, never written before the count site), rbp = the frame (the Actor component pointer at rbp + combat/release.actor). Verified by native/services/combat/tests/release_sigdb_test.py.",
+  "symbols": {
+    "combat/ReleaseCount": {
+      "comment": "The return of RollCount(minSpawnCount +0x12c, maxSpawnCount +0x12d) in the SpawnEntityEvent branch: eax = the count, followed by xor dil, dil; test eax, eax; je (no spawn) and the loop.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/ActorSpawnUpdate",
+            "size": 8192
+          },
+          "pattern": "0F B6 83 2D 01 00 00 48 8D 4C 24 30 0F B6 93 2C 01 00 00 E8 ?? ?? ?? ?? 40 32 FF 85 C0 0F 84 ?? ?? ?? ?? 8B F0",
+          "offset": 24
+        }
+      ]
+    },
+    "combat/ReleaseSpawn": {
+      "comment": "The call to spawn/ActorSpawnEntity in the same branch's loop (rcx = r12, rdx = rbp - 0x60 = ActorSpawnParams, after the params' isProjectile and increasesEnemySpawnCount bytes were copied from the event at rbx).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/ActorSpawnUpdate",
+            "size": 8192
+          },
+          "pattern": "48 8D 55 A0 88 85 8E 00 00 00 49 8B CC 0F B6 83 48 01 00 00 88 85 81 00 00 00 E8 {spawn/ActorSpawnEntity:rel32}",
+          "offset": 26
+        }
+      ]
+    },
+    "@combat/ReleaseActor": {
+      "comment": "The branch's start: rcx = the Actor component (frame slot combat/release.actor) for the sub-sequence lookup, whose result goes to rdi (mov rdi, rax), then rbx = the event's data (the variant header's relative offset at +4; the other branches load rsi instead).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/ActorSpawnUpdate",
+            "size": 8192
+          },
+          "pattern": "48 8B 95 ?? ?? ?? ?? 48 8B 8D {combat/release.actor:d32} E8 ?? ?? ?? ?? 48 63 4B 04 48 8B F8 85 C9 75 05 49 8B DD"
+        }
+      ]
+    },
+    "@combat/ReleaseParams": {
+      "comment": "ActorSpawnParams fields inside spawn/ActorSpawnEntity: consume (+0xe0, the removal of the used item when set) and the spawn transform's rotation quaternion x, y, z, w (+0x30; the launch velocity is turned by it).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "spawn/ActorSpawnEntity",
+            "size": 16000
+          },
+          "pattern": "41 38 BE {combat/release.params_consume:d32} 0F 84 ?? ?? ?? ?? 45 8B AE ?? ?? ?? ?? 49 8D 8E ?? ?? ?? ??"
+        },
+        {
+          "scope": {
+            "symbol": "spawn/ActorSpawnEntity",
+            "size": 16000
+          },
+          "pattern": "F3 41 0F 10 6E ?? F3 41 0F 10 66 ?? 0F 28 C5 F3 45 0F 10 46 {combat/release.params_rot:d8} 0F 28 FD"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "combat/release.actor": {},
+    "combat/release.params_consume": {},
+    "combat/release.params_rot": {}
+  },
+  "features": {
+    "combat.release": {
+      "comment": "Combat.OnRelease: the count tap (modify eax), the spawn tap (observe; writes the params' rotation and consume byte for the extra projectiles), the frame's Actor slot, the params' fields; the server-world check reads the program's job storage (items/JobStorage, world.storage, storage.kind) and the shooter its current entity (world/CurrentEntityId).",
+      "symbols": [
+        "items/ActorSpawnUpdate",
+        "spawn/ActorSpawnEntity",
+        "combat/ReleaseCount",
+        "combat/ReleaseSpawn",
+        "@combat/ReleaseActor",
+        "@combat/ReleaseParams",
+        "items/JobStorage",
+        "world/CurrentEntityId"
+      ],
+      "constants": [
+        "combat/release.actor",
+        "combat/release.params_consume",
+        "combat/release.params_rot",
+        "world.storage",
+        "storage.kind"
+      ]
+    }
+  }
+}

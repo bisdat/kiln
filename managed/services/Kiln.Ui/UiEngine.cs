@@ -1584,5 +1584,6 @@ internal static class UiStartup
         UiEntityScreensNet.Start();
         UiEngine.EnsureStarted();
         PlayerStorageAmmoUi.Install();  // the HUD half of PlayerStorage.Client.ProvideAmmo (0.2.0-dev.30.7)
+        ModAttributePanel.Install();    // mods' own attributes beside the character screen (0.2.0-dev.32.37); drawn only with some
     }
 }
