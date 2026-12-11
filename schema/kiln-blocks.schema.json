@@ -674,6 +674,7 @@
         "manaCost": { "type": "integer", "minimum": 0 },
         "staminaCost": { "type": "integer", "minimum": 0 },
         "charges": { "type": "integer", "minimum": 0, "description": "How many a cast takes of a spell's stack or an ability's item. 0: none, used for ever. Default 1." },
+        "chargeSeconds": { "type": "number", "minimum": 0, "description": "A spell's charge time in seconds (the tooltip's Charge Time). Default: the animation's, or a like spell's own (with no animation). An ability's or a wand attack's cast does not take it." },
         "animation": {
           "description": "The motion. A spell's default is fast-bolt; an ability's, none. On a spell an object changes it: like (a premade; default fast-bolt), animation, hitAt (the release, as releaseAt).",
           "anyOf": [
@@ -941,12 +942,35 @@
         "name": { "type": "string", "minLength": 1 },
         "description": { "type": "string" },
         "cast": { "$ref": "#/$defs/cast" },
-        "delivery": { "$ref": "#/$defs/delivery" },
+        "delivery": { "anyOf": [{ "$ref": "#/$defs/delivery" }, { "type": "object", "required": ["type"], "properties": { "type": { "const": "game" } }, "additionalProperties": false, "description": "The game's own delivery: the projectile, beam or meteor of the game spell this one is like, with its own hit (its damage kinds from damage)." }] },
         "onCast": { "$ref": "#/$defs/effects", "description": "On the caster, the moment it leaves the staff." },
         "level": { "type": "integer", "minimum": 1, "maximum": 55 },
         "maxCharges": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Charges in one stack (default 500)." },
         "recipe": { "$ref": "#/$defs/recipe" },
+        "like": { "type": "string", "minLength": 1, "description": "The game spell it starts from, by item name (Ammo_T5_Spell_Fog_Beam_Channel_lvl30) or GUID: its cast, what it launches, its look in the hand, its tooltip rows and numbers. What the block says replaces those parts: a delivery of Kiln's is launched from its cast; { \"type\": \"game\" } keeps its delivery." },
+        "damage": { "$ref": "#/$defs/damage", "description": "The kinds of damage a like spell's own hit deals (its power follows from level), when it keeps the game spell's delivery ({ \"type\": \"game\" }). A delivery of Kiln's says its damage in its effects." },
+        "rarity": { "$ref": "#/$defs/rarity", "description": "Default: the starter's (a plain spell is common)." },
+        "perks": { "$ref": "#/$defs/perks", "description": "Enhancement slots, as a weapon's: the game spawns the unlocked ones while the spell is the equipped one." },
+        "bonus": { "type": "object", "propertyNames": { "$ref": "#/$defs/equipBonus" }, "additionalProperties": { "type": "number" }, "description": "What having it equipped adds, with the game's tooltip row. Not proven in a game yet for a spell." },
+        "eternal": { "$ref": "#/$defs/eternalSpell" },
         "was": { "$ref": "#/$defs/name" }
+      },
+      "additionalProperties": false
+    },
+    "eternalSpell": {
+      "type": "object",
+      "description": "The spell's eternal twin, <name>-eternal: never used up, an item of its own (rolled attributes, upgrades and perks stay with it), one level and the numbers given here; it casts what the spell casts.",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "description": "Default: Eternal and the spell's name." },
+        "description": { "type": "string" },
+        "like": { "type": "string", "minLength": 1, "description": "The game's eternal spell it starts from (an Ammo_..._Eternal item). Required when the spell keeps its game spell's cast or delivery. Default: Ammo_T7_Spell_Fire_Ball_lvl45_Eternal." },
+        "level": { "type": "integer", "minimum": 1, "maximum": 55, "description": "Its one level. Default: the spell's." },
+        "rarity": { "$ref": "#/$defs/rarity", "description": "Default legendary, as the game's eternals; a lower one leaves rarity upgrades for players to make." },
+        "perks": { "$ref": "#/$defs/perks", "description": "Default: the starter's." },
+        "manaCost": { "type": "integer", "minimum": 0, "description": "Default: the spell's." },
+        "damage": { "$ref": "#/$defs/damage", "description": "Its main damage at its own level. Default: the spell's." },
+        "bonus": { "type": "object", "propertyNames": { "$ref": "#/$defs/equipBonus" }, "additionalProperties": { "type": "number" }, "description": "Default: the spell's." },
+        "recipe": { "$ref": "#/$defs/recipe", "description": "Default: 20 of the spell at its recipe's station (none when the spell has no recipe)." }
       },
       "additionalProperties": false
     },

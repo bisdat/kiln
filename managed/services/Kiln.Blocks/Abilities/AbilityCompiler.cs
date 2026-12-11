@@ -213,6 +213,7 @@ internal static partial class Compiler
         if (a.Range <= 0) throw new BlockError(ctx.Block, "range", $"{a.Range} must be more than 0");
         if (cast.ReleaseAt is <= 0) throw new BlockError(ctx.Block, "cast.releaseAt", $"{cast.ReleaseAt} must be more than 0");
         if (cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{cast.Charges} is less than 0");
+        if (cast.ChargeSeconds != null) throw new BlockError(ctx.Block, "cast.chargeSeconds", "an ability's cast has no charge time: it is a staff spell's");
         if (cast.Charges != null && a.Item == null) throw new BlockError(ctx.Block, "cast.charges", "an ability with no item has no charges to take: give it an item, or use cooldown");
         if (a.Delivery == null && a.OnCast is not { Count: > 0 }) throw new BlockError(ctx.Block, "delivery", "an ability that does nothing: give it a delivery or onCast");
         if (a.Key != null) ctx.Need(ClientsLevel.Mod, "key", "binding a key needs the mod on the player's game");

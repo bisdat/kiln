@@ -266,9 +266,17 @@ internal static partial class Compiler
     private static BlockHandle DefineSpell(BlockContext ctx, Lowered low, string name, SpellBlock s)
     {
         if (string.IsNullOrWhiteSpace(s.Name)) throw new BlockError(ctx.Block, "name", "a spell needs a name players can read");
-        if (s.Cast.ManaCost < 0) throw new BlockError(ctx.Block, "cast.manaCost", $"{s.Cast.ManaCost} is less than 0");
-        if (s.Cast.StaminaCost < 0) throw new BlockError(ctx.Block, "cast.staminaCost", $"{s.Cast.StaminaCost} is less than 0");
-        if (s.Cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{s.Cast.Charges} is less than 0");
+        if (s.Like is { } likeName && string.IsNullOrWhiteSpace(likeName)) throw new BlockError(ctx.Block, "like", "name the game spell it starts from");
+        if (s.Cast == null) throw new BlockError(ctx.Block, "cast", "a spell needs a cast");
+        if (s.Delivery == null) throw new BlockError(ctx.Block, "delivery", "a spell needs a delivery (\"game\" keeps the delivery of the game spell it is like)");
+        var keeps = s.Delivery is GameDelivery;
+        if (keeps && s.Like == null) throw new BlockError(ctx.Block, "delivery", "the game's own delivery is the delivery of the game spell this one is like: give it like");
+        if (!keeps && s.Damage != null) throw new BlockError(ctx.Block, "damage", "a spell with a delivery of Kiln's says its damage in the delivery's effects: damage is for a spell that keeps its game spell's delivery");
+        var cast = s.Cast;
+        if (cast.ManaCost < 0) throw new BlockError(ctx.Block, "cast.manaCost", $"{cast.ManaCost} is less than 0");
+        if (cast.StaminaCost < 0) throw new BlockError(ctx.Block, "cast.staminaCost", $"{cast.StaminaCost} is less than 0");
+        if (cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{cast.Charges} is less than 0");
+        if (cast.ChargeSeconds is { } cs && (!double.IsFinite(cs) || cs < 0)) throw new BlockError(ctx.Block, "cast.chargeSeconds", $"{cs} is less than 0");
         if (s.Level is < 1 or > 55) throw new BlockError(ctx.Block, "level", $"{s.Level} is outside the game's item levels 1..55");
         if (s.MaxCharges is < 1 or > 65535) throw new BlockError(ctx.Block, "maxCharges", $"{s.MaxCharges} is outside 1..65535");
         var key = s.Was ?? name;
@@ -276,69 +284,180 @@ internal static partial class Compiler
 
         var spellItem = $"{mod}.{name}";
         // The game takes one charge; the rest a cast takes on its way out.
-        var onCast = s.Cast.Charges is > 1 ? [.. s.OnCast ?? [], new EffectBlock { On = EffectOn.Caster, TakesCharges = (spellItem, s.Cast.Charges.Value - 1) }] : s.OnCast;
-        var delivery = LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast);
-        var em = delivery.Emitter;
+        var onCast = cast.Charges is > 1 ? [.. s.OnCast ?? [], new EffectBlock { On = EffectOn.Caster, TakesCharges = (spellItem, cast.Charges.Value - 1) }] : s.OnCast;
+        var delivery = keeps ? null : LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast);
+        if (delivery == null && onCast is { Count: > 0 }) throw new BlockError(ctx.Block, "onCast", "onCast runs in Kiln's delivery: a spell that keeps its game spell's delivery has none");
+        var em = delivery?.Emitter;
 
-        // the item: the look's own spell item, with the rows this spell has
-        var starter = delivery.HandItem;
+        // the item: the game spell it is like, else the look's own spell item, with the rows this spell has
+        var starter = s.Like ?? delivery!.HandItem;
         var itemGuid = BlockIds.Derive(mod, "item", key);
         var game = $"{mod}.{name}";
-        var main = em.PrimaryDamage;
+        var main = em?.PrimaryDamage ?? s.Damage;
         var fields = new Dictionary<string, object>
         {
             ["maxStackSize"] = s.MaxCharges,
             ["itemLevelRange.minLevel"] = s.Level,
             ["itemLevelRange.maxLevel"] = s.Level,
-            ["equipment.placedEntityLocalSpawnVelocity.z"] = (double)delivery.Speed,
         };
-        AddDamageFields(fields, main, s.Level);
-        var refs = new Dictionary<string, string>
+        if (delivery != null) fields["equipment.placedEntityLocalSpawnVelocity.z"] = (double)delivery.Speed;
+        // a Like spell keeps the game spell's damage unless it says its own
+        if (delivery != null || s.Damage != null) AddDamageFields(fields, main, s.Level);
+        if (s.Rarity is { } rarity) (fields["rarity"], fields["generateRarity"]) = (rarity.ToString(), (object)false);
+        var refs = new Dictionary<string, string>();
+        if (delivery != null)
         {
-            ["equipment.placedEntity"] = delivery.PlacedEntity.ToString(),
-            ["equipment.visualEntity"] = "item:" + delivery.HandItem,
-        };
+            refs["equipment.placedEntity"] = delivery.PlacedEntity.ToString();
+            // a game spell it is like keeps its own look in the hand; else the look's
+            if (s.Like == null) refs["equipment.visualEntity"] = "item:" + delivery.HandItem;
+        }
+        var perks = SpellPerks(ctx, s.Perks, s.Rarity ?? Rarity.Common, 0, "perks", "rarity", out var perkRules);
         low.Item(new ItemDefinition
         {
             // no description: none, not the starter's (the Fireball's): an empty one tells kiln.content to clear it
             Guid = itemGuid, Name = game, BaseOn = starter, DisplayName = s.Name, Description = s.Description ?? "",
-            Fields = fields, Refs = refs,
+            Fields = fields, Refs = refs, Perks = perks,
         });
 
         // what the game reads from configs, and the tooltip rows (uiValues show what these configs say; they are tooltip-only)
-        var animation = s.Cast.Animation ?? CastAnimation.FastBolt;
-        var rules = new JsonObject { ["impactValues.ManaCost"] = s.Cast.ManaCost, ["impactValues.0x579b2657"] = animation.ChargeSeconds };
-        if (s.Cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = s.Cast.StaminaCost;
-        var sequence = animation.Sequence;
+        var animation = cast.Animation ?? (s.Like == null ? CastAnimation.FastBolt : null);
+        var charge = cast.ChargeSeconds ?? animation?.ChargeSeconds;
+        var rules = new JsonObject();
+        rules["impactValues.ManaCost"] = cast.ManaCost;
+        if (charge is { } chargeSeconds) rules["impactValues.0x579b2657"] = chargeSeconds;
+        if (cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = cast.StaminaCost;
+        var rows = new List<JsonObject>();
+        if (s.Bonus != null) SpellBonus(ctx, s.Bonus, "bonus", rules, rows);
+        string? sequence = animation?.Sequence;
         // cast moves (docs/kiln/modding/item-blocks.md, "Moves"): the state the cast plays, and hitAt, the release, which retimes the whole motion when content is ready
-        if (animation.HitAt is { } hit && s.Cast.ReleaseAt is { } release && Math.Abs(hit - release) > 1e-9)
+        if (animation?.HitAt is { } hit && cast.ReleaseAt is { } release && Math.Abs(hit - release) > 1e-9)
             throw new BlockError(ctx.Block, "cast.animation.hitAt", $"{hit} s, while cast.releaseAt says {release} s: both are the moment the spell leaves the staff. Give one of them, or the same number");
-        var moved = animation.Animation != null || animation.HitAt != null;
-        var states = moved ? CheckMove(ctx, animation.Animation, null, animation.HitAt, null, "cast.animation") : null;
-        if (s.Cast.ReleaseAt != null || s.Cast.Vfx != null || s.Cast.Charges == 0 || moved)
+        var moved = animation != null && (animation.Animation != null || animation.HitAt != null);
+        var states = moved ? CheckMove(ctx, animation!.Animation, null, animation.HitAt, null, "cast.animation") : null;
+        if (cast.ReleaseAt != null || cast.Vfx != null || cast.Charges == 0 || moved)
         {
+            // the cast it clones: the animation's (a game spell's own cast is played as it is, never cloned: its events are not the fast bolt's)
+            if (sequence == null)
+                throw new BlockError(ctx.Block, "cast.animation", "releaseAt, a cast VFX, charges 0 and moves retime a cast Kiln knows: give the spell a cast animation (fast-bolt, lob), or keep the game spell's cast as it is");
+            var castSource = sequence;
             var seqGuid = BlockIds.Derive(mod, "sequence", key);
             var seqName = $"{mod}.{name}.cast";
             var times = new JsonObject();
-            if (s.Cast.ReleaseAt is { } at)
+            if (cast.ReleaseAt is { } at)
             {
                 if (at <= 0) throw new BlockError(ctx.Block, "cast.releaseAt", $"{at} must be more than 0");
-                if (animation.HitAt == null)
+                if (animation?.HitAt == null)
                     foreach (var ev in new[] { "VfxNotifierEvent#0", "SfxNotifierEvent#0", "SpawnEntityEvent#0", "PayUsageCost#0", "PayUsageCost#1" })
                         times[$"events[{ev}].time"] = at;
             }
             // The cast's VFX takes the place of the motion's own VFX event, at its time: its hand and its moment are the motion's.
-            if (s.Cast.Vfx is { } vfx) Merge(times, VfxData.Notifier(ctx, VfxData.Lower(ctx, vfx, "cast.vfx", Slot.HandR), seqName));
-            if (s.Cast.Charges == 0) times["events[PayUsageCost#1].consume"] = false;
-            low.Clone("sequences", seqGuid, seqName, sequence, times);
+            if (cast.Vfx is { } vfx) Merge(times, VfxData.Notifier(ctx, VfxData.Lower(ctx, vfx, "cast.vfx", Slot.HandR), seqName));
+            if (cast.Charges == 0) times["events[PayUsageCost#1].consume"] = false;
+            low.Clone("sequences", seqGuid, seqName, castSource, times);
             rules["sequences[0].sequence"] = seqName;
-            if (moved) CastMoves(ctx, low, "cast.animation", seqName, animation.Key, sequence, states, animation.HitAt, e => e.Type == "SpawnEntityEvent");
+            sequence = seqName;
+            if (moved) CastMoves(ctx, low, "cast.animation", seqName, animation!.Key, animation.Sequence, states, animation.HitAt, e => e.Type == "SpawnEntityEvent");
         }
-        else rules["sequences[0].sequence"] = sequence;
-        rules["uiValues"] = TooltipRows(s.Cast, em);
+        else if (sequence != null) rules["sequences[0].sequence"] = sequence;
+        // a spell of Kiln's says all its rows; a Like spell keeps the game spell's, each following its config, and adds a bonus's
+        if (s.Like == null) rules["uiValues"] = TooltipRows(cast, em!, rows);
         low.ItemRules(game, rules);
+        if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
+        if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules);
         if (s.Recipe != null) DefineRecipe(ctx, low, key, game, s.Recipe);
-        return new BlockHandle<SpellBlock>(mod, name, itemGuid, game, s);
+        var eternal = s.Eternal == null ? null : DefineEternal(ctx, low, key, name, s, cast, delivery, main, sequence, charge);
+        return new SpellHandle(mod, name, itemGuid, game, s, eternal);
+    }
+
+    /// <summary>The perk slots of a spell or its eternal twin (<see cref="PerkSlots"/>): the item's enhancement list, and the slots named by name when content is ready.</summary>
+    private static string?[]? SpellPerks(BlockContext ctx, IReadOnlyList<PerkRef>? perks, Rarity rarity, int starterSlots, string path, string rarityPath, out JsonObject dataRules)
+    {
+        dataRules = new JsonObject();
+        if (perks == null) return null;
+        var d = new Draft(ctx, new Lowered(ctx.Mod), "perks", "perks", "");
+        PerkSlots(d, perks, rarity, starterSlots, null, path, rarityPath);
+        foreach (var (k, v) in d.DataRules) dataRules[k] = v?.DeepClone();
+        return d.Perks;
+    }
+
+    private static void ItemDataRules(BlockContext ctx, Lowered low, string game, JsonObject rules)
+    {
+        low.AfterCommit(() => BlockRuntime.AddRules(ctx.Mod, "itemdata", game, rules));
+        low.Json[low.Json.ContainsKey("itemDataRules") ? "eternalItemDataRules" : "itemDataRules"] = rules.DeepClone();
+    }
+
+    /// <summary>A spell's bonuses (<see cref="SpellBlock.Bonus"/>): each config, added where the starter lacks it, with its tooltip row.</summary>
+    private static void SpellBonus(BlockContext ctx, IDictionary<EquipBonus, double> bonus, string path, JsonObject rules, List<JsonObject> rows)
+    {
+        var d = new Draft(ctx, new Lowered(ctx.Mod), "bonus", "bonus", "");
+        Bonuses(d, bonus, path, rows);
+        foreach (var (k, v) in d.Rules) rules[k] = v?.DeepClone();
+    }
+
+    private static JsonArray RowArray(List<JsonObject> rows) => new(rows.Select(r => (JsonNode)r.DeepClone()).ToArray());
+
+    /// <summary>The eternal twin (<see cref="SpellBlock.Eternal"/>): its own item, from a game eternal (an item of its own, never used up), casting what the spell
+    /// casts (its sequence, what it launches, its look) with the twin's numbers, perks and rarity, and by default the game's recipe for eternals. A twin of a spell
+    /// that keeps a game spell's cast or delivery starts from the game's eternal of that kind (<see cref="EternalSpell.Like"/>), which has that cast and delivery.</summary>
+    private static SpellItem DefineEternal(BlockContext ctx, Lowered low, string key, string name, SpellBlock s, CastBlock cast, DeliveryLowered? delivery, DamageBlock? main,
+                                           string? sequence, double? charge)
+    {
+        var e = s.Eternal!;
+        var level = e.Level ?? s.Level;
+        if (level is < 1 or > 55) throw new BlockError(ctx.Block, "eternal.level", $"{level} is outside the game's item levels 1..55");
+        if (e.ManaCost is < 0) throw new BlockError(ctx.Block, "eternal.manaCost", $"{e.ManaCost} is less than 0");
+        if (e.Like is { } el && string.IsNullOrWhiteSpace(el)) throw new BlockError(ctx.Block, "eternal.like", "name the game's eternal spell it starts from");
+        // a spell that keeps its game spell's cast or delivery: the twin takes them from the game's eternal of that kind
+        if (e.Like == null && (sequence == null || delivery == null))
+            throw new BlockError(ctx.Block, "eternal.like", $"this spell keeps {(delivery == null ? "its game spell's delivery" : "its game spell's cast")}: name the game's eternal of that kind (an Ammo_..._Eternal item), whose cast and delivery the twin keeps");
+        var mod = ctx.Mod.Id;
+        var eKey = key + "-eternal";
+        var eName = name + "-eternal";
+        var game = $"{mod}.{eName}";
+        var guid = BlockIds.Derive(mod, "item", eKey);
+        var fields = new Dictionary<string, object>
+        {
+            ["maxStackSize"] = 1,
+            ["itemLevelRange.minLevel"] = level,
+            ["itemLevelRange.maxLevel"] = level,
+            ["rarity"] = e.Rarity.ToString(),
+            ["generateRarity"] = false,
+        };
+        if (delivery != null) fields["equipment.placedEntityLocalSpawnVelocity.z"] = (double)delivery.Speed;
+        var damage = e.Damage ?? main;
+        if (damage != null) AddDamageFields(fields, damage, level);
+        // what it launches and shows in the hand: the spell's own delivery and look; a game delivery stays the eternal starter's
+        var refs = new Dictionary<string, string>();
+        if (delivery != null)
+        {
+            refs["equipment.placedEntity"] = delivery.PlacedEntity.ToString();
+            if (s.Like == null) refs["equipment.visualEntity"] = "item:" + delivery.HandItem;
+        }
+        // a game eternal starts with five enhancements (its legendary's); the twin's own replace them
+        var perks = SpellPerks(ctx, e.Perks, e.Rarity, 5, "eternal.perks", "eternal.rarity", out var perkRules);
+        var rules = new JsonObject();
+        rules["impactValues.ManaCost"] = e.ManaCost ?? cast.ManaCost;
+        if (charge is { } c) rules["impactValues.0x579b2657"] = c;
+        if (cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = cast.StaminaCost;
+        var rows = new List<JsonObject>();
+        if ((e.Bonus ?? s.Bonus) is { } bonus) SpellBonus(ctx, bonus, e.Bonus != null ? "eternal.bonus" : "bonus", rules, rows);
+        // it casts what the spell casts (a game spell's own cast: the eternal starter's, of the same kind)
+        if (sequence != null) rules["sequences[0].sequence"] = sequence;
+        if (s.Like == null) rules["uiValues"] = TooltipRows(e.ManaCost is { } m ? cast with { ManaCost = m } : cast, delivery!.Emitter, rows);
+        low.Item(new ItemDefinition
+        {
+            Guid = guid, Name = game, BaseOn = e.Like ?? EternalSpell.DefaultStarter, DisplayName = e.Name ?? "Eternal " + s.Name,
+            Description = e.Description ?? s.Description ?? "", Fields = fields, Refs = refs, Perks = perks,
+        });
+        var plainRules = low.Json["itemRules"]?.DeepClone();
+        low.ItemRules(game, rules);
+        low.Json["eternalItemRules"] = rules.DeepClone();
+        if (plainRules != null) low.Json["itemRules"] = plainRules;
+        if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
+        if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules);
+        var recipe = e.Recipe ?? (s.Recipe is { } plain ? new RecipeBlock { Station = plain.Station, Needs = new Dictionary<ItemRef, int> { [new ItemRef($"{mod}.{name}")] = EternalSpell.RecipeCount } } : null);
+        if (recipe != null) DefineRecipe(ctx, low, eKey, game, recipe);
+        return new SpellItem(guid, game, $"{mod}:{eName}".ToLowerInvariant());
     }
 
     // The rows a spell's tooltip shows, each only if the spell has it. Loca ids are the game's: Mana Cost, Charge Time, Debuff Duration, Radius.
@@ -346,17 +465,18 @@ internal static partial class Compiler
 
     internal static JsonObject Row(string locaId, string format, int value) => new() { ["locaId"] = locaId, ["valueFormat"] = format, ["value"] = value };
 
-    internal static JsonArray TooltipRows(CastBlock cast, EffectEmitter em)
+    internal static JsonArray TooltipRows(CastBlock cast, EffectEmitter em, IReadOnlyList<JsonObject>? more = null)
     {
         // The starter's rows first, in its order (mana, charge time), then what this spell adds. A row follows its config by its locaId, wherever it is.
         var rows = new JsonArray
         {
             Row(RowMana, "Normal", cast.ManaCost),
-            Row(RowChargeTime, "Duration", (int)Math.Round((cast.Animation ?? CastAnimation.FastBolt).ChargeSeconds * 1000)),
+            Row(RowChargeTime, "Duration", (int)Math.Round((cast.ChargeSeconds ?? (cast.Animation ?? CastAnimation.FastBolt).ChargeSeconds) * 1000)),
         };
         if (cast.StaminaCost > 0) rows.Add(Row(RowStamina, "Normal", cast.StaminaCost));
         if (em.FirstStatusSeconds is { } seconds) rows.Add(Row(RowDebuffDuration, "Duration", (int)Math.Round(seconds * 1000)));
         if (em.FirstRadius is { } radius) rows.Add(Row(RowRadius, "Float", (int)Math.Round(radius * 100)));
+        foreach (var row in more ?? []) rows.Add(row.DeepClone());
         return rows;
     }
 

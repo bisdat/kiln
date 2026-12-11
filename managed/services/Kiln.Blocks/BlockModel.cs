@@ -17,7 +17,16 @@ public interface IBlock { }
 [JsonDerivedType(typeof(ZoneBlock), "zone")]
 [JsonDerivedType(typeof(ChainBlock), "chain")]
 [JsonDerivedType(typeof(SummonBlock), "summon")]
+[JsonDerivedType(typeof(GameDelivery), "game")]
 public interface IDeliveryBlock { }
+
+/// <summary>A spell's delivery that is the game's own: the projectile, beam or meteor of the game spell the spell is <see cref="SpellBlock.Like"/>, with
+/// its own hit (its damage kinds from <see cref="SpellBlock.Damage"/>). Only a spell like a game spell takes it. In JSON <c>{ "type": "game" }</c>.</summary>
+public sealed record GameDelivery : IDeliveryBlock
+{
+    /// <summary>The one value: keep the game spell's delivery.</summary>
+    public static readonly GameDelivery Keep = new();
+}
 
 // ---------------------------------------------------------------------------------------------------- effects -----
 
@@ -338,17 +347,40 @@ public sealed record StatusApply
 
 // ----------------------------------------------------------------------------------------------------- spells -----
 
-/// <summary>A staff spell: an item in the stack per charge. A cast takes its <see cref="CastBlock.ManaCost"/> and one charge.</summary>
+/// <summary>A staff spell: an item in the stack per charge. A cast takes its <see cref="CastBlock.ManaCost"/> and one charge. The spell is the game's own kind of
+/// data (an item that names its cast, what it launches and what that does), so tooltips, perks, rarity, eternal spells and attributes work as on the game's
+/// spells; <see cref="Spells.Define"/> is the same block in C#. See docs/kiln/modding/spells.md.</summary>
 public sealed record SpellBlock : IBlock, ITweakable
 {
     /// <summary>The spell's name, as players read it on its item. Required.</summary>
     public required string Name { get; init; }
     /// <summary>What the spell does, as players read it on its item. Null: none, not the starter's.</summary>
     public string? Description { get; init; }
-    /// <summary>How it is cast: animation, timing, costs.</summary>
+    /// <summary>How it is cast: animation, timing, costs. On a spell <see cref="Like"/> a game spell, a null <see cref="CastBlock.Animation"/> and
+    /// <see cref="CastBlock.ChargeSeconds"/> keep that spell's cast and charge time.</summary>
     public required CastBlock Cast { get; init; }
-    /// <summary>How it gets there, and what it does when it does.</summary>
+    /// <summary>How it gets there, and what it does when it does. <see cref="GameDelivery"/> (in JSON <c>{ "type": "game" }</c>) keeps the
+    /// <see cref="Like"/> game spell's own projectile, beam or meteor, with its own hit.</summary>
     public required IDeliveryBlock Delivery { get; init; }
+    /// <summary>The game spell it starts from, by item name (<c>"Ammo_T5_Spell_Fog_Beam_Channel_lvl30"</c>, a <c>GameItems</c> constant) or GUID: its cast, what
+    /// it launches, its look in the hand, its tooltip rows and numbers. What this block says replaces those parts: a <see cref="Delivery"/> of Kiln's launches
+    /// Kiln's own projectile from the game spell's cast (<see cref="GameDelivery"/> keeps the game spell's), a <see cref="CastBlock.Animation"/> plays another cast,
+    /// <see cref="Damage"/> and <see cref="CastBlock.ManaCost"/> are its numbers. Null: the delivery's look's spell (<see cref="ProjectileLook.HandItem"/>).</summary>
+    public string? Like { get; init; }
+    /// <summary>The kinds of damage a <see cref="Like"/> spell's own hit deals (its power follows from <see cref="Level"/>), when it keeps the game spell's delivery
+    /// (<see cref="GameDelivery"/>). Any other delivery says its damage in its effects. Null: the game spell's.</summary>
+    public DamageBlock? Damage { get; init; }
+    /// <summary>Its rarity: the colour and how many enhancements it has (one more than the rank). Null: the starter's (a plain spell is common).</summary>
+    public Rarity? Rarity { get; init; }
+    /// <summary>Its enhancements, as <see cref="WeaponBlock.Perks"/>: a game perk by name or GUID, a <see cref="PerkBlock"/> of this mod, <c>none</c>. The game
+    /// spawns the unlocked ones while the spell is the equipped one (its stat perks act then; a perk block's OnHit runs on that player's hits).</summary>
+    public IReadOnlyList<PerkRef>? Perks { get; init; }
+    /// <summary>What having it equipped adds, as <see cref="WeaponStats.Bonus"/>: <c>{ [EquipBonus.MagicDamage] = 0.05 }</c>, with the game's tooltip row. Not proven
+    /// in a game yet for a spell (it runs the game's equipment program, which a spell item does not run of its own).</summary>
+    public IDictionary<EquipBonus, double>? Bonus { get; init; }
+    /// <summary>Its eternal twin: <c>&lt;name&gt;-eternal</c>, a spell that is never used up, has one item of its own (its rolled attributes, upgrades and perks
+    /// stay with it), and the numbers given here. Null: none.</summary>
+    public EternalSpell? Eternal { get; init; }
     /// <summary>What happens to the caster the moment it leaves the staff.</summary>
     public IReadOnlyList<EffectRef>? OnCast { get; init; }
     /// <summary>The spell's item level. Its power follows from the main damage, so this only shows in the tooltip.</summary>
@@ -365,11 +397,48 @@ public sealed record SpellBlock : IBlock, ITweakable
     public string? Was { get; init; }
 }
 
+/// <summary>The eternal twin of a <see cref="SpellBlock"/>: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity
+/// upgrades and perks stay with that item), one level, and stronger numbers. The twin casts as its spell does (the same cast and delivery) with the numbers given
+/// here. Its id is <c>&lt;mod&gt;:&lt;name&gt;-eternal</c>.</summary>
+public sealed record EternalSpell
+{
+    /// <summary>Its name as players read it. Null: "Eternal " and the spell's name.</summary>
+    public string? Name { get; init; }
+    /// <summary>What it does, as players read it. Null: the spell's description.</summary>
+    public string? Description { get; init; }
+    /// <summary>The game's eternal spell it starts from, by item name or GUID (it brings the item of its own and the flags of an eternal). Null:
+    /// <see cref="DefaultStarter"/>.</summary>
+    public string? Like { get; init; }
+    /// <summary>Its one item level. Null: the spell's.</summary>
+    public int? Level { get; init; }
+    /// <summary>Its rarity. The game's eternals are legendary; a lower one leaves rarity upgrades (an anvil, <see cref="RarityUpgradeBlock"/>) for players to make.</summary>
+    public Rarity Rarity { get; init; } = Rarity.Legendary;
+    /// <summary>Its enhancements (5 at most): a game perk, a <see cref="PerkBlock"/> of this mod, <c>none</c>. The game unlocks them with upgrades, as on its
+    /// own eternals. Null: the starter's.</summary>
+    public IReadOnlyList<PerkRef>? Perks { get; init; }
+    /// <summary>Mana one cast takes. Null: the spell's.</summary>
+    public int? ManaCost { get; init; }
+    /// <summary>The kinds and amount of its main damage, at its own level. Null: the spell's damage.</summary>
+    public DamageBlock? Damage { get; init; }
+    /// <summary>What having it equipped adds, as <see cref="SpellBlock.Bonus"/>. Null: the spell's.</summary>
+    public IDictionary<EquipBonus, double>? Bonus { get; init; }
+    /// <summary>How it is crafted. Null: the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none when the spell has no recipe).</summary>
+    public RecipeBlock? Recipe { get; init; }
+
+    /// <summary>The eternal a twin starts from when it names none: the Fireball's (a projectile spell with an item of its own).</summary>
+    public const string DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal";
+    /// <summary>How many of the spell the default recipe takes, as the game's eternal recipes do.</summary>
+    public const int RecipeCount = 20;
+}
+
 /// <summary>How a spell is cast.</summary>
 public sealed record CastBlock
 {
     /// <summary>Mana one cast takes.</summary>
     public int ManaCost { get; init; }
+    /// <summary>A spell's charge time in seconds (its tooltip's Charge Time, the time the staff charges before it casts). Null: the animation's, or a
+    /// <see cref="SpellBlock.Like"/> spell's own. An ability's cast does not take it.</summary>
+    public double? ChargeSeconds { get; init; }
     /// <summary>Stamina one cast takes. 0: none.</summary>
     public int StaminaCost { get; init; }
     /// <summary>How many a cast takes of the spell's stack, or of an ability's item. 0: none, it is used for ever. Null: 1. An ability with no item has none to take.</summary>

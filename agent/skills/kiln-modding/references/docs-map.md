@@ -20,6 +20,7 @@ exact costs of [api-items.md](api-items.md#exact-costs-and-receipts-dev32), bake
 |---|---|
 | Start a project | `first-mod`, `dev-kit` |
 | Make a spell, a status, an effect, an item or a weapon | `blocks`, `new-items` |
+| A spell like a game spell, an eternal spell, a spell's registry links (`items.placedTemplate`, `ability`, `debuff`) | `modding/spells.md` |
 | Make a prop, a station that works on its own (a forge, a drying rack), comfort | `world-blocks` |
 | A cosmetic, a hat, a cape: a model worn on the body | `blocks`, `models` |
 | The `kiln` command | `cli` |

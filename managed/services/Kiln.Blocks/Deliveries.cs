@@ -34,6 +34,7 @@ internal static partial class Compiler
         HitScale? hits = null)
     {
         using var scale = EffectEmitter.Hits(hits ?? HitScale.None);
+        if (d is GameDelivery) throw new BlockError(ctx.Block, path, "the game's own delivery is a spell's that is like a game spell (SpellBlock.Like): here, give a delivery of Kiln's");
         if (d is PlacedDelivery placed) return LowerPlaced(ctx, low, key, name, placed, path, onCast, onCastPath, primary);
         if (d is not ProjectileBlock p) throw new BlockError(ctx.Block, path, $"{d.GetType().Name} is not a delivery Kiln can compile yet");
         if (p.Speed <= 0) throw new BlockError(ctx.Block, $"{path}.speed", $"{p.Speed} must be more than 0");
