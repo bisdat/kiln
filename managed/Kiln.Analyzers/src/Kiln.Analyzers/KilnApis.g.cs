@@ -95,6 +95,15 @@ internal static partial class KilnApis
         "M:Kiln.AltarClasses.Remove(Kiln.EntityId)", // AltarClasses.Remove(EntityId): via AltarClassRuntime.Require(string)
         "M:Kiln.AltarClasses.Set(Kiln.EntityId,Kiln.AltarClass)", // AltarClasses.Set(EntityId, AltarClass): via AltarClassRuntime.Require(string)
         "M:Kiln.AltarClasses.get_All", // AltarClasses.All.get: via AltarClassRuntime.Require(string)
+        "M:Kiln.AnimalProduce.All(Kiln.ProducerKinds)", // AnimalProduce.All(ProducerKinds): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.Read(Kiln.EntityId)", // AnimalProduce.Read(EntityId): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.ResetCycle(Kiln.EntityId)", // AnimalProduce.ResetCycle(EntityId): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.ResetTemplate(System.Guid)", // AnimalProduce.ResetTemplate(Guid): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetCycle(Kiln.EntityId,System.TimeSpan)", // AnimalProduce.SetCycle(EntityId, TimeSpan): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetTemplateCycle(System.Guid,System.TimeSpan)", // AnimalProduce.SetTemplateCycle(Guid, TimeSpan): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetTemplateItem(System.Guid,System.Int32,System.Nullable{Kiln.ItemId},System.Nullable{System.Int32},System.Nullable{System.Int32})", // AnimalProduce.SetTemplateItem(Guid, int, ItemId?, int?, int?): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.SetTimeLeft(Kiln.EntityId,System.TimeSpan)", // AnimalProduce.SetTimeLeft(EntityId, TimeSpan): Services.RequireTickThread
+        "M:Kiln.AnimalProduce.Template(System.Guid)", // AnimalProduce.Template(Guid): Services.RequireTickThread
         "M:Kiln.Animals.AssignBed(Kiln.EntityId,Kiln.EntityId)", // Animals.AssignBed(EntityId, EntityId): via AnimalCaps.UseWrite(string)
         "M:Kiln.Animals.AutoRepair(System.Nullable{System.TimeSpan})", // Animals.AutoRepair(TimeSpan?): via AnimalCaps.UseWrite(string)
         "M:Kiln.Animals.BedsFor(Kiln.EntityId)", // Animals.BedsFor(EntityId): via AnimalCaps.UseRead(string)
@@ -959,6 +968,7 @@ internal static partial class KilnApis
         "M:Kiln.Stations.Resume(Kiln.EntityId)", // Stations.Resume(EntityId): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.Select(Kiln.EntityId,System.UInt32,System.Collections.Generic.IReadOnlyList{Kiln.CategoryChoice},System.Boolean,System.Boolean)", // Stations.Select(EntityId, uint, IReadOnlyList<CategoryChoice>?, bool, bool): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.SetOutputSource(Kiln.EntityId,System.Boolean)", // Stations.SetOutputSource(EntityId, bool): via StationsCore.CheckOutputs(string)
+        "M:Kiln.Stations.SetTimeLeft(Kiln.EntityId,System.TimeSpan)", // Stations.SetTimeLeft(EntityId, TimeSpan): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.Stop(Kiln.EntityId,Kiln.StopWhen)", // Stations.Stop(EntityId, StopWhen): via StationsCore.CheckAct(string, string)
         "M:Kiln.Stations.get_Categories", // Stations.Categories.get: via StationsCore.CheckRead(string)
         "M:Kiln.Survivor.RescuedFor(Kiln.Player)", // Survivor.RescuedFor(Player): via ProgressFact.Holds(EntityId)
@@ -1181,6 +1191,7 @@ internal static partial class KilnApis
         "P:Kiln.AltarClasses.Available=rules.altar_classes", // Is("rules.altar_classes")
         "P:Kiln.AltarClasses.HiddenAvailable=rules.altar_classes.hidden", // Is("rules.altar_classes.hidden")
         "P:Kiln.AltarClasses.UncountedAvailable=rules.altar_classes.uncounted", // Is("rules.altar_classes.uncounted")
+        "P:Kiln.AnimalProduce.Available=taming.produce", // Available(): Is("taming.produce")
         "P:Kiln.Animals.CanRead=animals.read", // [CapabilityGuard("animals.read")]
         "P:Kiln.Animals.CanWrite=animals.write", // [CapabilityGuard("animals.write")]
         "P:Kiln.Assets.Available=kiln.assets", // T != null: Services.Get("kiln.assets")
