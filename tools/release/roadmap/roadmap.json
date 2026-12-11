@@ -6315,8 +6315,62 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.33",
+      "version": "0.2.0-dev.32.37",
       "status": "next",
+      "title": "Server-locked mod settings, flight key take-off, buff events and immunity, launcher side filter and details column, and Mod API 0.2.56",
+      "summary": "Server owners can lock mod settings for the players who join, creative flight can take off with a flight key and runs beside the Creative Mode mod, a controller no longer freezes on the main menu with some Greeneye mods, the launcher's mod list gets a side filter and a details column that never covers a row, Kiln does less disk work while a world loads and plays, Kiln provides the framework for buff mods (removal by slot, gained and ended events, immunity), and mod windows show their mod's icon (Mod API 0.2.56).",
+      "patch": true,
+      "features": [
+        {
+          "title": "Server-locked mod settings",
+          "text": "Server owners lock all mod settings, or chosen mods, configs and settings, for joined Kiln players from the server's Configs page (\"Locked for players\"); players see them as \"Set by the server\" and get their own values back when they leave. Requested by Pawz.",
+          "area": "servers",
+          "gamePending": true
+        },
+        {
+          "title": "Flight key take-off and Kiln creative beside Creative Mode",
+          "text": "Kiln's creative character flight can take off with a flight key (RB + left stick click, F6 on a keyboard; Y up, B down) instead of a jump, and Kiln's creative mode now runs beside the Creative Mode mod instead of standing aside. Requested by ewabsgm.",
+          "area": "content",
+          "gamePending": true
+        },
+        {
+          "title": "Controller no longer stuck on the main menu with some Greeneye mods",
+          "text": "Kiln adds its controller hook once the game has started, on top of Greeneye mods' hooks as with Greeneye's own loader, so Steam Input controllers no longer freeze on the main menu with mods such as The Worst Map Mod or Radiance. Reported by ewabsgm.",
+          "area": "compat",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Side filter and details column in the launcher's mod list",
+          "text": "\"Runs on\" chips filter the mod list by where a mod runs (server, both, client), also on the server's Library pane and the Deck (requested by The Melted Jedi), and a mod's details open beside the list where there is room, never over a row, with Turn off and Remove (requested by HadToRegister).",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Less disk work while a world loads and plays",
+          "text": "Settings files are read in the background, never on the server step; the first save clean-up waits until after load-in and runs at the lowest disk priority; registry.json is written once a minute and the console folder checked once a second. Reported by HadToRegister.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Buff removal, buff events and immunity for mods",
+          "text": "Kiln provides the framework for buff mods: BuffId, removal of every buff in chosen slots, events when a player or watched entity gains or loses a buff, and immunities that keep a buff off one entity or everyone.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Mod windows show their mod's icon",
+          "text": "A mod's game-look windows and screens show the mod's own icon in the title row instead of Kiln's mark, with an experimental UiTitleMark option to pick another image or Kiln's mark (#256, requested by crypticjunk).",
+          "area": "api",
+          "kind": "improved",
+          "gamePending": true
+        }
+      ]
+    },
+    {
+      "version": "0.2.0-dev.33",
+      "status": "planned",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
