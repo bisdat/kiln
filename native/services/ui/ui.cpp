@@ -114,7 +114,7 @@ std::unordered_map<KilnHandle, std::shared_ptr<CallbackLifetime>> g_retiring_sub
 void after_library_load() {
     // every load: vulkan-1.dll present and our hooks not in its code (first load, or a reload) -> (re)install
     if (overlay_drawing_on() && GetModuleHandleW(L"vulkan-1.dll")) vk_install();
-    if (overlay_drawing_on()) input_hook_xinput();
+    if (overlay_drawing_on()) input_xinput_after_load();  // once the game has started (xinput_order.h)
     graphics_after_load();  // NVIDIA's DLSS core, when a DLSS setting or the readout was on at start (one load otherwise)
 }
 

@@ -1458,6 +1458,8 @@ VkResult VKAPI_CALL hk_create_swapchain(VkDevice dev, const VkSwapchainCreateInf
     }
     if (r != VK_SUCCESS) return r;
     overlay_guard_stage(overlay_guard::Stage::swapchain);
+    // the game has a window now: Kiln's XInput hook goes in (over any made during Kiln's start; xinput_order.h)
+    input_xinput_game_ready("its first swapchain");
     const uint64_t generation = g_swapchain_count.fetch_add(1) + 1;
     uint64_t chain = generation;
     g_swap_device.store(dev);

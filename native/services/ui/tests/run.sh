@@ -192,6 +192,12 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined "$here
 "$out/pregame_diag_test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/pregame_diag_test.cpp" -o "$out/pregame_diag_tsan_test"
 "$out/pregame_diag_tsan_test" >/dev/null
+# when Kiln hooks XInput (once the game has started) and the hook-jump walk of its kiln.log notes (xinput_order.h,
+# greeneye-pad-freeze)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined "$here/xinput_order_test.cpp" -o "$out/xinput_order_test"
+"$out/xinput_order_test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/xinput_order_test.cpp" -o "$out/xinput_order_tsan_test"
+"$out/xinput_order_tsan_test" >/dev/null
 # a game controller's buttons as key presses (0.2.0-dev.30.5): codes, pad modifiers, order, what the game keeps (pad_keys.h)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/pad_keys_test.cpp" -o "$out/pad_keys_test"
 "$out/pad_keys_test"

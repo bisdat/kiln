@@ -256,6 +256,8 @@ void input_set_chat_pad(ChatPadFn fn);
 // ---- input.cpp ----
 void input_install_iat();       // SetCursorPos / ClipCursor slots of the game exe (plugin main)
 void input_hook_xinput();      // after XInput loads: idle pad for the game while Kiln has the input
+void input_xinput_after_load(); // after every library load: input_hook_xinput once the game has started (xinput_order.h)
+void input_xinput_game_ready(const char* why);  // the game has started: XInput is hooked from now on (any thread)
 void input_poll_window();       // drawing off: discover this process's game window without Vulkan
 void input_attach(HWND hwnd);   // subclasses the window (idempotent; re-subclasses when the game replaced its WndProc)
 bool input_attached();
