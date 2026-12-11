@@ -44,6 +44,7 @@ public sealed class RegistryAddNamesTestMod : Mod
 
     public override void OnLoad()
     {
+        _ = Texts.Preload();  // Kiln's catalog (the like item's English on a server), read in the background before the checks
         Context.Tick.Pre += (in TickInfo tick) =>
         {
             if (_ran || !Content.Ready || !Saves.WorldDataReady || Saves.Status?.State != "running") return;
@@ -103,7 +104,8 @@ public sealed class RegistryAddNamesTestMod : Mod
             $"{Plain} keeps its like item's name tag ({plainName}), which Kiln gives no text of its own");
         var woodText = Texts.Of(woodName);
         Log.Info($"{M}: the like item's text here: '{woodText}' (Texts: {Texts.Status})");
-        Check(Texts.Of(plainName) == woodText, $"Texts.Of gives the default name, the like item's: '{Texts.Of(plainName)}'");
+        Check(Texts.Of(plainName) == woodText && (woodText is { Length: > 0 } || !Texts.Available),
+            $"Texts.Of gives the default name, the like item's: '{Texts.Of(plainName)}'{(Texts.Available ? "" : " (no catalog on this server: the tag check above is the proof)")}");
         var plainDisplay = Read(v => v.Items[Plain].DisplayName);
         Check(woodText is { Length: > 0 } ? plainDisplay == woodText : plainDisplay == "Plain Logs",
             $"its DisplayName is the like item's text where readable, else made from its Kiln id: '{plainDisplay}' ({Read(v => v.Items[Plain].DisplayNameSource)})");
