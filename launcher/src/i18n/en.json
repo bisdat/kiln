@@ -2677,6 +2677,8 @@
     "foldersAndNotes": "Folders and notes",
     "details": {
       "menuItem": "Details",
+      "turnOff": "Turn off",
+      "turnOn": "Turn on",
       "label": "{name} details",
       "noDescription": "No description provided by this mod.",
       "foundEmpty": "This mod sits directly in the game folder. Add it to your mods to read its manifest details.",

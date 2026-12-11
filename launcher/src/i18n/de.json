@@ -2068,6 +2068,8 @@
     "foldersAndNotes": "Ordner und Hinweise",
     "details": {
       "menuItem": "Details",
+      "turnOff": "Ausschalten",
+      "turnOn": "Einschalten",
       "label": "Details zu {name}",
       "noDescription": "Dieser Mod enthält keine Beschreibung.",
       "foundEmpty": "Dieser Mod liegt direkt im Spielordner. Füge ihn deinen Mods hinzu, um seine Manifest-Details zu lesen.",

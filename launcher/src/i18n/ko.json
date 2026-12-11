@@ -2029,6 +2029,8 @@
     "foldersAndNotes": "폴더와 메모",
     "details": {
       "menuItem": "세부 정보",
+      "turnOff": "끄기",
+      "turnOn": "켜기",
       "label": "{name} 세부 정보",
       "noDescription": "이 모드에는 설명이 없습니다.",
       "foundEmpty": "이 모드는 게임 폴더에 직접 들어 있습니다. 매니페스트 세부 정보를 보려면 내 모드에 추가하세요.",

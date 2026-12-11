@@ -2699,6 +2699,8 @@
     "foldersAndNotes": "Cartelle e note",
     "details": {
       "menuItem": "Dettagli",
+      "turnOff": "Spegni",
+      "turnOn": "Accendi",
       "label": "Dettagli di {name}",
       "noDescription": "Questo mod non include una descrizione.",
       "foundEmpty": "Questo mod si trova direttamente nella cartella del gioco. Aggiungilo ai tuoi mod per leggere i dettagli del manifesto.",

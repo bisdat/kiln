@@ -142,6 +142,17 @@ text is about Kiln's own kind it says "Kiln mods".
   (`mods.details.side*`). The server page's Library pane has the same chips with "Server + Both" added
   ([servers.md](servers.md)), and the Deck's Mods screen has them above its list ([deck.md](deck.md)); the online
   Catalog has none ([catalog.md](catalog.md#no-side-filter-online)).
+- **A mod's details** (`pages/mods/ModDetails.tsx`, `pages/mods/detailsView.ts`): a click on a mod's name or on the empty
+  part of its row, or "Details" in its More menu, opens a panel with its name, loader (the kind badge), version,
+  description, Side, author, ID, license, homepage and releases links and changelog, and, for a mod of the profile,
+  Turn off / Turn on and Remove (the same as the row's icon switch and More menu). The panel never lies over the list:
+  in a window 1500 px wide or more it is a column beside the list (the list is narrower, every row stays visible and
+  clickable), in a narrower one it sits under the list (`theme/base.css`, `.k-mods-body.has-detail`). Opening it keeps
+  the clicked row in the list's view: the list scrolls by the least that does it, and in a short window, where the
+  Play page's column scrolls, the panel is brought into sight with the row (`revealDetail`). Another click on the name,
+  the close button, or Escape (in the panel, or in the list when nothing is selected) closes it, with the focus back on
+  the row's name and the list at its full width again. The Deck's Mods screen has no such panel, and the server page's
+  Library pane has its own selected-mod pane ([servers.md](servers.md)).
 - **On** means in the loaded profile and enabled. Switching on a mod the profile lacks adds the Library's newest
   version, enabled; switching off keeps the entry, disabled, so its version, order and settings stay. Edits go through
   the profile's save queue (`pages/profiles/useProfileEdit.ts`), and `profile_save` writes the game's profile.json again

@@ -2068,6 +2068,8 @@
     "foldersAndNotes": "Dossiers et remarques",
     "details": {
       "menuItem": "Détails",
+      "turnOff": "Désactiver",
+      "turnOn": "Activer",
       "label": "Détails de {name}",
       "noDescription": "Ce mod ne fournit aucune description.",
       "foundEmpty": "Ce mod se trouve directement dans le dossier du jeu. Ajoutez-le à vos mods pour afficher les détails de son manifeste.",

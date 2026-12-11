@@ -2791,6 +2791,8 @@
     "foldersAndNotes": "Foldery i uwagi",
     "details": {
       "menuItem": "Szczegóły",
+      "turnOff": "Wyłącz",
+      "turnOn": "Włącz",
       "label": "Szczegóły: {name}",
       "noDescription": "Ten mod nie zawiera opisu.",
       "foundEmpty": "Ten mod znajduje się bezpośrednio w folderze gry. Dodaj go do swoich modów, aby zobaczyć szczegóły manifestu.",

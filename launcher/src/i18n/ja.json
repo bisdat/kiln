@@ -2029,6 +2029,8 @@
     "foldersAndNotes": "フォルダーと注意",
     "details": {
       "menuItem": "詳細",
+      "turnOff": "オフにする",
+      "turnOn": "オンにする",
       "label": "{name} の詳細",
       "noDescription": "この Mod には説明がありません。",
       "foundEmpty": "この Mod はゲームフォルダーに直接配置されています。Mod リストに追加するとマニフェストの詳細を確認できます。",

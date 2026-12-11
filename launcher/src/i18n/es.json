@@ -2068,6 +2068,8 @@
     "foldersAndNotes": "Carpetas y notas",
     "details": {
       "menuItem": "Detalles",
+      "turnOff": "Desactivar",
+      "turnOn": "Activar",
       "label": "Detalles de {name}",
       "noDescription": "Este mod no incluye descripción.",
       "foundEmpty": "Este mod está directamente en la carpeta del juego. Añádelo a tus mods para ver los detalles de su manifiesto.",

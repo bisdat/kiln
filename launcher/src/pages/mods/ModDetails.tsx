@@ -10,10 +10,17 @@ import { UpdateBadge } from "../../shell/modUpdates";
 import { Badge, Button, IconButton, toast } from "../../ui";
 import { extractModDetails, hostOfUrl, safeExternalUrl } from "./details";
 
+/** The panel's own actions for the mod, as the row's switch and More menu have them: absent when the row cannot do it. */
+export interface ModDetailsActions {
+  toggle?: { on: boolean; onClick: () => void };
+  remove?: { disabled?: boolean; onClick: () => void };
+}
+
 export interface ModDetailsProps {
   row: ModRow;
   updateStatus: ModUpdateStatus | undefined;
   nexusEnabled: boolean;
+  actions?: ModDetailsActions;
   onClose: () => void;
   onOpenUrl?: (url: string) => Promise<unknown>;
 }
@@ -29,6 +36,7 @@ export function ModDetails({
   row,
   updateStatus,
   nexusEnabled,
+  actions,
   onClose,
   onOpenUrl = api.appOpenUrl,
 }: ModDetailsProps) {
@@ -79,6 +87,21 @@ export function ModDetails({
           </div>
         </div>
       </div>
+
+      {(actions?.toggle || actions?.remove) && (
+        <div className="k-mod-detail-actions" data-testid="mod-details-actions">
+          {actions.toggle && (
+            <Button size="s" variant="secondary" data-testid="mod-details-toggle" onClick={actions.toggle.onClick}>
+              {actions.toggle.on ? t("mods.details.turnOff") : t("mods.details.turnOn")}
+            </Button>
+          )}
+          {actions.remove && (
+            <Button size="s" variant="danger" data-testid="mod-details-remove" disabled={actions.remove.disabled} onClick={actions.remove.onClick}>
+              {t("common.remove")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {info.description ? (
         <p className="k-mod-detail-desc" data-testid="mod-details-description">{info.description}</p>

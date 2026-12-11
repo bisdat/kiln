@@ -343,6 +343,7 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
   scrollbar-color: var(--k-line-strong) transparent; padding: 14px 16px; border-top: 1px solid var(--k-line);
   background: rgba(14, 9, 7, .55); display: flex; flex-direction: column; gap: 10px; }
 .k-mod-detail-close { position: absolute; top: 8px; right: 8px; }
+.k-mod-detail-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; }
 .k-mod-detail-head { display: flex; align-items: center; gap: 12px; padding-right: 34px; min-width: 0; }
 .k-mod-detail-head .k-mod-icon { flex: none; }
 .k-mod-detail-titlewrap { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -378,7 +379,10 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
   .k-mod { min-height: 38px; }
 }
 
-@media (min-width: 1640px) {
+/* The details panel never lies over the list. Where the window leaves the list 470 px or more beside it (the column is
+   as wide as the Play page's column, window - 722 px, less this one's 300 to 360), it is a column beside the list; in a
+   narrower window it sits under the list and the list keeps the row in view (pages/mods/detailsView.ts). */
+@media (min-width: 1500px) {
   .k-mods-body.has-detail { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 39%, 360px); grid-template-rows: minmax(0, 1fr); min-height: 0; align-items: stretch; }
   .k-mods-body.has-detail .k-mods-list { height: 100%; }
   .k-mods-body.has-detail .k-mod-detail { min-height: 0; max-height: none; border-top: 0; border-left: 1px solid var(--k-line); }

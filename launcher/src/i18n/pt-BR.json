@@ -2068,6 +2068,8 @@
     "foldersAndNotes": "Pastas e notas",
     "details": {
       "menuItem": "Detalhes",
+      "turnOff": "Desativar",
+      "turnOn": "Ativar",
       "label": "Detalhes de {name}",
       "noDescription": "Este mod não possui descrição.",
       "foundEmpty": "Este mod está diretamente na pasta do jogo. Adicione-o aos seus mods para ver os detalhes do manifesto.",

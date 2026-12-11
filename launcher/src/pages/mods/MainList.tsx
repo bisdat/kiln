@@ -45,8 +45,9 @@ import { IconSwitch, ModIcon, iconRef } from "../../shell/modIcons";
 import { Badge, Button, ConfirmDanger, Menu, Modal, Select, WellInput, pickPaths, runTask, toast, type MenuItem } from "../../ui";
 import { formatLocale, useT } from "../../i18n";
 import { MoreDot, moreLabel, useBarGenie } from "./barMore";
-import { ModDetails } from "./ModDetails";
+import { ModDetails, type ModDetailsActions } from "./ModDetails";
 import { nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
+import { revealDetail } from "./detailsView";
 
 /** More rows than this: the filter shows. */
 const FILTER_FROM = 6;
@@ -314,8 +315,9 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   const toggleDetail = (key: string) => setDetailKey((cur) => toggleDetailKey(cur, key));
   const openDetails = (key: string) => {
     setDetailKey(key);
+    // preventScroll: the panel is put in sight by the layout effect below (with its row), not by the focus
     const focusClose = () => {
-      listEl.current?.parentElement?.querySelector<HTMLButtonElement>("[data-testid='mod-details-close']")?.focus();
+      listEl.current?.parentElement?.querySelector<HTMLButtonElement>("[data-testid='mod-details-close']")?.focus({ preventScroll: true });
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusClose);
     else focusClose();
@@ -335,6 +337,16 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   };
 
   const listEl = useRef<HTMLUListElement>(null);
+  // The panel takes room the list had (its width beside it, its height under it): the row it shows is put back in the
+  // list's view, and in the column's (a short window), before the frame is painted, so a row low in the list is never
+  // left behind the panel or below the fold (./detailsView.ts)
+  const inspectedKey = detailMod?.key ?? null;
+  useLayoutEffect(() => {
+    if (!inspectedKey) return;
+    const list = listEl.current;
+    const row = list?.querySelector<HTMLElement>("li.inspected");
+    if (list && row) revealDetail(list, row, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
+  }, [inspectedKey]);
   const keys = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
     if (el.closest('[role="menu"], [role="dialog"]')) return;
@@ -449,6 +461,13 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
       ...(versions.length > 1 ? versions.filter((v) => v.version !== r.entry?.version).map((v) => ({ label: t("mods.list.removeVersion", { version: v.version }), danger: true, disabled: running, onSelect: () => setRm({ row: r, version: v.version }) })) : []),
       { label: t("common.remove"), danger: true, disabled: running, onSelect: () => setRm({ row: r, version: null }) },
     ];
+  };
+
+  /** The details panel's own Turn off / Remove (the row's switch and More menu stay as they were). A mod found in the
+   *  game folder has neither: its fixes are on its row. */
+  const detailActions = (r: ModRow): ModDetailsActions | undefined => r.found ? undefined : {
+    toggle: loaded && (r.entry || r.lib) ? { on: r.on, onClick: () => mods.toggle(r, !r.on) } : undefined,
+    remove: { disabled: running, onClick: () => setRm({ row: r, version: null }) },
   };
 
   // ---- the bar: links that fit, the rest and the bulk switches in the More menu ----
@@ -647,6 +666,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
               row={detailMod}
               updateStatus={statusOf(updates.data, detailMod.kind, detailMod.id)}
               nexusEnabled={nexus}
+              actions={detailActions(detailMod)}
               onClose={() => closeDetails(true)}
             />
           )}
