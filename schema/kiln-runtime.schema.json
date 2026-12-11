@@ -25,6 +25,7 @@
         "properties": {
           "sides": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/runSide" }, "minItems": 1, "uniqueItems": true },
           "default": { "type": "boolean", "default": true, "description": "Installed unless the user deselects it." },
+          "optionalSides": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/runSide" }, "uniqueItems": true, "description": "(0.2.0-dev.32.37) More sides the component is offered on but never installed by itself (the player or the launcher picks it there); none of them may be in sides. Kept out of sides so that an older reader sees the component as before. admin: sides [\"server\"], optionalSides [\"client\"] (the launcher adds it to a game client when a switched-on mod depends on kiln-admin)." },
           "requires": { "type": "array", "items": { "type": "string" } },
           "description": { "type": "string" }
         }

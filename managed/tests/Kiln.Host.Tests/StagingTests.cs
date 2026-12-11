@@ -682,6 +682,15 @@ public sealed class StagingTests : IDisposable
         Assert.Equal(new[] { "admin" }, off);
         receipt = (JsonObject)JsonNode.Parse("""{"runtime": {"components": ["samples"]}}""")!;
         Assert.Equal(new[] { "admin", "core", "samples" }, Staging.ResolveComponents(manifest, receipt, out _).Order());
+        // optionalSides (32.37): offered there, never a default there; admin stays a server default with client optional
+        manifest["components"]!["admin"]!["optionalSides"] = new JsonArray("client");
+        Assert.Equal(new[] { "admin", "core", "samples" }, Staging.ResolveComponents(manifest, receipt, out _).Order());
+        // a part only optional on a server is not added by itself, and stays when the receipt has it
+        manifest["components"]!["admin"]!["sides"] = new JsonArray("client");
+        manifest["components"]!["admin"]!["optionalSides"] = new JsonArray("server");
+        Assert.Equal(new[] { "core", "samples" }, Staging.ResolveComponents(manifest, receipt, out _).Order());
+        receipt = (JsonObject)JsonNode.Parse("""{"runtime": {"components": ["admin", "samples"]}}""")!;
+        Assert.Equal(new[] { "admin", "core", "samples" }, Staging.ResolveComponents(manifest, receipt, out _).Order());
     }
 
     [Fact]

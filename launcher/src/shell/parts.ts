@@ -9,6 +9,12 @@ export function partsFor(b: RuntimeBundle, side: RunSide): BundlePart[] {
   return (b.parts ?? []).filter((p) => p.sides.includes(side));
 }
 
+/** Installed on `side` unless turned off: a default, and for that side when it names `defaultSides` (the admin part is
+ *  a default on a server only; kiln_manage::bundle::RuntimeComponent::is_default_for). */
+export function isDefault(p: BundlePart, side: RunSide): boolean {
+  return p.default && p.sides.includes(side) && (!p.defaultSides || p.defaultSides.includes(side));
+}
+
 /** An explicit selection and its available transitive requirements. The backend validates the full manifest. */
 export function selectParts(b: RuntimeBundle, side: RunSide, want: string[]): string[] {
   const parts = partsFor(b, side);
@@ -25,7 +31,7 @@ export function selectParts(b: RuntimeBundle, side: RunSide, want: string[]): st
  *  bundle has, plus every default not turned off (update, reinstall, rollback). */
 export function resolveParts(b: RuntimeBundle, side: RunSide, receipt: InstallReceipt | null): string[] {
   const parts = partsFor(b, side);
-  const defaults = parts.filter((p) => p.default).map((p) => p.name);
+  const defaults = parts.filter((p) => isDefault(p, side)).map((p) => p.name);
   if (!receipt || receipt.side !== side) return selectParts(b, side, defaults);
   const off = receipt.runtime.deselected ?? [];
   const want = receipt.runtime.components.filter((c) => !off.includes(c) && parts.some((p) => p.name === c));
@@ -38,7 +44,7 @@ export function deselectedFor(b: RuntimeBundle, side: RunSide, chosen: string[],
   const parts = partsFor(b, side);
   const selected = selectParts(b, side, chosen);
   const before = receipt?.side === side ? receipt.runtime.deselected ?? [] : [];
-  const off = parts.filter((p) => p.default && !selected.includes(p.name)).map((p) => p.name)
+  const off = parts.filter((p) => isDefault(p, side) && !selected.includes(p.name)).map((p) => p.name)
     .concat(before.filter((c) => !selected.includes(c)));
   return [...new Set(off)].sort();
 }

@@ -50,10 +50,36 @@ pub struct RuntimeComponent {
     pub sides: Vec<RunSide>,
     #[serde(default = "yes")]
     pub default: bool,
+    /// (0.2.0-dev.32.37) More sides the component is offered on but never installed by itself: the player or the
+    /// launcher picks it there (`admin`: `sides: ["server"]`, `optionalSides: ["client"]`, so a game client gets it
+    /// when a mod that needs Kiln.Admin is switched on). Kept apart from `sides` so that a reader from before the field
+    /// (a launcher, kilnctl or Kiln.Admin of 32.36 or older given a newer bundle) sees the component exactly as before:
+    /// only on `sides`, never installed on a client by default. Must not repeat a side of `sides`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub optional_sides: Vec<RunSide>,
     #[serde(default)]
     pub requires: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+}
+
+impl RuntimeComponent {
+    /// The component can be installed on `side`: one of its `sides`, or of its `optional_sides`.
+    pub fn is_for(&self, side: RunSide) -> bool {
+        self.sides.contains(&side) || self.optional_sides.contains(&side)
+    }
+
+    /// Installed on `side` unless turned off: `default`, and one of its `sides` (never an `optional_sides` one).
+    pub fn is_default_for(&self, side: RunSide) -> bool {
+        self.default && self.sides.contains(&side)
+    }
+
+    /// Every side the component is offered on (`sides`, then `optional_sides`).
+    pub fn all_sides(&self) -> Vec<RunSide> {
+        let mut v = self.sides.clone();
+        v.extend(self.optional_sides.iter().filter(|s| !self.sides.contains(s)));
+        v
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +139,10 @@ pub struct BundlePart {
     pub name: String,
     pub sides: Vec<RunSide>,
     pub default: bool,
+    /// (0.2.0-dev.32.37) A default only on these sides (None: on all of `sides`): the component's own `sides` when it
+    /// also has [`RuntimeComponent::optional_sides`], which `sides` here includes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_sides: Option<Vec<RunSide>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub requires: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,7 +166,7 @@ pub fn file_name(version: &str) -> String {
 pub fn sides(m: &RuntimeManifest) -> Vec<RunSide> {
     let mut v: Vec<RunSide> = Vec::new();
     for c in m.components.values() {
-        for s in &c.sides {
+        for s in c.all_sides().iter() {
             if !v.contains(s) {
                 v.push(*s);
             }
@@ -230,6 +260,9 @@ pub fn validate(m: &RuntimeManifest) -> Result<()> {
         }
         if c.sides.is_empty() {
             problems.push(format!("component {name} has no sides"));
+        }
+        if let Some(s) = c.optional_sides.iter().find(|s| c.sides.contains(s)) {
+            problems.push(format!("component {name}: optionalSides names {}, which is one of its sides", if *s == RunSide::Server { "server" } else { "client" }));
         }
     }
     if !problems.is_empty() {
@@ -792,6 +825,20 @@ pub fn read(bundle: &Path) -> Result<RuntimeManifest> {
     MANIFESTS.get(bundle, |z| read_manifest(&mut *open_source(z)?).map(std::sync::Arc::new)).map(|m| (*m).clone())
 }
 
+/// One file of a bundle (zip or folder) by its manifest path, at most `max` bytes, checked against the manifest's size
+/// and sha256 as an install checks it. For small files the launcher reads without installing (a part's kiln.mod.json).
+pub fn read_file(bundle: &Path, path: &str, max: u64) -> Result<Vec<u8>> {
+    let mut src = open_source(bundle)?;
+    let m = read_manifest(&mut *src)?;
+    let f = m.files.iter().find(|f| f.path == path).ok_or_else(|| Error::not_found(format!("{path} is not in the bundle")))?;
+    if f.size > max {
+        return Err(Error::invalid(format!("{path} is {} bytes, more than {max}", f.size)));
+    }
+    let mut out = Vec::with_capacity(f.size as usize);
+    copy_checked(&mut *src, f, Some(&mut out))?;
+    Ok(out)
+}
+
 /// Reads the manifest and checks the bundle against it: every listed file there with its size and sha256, nothing
 /// else in it (but the manifest), no unsafe name, link or special file. A zip (feature `zip`) and an unpacked folder
 /// (`kiln-runtime.json` at its root) are held to the same rules.
@@ -868,8 +915,9 @@ fn describe(zip: &Path, m: &RuntimeManifest) -> Result<RuntimeBundle> {
             .iter()
             .map(|(name, c)| BundlePart {
                 name: name.clone(),
-                sides: c.sides.clone(),
+                sides: c.all_sides(),
                 default: c.default,
+                default_sides: (!c.optional_sides.is_empty()).then(|| c.sides.clone()),
                 requires: c.requires.clone(),
                 description: c.description.clone(),
             })

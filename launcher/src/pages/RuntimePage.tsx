@@ -7,7 +7,8 @@ import { useSearchParams } from "react-router-dom";
 import * as api from "../api/commands";
 import type { BootJson, InstallReceipt, InstallState, RunSide, RuntimeBundle } from "../api/commands";
 import { qk, useGame, useGameStatus, useLaunchState, useRuntimeChanges, type RuntimeChange } from "../api/hooks";
-import { GREENEYE_DLL, GREENEYE_PART, partRows, partsFor, resolveParts, selectParts, type PartState } from "../shell/parts";
+import { coreStep } from "../shell/chainCore";
+import { GREENEYE_DLL, GREENEYE_PART, isDefault, partRows, partsFor, resolveParts, selectParts, type PartState } from "../shell/parts";
 import { installBundle, isOlder, runRuntimeChange } from "../shell/runtimeChange";
 import { ANTIVIRUS_DOCS, fewPaths, fileProblems } from "../shell/runtimeFiles";
 import { RuntimeFailure, WithoutPart } from "../shell/RuntimeFailure";
@@ -145,6 +146,13 @@ export default function RuntimePage() {
         <Button ref={repairButton} size="s" autoFocus={focusRepair} disabled={running || busy || !!status.data?.steamUpdating} onClick={() => (sf ? setSwitchSf(installedBundle) : setPick(installedBundle))}>{t("runtime.repair")}</Button>
       )}>{rich("runtime.changedText", { count: files.changed.length, files: <span className="k-mono">{fewPaths(files.changed, game.platform)}</span> })}{!installedBundle && bundles.isSuccess && !files.missing.length && <div>{t("runtime.filesMissingNoBundle", { count: files.changed.length, version: current ?? "" })}</div>}</Banner>}
       {st?.repairBlocked && <Banner tone="warn" title={t("runtime.repair")}>{st.repairBlocked}</Banner>}
+      {st?.installed && coreStep(st, null).differs && (
+        <Banner tone="warn" title={t("runtime.versionsDiffer")} actions={!st.repairBlocked && installedBundle && (
+          <Button size="s" disabled={running || busy || !!status.data?.steamUpdating} onClick={() => setPick(installedBundle)}>{t("runtime.repair")}</Button>
+        )}>
+          <span data-testid="runtime-versions-differ">{t("runtime.versionsDifferText", { proxy: st.proxy?.version ?? "", core: st.coreVersion ?? "" })}</span>
+        </Banner>
+      )}
       {change && <ChangeOutcome change={change} installed={current} game={game} onDismiss={() => clear(game.id)} />}
       {missing.length > 0 && change?.state !== "running" && (
         <Banner tone="warn" title={t("runtime.partsMissing")} actions={!st?.repairBlocked && installedBundle && (
@@ -278,7 +286,7 @@ function InstallModal({ bundle, side, receipt, onClose, onInstall }: {
       ) : (
         <ul className="k-stack" aria-label={t("runtime.planLabel")} style={{ listStyle: "none", margin: 0, padding: 0, gap: 6 }}>
           {offered.map((p) => {
-            const [word, tone] = planWord(p.name, plan, receipt, p.default);
+            const [word, tone] = planWord(p.name, plan, receipt, isDefault(p, side));
             return (
               <li key={p.name} className="k-row" style={{ gap: 10, flexWrap: "nowrap" }}>
                 <span className="k-mono" style={{ fontSize: 15.5, minWidth: 120 }}>{p.name}</span>
@@ -337,7 +345,9 @@ function ChainView({ st, boot, live, build }: { st: InstallState | undefined; bo
     nodes.push({ file: name, what: t("runtime.chain.chained", { class: r.class ?? t("runtime.chain.unknown") }), kind: "other" });
   }
   if (st?.installed) {
-    nodes.push({ file: "kiln-core.dll", what: boot ? `Kiln ${boot.kiln}` : "Kiln", kind: "kiln" });
+    // the core file's own version (InstallState.coreVersion), never only the last start's (shell/chainCore.ts)
+    const core = coreStep(st, boot);
+    nodes.push({ file: "kiln-core.dll", what: core.what, kind: core.differs ? "bad" : "kiln" });
     nodes.push({ file: t("runtime.chain.services"), what: t("runtime.chain.mods"), kind: "end" });
   }
   const STYLE: Record<Node["kind"], [string, string]> = {

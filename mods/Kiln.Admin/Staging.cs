@@ -1062,8 +1062,11 @@ internal static class Staging
     {
         const string side = "server";
         var comps = manifest["components"] as JsonObject ?? throw new StagingError("kiln-runtime.json has no components");
-        bool ForServer(string name) => comps[name] is JsonObject c && c["sides"] is JsonArray s && s.Any(x => x?.GetValue<string>() == side);
-        bool IsDefault(string name) => comps[name] is JsonObject c && c["default"] is JsonValue d && d.TryGetValue<bool>(out var b) && b;
+        static bool Names(JsonNode? n) => n is JsonArray a && a.Any(x => x is JsonValue v && v.TryGetValue<string>(out var s) && s == side);
+        // optionalSides (0.2.0-dev.32.37): offered there too, never a default there (a part optional on a server stays
+        // when the receipt has it, and is not added by itself)
+        bool ForServer(string name) => comps[name] is JsonObject c && (Names(c["sides"]) || Names(c["optionalSides"]));
+        bool IsDefault(string name) => comps[name] is JsonObject c && c["default"] is JsonValue d && d.TryGetValue<bool>(out var b) && b && Names(c["sides"]);
         static List<string> Strings(JsonNode? n) => n is JsonArray a ? [.. a.Select(x => x is JsonValue v && v.TryGetValue<string>(out var s) ? s : null).OfType<string>()] : [];
         var before = Strings(receipt["runtime"]?["deselected"]);
         var want = Strings(receipt["runtime"]?["components"]).Where(c => !before.Contains(c) && ForServer(c)).ToList();

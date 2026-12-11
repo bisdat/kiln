@@ -489,6 +489,9 @@ export interface BundlePart {
   name: string;
   sides: RunSide[];
   default: boolean;
+  /** (0.2.0-dev.32.37) A default only on these sides (admin: the server); absent: on all of `sides`. The backend sets it
+   *  for a component with `optionalSides` in its manifest: `sides` here is both lists, this is the manifest's `sides`. */
+  defaultSides?: RunSide[];
   requires?: string[];
   description?: string;
 }
@@ -557,6 +560,9 @@ export interface InstallOptions {
   /** Parts left out on purpose (kiln_manage::install::InstallOptions::without): recorded as turned off. With
    *  `components`, the offered parts the player unticked; GreenEye support counts as off only when named here. */
   without?: string[];
+  /** (0.2.0-dev.32.37) Parts added to the automatic selection (kiln_manage::install::InstallOptions::add): the player's
+   *  parts stay. Play sends the parts a switched-on mod needs (`ResolvePreview.runtimeParts`). */
+  add?: string[];
   switchFromShroudforge?: boolean;
 }
 export interface InstallState {
@@ -578,6 +584,10 @@ export interface InstallState {
    *  launcher ships an older one: after a switch back to the release, the next Play installs `to` (the launcher's own)
    *  in place of `from`. Absent from older backends and from kilnctl. */
   switchBack?: { from: string; to: string } | null;
+  /** (0.2.0-dev.32.37) The Kiln version of kiln/kiln-core.dll as it is in the game now: its "KilnCore/1" marker, else
+   *  the receipt's version while the file is the receipt's. Absent: no core, one that cannot be told, older backends.
+   *  The last start's boot.json says only which core ran then. */
+  coreVersion?: string | null;
 }
 
 // profiles
@@ -743,6 +753,9 @@ export interface ResolvePreview {
    *  the start (kiln_manage::emf_deps): what is missing, off or out of range, and how to get it. With a game, its
    *  emf/mods folder counts too. Absent from older backends. */
   emf?: EmfDepProblem[];
+  /** (0.2.0-dev.32.37) Runtime parts the game lacks that a switched-on mod needs (the admin part for Kilnwarden on a
+   *  game client). Their mods count as there in `kiln`: Play adds the parts first (InstallOptions.add). */
+  runtimeParts?: string[];
 }
 /** One EMF mod that will not load because of a dependency (kiln_manage::emf_deps::EmfDepProblem). */
 export interface EmfDepProblem {
@@ -2749,6 +2762,10 @@ export interface FoundMod {
   /** dropins: switch on the profile's drop-in folder of `kind`; add: found_add. */
   fix?: "dropins" | "add";
   profileMod?: string;
+  /** (0.2.0-dev.32.37) A Kiln mod folder that a runtime part installs (`admin`: kiln/mods/kiln-admin), here although
+   *  the game's install does not have that part: a hand copy, perhaps from an older Kiln, that updates and Repair do
+   *  not touch. Installing the part replaces it. The part's name. */
+  partCopy?: string;
 }
 export interface OwnLoader { engine: string; name: string; kinds: ModKind[]; file: string }
 export interface FoundReport {

@@ -93,6 +93,12 @@ pub struct FoundMod {
     /// InProfile: the profile entry's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_mod: Option<String>,
+    /// (0.2.0-dev.32.37) A Kiln mod folder that a part of the game's runtime installs (`admin`: `kiln/mods/kiln-admin`),
+    /// here although the game's install receipt does not have that part: a copy put in by hand or left by another Kiln.
+    /// Updates and Repair do not touch it (the runtime owns only what its receipt lists), so it may be from an older
+    /// Kiln; installing the part replaces it with this Kiln's and keeps it in the install's backup. The part's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_copy: Option<String>,
 }
 
 /// An engine's own loader found next to the game.
@@ -382,7 +388,7 @@ struct Ctx<'a> {
 }
 
 fn found(name: String, path: String, state: FoundState, reason: String) -> FoundMod {
-    FoundMod { kind: None, name, id: None, version: None, path, state, via: None, reason, fix: None, profile_mod: None }
+    FoundMod { kind: None, name, id: None, version: None, path, state, via: None, reason, fix: None, profile_mod: None, part_copy: None }
 }
 
 fn entry(cx: &Ctx, root: &Root, abs: &Path, file_name: &str, is_zip: bool) -> FoundMod {
@@ -404,7 +410,7 @@ fn entry(cx: &Ctx, root: &Root, abs: &Path, file_name: &str, is_zip: bool) -> Fo
     let kind = ModKind::of_detect(d.kind);
     let name = d.name.clone().filter(|n| !n.trim().is_empty()).or_else(|| d.id.clone()).unwrap_or_else(|| shown.clone());
     let version = d.version.clone().filter(|v| !v.is_empty() && v != "0.0.0");
-    let mut m = FoundMod { kind, name, id: d.id.clone(), version, path, state: FoundState::Off, via: None, reason: String::new(), fix: None, profile_mod: None };
+    let mut m = FoundMod { kind, name, id: d.id.clone(), version, path, state: FoundState::Off, via: None, reason: String::new(), fix: None, profile_mod: None, part_copy: None };
     let Some(kind) = kind else {
         let importable = d.items.iter().filter(|i| i.kind.importable()).count();
         if d.kind == DetectKind::Unknown && importable > 0 {
@@ -650,6 +656,10 @@ pub fn scan(dirs: &DataDirs, install: &GameInstall, profile: &Profile) -> FoundR
         truncated: false,
     };
     let mut seen: Vec<PathBuf> = Vec::new();
+    // the Kiln mod folders of the installed runtime's parts, read once, only when a Kiln mod folder is found
+    let part_folders: OnceCell<Vec<crate::runtime_parts::GamePart>> = OnceCell::new();
+    // the receipt's own Kiln mod folders (a part's, kiln/mods/kiln-admin): Kiln put them there, so they are no found mod
+    let owned_mods = receipt.as_ref().map(crate::runtime_parts::owned_in).unwrap_or_default();
     for root in roots(game, &route) {
         let rd = match std::fs::read_dir(&root.abs) {
             Ok(rd) => rd,
@@ -696,6 +706,9 @@ pub fn scan(dirs: &DataDirs, install: &GameInstall, profile: &Profile) -> FoundR
                 if !root.folders || kiln_owned(&abs) {
                     continue;
                 }
+                if root.kinds.contains(&ModKind::Kiln) && rel.to_ascii_lowercase().strip_prefix("kiln/mods/").is_some_and(|f| owned_mods.contains(f)) {
+                    continue;
+                }
                 // Enshwick's loader keeps its own files in mods/enshwick/: never a mod
                 if root.kinds.contains(&ModKind::Enshwick) && lower == crate::engine_mods::ENSHWICK_LOADER_FOLDER {
                     continue;
@@ -719,7 +732,15 @@ pub fn scan(dirs: &DataDirs, install: &GameInstall, profile: &Profile) -> FoundR
                 continue;
             }
             seen.push(abs.clone());
-            rep.mods.push(entry(&cx, &root, &abs, &name, is_zip));
+            let mut m = entry(&cx, &root, &abs, &name, is_zip);
+            if t.is_dir() && m.kind == Some(ModKind::Kiln) {
+                // a copy of the part's own mod: the folder and the id both match (another mod in that folder is not one)
+                let parts = part_folders.get_or_init(|| crate::runtime_parts::of_game(dirs, game));
+                m.part_copy = parts.iter()
+                    .find(|p| !p.installed && p.folder.folder.eq_ignore_ascii_case(&rel) && p.id.is_some() && p.id == m.id)
+                    .map(|p| p.folder.part.clone());
+            }
+            rep.mods.push(m);
         }
     }
     if profile.dropins_file().names(ModKind::Kiln) { crate::mod_package::mark_folder_conflicts(game, &mut rep.mods); }

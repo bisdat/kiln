@@ -450,6 +450,14 @@ Manifests say `"side": "server" | "client" | "both"`.
 | client hosting a world | still loaded; the hosted server world drives `Context.Tick` (server thread) | **load at the hosted server world's first step, unload when that world ends** |
 | client joined to another server | still loaded; the client world drives `Context.Tick` (main thread) | not loaded (no server world here) |
 
+**Kiln.Admin on a hosting client.** Kiln.Admin (`kiln-admin`, `side: "server"`) is the runtime's `admin` part: a default
+on a server, optional on a game client (0.2.0-dev.32.37, `optionalSides`; before, a client could not get it, and a
+launcher of 32.36 or older still never installs it there). Nothing in Kiln's runtime needs it; a mod that does
+(Kilnwarden) gets it from Play, which adds the part to the game first
+([launcher/bundle.md](launcher/bundle.md#kiln-mods-in-runtime-parts)). It then loads with the hosted world like any
+server mod, also with the profile's Kiln drop-ins off (Kiln.Host loads the kiln/mods folders the install receipt lists),
+and its KAP/1 listener binds 127.0.0.1 only.
+
 **Server mods on a hosting client.** Kiln.Host (`ModManager.StartHosting/StopHosting`, driven from
 `HostRuntime`):
 - Start: the hosted server world's first step, on its thread (GameServer), during the game's loading screen. The

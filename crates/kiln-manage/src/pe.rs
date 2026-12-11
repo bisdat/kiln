@@ -456,6 +456,25 @@ fn kiln_marker(b: &[u8]) -> Option<(u32, Option<String>)> {
     Some((abi, version.filter(|v| !v.is_empty())))
 }
 
+/// (0.2.0-dev.32.37) The text kiln-core.dll carries before its version (native/core/src/common.h kCoreMarker): the
+/// launcher reads which Kiln a core is without loading it, as it does a proxy's.
+pub const CORE_MARKER: &str = "KilnCore/1 ";
+
+/// The version after [`CORE_MARKER`] in the bytes. None for a core from before the marker.
+pub fn core_version_bytes(b: &[u8]) -> Option<String> {
+    let at = contains(b, CORE_MARKER.as_bytes())?;
+    let v = &b[at + CORE_MARKER.len()..];
+    let n = v.iter().take(64).take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'+')).count();
+    (n > 0).then(|| String::from_utf8_lossy(&v[..n]).into_owned())
+}
+
+/// The version kiln-core.dll at `path` says it is ([`core_version_bytes`]); None when it has no marker, or is missing
+/// or unreadable. Read once per file while it is unchanged (the status poll asks every few seconds).
+pub fn core_version(path: &Path) -> Option<String> {
+    static VERSIONS: std::sync::LazyLock<crate::filecache::Memo<Option<String>>> = std::sync::LazyLock::new(|| crate::filecache::Memo::new(64));
+    VERSIONS.get(path, |p| std::fs::read(p).map(|b| core_version_bytes(&b))).ok().flatten()
+}
+
 /// Classifies DLL bytes (no I/O): kind, abi/version for Kiln, the matching marker in `detail`.
 pub fn classify_bytes(b: &[u8]) -> ProxyClass {
     let mut c = ProxyClass {

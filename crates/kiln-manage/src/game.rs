@@ -945,6 +945,7 @@ fn fallback_install_state(install: &GameInstall) -> crate::install::InstallState
         upgrade_available: None,
         missing_parts: Vec::new(),
         switch_back: None,
+        core_version: None,
     }
 }
 

@@ -36,13 +36,21 @@ another path): every reader of a manifest refuses them (`bundle::validate`).
 | `core` | server, client | yes | `dinput8.dll`, `kiln/kiln-core.{dll,pdb}`, `kiln/services/*.{dll,pdb}`, `kiln/host/Kiln.*`, `kiln/dotnet/**` (pinned .NET 10.0.14 win-x64), `kiln/kiln.json` (config), `kiln/compat-rules.json` (Kiln's shipped compat rules, `native/core/compat-rules.json`; not config: every update replaces it, the player's own rules live in `<configDir>`), Kiln's plugins other than kiln-emf and kiln-greeneye |
 | `sigdb-server` | server | yes | `kiln/sigdb/server.json`, `server.d/*.json`, `builds/server/*.json`, `mods/server/*.json`, `engine/server/*.json` (kiln.engine's exact-build profiles, read at start; no compiled fallback since 0.2.0-dev.32.15) |
 | `sigdb-client` | client | yes | `kiln/sigdb/client.json`, `client.d/*.json` (`tools/sigport/sides.py compose client`), `builds/client/*.json`, `mods/client/*.json`, `engine/client/*.json` (as on the server) |
-| `admin` | server | yes | `kiln/mods/kiln-admin/{Kiln.Admin.dll,.pdb,kiln.mod.json}` |
+| `admin` | server (client: optional) | server only (`sides: ["server"]`, `optionalSides: ["client"]`) | `kiln/mods/kiln-admin/{Kiln.Admin.dll,.pdb,kiln.mod.json}`. Optional on a game client since 0.2.0-dev.32.37: see "Kiln mods in runtime parts" |
 | `emf` | server, client | yes | `kiln/plugins/kiln-emf.{dll,pdb}` and `kiln/plugins/emf-lua/` (source-built Lua host, manifest, licenses and source pointer) |
 | `eml` | server, client | yes | `kiln/plugins/kiln-eml.dll` (GPL-3.0, `gpl/kiln-eml`) + `kiln-eml.LICENSE.txt`, `kiln-eml.NOTICE.txt` |
 | `shroudforge` | server, client | yes | `kiln/plugins/shroudforge/**`: ShroudForge's runtime (GPL-3.0, `third_party/shroudforge`), its notice, source pointer and licences; `profiles/enshrouded/<side>/` also gets `sigdb/engine/<side>/*.json` of both sides over the fork's catalog (one profile per exe, stage.sh checks) |
 | `enshwick` | server, client | yes | `kiln/plugins/enshwick/{enshwick.dll,enshwick.tag,LICENSE.txt}`: Enshwick's own loader (MIT), built from the pinned tag and commit by `native/plugins/enshwick/tools/build-runtime.sh` (`enshwick.tag`: that tag, then the commit); kiln-enshwick runs it when the game has no `mods/enshwick/enshwick.dll` |
 | `greeneye` | server, client | yes | `kiln/plugins/kiln-greeneye.{dll,pdb}`: runs Greeneye Loader mods. Its own part so players can leave it out (some antivirus tools flag the DLL; Kiln works without it). Bundles before it had the DLL in `core`: an update moves it into this part (a new default), turning the part off removes the file, and updates keep it off (`runtime.deselected`) |
 | `samples` | server | no | `kiln/mods/hello/`, `kiln/plugins/kiln-native-hello.dll` |
+
+A component's `default` holds on every side in its `sides`. `optionalSides` (0.2.0-dev.32.37) names more sides on which
+it is offered but never installed by itself: the player ticks it, or the launcher adds it for a mod that needs it
+(`RuntimeComponent::is_for` / `is_default_for`; Kiln.Admin's staged updates; `serverpack.py` takes only `sides`). It must
+not repeat a side of `sides` (`bundle::validate`). The two lists are kept apart on purpose: a reader from before the field
+(a launcher, kilnctl or Kiln.Admin of 32.36 or older given a newer runtime zip) sees only `sides`, so the component stays
+exactly what it was there, and the admin part never lands on a client by default. The launcher's `BundlePart` gives the
+union as `sides` and the component's own `sides` as `defaultSides` (`isDefault`, launcher/src/shell/parts.ts).
 
 Kiln runs every engine's mods, so every compatibility plugin is installed by default on both sides: the
 `native/plugins/*` plugins (in `core`, kiln-emf in `emf`, kiln-greeneye in `greeneye`), kiln-eml, the ShroudForge runtime and Enshwick's loader.
@@ -90,6 +98,8 @@ is deprecated and kept only for `KILN_EMF_LUA_ARCHIVE` test comparisons against 
      "Install without GreenEye support" sends `greeneye`) names it or `runtime.deselected` already has it.
    - `options.without` and no list: the automatic choice below less those parts and the parts that require them,
      recorded as turned off (`kilnctl bundle install --without greeneye`).
+   - `options.add` (0.2.0-dev.32.37): parts added to whichever choice this is, with what they require; they stop
+     counting as turned off. Play sends the parts a switched-on mod needs ("Kiln mods in runtime parts").
    - none, no receipt: the defaults of the side.
    - none, a receipt (update, reinstall, rollback, `deploy --bundle`): the installed components the bundle still has
      for the side, plus every default of the bundle not in `runtime.deselected`. So a component that is new, or
@@ -139,6 +149,82 @@ is deprecated and kept only for `KILN_EMF_LUA_ARCHIVE` test comparisons against 
 size+mtime per process; a missing file counts), `missingFiles` (since 0.2.0-dev.29.18: the changed files that are not
 in the folder at all, such as a DLL an antivirus removed; Runtime offers Repair, the same bundle again, for them) and
 a newer bundle in `<data>/runtime/` for the side.
+
+## Kiln mods in runtime parts
+A part installs a Kiln mod when its files hold `kiln/mods/<folder>/kiln.mod.json` (`runtime_parts::folders`): today the
+`admin` part, Kiln.Admin (`kiln/mods/kiln-admin`, `side: "server"`). Kiln.Host loads the kiln/mods folders the install
+receipt lists whether or not the profile has Kiln drop-ins on (they are Kiln's, not the player's drop-ins:
+Kiln.Host's Mods.cs `DropinFolders` and `RuntimeModFolders`; `runtime_parts::owned`), so on a game client it runs only while the client
+hosts its own world (a solo game included), like every server mod (docs/kiln/client.md, "Mods and sides"), and never in
+the menu or in another player's world.
+
+**Which side gets it.** A dedicated server gets the admin part by default. A game client did not get it at all before
+0.2.0-dev.32.37 (`sides: ["server"]`); since then it is offered on a client but not installed by itself
+(`optionalSides: ["client"]`): Kiln.Admin opens a KAP/1 listener on 127.0.0.1 only (a free port, HMAC handshake keyed by
+`kiln/data/kiln-admin/admin-token`; a loopback listener brings no firewall prompt), writes a file bridge under the game
+folder (`shroudforge/exports/emberwatch`) and its state about once a second, and most players never need any of it.
+Its staged updates are refused on a client (`update_stage`/`update_remove`/`update_rollback`: `Staging.ServerOnly`). Nothing in Kiln's runtime needs Kiln.Admin: Kiln's own chat commands (`/creative`, `/build`, `/noclip` ...) are its
+services'. What needs it is a mod that depends on `kiln-admin`, Kilnwarden first (its panel and its in-game window,
+"Set up hosted access" included). Kiln.Admin also brings `/team` and the admin pages' zones, protected bases, PvP,
+spawners and raids to a world that runs it.
+
+**How a client host gets it.** The launcher adds the part when a switched-on mod needs it, not the player:
+- `profile_resolve` with a game (`resolve_preview_in`) lists the parts the game lacks that a switched-on Kiln mod needs
+  in `ResolvePreview.runtimeParts` (`runtime_parts::needed`: a dependency that is not optional, of a switched-on mod or of
+  a part's mod needed that way, that no switched-on mod provides; the part must be in the game's installed bundle in
+  `<data>/runtime/` and be for the game's side; a client whose server mods do not start with its world, kiln.json
+  `mods.hosted: false`, needs none for its server mods). The part's mod counts as there in the preview, so the Library no
+  longer says "Needs kiln-admin *" for Kilnwarden on a client.
+- Play (`partsFirst`, launcher/src/shell/play.ts, after a switch back and before the start's other steps) installs the
+  game's own Kiln version again with `InstallOptions.add` = those parts: the ordinary install from the zip already in
+  `<data>/runtime/` (no download, so offline too, and a Nexus launcher that never updates itself works the same), its
+  receipt, backup and refusals. A notice says it while it runs and when it is done. When it fails, the start stops with
+  the reason (the mods that need the part would otherwise start half set up).
+- The Runtime page's install dialog lists the part as optional on a client; ticking it there works as well, and updates
+  keep it (it is in the receipt).
+
+**Drop-ins count too.** Kiln.Host resolves kiln/mods drop-ins together with the profile's mods (Kiln.Host's `BootCandidates`, managed/Kiln.Host/BootPhase.cs),
+so the preview with a game does as well: each `kiln/mods/<folder>` with a kiln.mod.json, no `.disabled`, an id the profile
+does not list, that Kiln.Host loads (every such folder while the profile has Kiln drop-ins on; with them off, only the
+receipt's own) is a candidate that can provide a dependency, and goes through the same resolver, so a drop-in out of a
+dependency's range or for another API fails it as in the game.
+Drop-ins and parts' mods are never rows of the preview (`kiln.order`, `kiln.rejected` and `withWorld` leave them out).
+A `.kiln` package in kiln/mods is not read by the preview (its manifest is inside the zip).
+
+**A hand copy of a part's folder.** The runtime owns only what its receipt lists (steps 7 and 9): an update or Repair
+deletes a receipt file the new bundle no longer has (when unchanged), and never touches anything else. So a
+`kiln/mods/kiln-admin` that was copied into a client by hand (from a server pack, or left by a source-built install
+script) is not the runtime's: Repair leaves it, and it keeps loading (it is a drop-in) whatever Kiln version it came
+from. The found scan marks it (`FoundMod.partCopy`: the part's name, when the receipt does not have that part and the
+folder's kiln.mod.json says the part's mod id), and the Library's game-folder row says "Kiln's admin part, copied in by
+hand" with what that means, instead of only "Loads from the game folder". When the part is installed (Play for a mod
+that needs it, or Runtime), step 7 takes the folder over like any existing file: the bundle's bytes are adopted, other
+bytes are backed up (`<data>/backups/install/...`) and replaced by this Kiln's; files of the copy the bundle does not
+have stay. A folder there that holds another mod (another id in its kiln.mod.json, or files without a readable id) is the
+player's own: the install is refused with `conflict`, naming the folder and the id, and nothing in it changes
+(`runtime_parts::refuse_foreign_folders`). Once installed, the part's folder is Kiln's: the found scan leaves it out.
+
+Tests: `crates/kiln-manage/tests/runtime_parts.rs` (defaults per side, `optionalSides` validation, an older reader's
+view, Kilnwarden on a client host through Play's install, an optional dependency, `mods.hosted: false`, game-folder
+drop-ins as providers, the installed part with Kiln drop-ins off, a hand copy named, left by Repair and replaced by the
+part, a player's own mod in the folder refused, the core's version), launcher/unit/runtime-admin-part.test.ts,
+Kiln.Host.Tests `Kiln_components_follow_kilnctls_upgrade_rule` and `Dropins_false_still_loads_the_runtimes_own_part_mods`.
+
+## The core's version
+`kiln/kiln-core.dll` carries `KilnCore/1 <version>` (native/core/src/common.h: `kVersion` is the marker's tail, so every
+use keeps it in the DLL), as `dinput8.dll` carries `KilnProxy/2 <version>`. `status` reports it as
+`InstallState.coreVersion` (`pe::core_version`; for a core from before the marker, the receipt's version less its
+`+build` metadata while the file is the receipt's), and Runtime's load chain shows it for kiln-core.dll. Before 0.2.0-dev.32.37 that step showed the last
+start's `boot.json` version: right after an update that had not been started yet it read "Kiln 0.2.0-dev.32.32" beside
+"Kiln proxy 0.2.0-dev.32.36", which looked like a stale core (a mod author's report on 32.36; the 32.36 runtime's core
+says 0.2.0-dev.32.36). Now the last start's version appears only when it differs ("Kiln X (the last start ran Y)"), and
+a proxy and a core of different versions in the game turn the step red with a banner that offers Repair (build metadata
+does not count: `install::versions_differ`, the launcher's `coreStep`, so a dev build's `0.2.0-dev` markers against its
+`0.2.0-dev+<date>.<git>` receipt are no mismatch). `tools/release/lib/plugins.py check` (release.sh and checks.sh, on
+the runtime zip) fails a runtime whose proxy or core marker is missing or is not the manifest's `kiln` version (the
+bundle's `version` without its `+build` metadata); a stage folder, which has no `version` yet, is not held to it. The
+server pack and the Docker images are built from that zip's bytes (`serverpack.py` checks every file's sha256 against
+the manifest), so the check covers them too.
 
 ## The unpacked folder
 A folder with `kiln-runtime.json` at its root is a bundle too: what unzipping the bundle gives. The Nexus Mods runtime file
