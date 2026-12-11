@@ -331,9 +331,10 @@ and `mod` for assets of your own ([choosing clients](README.md#registry-only-pac
   vanilla client keeps the game's values in its prediction, so its glide stutters toward the server's; Kiln clients get the edit.
   The drags are never negative (a negative drag grows the speed at every step without end). `altarSlot` is read at each
   placement: altars already placed keep counting as they did.
-- `placedTemplate`, `ability`, `debuff`, `debuffDuration` and `bonus.shroudTime` (items 0.1.11) are proven only on the game
-  builds a lab proof covered (the current ones when a release ships them); on an older build an edit is refused with "no lab round
-  trip of its write on this build yet". A new template or ability (a clone) needs Kiln on a joined client to be drawn and played;
+- `placedTemplate`, `ability`, `debuffDuration` and `bonus.shroudTime` (items 0.1.11) are proven on server 27235125 and client
+  27234833 (a lab round trip of each write); on an older build an edit of them is refused with "no lab round trip of its write on
+  this build yet". `debuff` is unproven on every build so far, so its edits are refused there too: the proof's producer cannot
+  sample a config that holds a reference yet. A new template or ability (a clone) needs Kiln on a joined client to be drawn and played;
   a vanilla client predicts its own spell's cast and charge time (docs/re/abilities.md). `debuff` matters only for programs that
   read it from the item: a Kiln block's own program applies the statuses its effects name. `ability` names the item's first use
   entry; an item without one refuses it. Null writes a zero reference and id into the entry: what the game does when such an item
