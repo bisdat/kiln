@@ -1789,7 +1789,7 @@ A sound of the mod's own: one or more clips (each play picks one), how loud and 
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
-| `bonus` | object |  | What having it selected adds, with the game's tooltip row: the spell then names the game's equipment impact (the staff's), which runs for the spell slot while a staff is in use with this spell selected; a mod's own attribute goes to Kiln's worn program. Not yet seen in a real game. |
+| `bonus` | object |  | What having it selected adds, with the game's tooltip row: the spell then names the game's equipment impact (the staff's), which runs for the spell slot while a staff is in use with this spell selected; a mod's own attribute goes to Kiln's worn program (lab: a spell's Health 40 reached the player with a staff in hand). |
 | `cast` | [cast](#cast) | yes |  |
 | `damage` | [damage](#damage) |  | The kinds of damage a like spell's own hit deals (its power follows from level), when it keeps the game spell's delivery ({ "type": "game" }). A delivery of Kiln's says its damage in its effects. |
 | `delivery` | [delivery](#delivery) or object | yes |  |

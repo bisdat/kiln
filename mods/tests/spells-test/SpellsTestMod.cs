@@ -264,9 +264,12 @@ public sealed class SpellsTestMod : Mod
         var labOps = Path.GetFullPath(Path.Combine(Context.DataDirectory, "..", "skills", "lab-ops"));
         Directory.CreateDirectory(Path.GetDirectoryName(labOps)!);
         File.WriteAllText(labOps, "");
-        if (Items.Read(bot)?.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == Items.Lookup(Staff)?.Id.Value) is null) await Items.Give(bot, Staff, 1);
+        // a hotbar place (a Generic slot below 8), not the equipment's ranged weapon slot the casts gave it
+        var staffId = Items.Lookup(Staff)?.Id.Value;
+        InventorySlot? Hotbar() => Items.Read(bot)?.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == staffId && x.Category == InventoryCategory.Generic && x.Slot.Index < 8);
+        if (Hotbar() is null) Info($"give a staff for the hotbar: {await Items.Give(bot, Staff, 1)}");
         await Steps(12);
-        var staffSlot = Items.Read(bot)?.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == Items.Lookup(Staff)?.Id.Value);
+        var staffSlot = Hotbar();
         var selected = staffSlot != null && GameTree.GameRequest(bot, 5, (uint)staffSlot.Slot.Index);
         Info($"staff in hotbar slot {staffSlot?.Slot}: selected {selected}");
         await Steps(60);

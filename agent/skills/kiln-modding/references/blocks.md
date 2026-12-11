@@ -22,7 +22,7 @@ Kiln delivery is launched from its cast. `Rarity`, `Perks` (as a weapon's), `Bon
 `Eternal = new EternalSpell { Level, ManaCost, Damage, Rarity (legendary), Perks, Bonus, Recipe, Like }` makes `<name>-eternal`
 (stack 1, an item of its own, from `Ammo_T7_Spell_Fire_Ball_lvl45_Eternal` or `Eternal.Like`; required when the spell keeps a
 game cast or delivery; default recipe 20 of the spell). A `Bonus` names the game's equipment impact (the staff's): it applies
-while a staff is in use with the spell selected (game spells name none). No cooldown field: cancel `SpellEvents.OnCastStart`.
+while a staff is in use with the spell selected (game spells name none; lab-proven). No cooldown field: cancel `SpellEvents.OnCastStart`.
 
 **Weapon moves (dev.26+; no player has seen a move):** `WeaponBlock.Moves` (`WeaponMoves`): `Primary`
 and `Heavy` take one `MoveBlock` or a chain (`[first, second]`); `HeavyAir`, `DodgeAttack`, `JumpAttack`, `PlungeAttack`,

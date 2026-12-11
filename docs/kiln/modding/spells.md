@@ -23,7 +23,7 @@ Since 0.2.0-dev.32.37. The blocks themselves (effects, statuses, deliveries) are
 | the spell item: name, level, rarity, perks, mana cost, charge time, damage kinds, stack of charges | [items](registries/items.md) | at each cast |
 | its cast: the timed sequence the staff plays (charge, release, cost, sounds) | [abilities](registries/abilities.md), linked by `items.ability` | at each cast |
 | what it launches: a projectile or an area template | [impacts](registries/impacts.md), linked by `items.placedTemplate` | at each release |
-| what the hit applies: the explosion's damage and status | the template's program; `items.debuff` / `items.debuffDuration` for the game's programs | at each hit |
+| what the hit applies: the explosion's damage and status | the template's program (`items.debuff` / `items.debuffDuration` on the item: [known limits](#known-limits)) | at each hit |
 
 A cast starts on both sides: the server runs the staff's state machine for every player, and the casting player's own game runs
 the same machine on its own copy of the data to predict the cast (charge time, cast, cost). What each side reads at the start is
@@ -149,7 +149,9 @@ The game applies an item's bonuses through its equipment program, which it start
 item names it: the held weapon, the shield, armour, rings, the arrow and the spell the staff in use has selected. A game spell
 item names none (lab, server 27235125: every spell's `equipment.impactEntity` is none), so the game runs nothing of a spell's
 configs on the player. A spell with a `Bonus` names the one staffs, wands and worn gear run, so the bonus applies while a staff
-is the weapon in use with that spell selected, and stops when either changes. Its tooltip row comes with it.
+is the weapon in use with that spell selected, and stops when either changes (lab: a spell's Health 40 took a player's max health
+from 100 to 140 with a staff in hand, and back to 100 when the staff was put away). Its tooltip row comes with it. A mod's own
+attribute (`EquipBonus.Of`) goes to Kiln's worn program, which follows the spell slot the same way.
 
 ## Cooldowns
 
@@ -170,13 +172,15 @@ Four cancellable events follow a staff spell from the press to every hit (since 
 
 | Event | When | Cancel does |
 |---|---|---|
-| `SpellEvents.OnCastStart` | the staff begins to charge (nothing spent) | the staff stays aiming, as for a cast the game refuses; no sequence, no mana; asked again next step while held. `ChargeTime` / `FireTime` are settable |
+| `SpellEvents.OnCastStart` | the staff begins to charge (nothing spent) | the staff goes back to aiming, as for a cast the game refuses; no sequence, no mana; asked again next step while held. `ChargeTime` / `FireTime` are settable |
 | `SpellEvents.OnCastReady` | charged, about to fire | `Cancel()` holds the charge this step; `Abort()` ends the cast, nothing released or spent |
-| `SpellEvents.OnCast` | each release (a bolt 1, a meteor 10, a channel 1 per tick) | nothing launched by it; costs already paid stay paid. Runs after every `Combat.OnRelease` handler |
-| `SpellEvents.OnImpact` | each hit, heal, buff or world touch of what it delivered | that one impact is ignored (no damage, healing, buff or follow-up debuff; a world touch passes through) |
+| `SpellEvents.OnCast` | each release (a bolt 1, a meteor 10, a channel 1 per tick) | nothing launched by it, and (`Refund`, the default) its costs of that step are given back: no mana, no spent charge. `Count`, `Spread`, `Direction` and `SpeedScale` are settable. Runs after every `Combat.OnRelease` handler |
+| `SpellEvents.OnImpact` | each hit, heal, buff or world touch of what it delivered | that one impact is ignored (no damage, healing, buff or follow-up debuff; a world touch passes through for the step) |
 
-A cooldown is `OnCastStart` + `e.Cancel()` while the caster's timer runs (nothing is spent). Wands raise none of these (a
-wand's bolt is the wand's own attack); creatures raise `OnCast` with a spell item and `OnImpact` for spell and Magic hits.
+A cooldown is `OnCastStart` + `e.Cancel()` while the caster's timer runs (nothing is spent). A release can be aimed
+(`Direction`, a world vector) and sped up (`SpeedScale`) per cast for bolts; a beam's length, gravity and lifetime are the
+spell's data (build them here). Wands raise none of these (a wand's bolt is the wand's own attack); creatures raise
+`OnCast` with a spell item and `OnImpact` for spell and Magic hits.
 
 ## In multiplayer
 
@@ -187,9 +191,15 @@ cast from its own copy, so a vanilla client of a server that edits a game spell'
 
 ## Known limits
 
-- Not yet seen in a real game: an eternal twin's affix roll and rarity upgrade, and a `Bonus` on a spell (it runs the game's
-  equipment program, which a spell item does not run of its own: the stat may not reach the player).
-- `items.debuff` matters only for programs that read it from the item (the game's explosions); a Kiln block's program applies the
-  statuses its effects name.
+- Seen in a lab (server 27235125, a lab bot, no game client): a builder spell's cast launching its projectile and hitting; its
+  eternal twin doing the same at its own level, with its item of its own, an affix added and a rarity step; a cloned item's
+  `placedTemplate` and `ability` launching the cloned projectile from the cloned cast; a spell's `Bonus` reaching the player
+  with a staff in hand. The lab plays the spell's cast sequence with the spell as the used item; a staff's charge needs a
+  player's held input, so the staff's own state machine was not run.
+- Not yet seen: an eternal twin not being used up (the lab's use takes no charge of the plain spell either: a staff's cast
+  consumes its ammunition, which the lab's use has none of; the twin starts from a game eternal, whose own sequence the game
+  shares with the plain spell, so "never used up" is the eternal item's own, as in the game), tooltips and prediction in a
+  joined client.
+- `items.debuff` is unproven (its edits are refused), and a lab hit through a cloned spell's projectile explosion applied no
+  status; a Kiln block's program applies the statuses its effects name.
 - A game spell's own cast is not retimed (`ReleaseAt` needs a Kiln cast animation).
-- Cooldowns: see above.

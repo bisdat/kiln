@@ -951,7 +951,7 @@
         "damage": { "$ref": "#/$defs/damage", "description": "The kinds of damage a like spell's own hit deals (its power follows from level), when it keeps the game spell's delivery ({ \"type\": \"game\" }). A delivery of Kiln's says its damage in its effects." },
         "rarity": { "$ref": "#/$defs/rarity", "description": "Default: the starter's (a plain spell is common). Above common it needs that many perks (one more than the rank), as a weapon's." },
         "perks": { "$ref": "#/$defs/perks", "description": "Enhancement slots, as a weapon's: the game spawns the unlocked ones while the spell is the equipped one." },
-        "bonus": { "type": "object", "propertyNames": { "$ref": "#/$defs/equipBonus" }, "additionalProperties": { "type": "number" }, "description": "What having it selected adds, with the game's tooltip row: the spell then names the game's equipment impact (the staff's), which runs for the spell slot while a staff is in use with this spell selected; a mod's own attribute goes to Kiln's worn program. Not yet seen in a real game." },
+        "bonus": { "type": "object", "propertyNames": { "$ref": "#/$defs/equipBonus" }, "additionalProperties": { "type": "number" }, "description": "What having it selected adds, with the game's tooltip row: the spell then names the game's equipment impact (the staff's), which runs for the spell slot while a staff is in use with this spell selected; a mod's own attribute goes to Kiln's worn program (lab: a spell's Health 40 reached the player with a staff in hand)." },
         "eternal": { "$ref": "#/$defs/eternalSpell" },
         "was": { "$ref": "#/$defs/name" }
       },

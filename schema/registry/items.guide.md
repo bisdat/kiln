@@ -76,7 +76,7 @@ cross-registry references, so a cloned spell can use cloned parts:
 |---|---|---|
 | `placedTemplate` | what the item places, casts or throws: a `templates` id, a game template or a mod's own (an `impacts` or `creatures` entry the mod added, a block's or kiln.gamedata's clone). Read-only up to items 0.1.10 | at each spawn: a cast's, a shot's, a throw's, a placement's |
 | `ability` | the ability (an `abilities` id: a timed sequence) its first use entry plays: a spell's cast, a weapon's first attack | at each use |
-| `debuff`, `debuffDuration` | the status (a `buffs` id) and its time that the hits made with the item apply, for programs that read them from the item (the game's explosions); added to an item without them | at each hit's start |
+| `debuff`, `debuffDuration` | the status (a `buffs` id) and its time that the hits made with the item apply, for programs that read them from the item; added to an item without them. `debuff` is unproven: a lab hit through a spell's projectile explosion applied no status | at each hit's start |
 
 ```json
 { "registry": "impacts", "entry": "add", "id": "my-mod:lance-bolt", "like": "game:projectile_player_staff_icebolt_1", "fields": { "lifetime": 2 } },
