@@ -1,1 +1,106 @@
 #nullable enable
+Kiln.GameNodeDefinition.Amount.get -> double?
+Kiln.GameNodeDefinition.Amount.init -> void
+Kiln.GameNodeDefinition.Attribute.get -> System.Guid?
+Kiln.GameNodeDefinition.Attribute.init -> void
+Kiln.GameNodeDefinition.Entry.get -> bool
+Kiln.GameNodeDefinition.Entry.init -> void
+Kiln.GameNodeDefinition.References.get -> System.Collections.Generic.IReadOnlyDictionary<uint, System.Guid>?
+Kiln.GameNodeDefinition.References.init -> void
+Kiln.GameNodeEdit
+Kiln.GameNodeEdit.AddLinks.get -> System.Collections.Generic.IReadOnlyList<Kiln.GameNodeRef>?
+Kiln.GameNodeEdit.AddLinks.set -> void
+Kiln.GameNodeEdit.Amount.get -> double?
+Kiln.GameNodeEdit.Amount.set -> void
+Kiln.GameNodeEdit.Attribute.get -> System.Guid?
+Kiln.GameNodeEdit.Attribute.set -> void
+Kiln.GameNodeEdit.Class.get -> string?
+Kiln.GameNodeEdit.Class.set -> void
+Kiln.GameNodeEdit.Configs.get -> System.Collections.Generic.IReadOnlyDictionary<uint, double>?
+Kiln.GameNodeEdit.Configs.set -> void
+Kiln.GameNodeEdit.Cost.get -> int?
+Kiln.GameNodeEdit.Cost.set -> void
+Kiln.GameNodeEdit.GameNodeEdit(uint node) -> void
+Kiln.GameNodeEdit.GameNodeEdit() -> void
+Kiln.GameNodeEdit.Hidden.get -> bool?
+Kiln.GameNodeEdit.Hidden.set -> void
+Kiln.GameNodeEdit.IconFile.get -> string?
+Kiln.GameNodeEdit.IconFile.set -> void
+Kiln.GameNodeEdit.Icon.get -> System.Guid?
+Kiln.GameNodeEdit.Icon.set -> void
+Kiln.GameNodeEditInfo
+Kiln.GameNodeEditInfo.<Clone>$() -> Kiln.GameNodeEditInfo!
+Kiln.GameNodeEditInfo.Deconstruct(out uint Node, out string! Owner, out string! Source, out string! State, out string? Error, out System.Collections.Generic.IReadOnlyList<string!>! Notes, out bool Hidden) -> void
+Kiln.GameNodeEditInfo.DisplayName.get -> string!
+Kiln.GameNodeEditInfo.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.GameNodeEditInfo.Equals(Kiln.GameNodeEditInfo? other) -> bool
+Kiln.GameNodeEditInfo.Error.get -> string?
+Kiln.GameNodeEditInfo.Error.init -> void
+Kiln.GameNodeEditInfo.GameNodeEditInfo(uint Node, string! Owner, string! Source, string! State, string? Error, System.Collections.Generic.IReadOnlyList<string!>! Notes, bool Hidden) -> void
+Kiln.GameNodeEditInfo.Hidden.get -> bool
+Kiln.GameNodeEditInfo.Hidden.init -> void
+Kiln.GameNodeEditInfo.Node.get -> uint
+Kiln.GameNodeEditInfo.Node.init -> void
+Kiln.GameNodeEditInfo.Notes.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kiln.GameNodeEditInfo.Notes.init -> void
+Kiln.GameNodeEditInfo.Owner.get -> string!
+Kiln.GameNodeEditInfo.Owner.init -> void
+Kiln.GameNodeEditInfo.Source.get -> string!
+Kiln.GameNodeEditInfo.Source.init -> void
+Kiln.GameNodeEditInfo.State.get -> string!
+Kiln.GameNodeEditInfo.State.init -> void
+Kiln.GameNodeEdit.Like.get -> Kiln.GameNodeRef?
+Kiln.GameNodeEdit.Like.set -> void
+Kiln.GameNodeEdit.Links.get -> System.Collections.Generic.IReadOnlyList<Kiln.GameNodeRef>?
+Kiln.GameNodeEdit.Links.set -> void
+Kiln.GameNodeEdit.MaxLevel.get -> int?
+Kiln.GameNodeEdit.MaxLevel.set -> void
+Kiln.GameNodeEdit.Move.get -> (float X, float Y)?
+Kiln.GameNodeEdit.Move.set -> void
+Kiln.GameNodeEdit.Node.get -> uint
+Kiln.GameNodeEdit.Node.set -> void
+Kiln.GameNodeEdit.Position.get -> (float X, float Y)?
+Kiln.GameNodeEdit.Position.set -> void
+Kiln.GameNodeEdit.Program.get -> System.Guid?
+Kiln.GameNodeEdit.Program.set -> void
+Kiln.GameNodeEdit.References.get -> System.Collections.Generic.IReadOnlyDictionary<uint, System.Guid>?
+Kiln.GameNodeEdit.References.set -> void
+Kiln.GameNodeEdit.RemoveLinks.get -> System.Collections.Generic.IReadOnlyList<Kiln.GameNodeRef>?
+Kiln.GameNodeEdit.RemoveLinks.set -> void
+Kiln.GameNodeEdit.Scales.get -> System.Collections.Generic.IReadOnlyDictionary<uint, double>?
+Kiln.GameNodeEdit.Scales.set -> void
+Kiln.GameNodeEdit.SetAttribute(System.Guid attribute, double amount) -> Kiln.GameNodeEdit!
+Kiln.GameNodeEdit.Texts.get -> System.Collections.Generic.IReadOnlyDictionary<string!, (string! Name, string! Description, string? PerLevel)>?
+Kiln.GameNodeEdit.Texts.set -> void
+Kiln.GameNodeEdit.Type.get -> string?
+Kiln.GameNodeEdit.Type.set -> void
+Kiln.GameNodeEdit.UnlocksAbility.get -> System.Guid?
+Kiln.GameNodeEdit.UnlocksAbility.set -> void
+Kiln.GameNodeRef
+Kiln.GameNodeRef.Deconstruct(out string! Value) -> void
+Kiln.GameNodeRef.DisplayName.get -> string!
+Kiln.GameNodeRef.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.GameNodeRef.Equals(Kiln.GameNodeRef other) -> bool
+Kiln.GameNodeRef.GameNodeRef(string! Value) -> void
+Kiln.GameNodeRef.GameNodeRef() -> void
+Kiln.GameNodeRef.Id.get -> uint?
+Kiln.GameNodeRef.Value.get -> string!
+Kiln.GameNodeRef.Value.init -> void
+override Kiln.GameNodeEditInfo.Equals(object? obj) -> bool
+override Kiln.GameNodeEditInfo.GetHashCode() -> int
+override Kiln.GameNodeEditInfo.ToString() -> string!
+~override Kiln.GameNodeRef.Equals(object obj) -> bool
+override Kiln.GameNodeRef.GetHashCode() -> int
+override Kiln.GameNodeRef.ToString() -> string!
+static Kiln.GameNodeEditInfo.operator !=(Kiln.GameNodeEditInfo? left, Kiln.GameNodeEditInfo? right) -> bool
+static Kiln.GameNodeEditInfo.operator ==(Kiln.GameNodeEditInfo? left, Kiln.GameNodeEditInfo? right) -> bool
+static Kiln.GameNodeRef.implicit operator Kiln.GameNodeRef(string! value) -> Kiln.GameNodeRef
+static Kiln.GameNodeRef.implicit operator Kiln.GameNodeRef(System.Guid guid) -> Kiln.GameNodeRef
+static Kiln.GameNodeRef.implicit operator Kiln.GameNodeRef(uint id) -> Kiln.GameNodeRef
+static Kiln.GameNodeRef.operator !=(Kiln.GameNodeRef left, Kiln.GameNodeRef right) -> bool
+static Kiln.GameNodeRef.operator ==(Kiln.GameNodeRef left, Kiln.GameNodeRef right) -> bool
+static Kiln.GameTree.Edit(params Kiln.GameNodeEdit![]! edits) -> System.Collections.Generic.IReadOnlyList<Kiln.GameNodeEditInfo!>!
+static Kiln.GameTree.Edits.get -> System.Collections.Generic.IReadOnlyList<Kiln.GameNodeEditInfo!>!
+static Kiln.GameTree.Edit(uint node, System.Action<Kiln.GameNodeEdit!>! change) -> Kiln.GameNodeEditInfo!
+static Kiln.GameTree.Hide(params uint[]! nodes) -> System.Collections.Generic.IReadOnlyList<Kiln.GameNodeEditInfo!>!
+[KILNX001]Kiln.GameTreeSimOp.Repair = 7 -> Kiln.GameTreeSimOp

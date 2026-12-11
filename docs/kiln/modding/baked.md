@@ -14,7 +14,7 @@ defines into the mod. The first start then has it too, on the server and on ever
 | Kind | Defined in code with | Baked into the mod as | Read at start by |
 |---|---|---|---|
 | Quests, quest NPCs, dialogues shown by the game | `Quests.Define`, `Quests.DefineNpc`, `QuestBlock` and `DialogueBlock` in C# | `quests/generated/<id>.json` | kiln.quests' start-up build ([quests.md](quests.md)) |
-| Nodes in the game's skill tree | `GameTree.Define` / `GameTree.DefineJson` | `skills/<id>.generated.json` (`"gameTree"`) | kiln.skills ([../services/skills.md](../services/skills.md), part A) |
+| Nodes in the game's skill tree, and edits of its own nodes (since 0.2.0-dev.32.37) | `GameTree.Define` / `GameTree.DefineJson`, `GameTree.Edit` / `Hide` | `skills/<id>.generated.json` (`"gameTree"`: `"nodes"`, `"edits"`) | kiln.skills ([../services/skills.md](../services/skills.md), part A) |
 | VFX and materials | `Blocks.Define(name, VfxBlock)` / `MaterialBlock` | `blocks/generated/<id>.json` | kiln.vfx ([vfx.md](vfx.md), [materials.md](materials.md)) |
 | World-table blocks (explicit opt-in) | C# building/terrain materials, tweaks, blueprints, crafting props and material pools, with `KilnBakeWorldTables=true` | `blocks.tables.json` | kiln.worldtables ([../services/worldtables.md](../services/worldtables.md)) |
 | World programs | nothing to bake: they are declared in `kiln.programs.json`, which the SDK already copies | | kiln.world ([ecs-programs.md](ecs-programs.md)) |

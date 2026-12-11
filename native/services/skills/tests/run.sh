@@ -3,7 +3,8 @@
 # players' records every step, the entity-map walk only when the entity count moved or now and then), against a fake
 # world: the same set as a walk every step would give, and how many walks it takes; game_request.h, where
 # GameTree.GameRequest writes on each build (from its reflection). No game; client_view.cpp's own test runs under Wine.
-# The tree builder has its own host test: tools/kfc/tests/test_skilltree_slots.py.
+# The tree builder's host tests run here too (tree_links_test.sh, tree_edit_test.sh: made-up trees); on the game's own resource:
+# tools/kfc/tests/test_skilltree_slots.py and test_skilltree_edits.py.
 #   native/services/skills/tests/run.sh
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,6 +14,9 @@ mkdir -p "$out"
 KILN_OUT="$KILN_OUT" bash "$here/login_diagnostic_test.sh"
 # Kiln's own unlock pays what the game's unlock pays under PlayerRules.SkillCost (cost_unlock, 0.2.0-dev.32.11)
 KILN_OUT="$KILN_OUT" bash "$here/unlock_cost_test.sh"
+# links between game nodes (G6b) and kiln#236's edits of game nodes, mod sections, the save repair and the layout checks
+KILN_OUT="$KILN_OUT" bash "$here/tree_links_test.sh"
+KILN_OUT="$KILN_OUT" bash "$here/tree_edit_test.sh"
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined \
   -I"$here/.." -I"$here/../../../core/abi" "$here/test_player_scan.cpp" -o "$out/test_player_scan"
 # what skill unlocks cost under a factor (cost_ledger.h, PlayerRules.SkillCost, 0.2.0-dev.31.33)

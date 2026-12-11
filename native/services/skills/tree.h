@@ -4,7 +4,9 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "kiln_api.h"
@@ -29,6 +31,15 @@ constexpr size_t kBlobArrays[5] = {ui, cfg_simple, cfg_scaled, in, out};
 
 // keen::SkillNodeType / keen::ClassType
 enum : uint8_t { kRoot = 0, kAttribute = 1, kActive = 2, kPassive = 3 };
+
+// Config payloads (BlobVariant<ImpactConfig>, docs/re/abilities.md): the config id at +0x24, the value at +0x4c. Number kinds
+// (Float, Sint32, Uint32, Bool: size 0x50) and the GUID kinds kiln.skills writes (size 0x5c, a 16-byte GUID at +0x4c, .NET byte
+// order): AttributeReference (the attribute nodes' 0x36f0ee47) and BuffType/TemplateReference.
+constexpr uint32_t kCfgAttributeRef = 0xffdb7ac7u, kCfgTemplateRef = 0x893d42c6u;
+// The game's attribute-node program (937e39f4-4863-490c-96a4-b7b9b385d0ed: applyAttributeValue(Attribute := 0x36f0ee47,
+// Value := 0x0a0c87e7)) and its two configs: the shorthand "attribute" / "amount" (TalentAttributes in Kiln.Skills).
+constexpr uint32_t kConfigAttribute = 0x36f0ee47u, kConfigAmount = 0x0a0c87e7u;
+extern const uint8_t kAttributeProgram[16];
 
 struct NodeDef {
     uint8_t guid[16] = {};
@@ -55,6 +66,14 @@ struct NodeDef {
     json texts;              // {"en": {"name", "description", "perLevel"}, ...} or null
     bool has_ability = false;
     uint8_t ability[16] = {};
+    // kiln#236: GUID configs ({"0x<configId>": "<guid>"}, e.g. an attribute node's AttributeReference 0x36f0ee47)
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> refs;
+    // kiln#236: "attribute" (GUID) without "like" / "program": the effect is the game's attribute-node program with that
+    // attribute (refs 0x36f0ee47) and "amount" (configs 0x0a0c87e7), copied from a game node that has both
+    bool attribute_effect = false;
+    // kiln#236: a mod section's start: needs no link (Kiln's Reachable answers for it as the game does for a root). Always a
+    // shadow node, so it needs the shadow table; never a Root in the resource (the game's root walk has no index bound).
+    bool entry = false;
 };
 
 enum DefState { kDefined = 0, kInTree = 1, kError = 2, kOrphaned = 3, kPending = 4 };
@@ -86,6 +105,45 @@ struct LinkDef {
     std::string error;
 };
 
+// kiln#236: an edit of a node of the game's own tree, in place (skills/*.json "gameTree": {"edits": [...]}, GameTree.Edit). Every
+// field is optional; edits of one node from several mods apply in mod-id order (then definition order), a later one's field
+// winning. The node's bytes are changed in Kiln's copy of the node array; the game's own bytes never change.
+struct EditDef {
+    uint32_t node = 0;  // the game node's id
+    bool has_pos = false, has_move = false;
+    float x = 0, y = 0, dx = 0, dy = 0;  // "position": absolute; "move": by
+    int cost = -1, max_level = -1, type = -1, cls = -1;
+    std::string like;  // the effect (program, configs, tooltip values, icon, texts) of another node
+    bool has_program = false;
+    uint8_t program[16] = {};
+    std::vector<std::pair<uint32_t, double>> configs, scales;
+    std::vector<std::pair<uint32_t, std::vector<uint8_t>>> refs;
+    bool attribute_effect = false;
+    json texts;  // own texts (or null)
+    bool has_icon = false;
+    uint8_t icon[16] = {};
+    std::string icon_file;  // resolved by the service (kiln.assets); then has_icon/icon are set
+    int ability = -1;       // -1 unchanged, 0 none, 1 `ability_guid`
+    uint8_t ability_guid[16] = {};
+    bool has_links = false;  // "links": the node's game links become exactly these (from each of them to the node)
+    std::vector<std::string> links, add_links, remove_links;
+    int hidden = -1;  // -1 unchanged, 1 hidden (left out of the tree), 0 shown again (a later mod's edit)
+    // the service's
+    KilnOwner owner = 0;
+    std::string owner_id;
+    std::string source;
+    size_t seq = 0;  // definition order (the order edits of one mod apply in)
+    int state = 0;   // DefState
+    std::string error;
+    std::vector<std::string> notes;  // fields refused, and fields another mod's later edit replaced
+    uint32_t tag[3] = {};            // LocaTagIds of its texts when they are the node's (in-tree)
+};
+
+// Parses one edit object. why = the reason when false.
+bool parse_edit(const json& j, EditDef* d, std::string* why);
+// The GUID an edit of game node `node` uses for its own text tags and icon (deterministic: every process agrees).
+void edit_guid(uint32_t node, uint8_t out[16]);
+
 // A node past the game's caps (index >= 256, or no level slot left): what the shadow hooks need to answer for it.
 struct ShadowNode {
     uint32_t id = 0;
@@ -96,11 +154,27 @@ struct ShadowNode {
     std::vector<uint32_t> to;                     // outgoing link targets: unlocked -> reachable
 };
 
+// kiln#236: a native node of the built tree as the game's join check sees it (save_repair.h): its links' other ends.
+struct RepairNode {
+    uint32_t id = 0;
+    uint8_t type = 0, max_level = 0;
+    std::vector<uint32_t> links;
+};
+
 struct Built {
     std::vector<uint8_t> bytes;
     std::vector<ShadowNode> shadow;
     uint32_t vanilla_nodes = 0, vanilla_links = 0, level_max = 0;
     uint32_t nodes = 0, links = 0, added_nodes = 0, added_links = 0, free_levels = 0, shadow_nodes = 0;
+    // kiln#236: edits of game nodes
+    uint32_t edited_nodes = 0, hidden_nodes = 0, removed_links = 0;
+    std::set<uint32_t> edited;                  // game nodes an edit changed (hidden ones too)
+    std::vector<std::pair<uint32_t, json>> edit_texts;  // node id -> the texts its edits give it (their tags: edit_guid)
+    // the tree has edits that can make a saved tree invalid (hidden nodes, links taken away, maxLevel or type changed). The login
+    // guard repairs every joining character's list against `graph` (the native nodes of `bytes`) before the game's check, edits or
+    // not: a save made under edits that are gone (a mod removed) is repaired the same way.
+    bool repair = false;
+    std::vector<RepairNode> graph;
     std::vector<std::string> problems;  // warnings and per-definition errors (also set on the defs)
     bool ok = false;                     // the vanilla resource parsed
 };
@@ -117,14 +191,31 @@ void icon_guid(const uint8_t guid[16], uint8_t out[16]);
 // nodes (index >= 256, up to kMaxNodes); without them such definitions are refused.
 constexpr uint32_t kMaxNodes = 4096;
 // links (optional): the link definitions (state kDefined / kInTree; each gets its state and error).
+// edits (optional, kiln#236): edits of game nodes (state kDefined / kInTree; each gets its state, error and notes).
 Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_copy = false, bool texts_ok = true,
-            bool shadow_ok = false, const std::vector<LinkDef*>* links = nullptr);
+            bool shadow_ok = false, const std::vector<LinkDef*>* links = nullptr, const std::vector<EditDef*>* edits = nullptr);
 
-// Parses `n` back and compares it with the game's `v`: every game node's fields and sub-arrays, every game link, and
-// the added nodes' sub-arrays and links. JSON {"ok", "nodes", "links", "added", "problems": [...]}.
-json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen);
+// Parses `n` back and compares it with the game's `v`: every game node's fields and sub-arrays (by id), every game link, and
+// the added nodes' sub-arrays and links. `edited` (kiln#236, Built::edited): game nodes an edit changed or hid, whose fields,
+// presence and links may differ. JSON {"ok", "nodes", "links", "added", "problems": [...]}.
+json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen, const std::set<uint32_t>* edited = nullptr);
 
 // Summary of a resource: {"nodes", "links", "levelMax", "ids": [...]} (for logs and tests).
 json summary(const uint8_t* p, size_t len);
+
+// kiln#236: the nodes of a resource as the game's join check walks them (save_repair.h): every node but the `shadow` ones (Kiln
+// answers for those), with its links' other ends (outgoing, then incoming, as the game's walk). Empty when `p` does not parse.
+std::vector<RepairNode> native_graph(const uint8_t* p, size_t len, const std::set<uint32_t>* shadow = nullptr);
+
+// kiln#236: what a world's unlock masks and level bytes depend on: every node's id in index order with its maxLevel and levelIndex
+// (shadow nodes by id only: their state is Kiln's). A Kiln client and its server must agree (the net handshake's
+// "kiln.skilltree"). FNV-1a 64 as 16 hex digits; "" when `p` does not parse.
+std::string layout_digest(const uint8_t* p, size_t len, const std::set<uint32_t>* shadow = nullptr);
+
+// kiln#236: why a client without Kiln (its own copy of the game's tree `v`) would read the server's masks and level bytes of `n`
+// on other nodes: a native node at another index than the game's (a hidden node before it), a native node past the game's, or a
+// level slot of the game's that another node uses now. "" when it reads them right (edits that keep the indices: places, costs,
+// links, effects, texts). Shadow nodes have no mask bit and do not count.
+std::string vanilla_mismatch(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen, const std::set<uint32_t>* shadow = nullptr);
 
 }  // namespace kiln::skills

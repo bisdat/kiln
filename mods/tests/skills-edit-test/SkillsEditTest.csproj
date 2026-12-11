@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- kiln#236 lab test (PASS/FAIL lines in kiln.log), player-free: skills/edit.json edits the game's own nodes (the issue's
+       example: 0x81d8b64f moved, re-linked, given levels and a new cost; 0xbb3cba58 hidden; 0xcfa5985b raising Strength) and
+       starts a mod section (an entry node); the code checks them through the game's own lookups and join-check functions.
+       Build into $KILN_OUT/mods/skills-edit-test. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <AssemblyName>SkillsEditTest</AssemblyName>
+    <!-- GameTree.Simulate is a lab member ([Experimental("KILNX001")]). -->
+    <NoWarn>$(NoWarn);KILNX001</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../managed/Kiln.Api/Kiln.Api.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../../managed/services/Kiln.Skills/Kiln.Skills.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../../managed/services/Kiln.Spawn/Kiln.Spawn.csproj" Private="false" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../../managed/services/Kiln.Client/Kiln.Client.csproj" Private="false" ExcludeAssets="runtime" />
+    <None Include="kiln.mod.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="skills/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="skills" />
+  </ItemGroup>
+</Project>

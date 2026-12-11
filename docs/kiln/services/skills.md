@@ -6,7 +6,10 @@ Two ways for a mod to add talents:
   them, and the game runs their effects. New nodes and links go into the game's `SkillTreeResource`, with texts per
   language, icons, effects (the program and config values of an existing node, Kiln programs, buffs and perks through
   kiln.gamedata) and ability unlocks. The game caps its tree at **256 nodes and 100 level slots**. Nodes past that are
-  **shadow nodes**: Kiln keeps their unlock state and hooks the game's skill functions to read it.
+  **shadow nodes**: Kiln keeps their unlock state and hooks the game's skill functions to read it. Since 0.2.0-dev.32.37
+  (kiln#236) a mod also **edits the game's own nodes in place** (moves, re-links, re-costs, gives levels or another effect,
+  hides them; [below](#editing-the-games-own-nodes-since-020-dev3237)) and can start **a section of its own** on the same
+  SKILLS page ([entry nodes](#a-mod-section-on-the-skills-page-entry-nodes-since-020-dev3237)).
 - **B. Kiln talent trees.** A whole new tree that doesn't touch the game's: nodes on a grid, links, costs, levels,
   icons, texts and effects (attributes, buffs, game-node effects, programs, abilities, code). Its points are its own
   or a share of the game's. Kiln keeps each character's unlocks in its carried data (they follow the character between
@@ -67,8 +70,12 @@ kiln-skills.dll reads these files natively at boot, for every mod in the load or
 | `texts` | per language `{name, description, perLevel}`; also `displayName` / `description` for every language. Kiln hands them to the game's loca through kiln.content (`kc_nc_set_texts`); without it, the like node's texts show |
 | `icon` / `iconFile` | a UiTexture GUID (e.g. an icon your `assets/assets.json` registers), or a PNG relative to the mod folder (kiln.assets serves it on clients). An icon that the UI cache doesn't serve when the tree is built falls back to the like node's: the cache stops the game on an unknown key |
 | `unlocksAbility` | the `Ability_*` item GUID the node unlocks (`activeSkillUnlockRef`; its ItemId follows) |
+| `refs` | `{"0x<configId>": "<GUID>"}`: GUID configs of the effect (since 0.2.0-dev.32.37): an attribute node's AttributeReference `0x36f0ee47` (which attribute it raises), a BuffType or template reference (`0x893d42c6` kinds) |
+| `attribute` / `amount` | shorthands (since 0.2.0-dev.32.37): `attribute` is `refs` `0x36f0ee47` (Strength, Constitution, Intelligence, Spirit, Dexterity, Endurance by name, any other attribute by its GUID); `amount` is `configs` `0x0a0c87e7`. Without `like` or `program`, `attribute` makes the node an attribute node: the game's attribute-node program `937e39f4` (its effect copied from a game node that has both configs) |
+| `entry` | `true`: a mod section's start (since 0.2.0-dev.32.37): the node needs no link. See [entry nodes](#a-mod-section-on-the-skills-page-entry-nodes-since-020-dev3237) |
 
-Kiln's code way is `GameTree.Define(new GameNodeDefinition { ... })` (same fields), or `GameTree.DefineJson(json)`.
+Kiln's code way is `GameTree.Define(new GameNodeDefinition { ... })` (same fields: `References`, `Attribute`, `Amount`,
+`Entry`), or `GameTree.DefineJson(json)`.
 
 New config values that the like node doesn't have (e.g. a `BuffType` pointing at a kiln.gamedata buff clone) go
 through kiln.gamedata's `skills` section on the new node's `0x` id. Its registry reads the expanded resource.
@@ -82,6 +89,165 @@ between two game nodes (`skills.links` of a game node, at the start) is a link d
 false, "links": [{"from": "0x<id>", "to": "0x<id>"}]}`: one more link record, in `from`'s outgoing and `to`'s incoming list; a
 document's links replace its owner's earlier ones; a pair linked already stays as it is), built into the tree the next world
 reads. A link the registry takes away is no definition: the registry writes both nodes' lists in the world's tree.
+
+### Editing the game's own nodes (since 0.2.0-dev.32.37)
+kiln#236 (cykel-far's Spellblade rework): re-lay out a whole branch of the game's tree and keep the game's own drawing,
+unlock, refund and save. An edit changes a node of the game's tree **in Kiln's copy of the resource**, the same expanded
+`SkillTreeResource` the nodes above go into: the game's own bytes never change, and every world (and every Kiln client)
+builds its tree from the edited copy, so the SKILLS page draws the node where the edit put it, with its new links, cost,
+levels, texts and icon, and draws no hidden node and no removed link.
+
+```json
+{ "format": 1,
+  "gameTree": {
+    "edits": [
+      { "node": "0x81d8b64f", "position": [3047, 4256], "links": ["0xd9c5f716"], "maxLevel": 3, "cost": 2 },
+      { "node": "0xcfa5985b", "attribute": "Strength", "amount": 2, "displayName": "Spellblade Edge", "description": "+2 Strength." },
+      { "node": "0xbb3cba58", "hidden": true } ] } }
+```
+```csharp
+GameTree.Edit(0x81d8b64f, n => { n.Position = (3047, 4256); n.Links = [0xd9c5f716]; n.MaxLevel = 3; n.Cost = 2; });
+GameTree.Edit(new GameNodeEdit(0xcfa5985b) { Texts = ... }.SetAttribute(TalentAttributes.Strength, 2));
+GameTree.Hide(0xbb3cba58);
+foreach (var e in GameTree.Edits) Log.Info($"{e.DisplayName} 0x{e.Node:x8}: {e.State} {e.Error}");
+```
+
+| Field (C# `GameNodeEdit`) | What |
+|---|---|
+| `node` (`Node`) | the game node's `"0x<id>"`. A node a mod adds changes through its own definition (refused here) |
+| `position` / `move` (`Position`, `Move`) | its new place in tree units, or moved by `[dx, dy]` (after other mods' moves). Kiln nodes placed `near` it follow |
+| `cost` (`Cost`) | skill points, 0..65535 (per level for a node with levels) |
+| `maxLevel` (`MaxLevel`) | 0 = one unlock, 1..7 = levels. A node that gets levels takes one of the game's 100 level slots: after the game's unused ones, the slots that hidden nodes and nodes edited to 0 freed. None left: the field is refused (a note), the rest applies |
+| `type` / `class` (`Type`, `Class`) | as in a node definition; never `Root` (the game never stores a root in a character's list, so a taken one fails its join check) |
+| `like` (`Like`) | another node's effect: its program, configs, tooltip values, icon and (without `texts`) texts. Type, class, cost and levels stay this node's |
+| `program`, `configs`, `scales`, `refs` | the effect's program, number configs, scale factors, GUID configs (of the node's own effect, or of `like`'s) |
+| `attribute` / `amount` (`Attribute`, `Amount`, `SetAttribute(Guid, amount)`) | as in a definition above: which attribute it raises and by how much. A node without the attribute configs gets the attribute program |
+| `texts` / `displayName` / `description` / `perLevel` (`Texts`) | its own texts, through kiln.content as for added nodes (tags derived from the node id) |
+| `icon` / `iconFile` (`Icon`, `IconFile`) | a UiTexture GUID or a PNG (a data file's: relative to the mod folder) |
+| `unlocksAbility` (`UnlocksAbility`) | the ability item it unlocks; `null` (`Guid.Empty`): none |
+| `links` (`Links`) | its links in the game's tree become exactly these, each linked to the node (`[]`: all cut). A Kiln node that names it in its own `from` / `to` stays linked |
+| `addLinks` / `removeLinks` (`AddLinks`, `RemoveLinks`) | links to add (a pair linked already, either way, stays as it is) or to take away (either way). A link may name a Kiln node, shadow nodes too: a link that touches a shadow node goes only into that node's own lists, as for added nodes |
+| `hidden` (`Hidden`) | `true`: the node leaves the tree (its links go with it; the indices after it close up, all native ones stay below 256, and the game's native node slots grow by one). `false`: shown again (a later mod undoing an earlier one's hide) |
+
+- **Several mods.** Edits of one node apply in mod-id order, then in the order each mod made them; a later edit's field
+  wins and kiln.log names both mods (`node 0x...: cost of alpha's edit is replaced by beta's (mods apply in id order)`).
+  Link operations go one mod after another in the same order; within one mod they do not depend on the order it made its
+  edits in (a client runs a mod's code in its own order, a dedicated server reads the same edits back from its cache): first
+  every `links` cuts its node's links, then every `removeLinks` goes, then the links of every `links` and `addLinks` go in, by
+  node id. So a mod's own new link is never cut by another edit of the same mod, and every process builds the same links; a
+  later mod's `links` still cuts an earlier mod's link. A mod's later code edit of a node replaces its earlier one.
+- **One place per node.** A node a mod's own `skills/*.json` (or its boot definitions, or its baked
+  `skills/<mod>.generated.json`) edits is that file's: a code edit of the same node by the same mod is refused with the reason
+  (a dedicated server reads its files before its cache of code edits, so both sides build the same tree). Put the whole edit of
+  a node in one place.
+- **When.** As for added nodes (["When it takes effect"](#when-it-takes-effect)): the next world reads them. A dedicated
+  server reads its tree before managed mods load, so put edits into `skills/*.json`; a code edit is cached
+  (`kiln/data/skills/defined/<mod>.json`, `"edits"`) and in from the next start, and Kiln.Sdk's bake writes them into
+  `skills/<mod>.generated.json` (`gameTree.edits`), in from the first. The cache is the last run's code (a mod's first code
+  definition in a run starts its cache again) and names the mod's version: a cache of another version is not read.
+- **Clients.** A Kiln client builds the same edited tree from the same definitions, so its SKILLS page and its unlock masks
+  agree with the server's. Both sides send the layout of their tree in the join handshake (`kiln.skilltree`: every node's id by
+  index with its levels, `GameTree.Resource(3, out check)`'s `"layout"`), and the server refuses a Kiln client whose tree is
+  another ("This server's skill tree doesn't match your game's ..."), as it does for building materials: a node hidden or added
+  on one side only (a mod's code edit that a dedicated server takes in from its next start, a shadow table only one side has)
+  would put every unlock after it on another node. A client without Kiln has the game's own tree: the server lets it in only
+  while its tree keeps the game's indices and level slots, whatever the mods' manifests say (kiln.log `game tree: clients
+  without Kiln are refused (index 12 is node 0x..., the game's 0x... (a game node before it is hidden))`). Hidden nodes, native
+  nodes a mod adds and a game level slot that another node uses now refuse it; edits that keep the indices (position, cost,
+  links, effect, texts) and mod sections (shadow nodes have no mask bit) let it in: its screen shows the game's tree, and the
+  server decides. `modSync: off` lets everyone in (the log says so).
+- **Saves stay valid** (the repair at the join, [below](#saved-unlocks-of-nodes-that-are-gone-login-guard)): a saved level
+  above an edited `maxLevel` is cut to it, and a saved node no root reaches any more (a hidden node on its path, a link
+  taken away) is taken out; their points come back and the rest of the tree stays. The login guard repairs against whatever
+  tree the worlds load, edited or the game's own, so **removing the mod** is the same case the other way: a level above the
+  game's maxLevel is cut back, a node that only the mod's links reached is taken out, the rest stays (not the game's free reset
+  of the whole tree). A **cost raise** stays the game's own case: a character whose nodes now cost more than their points gets
+  the game's free reset of the whole tree at the next join (their points come back), as with the skills registry's `cost`.
+  Kiln does not grant the difference: a save keeps no price, so a level taken before the raise and one taken after it look the
+  same, and only a record of what each level was paid (Kiln.Rules' skill-cost record, per character) could tell them apart; see
+  ["Open"](#kiln236-open) below.
+- **A hidden node's id** is safe wherever the game still names it (an item sequence's `requiredSkill`, a buff, the camera):
+  the game's IsUnlocked (server 27094742 `0x95e180`), NodeById (`0x956510`) and Reachable (`0x931210`) answer false for an
+  id the tree does not have, and Reachable skips a link whose other end is gone (static read). So an ability gated on a
+  hidden node is simply never unlocked.
+- **The effect** is read when the node's impact starts (an unlock, a join), as for the registry's `amount`.
+- `GameTree.Edits` lists every edit with its state (`defined`, `pending`, `in-tree`, `orphaned`, `error`) and `Notes` (a link
+  with an unknown node, a level slot short, a field another mod replaced); kiln.log has the same, plus `<why>: N game
+  node(s) edited by mods (K hidden, L game link(s) taken away); the login guard repairs saved trees by the game's own rules`.
+- The round-trip check (`GameTree.Resource(0, out check)`) knows which nodes were edited: their fields may differ, a hidden
+  one may be missing, and a game link may be gone only when an edit touched one of its nodes.
+- **Lab** (`mods/tests/skills-edit-test`, server 27235125, 21 PASS, 0 FAIL; again 21/0 on a second start with its cache of code
+  edits): the issue's example, a hidden node, an attribute edit and a two-node section from `skills/edit.json`; the layout the
+  handshake compares and the rule for clients without Kiln (kiln.log `game tree: clients without Kiln are refused (index 66 is node
+  0xa3ffbe6e, the game's 0xbb3cba58 (a game node before it is hidden))`); a code edit of a node the mod's file edits refused, one
+  made after the world read its tree waiting (and cached with the mod's version, the refused one not). kiln.log: "first world: 8 game node(s) edited by mods (1 hidden, 4 game
+  link(s) taken away)", "the server world's skill tree loaded 244 nodes and 310 links (expected 244 / 310, Kiln's resource)";
+  the game's NodeById reads `0x81d8b64f` at (3047, 4256), cost 2, 3 levels at levelIndex 91; a save from before the edits
+  (`0x81d8b64f`, `0xab7d6537`, the hidden `0xbb3cba58`) fails the game's own SkillUiRebuild, then its TreeConnected after the
+  strip, and passes all three after Kiln's repair (`GameTree.Simulate`'s `Repair` step); the game's Reachable says yes for the
+  section's entry node with nothing unlocked and no for the node behind it; the game's own unlock takes `0x81d8b64f` through its
+  new link with `0xd9c5f716`, then a second level.
+- Not yet seen in a real game: the edited SKILLS page on a client (no client in a lab). Host tests:
+  `native/services/skills/tests/tree_edit_test.sh` (a made-up tree), and on the client's own resource
+  `KILN_GAME=<client copy> python3 -m unittest discover -s tools/kfc/tests -p 'test_skilltree_*.py'` (the issue's own
+  example read back by kfc's reflection decoder; a save from before the edit repaired, not reset).
+
+### A mod section on the SKILLS page: entry nodes (since 0.2.0-dev.32.37)
+kiln#236 asked for a mod's own tree as a tab of the game's SKILLS page. A real tab needs parts of the game's UI that Kiln has
+not captured (["Open"](#kiln236-open) says which); until it does, a mod's tree is **a section of the same page**: its own
+region of the canvas (e.g. beside the game's tree), started by an **entry node**, drawn by the game, paid with the game's
+skill points, unlearned one rank at a time ("Modify Skill Tree", F) and reset at the Flame Altar like the game's own nodes,
+and saved with the character.
+
+```json
+{ "guid": "0b9f6f5e-2d4f-4a43-9a43-6d3f2f8e1a01", "name": "sb_start", "entry": true, "position": [7000, 4300], "cost": 1,
+  "like": "0xcfa5985b", "texts": { "en": { "name": "Spellblade", "description": "Start of the Spellblade path." } } },
+{ "guid": "1c0e7a6f-3e50-4b54-ab54-7e4030f92b12", "name": "sb_edge", "from": ["sb_start"], "cost": 2, "maxLevel": 3,
+  "attribute": "Strength", "amount": 1 }
+```
+- An entry node needs no link: the player can take it as a node next to one of the game's roots. It and every node that
+  hangs only on it are **shadow nodes** (the game's own walkers never see them, as above), however many native slots are
+  free: up to 4096 nodes in all. Without the shadow table (an unknown build) such a section is refused with the reason.
+- It is never a `Root` in the resource: the game's join-check walk starts at every Root and has no bound on node indices
+  (server 27094742 `0x93f880`), so a root past index 255 would write past its masks.
+- A section may also hang on the game's tree (an `entry` node with `from`); then the shadow rules above decide which nodes
+  are native.
+- `SkillTreeCanvas.CenterOn("sb_start")` glides the page to the section: a mod's "go to my tree" button.
+
+### kiln#236: open
+What the issue asked that this release does not do, and what each would take:
+- **A real tab on the SKILLS page.** The page (`skills/TreePage`) draws the world's one `g38_skilltree::SkillTree`, made in
+  world setup from one resource (`0x926890(alloc, resource system, GUID)`), and every player has one `PlayerSkillsUi` (256
+  mask bits by index). A second tree in a tab needs, on a client: (1) the menu's tab list: the crafting screens' top bar is a
+  provider Kiln already draws its own entries in (`Tabs(u8 hud, List*)`, [game-ui.md](../../re/game-ui.md) "Entity screen
+  navigation", `Ui.OpenEntityScreenSession`), but the player's own menu (where SKILLS is) is not captured as a case of it;
+  (2) how the page picks its tree (the world's singleton, or a pointer in the page's state block that `SkillTreeCanvas`
+  already finds), so Kiln can hand it a second `SkillTree` built from a Kiln resource; (3) that tree's state and input: no
+  second `PlayerSkillsUi`, so the shadow table by id (as sections use now), and the server's `player_skilltree` taking the
+  second tree's ids from `UnlockSkillAction` the shadow way; (4) the Flame Altar's Reskill view, the altar's own UI. None of
+  it can be proven without a real client (labs have no UI). Ascension's "Paragon" tab patches the UI bundle of one game build.
+- **A cost raise over a character's points.** Kiln does not grant the difference: points are derived (spent = today's prices
+  of what is taken) and a save keeps `(id, level)` only, so a level taken before the raise and one taken after it look the same.
+  It takes a per-character record of what each level was paid (Kiln.Rules' skill-cost record, `cost_ledger.h`, does this for
+  `PlayerRules.SkillCost`): a row for every level of a raised node taken while the raise applies, the levels without one
+  taken at the old price at the first join after it (the difference as a discount), rows clamped to the price when the raise
+  ends; and the join check's total (`SkillPointsTotal`), which only the game's check and kiln.progression's program read today.
+  Until then the game's free reset of the whole tree (the points come back).
+- **`TalentEffect.GameNode` of a node that only unlocks an ability** (the double jump `0xffd5f940`: no program). The ability is
+  gated by the item sequence's `requiredSkill`, the game's IsUnlocked of that node, on the server and in the client's own
+  prediction, so it needs an IsUnlocked answer per player for a game node, sent to the player's client like the shadow table.
+  Until then: edit the game's node into the mod's section (move it, link it to the section) so the player takes the node itself.
+- **A Kiln `TalentTree` as a section.** `Requires` (empty: an entry node), `Cost`, `MaxLevel`, `Icon`, the texts and the
+  `Attribute`, `GameNode` and `Program` effects map onto a section directly; `Buff`, `Ability`, `Callback` and
+  `LevelledProgram` effects, `RequireAll`, `PointsSpentRequired`, `LevelRequired` and a tree's own points have nothing in the
+  game's tree. A bridge that drops them silently would surprise; define the section with `GameTree.Define` (an `entry` node
+  and `from` links) instead.
+- **The skills registry's `maxLevel` and links added after the start** stay read-only / `RestartRequired`. The mechanism is
+  here now (an edit at the start, the save repair), but mapping them needs the registry schema's `readOnly` and `applies`, its
+  generated code and a per-mod edit definition like the registry's links (`registry_skill_links_native`).
+- **Attributes by id.** `attribute` / `SetAttribute` take the attribute's GUID (its AttributeReference) or one of the six
+  primaries by name. With typed attribute ids (`AttributeId`, the attribute catalog) a `SetAttribute(AttributeId, amount)`
+  overload passes `AttributeId.Guid` (the game's GUID, or a stand-in with the same id), so the file format does not change.
 
 ### When it takes effect
 - Each world's `g38_skilltree::SkillTree` reads the resource **once**, in its loader. Kiln builds the expanded
@@ -278,17 +444,33 @@ test `tests/test_cost_ledger.cpp`). Kiln.Rules drives them; mods use `PlayerRule
 - kiln.skills hooks that check: it removes only the unknown ids. Their points come back (points are derived, never
   stored) and the rest of the tree stays. Records: `strips()`, `GameNodesRefundedEvent`, kiln.log "player entity N
   joined with K skill node(s) the tree does not know ...: removed".
+- **The repair** (since 0.2.0-dev.32.37): the guard then makes the list pass the game's own check against the tree the
+  worlds load, edited or the game's own (a hidden node, a link taken away, a `maxLevel` changed, or a mod with such edits
+  removed since the save), by the game's own rules (read on server 27094742, `save_repair.h`, host-tested): `LevelsValid` (`0x981600`) wants 1 <= level <=
+  maxLevel for every unlocked node with levels, so a level above it is cut to it; `TreeConnected` (`0x9815b0`, its walk
+  `0x93f880`) walks from every Root over each node's outgoing then incoming links (direction ignored), only into unlocked
+  nodes (a node with levels at level 1 or more, one without levels whenever listed), and every unlocked node must be
+  reached, so an unlocked node the walk does not reach is taken out. Nothing else changes. Recorded as the strip is
+  (`GameNodesRefundedEvent`: a cut level is its node with the levels taken back); kiln.log "player entity N joined with a
+  tree the game's join check would reset whole ...: ... are taken out so it passes". A list the game's check accepts is never
+  touched, so on a tree no mod edits only a save made under edits (or an admin's forced unlock, below) is.
 - On a vanilla server the game's own reset happens. Shadow nodes never reach the character file, so that only
   concerns native Kiln nodes.
 - A tree the game accepted stays. An admin's `/skill <player> unlock <node> force` can make one it won't accept: kiln.progression
-  says so in the result ("forced: this tree is not linked to a root, so the game resets it at this character's next join"). That
-  reset is correct: the tree is invalid by the game's rules, and vanilla would do the same. A forced path has to include
-  every link (one such tree left out the double jump node `0xffd5f940`, and `0x4475e8dd` hangs on it).
+  says so in the result ("forced: this tree is not linked to a root, so at this character's next join Kiln's login guard takes out
+  what no root reaches (without it the game resets the whole tree)"). Since 0.2.0-dev.32.37 the repair takes out only the
+  forced nodes no root reaches (before, the game reset the whole tree, as vanilla does). A forced path has to include every link
+  to stay (one such tree left out the double jump node `0xffd5f940`, and `0x4475e8dd` hangs on it). A forced tree over its points
+  is still the game's whole reset.
 
 ### What vanilla clients see
 They draw from their own 243-node tree. The screen ignores mask bits past its own count (its loop is bounded by
-the id-list count), but its points sum would read past its node array. So mods that add game-tree nodes declare
-`clients: "mod"` and servers refuse vanilla clients (the rule for content only Kiln clients can show).
+the id-list count), but its points sum would read past its node array, and a hidden node moves every index after it. So
+since 0.2.0-dev.32.37 the server refuses clients without Kiln by itself while its tree puts the game's nodes at other places
+(a native node a mod adds, a hidden game node, a game level slot another node uses; kiln.log `game tree: clients without Kiln
+are refused (...)`), whatever the mods' manifests say (`modSync: off` lets them in). Before, mods that add game-tree nodes had to
+declare `clients: "mod"`, and still should (their content needs Kiln on the client anyway). A tree whose edits keep the indices
+(places, costs, links, effects, texts) or whose mod sections are shadow nodes lets them in.
 
 ### On a joined client: the local player's tree
 `ClientSkills` (since 0.2.0-dev.31.13, mod API 0.2.22, `Kiln.Skills`; native `kiln.skills.client`,
@@ -604,6 +786,7 @@ code. Code may also call `Skills.LoadTrees()` (the calling mod's folder) or `Ski
 | `{"attribute": "Strength", "amount": n}` | the game's attribute-node program (`937e39f4`, the "+1 Strength" kind) with n × level on the player. Names: Strength, Constitution, Intelligence, Spirit, Dexterity, Endurance (`TalentAttributes`; matched in the lab per attribute component). Lab: "Strength 1 -> 3 (+2 from the talent)", back to 1 at lock |
 | `{"gameNode": "0x<id>"}` | a game node's effect for this player: its program with its own config values (`SkillIdComponent`), as the game runs it for its own unlocks; the node is not unlocked in the game's tree |
 | `{"program": "<guid>", "configs": {...}}` | any Impact program kept running on the player (root = the player) |
+| `{"gameNode": "0x<id>"}`, levels | since 0.2.0-dev.32.37 a game node with levels also gets the game's `Level {.., storage = {level, 99}}` component, with the talent's level (at most the node's last), so its scaled configs grow with it (as the game's own skill impacts and Kiln's shadow nodes); a node that only unlocks an ability has no program and runs nothing here |
 | C#: `TalentEffect.LevelledProgram(program, "0x<config id>")` | the same, with the node's level in that float config; it starts again when the level changes (what building blocks' talents use) |
 | `{"buff": "<GUID or clone name>", "refresh": s}` | a game buff or a kiln.gamedata buff clone (`buffs.add`), applied for refresh + 5 s and renewed every refresh. It ends within that time after a lock (Kiln can't take a game buff off early) |
 | `{"ability": "<id>"}` | a Kiln.Abilities ability only players with this node may cast (`AbilityCastEvent` canceled with "needs the talent ...") |
@@ -680,7 +863,9 @@ Skills.Lock / Respec / Grant(tree, h, points) / Points(tree, h) / State(tree, h)
 
 ## C (native plugins)
 `kiln_skills.h`:
-- `status`, `define(owner, json)`, `undefine_owner`, `definitions`;
+- `status`, `define(owner, json)` (`{"mod", "nodes", "links", "edits"}`; since 0.2.0-dev.32.37 `"edits"` and the report's
+  `"edits"`), `undefine_owner` (its edits too), `definitions` (nodes, and since 0.2.0-dev.32.37 one `{"edit": "0x<node>",
+  "owner", "source", "state", "error", "notes", "hidden"}` per edit);
 - `tree(flags)`: the server world's tree through the game's lookups;
 - `simulate`: the game's skill functions on a scratch list;
 - `strips`: login-guard records;

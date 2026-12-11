@@ -28,6 +28,9 @@
     <InternalsVisibleTo Include="Kiln.Blocks" />
     <InternalsVisibleTo Include="Kiln.Build" />
     <InternalsVisibleTo Include="Kiln.Replication" />
+    <!-- kiln#236: Kiln.Skills' skill-tree layout check in the handshake (NetHandshakeChecks) and its rule for clients without Kiln
+         (NetAdmission.Require) -->
+    <InternalsVisibleTo Include="Kiln.Skills" />
     <!-- Scripted peer identities for the kiln.repl.net recording fake. -->
     <InternalsVisibleTo Include="Kiln.TestKit" />
     <InternalsVisibleTo Include="AdmissionHoldTest" />

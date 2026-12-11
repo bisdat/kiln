@@ -67,7 +67,7 @@
           "constants": [
             "players/attr.level"
           ],
-          "at": "native/services/players/progression.cpp:1026-1050"
+          "at": "native/services/players/progression.cpp:1028-1052"
         }
       ],
       "evidence": [
@@ -194,7 +194,7 @@
             "players/attr.level",
             "players/attr.xp"
           ],
-          "at": "native/services/players/progression.cpp:1026-1050"
+          "at": "native/services/players/progression.cpp:1028-1052"
         }
       ],
       "api": [
@@ -202,7 +202,7 @@
       ],
       "evidence": [
         "native/services/players/kiln_progression.h:41",
-        "native/services/players/progression.cpp:1854-1898"
+        "native/services/players/progression.cpp:1856-1900"
       ],
       "confidence": "checked"
     },
@@ -588,7 +588,7 @@
             "players/attr.pending",
             "players/attr.need"
           ],
-          "at": "native/services/players/progression.cpp:1026-1050"
+          "at": "native/services/players/progression.cpp:1028-1052"
         }
       ],
       "api": [
@@ -596,8 +596,8 @@
         "Progression.SetLevel"
       ],
       "evidence": [
-        "native/services/players/progression.cpp:1854-1858",
-        "native/services/players/progression.cpp:1026-1050",
+        "native/services/players/progression.cpp:1856-1860",
+        "native/services/players/progression.cpp:1028-1052",
         "native/services/players/progression.cpp:740-785"
       ],
       "confidence": "checked"
@@ -634,7 +634,7 @@
         "Progression"
       ],
       "evidence": [
-        "native/services/players/progression.cpp:1877-1880",
+        "native/services/players/progression.cpp:1879-1882",
         "native/services/players/progression.cpp:281"
       ],
       "confidence": "checked"
@@ -764,7 +764,7 @@
         "Progression.SkillPoints"
       ],
       "evidence": [
-        "native/services/players/progression.cpp:1864-1876",
+        "native/services/players/progression.cpp:1866-1878",
         "native/services/players/progression.cpp:272"
       ],
       "confidence": "checked"
@@ -798,7 +798,7 @@
         "Progression.Skills"
       ],
       "evidence": [
-        "native/services/players/progression.cpp:1859-1863",
+        "native/services/players/progression.cpp:1861-1865",
         "native/services/players/progression.cpp:232"
       ],
       "confidence": "checked"
@@ -863,8 +863,8 @@
       "evidence": [
         "sigdb/symbols/server.d/progression.json:129-135",
         "sigdb/symbols/server.d/progression.json:300-308",
-        "native/services/players/progression.cpp:1328-1384",
-        "native/services/players/progression.cpp:2092-2095"
+        "native/services/players/progression.cpp:1330-1386",
+        "native/services/players/progression.cpp:2094-2097"
       ],
       "confidence": "checked",
       "note": "XPGainedEvent read by the host-only program kiln_players_xp_gained (kiln.world program_events); observe only"

@@ -237,7 +237,23 @@ public static partial class Skills
                 }
                 foreach (var gone in GameTree.TakeStrips())
                     if (Events.HasSubscribers<GameNodesRefundedEvent>()) Events.Post(gone);
+                try
+                {
+                    GameTreeGate.Tick();  // kiln#236: clients without Kiln while the tree moves the game's indices
+                }
+                catch (Exception ex)
+                {
+                    SkillsInternals.Warn($"game tree gate: {ex.Message}");
+                }
             });
+            try
+            {
+                GameTreeGate.Start();  // kiln#236: a Kiln client and its server compare their trees' layouts in the handshake
+            }
+            catch (Exception ex)
+            {
+                SkillsInternals.Warn($"game tree gate: {ex.Message}");
+            }
             TalentNet.Start();
             TalentCommands.Start();
             try
@@ -737,11 +753,12 @@ public static partial class Skills
                 break;
             case GameNodeEffect gn when pos is { } p:
             {
-                var program = GameProgramOf(gn.Node) ?? throw new InvalidOperationException($"game node 0x{gn.Node:x8} has no program");
+                var (program, maxLevel) = GameProgramOf(gn.Node) ?? throw new InvalidOperationException(
+                    $"game node 0x{gn.Node:x8} has no program (a node that only unlocks an ability runs nothing here)");
                 ae.Impact = Abilities.RunProgram(program, p, new ImpactOptions
                 {
                     Root = h.Entity,
-                    Components = [new SpawnComponent(SpawnComponent.HashOf("SkillIdComponent"), BitConverter.GetBytes(gn.Node))],
+                    Components = GameNodeComponents(gn.Node, maxLevel, level),
                     Tag = "skills",
                 }).GetAwaiter().GetResult();
                 break;
@@ -879,19 +896,37 @@ public static partial class Skills
         }
     }
 
-    private static Dictionary<uint, Guid>? _programs;
+    private static Dictionary<uint, (Guid Program, int MaxLevel)>? _programs;
+    private static int _programsBuild = -1;
 
-    private static Guid? GameProgramOf(uint node)
+    private static (Guid Program, int MaxLevel)? GameProgramOf(uint node)
     {
-        if (_programs is null)
+        // the server world's tree as it holds it (edits change programs and levels: read again after kiln.skills built another)
+        var build = GameTree.Status?.Builds ?? -1;
+        if (_programs is null || _programs.Count == 0 || build != _programsBuild)
         {
-            _programs = new Dictionary<uint, Guid>();
+            _programsBuild = build;
+            _programs = new Dictionary<uint, (Guid, int)>();
             if (JsonNode.Parse(GameTree.Dump())?["nodes"] is JsonArray a)
                 foreach (var x in a)
                     if (Guid.TryParse(x?["program"]?.GetValue<string>(), out var g) && g != Guid.Empty)
-                        _programs[GameTree.ParseHex(x?["id"]?.GetValue<string>())] = g;
+                        _programs[GameTree.ParseHex(x?["id"]?.GetValue<string>())] = (g, x?["maxLevel"]?.GetValue<int>() ?? 0);
         }
         return _programs.TryGetValue(node, out var p) ? p : null;
+    }
+
+    /// <summary>The components the game gives its own skill impacts (kiln#236): <c>SkillIdComponent</c> (the program reads the
+    /// node's config values through it) and, for a node with levels, <c>Level {.., storage = {level, 99}}</c>, which its scaled
+    /// configs grow with (as the game's handle_skill_impacts and Kiln's shadow nodes give it). The talent's own level, at most the
+    /// game node's last.</summary>
+    internal static SpawnComponent[] GameNodeComponents(uint node, int maxLevel, int level)
+    {
+        var skill = new SpawnComponent(SpawnComponent.HashOf("SkillIdComponent"), BitConverter.GetBytes(node));
+        if (maxLevel <= 0) return [skill];
+        var b = new byte[16];
+        BitConverter.GetBytes((uint)Math.Clamp(level, 1, maxLevel)).CopyTo(b, 8);
+        BitConverter.GetBytes(99u).CopyTo(b, 12);
+        return [skill, new SpawnComponent(SpawnComponent.HashOf("Level"), b)];
     }
 
     private static void OnAbilityCast(AbilityCastEvent ev)
