@@ -8,7 +8,8 @@
 //   me shield   the shield worn and the sword in hand (5 + 1); the greataxe (two-handed) in hand: the game leaves the shield out (10)
 //   me armor    the chest worn: Echo 10% and Focus Base 2 (with the sword: 2 + 5 = 7); taken off: 0
 //   me cycles   100 rounds of wearing and taking off the chest and swapping the hand: every value exactly as before
-//   me unload   modattr-equip-more unloads (the sword 3), then modattr-equip-edits (every bonus gone, the bot's values back to 0)
+//   me unload   the chest worn and the sword in hand (Focus 7, Echo 10%); modattr-equip-more unloads (Focus 5), then modattr-equip-edits
+//               (its registry edits and its gear block's bonus gone: Focus 0, Echo 0, the items' tables empty)
 // Every part ends with "modattr-equip: <part> done: N PASS, M FAIL".
 using System.Globalization;
 using Kiln;
@@ -97,7 +98,8 @@ public sealed class ModAttrEquipTestMod : Mod
         Check(BonusOf(Sword, focus.Id) == 5, $"the game's sword: Focus {Show(BonusOf(Sword, focus.Id))} (two mods' adds, 3 + 2: 5)");
         Check(BonusOf(Axe, focus.Id) == 10, $"the game's greataxe: Focus {Show(BonusOf(Axe, focus.Id))} (10)");
         Check(BonusOf(Shield, focus.Id) == 1, $"the game's shield: Focus {Show(BonusOf(Shield, focus.Id))} (1)");
-        Check(Math.Abs(BonusOf(Chest, echo.Id) - 0.1) < 1e-12 && BonusOf(Chest, focus.IdOf(ModAttributeSlot.Base)) == 2,
+        // a configs key's number is a float32 on the item, as the game's own configs are: 0.1 is 0.10000000149
+        Check(Math.Abs(BonusOf(Chest, echo.Id) - 0.1) < 1e-6 && BonusOf(Chest, focus.IdOf(ModAttributeSlot.Base)) == 2,
               $"the game's chest: Echo {Show(BonusOf(Chest, echo.Id))}, Focus Base {Show(BonusOf(Chest, focus.IdOf(ModAttributeSlot.Base)))}");
         Check(BonusOf(Blade, focus.Id) == 4, $"the focus blade (a gear block): Focus {Show(BonusOf(Blade, focus.Id))} (4)");
         foreach (var b in Attributes.ItemBonuses(Id(Chest))) Info($"chest bonus: {b} ({b.DisplayName}, slot {b.Slot})");
@@ -239,15 +241,20 @@ public sealed class ModAttrEquipTestMod : Mod
     {
         var sword = await Ensure(bot, Sword);
         if (sword == null) return;
+        var focus = Focus;
+        var echo = Echo;
+        var blade = Id(Blade);
+        if (!Check(await Wear(bot, Chest, EquipmentSlot.ArmourUpperBody), "the chest worn")) return;
         var held = await Hold(bot, sword.Slot.Index);
-        Check(held == 5, $"before: the sword in hand, Focus {Show(held)}");
+        Check(held == 7 && Math.Abs(echo.Get(bot) - 0.1) < 1e-6, $"before: the chest and the sword, Focus {Show(held)} (7), Echo {Show(echo.Get(bot))}");
         Info($"unload {More}: {await Mods.UnloadAsync(More)}");
         await Steps(40);
-        Check(Focus.Get(bot) == 3 && BonusOf(Sword, Focus.Id) == 3, $"{More} unloaded with the sword in hand: Focus {Show(Focus.Get(bot))} (3), the table {Show(BonusOf(Sword, Focus.Id))}");
-        var focus = Focus;
+        Check(focus.Get(bot) == 5 && BonusOf(Sword, focus.Id) == 3, $"{More} unloaded: Focus {Show(focus.Get(bot))} (Base 2 + 3), the sword's table {Show(BonusOf(Sword, focus.Id))}");
         Info($"unload {Edits}: {await Mods.UnloadAsync(Edits)}");
-        await Steps(40);
-        Check(focus.Get(bot) == 0 && Attributes.ItemBonuses(Id(Sword)).Count == 0 && Attributes.ItemBonuses(Id(Chest)).Count == 0,
-              $"{Edits} unloaded: Focus {Show(focus.Get(bot))}, the sword's bonuses {Attributes.ItemBonuses(Id(Sword)).Count}, the chest's {Attributes.ItemBonuses(Id(Chest)).Count}");
+        await Steps(60);
+        Check(focus.Get(bot) == 0 && echo.Get(bot) == 0, $"{Edits} unloaded with the chest worn and the sword in hand: Focus {Show(focus.Get(bot))}, Echo {Show(echo.Get(bot))}; active [{Active(bot)}]");
+        Check(Attributes.ItemBonuses(Id(Sword)).Count == 0 && Attributes.ItemBonuses(Id(Chest)).Count == 0 && Attributes.ItemBonuses(blade).Count == 0,
+              $"the tables: the sword {Attributes.ItemBonuses(Id(Sword)).Count}, the chest {Attributes.ItemBonuses(Id(Chest)).Count}, the blade (its gear block's) {Attributes.ItemBonuses(blade).Count}");
+        await TakeOff(bot, EquipmentSlot.ArmourUpperBody);
     }
 }
