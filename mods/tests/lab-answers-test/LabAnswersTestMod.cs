@@ -420,6 +420,26 @@ public sealed class LabAnswersTestMod : Mod
         Info($"dummy hits: {string.Join(" | ", hits.Select(Show))}; health {dh}; at {startAt} -> {endAt}; bot health {botHealth} -> {Combat.GetHealth(bot)}");
         Check(hits.Count >= 10 && hits.All(h => h.Amount > 0) && dh is { Dead: false } && Spawn.Exists(d),
             $"the dummy took {hits.Count} hits, each with a number ({string.Join(",", hits.Select(h => h.Amount))}), and lives ({dh})");
+
+        // /creature despawn: a corpse (a Vukah killed), then what mods and commands spawned (the dummy and two Vukahs)
+        var q = World.Position(bot) ?? here;
+        string At(double dx) => FormattableString.Invariant($"{q.X + dx:0.0} {q.Y:0.0} {q.Z:0.0}");
+        var corpse = await Enemy(new WorldPosition(q.X + 10, q.Y + 0.5, q.Z));
+        await Seconds(2);
+        Combat.SetHealth(corpse, 0);
+        await Seconds(3);
+        Info($"corpse {corpse}: exists {Spawn.Exists(corpse)}, health {Combat.GetHealth(corpse)}");
+        var deadSaid = Run($"creature despawn dead 30 {At(0)}");
+        await Steps(5);
+        Check(!Spawn.Exists(corpse), $"despawn dead removed the corpse ({deadSaid}); it exists {Spawn.Exists(corpse)}");
+        var a = await Enemy(new WorldPosition(q.X + 8, q.Y + 0.5, q.Z + 3));
+        var b = await Enemy(new WorldPosition(q.X + 8, q.Y + 0.5, q.Z - 3));
+        await Seconds(2);
+        var spawnedSaid = Run($"creature despawn spawned 30 {At(0)}");
+        await Steps(5);
+        Check(!Spawn.Exists(a) && !Spawn.Exists(b) && !Spawn.Exists(d) && World.Exists(bot),
+            $"despawn spawned removed the two Vukahs and the dummy, and not the bot ({spawnedSaid})");
+        Check(Run($"creature despawn {bot.Value}").Contains("never removes players") && World.Exists(bot), "despawn of a player is refused");
     }
 
     // ---- 4. Items.Give on a full bag -------------------------------------------------------------------------------------

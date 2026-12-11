@@ -139,3 +139,17 @@ internal static class HealthFloors
         }
     }
 }
+
+/// <summary>What /creature despawn dead and spawned pick (since 0.2.0-dev.32.37): never a player.</summary>
+internal static class Despawn
+{
+    /// <summary>The corpses among creatures found near: dead, or at 0 health.</summary>
+    internal static List<EntityId> Dead(IEnumerable<(EntityId Entity, Health? Health)> near) =>
+        near.Where(x => !x.Entity.IsPlayer && x.Health is { } h && (h.Dead || (h.Max > 0 && h.Current <= 0)))
+            .Select(x => x.Entity).Distinct().ToList();
+
+    /// <summary>The live entities Kiln.Spawn tracks (what commands and mods spawned) within the radius.</summary>
+    internal static List<EntityId> Spawned(IEnumerable<(EntityId Entity, bool IsLive, WorldPosition Position)> tracked, WorldPosition at, double radius) =>
+        tracked.Where(t => t.IsLive && !t.Entity.IsNone && !t.Entity.IsPlayer && t.Position.DistanceTo(at) <= radius)
+            .Select(t => t.Entity).Distinct().ToList();
+}

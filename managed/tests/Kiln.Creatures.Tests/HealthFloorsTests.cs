@@ -37,3 +37,38 @@ public sealed class HealthFloorsTests
         Assert.Throws<FormatException>(() => HealthFloors.MaxHealthTarget("lots", 99));
     }
 }
+
+public sealed class DespawnPickTests
+{
+    [Fact]
+    public void Dead_takes_only_corpses()
+    {
+        var list = Despawn.Dead([
+            (new EntityId(5010), new Health(0, 119, true, true, false)),
+            (new EntityId(5011), new Health(50, 119, false, true, false)),
+            (new EntityId(5012), new Health(0, 119, false, true, false)),
+            (new EntityId(5013), null),
+        ]);
+        Assert.Equal([new EntityId(5010), new EntityId(5012)], list);
+    }
+
+    [Fact]
+    public void Players_are_never_picked()
+    {
+        Assert.Empty(Despawn.Dead([(new EntityId(3), new Health(0, 100, true, true, false))]));
+        Assert.Empty(Despawn.Spawned([(new EntityId(3), true, new WorldPosition(0, 0, 0))], new WorldPosition(0, 0, 0), 30));
+    }
+
+    [Fact]
+    public void Spawned_takes_live_tracked_entities_within_the_radius()
+    {
+        var at = new WorldPosition(0, 0, 0);
+        var list = Despawn.Spawned([
+            (new EntityId(5020), true, new WorldPosition(5, 0, 0)),
+            (new EntityId(5021), true, new WorldPosition(50, 0, 0)),   // too far
+            (new EntityId(5022), false, new WorldPosition(1, 0, 0)),   // record of a gone entity
+            (EntityId.None, true, new WorldPosition(1, 0, 0)),
+        ], at, 30);
+        Assert.Equal([new EntityId(5020)], list);
+    }
+}

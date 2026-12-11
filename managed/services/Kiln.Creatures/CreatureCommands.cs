@@ -113,6 +113,14 @@ public static class CreatureAdminCommands
                     .Then(Commands.Argument("count", Arg.Int()).Describe($"how many to spawn (1..{MaxSpawnCount})").Executes(DummyCmd)
                         .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(DummyCmd)))
                     .Then(Commands.Argument("at", Arg.Position()).Describe("world position x y z").Executes(DummyCmd))))
+            .Then(Commands.Literal("despawn").Describe("removes a creature, the corpses near you (dead), or the creatures commands and mods spawned near you (spawned); never players")
+                .Then(Commands.Literal("dead").Executes(DespawnCmd)
+                    .Then(Commands.Argument("radius", Arg.Double(1, 2000)).Executes(DespawnCmd)
+                        .Then(Commands.Argument("at", Arg.Position()).Executes(DespawnCmd))))
+                .Then(Commands.Literal("spawned").Executes(DespawnCmd)
+                    .Then(Commands.Argument("radius", Arg.Double(1, 2000)).Executes(DespawnCmd)
+                        .Then(Commands.Argument("at", Arg.Position()).Executes(DespawnCmd))))
+                .Then(Commands.Argument("entity", Arg.Entity()).Executes(DespawnCmd)))
             .Then(Commands.Literal("variants").Describe("registered variants and spawn rules").Executes(Variants))
             .Then(Commands.Literal("catalog").Describe("creature templates matching a filter")
                 .Then(Commands.Argument("filter", Arg.Word()).Executes(Catalog)))
@@ -504,6 +512,34 @@ public static class CreatureAdminCommands
             return;
         }
         c.Reply($"spawned {spawned.Count} x {label} as {FormatEntityList(spawned)} {(nearPlayer ? "near" : "at")} {targetDesc}");
+    }
+
+    private const double DespawnRadius = 30;
+
+    /// <summary>/creature despawn &lt;entity&gt; | dead [radius] [x y z] | spawned [radius] [x y z]: through Spawn.Destroy, never a player.</summary>
+    private static void DespawnCmd(CommandContext c)
+    {
+        if (c.TryGet<EntityId>("entity", out var one))
+        {
+            if (one.IsPlayer) throw new CommandException($"{one} is a player: /creature despawn never removes players");
+            c.Reply(Kiln.Spawn.Destroy(one) ? $"{one} removed" : $"{one} does not exist");
+            return;
+        }
+        var spawned = c.Args.Any(a => a.Equals("spawned", StringComparison.OrdinalIgnoreCase));
+        var at = Here(c);
+        var r = c.GetOrDefault("radius", DespawnRadius);
+        List<EntityId> pick;
+        if (spawned)
+        {
+            pick = Despawn.Spawned(Kiln.Spawn.Tracked.Select(t => (t.Entity, t.IsLive, t.Position)), at, r);
+        }
+        else
+        {
+            Require();
+            pick = Despawn.Dead(Creatures.Near(at, r).Select(e => (e, Combat.GetHealth(e))));
+        }
+        var removed = pick.Count(e => !e.IsPlayer && Kiln.Spawn.Destroy(e));
+        c.Reply($"{removed} {(spawned ? "spawned creature(s)" : "corpse(s)")} removed within {r:0} m of {at}");
     }
 
     /// <summary>/creature dummy: spawned as /creature spawn, then AI off, no damage dealt, and a health floor of 1 that refills.</summary>
