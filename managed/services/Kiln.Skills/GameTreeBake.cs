@@ -143,11 +143,22 @@ public static unsafe partial class GameTree
     }
 
     // Run time, a mod with a baked file: the edits the code makes as they were baked, and that kiln.skills has from that file, are left
-    // as they are (in the tree since boot). The rest go to kiln.skills.
+    // as they are (in the tree since boot). One that differs from the baked edit of its node is left out (kiln.skills refuses a code edit
+    // of a node its mod's files edit, as a dedicated server's cache does). The rest go to kiln.skills.
     private static JsonObject UnbakedEdits(JsonObject doc, ModContext? mod, List<GameNodeEditInfo> kept)
     {
         var id = doc["mod"]?.GetValue<string>() ?? mod?.Info.Id;
         var dir = mod?.Info.Directory is { Length: > 0 } d ? d : id is null ? null : Mods.Get(id)?.Directory;
+        return UnbakedEdits(doc, id, dir, kept);
+    }
+
+    /// <summary>Tests: <see cref="UnbakedEdits(JsonObject, ModContext?, List{GameNodeEditInfo})"/> for the mod <c>doc["mod"]</c> in
+    /// <paramref name="dir"/>.</summary>
+    internal static JsonObject UnbakedEditsForTests(JsonObject doc, string dir, List<GameNodeEditInfo> kept) =>
+        UnbakedEdits(doc, doc["mod"]?.GetValue<string>(), dir, kept);
+
+    private static JsonObject UnbakedEdits(JsonObject doc, string? id, string? dir, List<GameNodeEditInfo> kept)
+    {
         if (id is null || dir is not { Length: > 0 } || doc["edits"] is not JsonArray edits) return doc;
         var baked = BakedEditsFile(dir, id);
         if (baked.Count == 0) return doc;
@@ -164,11 +175,12 @@ public static unsafe partial class GameTree
                 continue;
             }
             var same = SameAsBaked(e, was, dir, KilnPaths.Root);
-            Tell(id, $"edit 0x{node:x8}", same
-                ? null
-                : $"the edit of game node 0x{node:x8} is not what was baked into the mod at build (skills/{file}): the tree has both, the code's " +
-                  "applied after the baked one; a rebuild brings the file up to date");
-            if (same && fromFile.TryGetValue(node, out var info)) kept.Add(info);
+            var why = $"the edit of game node 0x{node:x8} is not what was baked into the mod at build (skills/{file}): the baked one stays and " +
+                      "the code's is left out (a mod edits a node in one place, so a dedicated server, which reads the file, builds the same " +
+                      "tree); a rebuild brings the file up to date";
+            Tell(id, $"edit 0x{node:x8}", same ? null : why);
+            if (!same) kept.Add(new GameNodeEditInfo(node, id, "code", "error", why, [], e["hidden"]?.GetValue<bool>() ?? false));
+            else if (fromFile.TryGetValue(node, out var info)) kept.Add(info);
             else rest.Add(e.DeepClone());
         }
         var copy = (JsonObject)doc.DeepClone();

@@ -92,7 +92,8 @@ void icon_guid(const uint8_t guid[16], uint8_t out[16]) {
 const uint8_t kAttributeProgram[16] = {0xf4, 0x39, 0x7e, 0x93, 0x63, 0x48, 0x0c, 0x49, 0x96, 0xa4, 0xb7, 0xb9, 0xb3, 0x85, 0xd0, 0xed};
 
 void edit_guid(uint32_t node, uint8_t out[16]) {
-    // "kiln-edit" + the node id: a GUID no editor makes (its version nibble is 0), the same in every process
+    // "kiln-edit" + the node id: a GUID no editor makes (its variant is the old NCS one, not RFC 4122), the same in every
+    // process
     static const uint8_t base[16] = {'k', 'i', 'l', 'n', '-', 'e', 'd', 'i', 't', 0, 0, 0, 0, 0, 0, 0};
     std::memcpy(out, base, 16);
     std::memcpy(out + 12, &node, 4);
@@ -257,12 +258,12 @@ bool parse_node(const json& j, NodeDef* d, std::string* why) {
         if (d->cls < 0) return *why = "\"class\" must be Warrior, Mage, Ranger or Neutral", false;
     }
     if (j.contains("cost")) {
-        if (!j["cost"].is_number_integer() || j["cost"].get<int>() < 0 || j["cost"].get<int>() > 1000)
+        if (!j["cost"].is_number_integer() || j["cost"].get<int64_t>() < 0 || j["cost"].get<int64_t>() > 1000)
             return *why = "\"cost\" must be a whole number 0..1000 (skill points; per level for nodes with levels)", false;
         d->cost = j["cost"].get<int>();
     }
     if (j.contains("maxLevel")) {
-        if (!j["maxLevel"].is_number_integer() || j["maxLevel"].get<int>() < 0 || j["maxLevel"].get<int>() > 7)
+        if (!j["maxLevel"].is_number_integer() || j["maxLevel"].get<int64_t>() < 0 || j["maxLevel"].get<int64_t>() > 7)
             return *why = "\"maxLevel\" must be 0 (one unlock) or 1..7 (the game keeps a level in 3 bits)", false;
         d->max_level = j["maxLevel"].get<int>();
     }
@@ -343,7 +344,7 @@ bool parse_edit(const json& j, EditDef* d, std::string* why) {
         d->cost = j["cost"].get<int>();
     }
     if (j.contains("maxLevel")) {
-        if (!j["maxLevel"].is_number_integer() || j["maxLevel"].get<int>() < 0 || j["maxLevel"].get<int>() > 7)
+        if (!j["maxLevel"].is_number_integer() || j["maxLevel"].get<int64_t>() < 0 || j["maxLevel"].get<int64_t>() > 7)
             return *why = "\"maxLevel\" must be 0 (one unlock) or 1..7 (the game keeps a level in 3 bits)", false;
         d->max_level = j["maxLevel"].get<int>();
     }
@@ -748,46 +749,65 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         link_ids.insert(id);
         glinks.push_back({id, src, dst, false, false});
     };
+    // Link operations go one mod after another (mod-id order). Within a mod they do not depend on the order it made its edits in
+    // (a client runs a mod's code in its own order, a dedicated server reads the same edits back from its cache by node): first
+    // every "links" cuts its node's links, then every "removeLinks" goes, then the links of every "links" and "addLinks" go in, by
+    // node id. So every process builds the same links, and a mod's own new link is never cut by another edit of the same mod.
+    std::vector<EditDef*> link_order(eds.begin(), eds.end());
+    std::stable_sort(link_order.begin(), link_order.end(), [](const EditDef* a, const EditDef* b) {
+        if (a->owner_id != b->owner_id) return a->owner_id < b->owner_id;
+        return a->node < b->node;  // stable: one node's edits stay in definition order
+    });
+    auto end_of = [&](EditDef* e, const std::string& ref, uint32_t* id) {
+        if (!resolve(ref, id)) {
+            e->notes.push_back("link " + ref + ": unknown node (left out)");
+            return false;
+        }
+        if (*id == e->node) {
+            e->notes.push_back("link " + ref + ": a node is not linked with itself");
+            return false;
+        }
+        if (vindex.count(*id) && hidden.count(*id)) {
+            e->notes.push_back("link " + ref + ": that node is hidden (left out)");
+            return false;
+        }
+        return true;
+    };
     bool links_cut = false;
-    for (EditDef* e : eds) {
-        if (hidden.count(e->node)) continue;
-        auto end_of = [&](const std::string& ref, uint32_t* id) {
-            if (!resolve(ref, id)) {
-                e->notes.push_back("link " + ref + ": unknown node (left out)");
-                return false;
-            }
-            if (*id == e->node) {
-                e->notes.push_back("link " + ref + ": a node is not linked with itself");
-                return false;
-            }
-            if (vindex.count(*id) && hidden.count(*id)) {
-                e->notes.push_back("link " + ref + ": that node is hidden (left out)");
-                return false;
-            }
-            return true;
-        };
-        const uint32_t T = e->node;
-        if (e->has_links) {
+    for (size_t b = 0; b < link_order.size();) {
+        size_t end = b;
+        while (end < link_order.size() && link_order[end]->owner_id == link_order[b]->owner_id) ++end;
+        for (size_t k = b; k < end; ++k) {  // 1: "links" cuts the node's links (as they are after the earlier mods')
+            EditDef* e = link_order[k];
+            if (hidden.count(e->node) || !e->has_links) continue;
+            const uint32_t T = e->node;
             const size_t before = glinks.size();
             gl_remove([&](const GLink& l) { return l.src == T || l.dst == T; });
             links_cut |= glinks.size() != before;
-            for (const auto& r : e->links) {
+        }
+        for (size_t k = b; k < end; ++k) {  // 2: "removeLinks"
+            EditDef* e = link_order[k];
+            if (hidden.count(e->node)) continue;
+            const uint32_t T = e->node;
+            for (const auto& r : e->remove_links) {
                 uint32_t id;
-                if (end_of(r, &id)) gl_add(id, T);
+                if (!end_of(e, r, &id)) continue;
+                const size_t before = glinks.size();
+                gl_remove([&](const GLink& l) { return (l.src == T && l.dst == id) || (l.src == id && l.dst == T); });
+                if (glinks.size() == before) e->notes.push_back("removeLinks " + r + ": not linked with this node in the game's tree");
+                links_cut |= glinks.size() != before;
             }
         }
-        for (const auto& r : e->remove_links) {
-            uint32_t id;
-            if (!end_of(r, &id)) continue;
-            const size_t before = glinks.size();
-            gl_remove([&](const GLink& l) { return (l.src == T && l.dst == id) || (l.src == id && l.dst == T); });
-            if (glinks.size() == before) e->notes.push_back("removeLinks " + r + ": not linked with this node in the game's tree");
-            links_cut |= glinks.size() != before;
+        for (size_t k = b; k < end; ++k) {  // 3: the links of "links" and "addLinks" (a pair linked already, either way, stays)
+            EditDef* e = link_order[k];
+            if (hidden.count(e->node)) continue;
+            for (const auto* list : {&e->links, &e->add_links})
+                for (const auto& r : *list) {
+                    uint32_t id;
+                    if (end_of(e, r, &id)) gl_add(id, e->node);
+                }
         }
-        for (const auto& r : e->add_links) {
-            uint32_t id;
-            if (end_of(r, &id)) gl_add(id, T);
-        }
+        b = end;
     }
 
     // Native slots (13 nodes, 9 with levels on svn 1287369): the same answer in every process with the same definitions, and as stable
@@ -1036,6 +1056,7 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
     R.repair = !hidden.empty() || links_cut || !removed_vanilla.empty() || levels_changed;
     if (in.empty() && links.empty() && R.edited.empty() && !force_copy) {
         R.bytes.assign(v, v + len);
+        R.graph = native_graph(v, len);  // the game's own tree: the login guard repairs against it too (a save made under edits)
         return R;
     }
 
@@ -1384,36 +1405,87 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
     o.set_array(8, L, static_cast<uint32_t>(kept_links + links.size()));
 
     // kiln#236: the native nodes as the game's join check walks them (the login guard's repair)
-    if (R.repair) {
-        std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> ends;  // link id -> (src, dst)
-        for (uint32_t k = 0; k < kept_links + links.size(); ++k) {
-            const uint8_t* l = o.b.data() + L + k * kLink;
-            ends[rd32(l)] = {rd32(l + 4), rd32(l + 8)};
-        }
-        for (uint32_t i = 0; i < total; ++i) {
-            const uint8_t* n = o.b.data() + A + i * kNode;
-            const uint32_t id = rd32(n);
-            if (shadow_ids.count(id)) continue;
-            RepairNode r;
-            r.id = id;
-            r.type = n[F::type];
-            r.max_level = n[F::max_level];
-            for (size_t f : {F::out, F::in}) {  // the game's walk: outgoing, then incoming
-                const uint32_t cnt = rd32(n + f + 4);
-                const int64_t t = target(n, f);
-                if (!t || !cnt) continue;
-                const size_t abs = static_cast<size_t>((n - o.b.data()) + t);
-                for (uint32_t k = 0; k < cnt; ++k) {
-                    auto it = ends.find(rd32(o.b.data() + abs + k * 4));
-                    if (it == ends.end()) continue;
-                    r.links.push_back(it->second.first == id ? it->second.second : it->second.first);
-                }
-            }
-            R.graph.push_back(std::move(r));
-        }
-    }
+    R.graph = native_graph(o.b.data(), o.b.size(), &shadow_ids);
     R.bytes = std::move(o.b);
     return R;
+}
+
+std::vector<RepairNode> native_graph(const uint8_t* p, size_t len, const std::set<uint32_t>* shadow) {
+    std::vector<RepairNode> out;
+    const Parsed P = parse_header(p, len);
+    if (!P.ok) return out;
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> ends;  // link id -> (src, dst)
+    for (uint32_t k = 0; k < P.lc; ++k) {
+        const uint8_t* l = p + P.links_off + k * kLink;
+        ends[rd32(l)] = {rd32(l + 4), rd32(l + 8)};
+    }
+    out.reserve(P.nc);
+    for (uint32_t i = 0; i < P.nc; ++i) {
+        const uint8_t* n = p + P.nodes_off + i * kNode;
+        const uint32_t id = rd32(n);
+        if (shadow && shadow->count(id)) continue;
+        RepairNode r;
+        r.id = id;
+        r.type = n[F::type];
+        r.max_level = n[F::max_level];
+        for (size_t f : {F::out, F::in}) {  // the game's walk: outgoing, then incoming
+            const uint32_t cnt = rd32(n + f + 4);
+            const int64_t t = target(n, f);
+            if (!t || !cnt) continue;
+            const int64_t abs = static_cast<int64_t>(n - p) + t;
+            if (abs < 0 || static_cast<uint64_t>(abs) + static_cast<uint64_t>(cnt) * 4 > len) continue;  // out of the resource
+            for (uint32_t k = 0; k < cnt; ++k) {
+                auto it = ends.find(rd32(p + abs + k * 4));
+                if (it == ends.end()) continue;
+                r.links.push_back(it->second.first == id ? it->second.second : it->second.first);
+            }
+        }
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
+std::string layout_digest(const uint8_t* p, size_t len, const std::set<uint32_t>* shadow) {
+    const Parsed P = parse_header(p, len);
+    if (!P.ok) return {};
+    uint64_t h = 0xcbf29ce484222325ull;
+    auto mix = [&](const void* d, size_t n) {
+        const auto* b = static_cast<const uint8_t*>(d);
+        for (size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 0x100000001b3ull;
+    };
+    for (uint32_t i = 0; i < P.nc; ++i) {
+        const uint8_t* n = p + P.nodes_off + i * kNode;
+        const uint32_t id = rd32(n);
+        const uint8_t s = shadow && shadow->count(id) ? 1 : 0;
+        const uint8_t lv[2] = {s ? uint8_t{0} : n[F::max_level], s || !n[F::max_level] ? uint8_t{0} : n[F::level_index]};
+        mix(&id, 4), mix(&s, 1), mix(lv, 2);
+    }
+    char b[20];
+    std::snprintf(b, sizeof b, "%016llx", static_cast<unsigned long long>(h));
+    return b;
+}
+
+std::string vanilla_mismatch(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen, const std::set<uint32_t>* shadow) {
+    const Parsed A = parse_header(v, vlen), B = parse_header(n, nlen);
+    if (!A.ok || !B.ok) return "a resource does not parse";
+    std::unordered_map<int, uint32_t> game_slot;  // levelIndex -> the game node with levels that uses it
+    for (uint32_t i = 0; i < A.nc; ++i) {
+        const uint8_t* a = v + A.nodes_off + i * kNode;
+        if (a[F::max_level]) game_slot[a[F::level_index]] = rd32(a);
+    }
+    for (uint32_t i = 0; i < B.nc; ++i) {
+        const uint8_t* b = n + B.nodes_off + i * kNode;
+        const uint32_t id = rd32(b);
+        if (shadow && shadow->count(id)) continue;
+        if (i >= A.nc) return "node " + hex32(id) + " is at index " + std::to_string(i) + ", past the game's " + std::to_string(A.nc) + " nodes";
+        const uint32_t game = rd32(v + A.nodes_off + i * kNode);
+        if (game != id) return "index " + std::to_string(i) + " is node " + hex32(id) + ", the game's " + hex32(game) + " (a game node before it is hidden)";
+        if (!b[F::max_level]) continue;
+        auto s = game_slot.find(b[F::level_index]);
+        if (s != game_slot.end() && s->second != id)
+            return "node " + hex32(id) + " keeps its levels in level slot " + std::to_string(b[F::level_index]) + ", the game's slot of " + hex32(s->second);
+    }
+    return {};
 }
 
 // ------------------------------------------------------------------------------------------------ checks -------

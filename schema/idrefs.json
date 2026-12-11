@@ -3585,6 +3585,259 @@
       "forms": [
         "name"
       ],
+      "pointer": "/gameTree/edits/*/addLinks",
+      "schema": "skills.schema.json",
+      "section": "skillNodes"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/addLinks",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "id"
+      ],
+      "pointer": "/gameTree/edits/*/addLinks",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "name"
+      ],
+      "pointer": "/gameTree/edits/*/addLinks/*",
+      "schema": "skills.schema.json",
+      "section": "skillNodes"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/addLinks/*",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "id"
+      ],
+      "pointer": "/gameTree/edits/*/addLinks/*",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/icon",
+      "schema": "skills.schema.json",
+      "section": "resources"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "name"
+      ],
+      "pointer": "/gameTree/edits/*/like",
+      "schema": "skills.schema.json",
+      "section": "skillNodes"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/like",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "id"
+      ],
+      "pointer": "/gameTree/edits/*/like",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "name"
+      ],
+      "pointer": "/gameTree/edits/*/links/*",
+      "schema": "skills.schema.json",
+      "section": "skillNodes"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/links/*",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "id"
+      ],
+      "pointer": "/gameTree/edits/*/links/*",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "id"
+      ],
+      "pointer": "/gameTree/edits/*/node",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/program",
+      "schema": "skills.schema.json",
+      "section": "resources"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "name"
+      ],
+      "pointer": "/gameTree/edits/*/removeLinks",
+      "schema": "skills.schema.json",
+      "section": "skillNodes"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/removeLinks",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "id"
+      ],
+      "pointer": "/gameTree/edits/*/removeLinks",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "name"
+      ],
+      "pointer": "/gameTree/edits/*/removeLinks/*",
+      "schema": "skills.schema.json",
+      "section": "skillNodes"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/removeLinks/*",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "id"
+      ],
+      "pointer": "/gameTree/edits/*/removeLinks/*",
+      "schema": "skills.schema.json",
+      "section": "skills"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "lang"
+      ],
+      "pointer": "/gameTree/edits/*/texts/*~",
+      "schema": "skills.schema.json",
+      "section": "languages"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "guid"
+      ],
+      "pointer": "/gameTree/edits/*/unlocksAbility",
+      "schema": "skills.schema.json",
+      "section": "items"
+    },
+    {
+      "files": [
+        "**/skills/*.json"
+      ],
+      "forms": [
+        "name"
+      ],
       "pointer": "/gameTree/nodes/*/from",
       "schema": "skills.schema.json",
       "section": "skillNodes"

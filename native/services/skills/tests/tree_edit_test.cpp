@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -352,10 +353,86 @@ int main() {
         uint32_t ids5[1] = {R2};
         uint8_t lv5[1] = {1 << 5};
         check(repair::plan(g2, ids5, lv5, 1).strip.size() == 1, "a lone root in the list would fail the game's walk: taken out");
-        // no structural edit: no repair
+        // no structural edit: nothing to repair for, but the graph is there (the login guard repairs against every tree)
         EditDef cosmetic = edit(R"({"node": "0x40", "position": [1, 2], "cost": 3})", "alpha");
         std::vector<EditDef*> e3 = {&cosmetic};
-        check(!build(v.data(), v.size(), none, false, true, false, nullptr, &e3).repair, "a position or cost edit needs no repair");
+        const Built cb = build(v.data(), v.size(), none, false, true, false, nullptr, &e3);
+        check(!cb.repair && cb.graph.size() == 7, "a position or cost edit makes no save invalid; the graph has all 7 nodes");
+    }
+
+    std::puts("== a save made under edits, back on the game's own tree (the mod removed)");
+    {
+        // with the mod: A has 5 levels, C hangs on R (its link with B cut); the character took A to 5 and C (not B)
+        EditDef more = edit(R"({"node": "0x20", "maxLevel": 5})", "alpha");
+        EditDef relink = edit(R"({"node": "0x40", "links": ["0x10"]})", "alpha", 1);
+        std::vector<EditDef*> eds = {&more, &relink};
+        const Built with = build(v.data(), v.size(), none, false, true, false, nullptr, &eds);
+        const repair::Graph gw = repair::make_graph(with.graph);
+        uint32_t ids[3] = {A, C, D};
+        uint8_t lv[3] = {5 << 5, 1 << 5, 1 << 5};
+        check(repair::plan(gw, ids, lv, 3).empty(), "under the mod's edits the save is valid (A at 5 of 5, C next to R)");
+        // the mod is gone: the game's own tree, which the login guard repairs against too
+        const Built game = build(v.data(), v.size(), none, false, true, false, nullptr, nullptr);
+        check(game.bytes == v && game.graph.size() == 7, "no definitions: the game's bytes, and its graph");
+        const repair::Plan p = repair::plan(repair::make_graph(game.graph), ids, lv, 3);
+        check(p.levels.size() == 1 && p.levels[0].first == 0 && (p.levels[0].second >> 5) == 3, "A's level 5 is cut to the game's 3");
+        check(p.strip.size() == 1 && p.strip[0] == 1, "C (no longer next to R, and B is not taken) is taken out; A and D stay");
+        const std::vector<RepairNode> direct = native_graph(v.data(), v.size());
+        check(direct.size() == 7 && repair::make_graph(direct).roots.size() == 2, "native_graph reads the game's resource itself");
+    }
+
+    std::puts("== one mod's link operations do not depend on the order it made them in");
+    {
+        // alpha: D's links cut ("links": []), and C linked with D. A client runs the code in this order, a dedicated server reads the
+        // cache back by node: both must build the same links, and alpha's own new link is not cut by its own other edit
+        EditDef cut = edit(R"({"node": "0x50", "links": []})", "alpha", 1);
+        EditDef add = edit(R"({"node": "0x40", "addLinks": ["0x50"]})", "alpha", 2);
+        std::vector<EditDef*> order1 = {&cut, &add};
+        const Built b1 = build(v.data(), v.size(), none, false, true, false, nullptr, &order1);
+        cut.seq = 2, add.seq = 1;
+        std::vector<EditDef*> order2 = {&add, &cut};
+        const Built b2 = build(v.data(), v.size(), none, false, true, false, nullptr, &order2);
+        check(b1.bytes == b2.bytes, "the same bytes whichever order the two edits came in");
+        check(!has(link_ids(b1.bytes), L_RD) && list_of(b1.bytes, D, F::out).size() == 1, "R -> D is cut, D -> C is in (D's outgoing list)");
+        check(layout_digest(b1.bytes.data(), b1.bytes.size()) == layout_digest(b2.bytes.data(), b2.bytes.size()), "and the same layout digest");
+        // a later mod (by id) still cuts an earlier mod's link
+        EditDef later = edit(R"({"node": "0x40", "links": []})", "beta");
+        std::vector<EditDef*> order3 = {&cut, &add, &later};
+        const Built b3 = build(v.data(), v.size(), none, false, true, false, nullptr, &order3);
+        check(list_of(b3.bytes, C, F::in).empty() && list_of(b3.bytes, C, F::out).empty(), "beta's \"links\": [] on C cuts alpha's D -> C too");
+    }
+
+    std::puts("== clients: the layout digest and what a client without Kiln would read");
+    {
+        const std::string game = layout_digest(v.data(), v.size());
+        check(game.size() == 16, "the game's layout digest: " + game);
+        EditDef cosmetic = edit(R"({"node": "0x40", "position": [1, 2], "cost": 3, "addLinks": ["0x50"], "amount": 2})", "alpha");
+        std::vector<EditDef*> e1 = {&cosmetic};
+        const Built b1 = build(v.data(), v.size(), none, false, true, false, nullptr, &e1);
+        check(layout_digest(b1.bytes.data(), b1.bytes.size()) == game && vanilla_mismatch(v.data(), v.size(), b1.bytes.data(), b1.bytes.size()).empty(),
+              "places, costs, links and values keep the layout: a client without Kiln reads the masks right");
+        EditDef hide = edit(R"({"node": "0x30", "hidden": true})", "alpha");
+        std::vector<EditDef*> e2 = {&hide};
+        const Built b2 = build(v.data(), v.size(), none, false, true, false, nullptr, &e2);
+        const std::string why = vanilla_mismatch(v.data(), v.size(), b2.bytes.data(), b2.bytes.size());
+        check(layout_digest(b2.bytes.data(), b2.bytes.size()) != game && why.find("hidden") != std::string::npos, "a hidden node moves the indices: " + why);
+        EditDef lvl = edit(R"({"node": "0x40", "maxLevel": 2})", "alpha");
+        std::vector<EditDef*> e3 = {&lvl};
+        const Built b3 = build(v.data(), v.size(), none, false, true, false, nullptr, &e3);
+        check(layout_digest(b3.bytes.data(), b3.bytes.size()) != game && vanilla_mismatch(v.data(), v.size(), b3.bytes.data(), b3.bytes.size()).empty(),
+              "a node given levels in a free slot: another layout for Kiln clients, still read right without Kiln");
+        Def kid = node(R"({"guid": "4f307b2c-8d59-4ea6-b2f4-6cad1e8f9032", "name": "kid", "from": ["0x40"]})", "beta");
+        std::vector<Def*> defs = {&kid};
+        const Built b4 = build(v.data(), v.size(), defs, false, true, false);
+        check(!vanilla_mismatch(v.data(), v.size(), b4.bytes.data(), b4.bytes.size()).empty(), "a native node a mod adds is past the game's nodes");
+        Def entry = node(R"({"guid": "0b9f6f5e-2d4f-4a43-9a43-6d3f2f8e1a01", "name": "sb_start", "entry": true, "position": [9000, 4000]})", "gamma");
+        std::vector<Def*> sec = {&entry};
+        const Built b5 = build(v.data(), v.size(), sec, false, true, true);
+        std::set<uint32_t> sh;
+        for (const ShadowNode& x : b5.shadow) sh.insert(x.id);
+        check(entry.shadow && vanilla_mismatch(v.data(), v.size(), b5.bytes.data(), b5.bytes.size(), &sh).empty(),
+              "a mod section (shadow nodes, no mask bit) leaves a client without Kiln reading the masks right");
+        check(layout_digest(b5.bytes.data(), b5.bytes.size(), &sh) != game, "but Kiln clients compare it (another tree)");
     }
 
     std::puts("== nothing to do");

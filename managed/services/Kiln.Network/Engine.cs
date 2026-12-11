@@ -223,6 +223,7 @@ internal static class NetEngine
         foreach (var (k, v) in PlayerGraphGate.Properties()) d[k] = v;
         foreach (var (k, v) in VillagerGraphGate.Properties()) d[k] = v;
         foreach (var (k, v) in NpcBodyGate.Properties()) d[k] = v;
+        foreach (var (k, v) in NetHandshakeChecks.Properties()) d[k] = v;  // other services' (kiln#236: the skill tree's layout)
         foreach (var (k, v) in BootGate.Properties(hello)) d[k] = v;  // nothing without a boot generation
         return d;
     }
@@ -658,6 +659,18 @@ internal static class NetEngine
             else Log(LogLevel.Warn, $"{p.Name} joins with another villager animation graph (modSync off): {villagers}");
         }
         else if (VillagerGraphGate.Note(hello.Properties) is { } villagerNote) Log(LogLevel.Info, $"{p.Name}: {villagerNote}");
+        // Other services' comparisons (NetHandshakeChecks; kiln#236: a skill tree built another way shows the server's unlocks on other
+        // nodes): the same rule.
+        foreach (var (name, difference) in NetHandshakeChecks.Differences(hello.Properties))
+        {
+            if (_config.ModSync != ModSyncPolicy.Off)
+            {
+                reason = refuse ? reason + " " + difference : difference;
+                refuse = true;
+                refusedFor = [.. refusedFor, difference];
+            }
+            else Log(LogLevel.Warn, $"{p.Name} joins with another {name} (modSync off): {difference}");
+        }
         // Authored NPC bodies built differently (or one waiting for the client's restart) draw another body: the same rule.
         string? bodyRefusal = null;
         if (NpcBodyGate.Difference(hello.Properties) is { } bodies)

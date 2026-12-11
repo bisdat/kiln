@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-// kiln.skills (kiln#236): the login guard's repair of a joining character's UnlockedSkillNodes when mods edited the game's
-// tree (a node hidden, a link taken away, a maxLevel lowered). Pure: no game calls, host-tested (tests/save_repair_test.cpp).
+// kiln.skills (kiln#236): the login guard's repair of a joining character's UnlockedSkillNodes against the tree the worlds load:
+// a save made under other edits of the game's tree (a node hidden, a link taken away, a maxLevel lowered, or a mod with such edits
+// removed) passes the game's join check instead of losing the whole tree. Pure: no game calls, host-tested
+// (tests/tree_edit_test.cpp; tools/kfc/tests/test_skilltree_edits.py on the game's own resource).
 //
 // The game's join check (player_skilltree, once per spawn) resets the whole tree for free when any rule fails. These are its
 // rules as read on server 27094742 (docs/re/abilities.md "Expanding the skill tree"; dev32/out/skilltree-236/re):

@@ -62,7 +62,7 @@ typedef struct KilnSkillsStatus {
     uint32_t added_links;
     uint32_t free_nodes;       /* KILN_SKILLS_NODE_CAP - nodes */
     uint32_t free_levels;      /* level slots left */
-    uint32_t defined;          /* definitions known (all owners) */
+    uint32_t defined;          /* definitions known (all owners; kiln#236: edits of game nodes count too) */
     uint32_t refused;          /* definitions that are not in the tree (errors, over the caps) */
     uint32_t pending;          /* defined after every live world read its tree: in at the next world */
     uint32_t worlds;           /* tree loads Kiln served */
@@ -93,8 +93,9 @@ enum {
     KILN_SKILLS_SIM_CHECK = 4,        /* nothing: report the checks */
     KILN_SKILLS_SIM_ADD_RAW = 5,      /* write `node` into a free slot as the save would (an id the tree may not know) */
     KILN_SKILLS_SIM_STRIP = 6,        /* the login guard's strip */
-    KILN_SKILLS_SIM_REPAIR = 7,       /* kiln#236: the login guard's repair for an edited tree (result.stripped: slots taken out and
-                                         levels cut; nothing when the tree has no edit that needs it) */
+    KILN_SKILLS_SIM_REPAIR = 7,       /* kiln#236: the login guard's repair by the game's join-check rules against the tree the worlds
+                                         load, edited or the game's own (result.stripped: slots taken out and levels cut; ok 0 before a
+                                         world read the tree) */
 };
 typedef struct KilnSkillsSimStep {
     uint32_t op;
@@ -185,9 +186,13 @@ typedef struct KilnSkillsApi {
     KilnResult(KILN_CALL* simulate)(const KilnSkillsSimStep* steps, uint32_t count, KilnSkillsSimResult* out);
     /* Login-guard records with seq > after_seq (a ring of the last 32). */
     KilnResult(KILN_CALL* strips)(uint64_t after_seq, KilnSkillsStrip* out, uint32_t capacity, uint32_t* out_count);
-    /* The resource Kiln serves (or would build now): `which` 0 = the expanded bytes, 1 = the game's own bytes. With
-     * report (optional): the round-trip check as JSON {"ok", "nodes", "links", "vanillaIdentical", "problems"}: the
-     * expanded resource is parsed back and every game node, link and sub-array is compared with the game's.
+    /* The resource Kiln serves (or would build now): `which` 0 = the expanded bytes, 1 = the game's own bytes, 2 = the copy
+     * path with nothing added, 3 (kiln#236) = the tree this process's next world loads (a new build when definitions changed
+     * and no world holds the tree, else what is served, else the game's own). With report (optional): the round-trip check as
+     * JSON {"ok", "nodes", "links", "vanillaIdentical", "problems", "layout", "vanillaClients", ...}: the expanded resource is
+     * parsed back and every game node, link and sub-array is compared with the game's; "layout" is what the unlock masks and
+     * level bytes depend on (16 hex digits: a Kiln client and its server compare it), "vanillaClients" why a client without
+     * Kiln would read them on other nodes ("" when it reads them right).
      * BUFFER_TOO_SMALL with *out_len set when cap is too small (buffer NULL: size only). Any thread. */
     KilnResult(KILN_CALL* resource)(uint32_t which, void* buffer, size_t cap, size_t* out_len, char* report,
                                     size_t report_cap);

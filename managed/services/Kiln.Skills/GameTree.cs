@@ -367,9 +367,9 @@ public enum GameTreeSimOp : uint
     AddRaw = 5,
     /// <summary>The login guard's strip of nodes the tree does not know.</summary>
     Strip = 6,
-    /// <summary>The login guard's repair for a tree mods edited (kiln#236): levels above a node's maxLevel cut, unlocked nodes no
-    /// root reaches taken out. <see cref="GameTreeSimResult.Stripped"/> counts both; Ok is false when the tree has no edit that needs
-    /// it.</summary>
+    /// <summary>The login guard's repair by the game's own join-check rules (kiln#236), against the tree the worlds load (edited or
+    /// the game's own: a save made under edits that are gone is repaired too): levels above a node's maxLevel cut, unlocked nodes no
+    /// root reaches taken out. <see cref="GameTreeSimResult.Stripped"/> counts both; Ok is false before a world read the tree.</summary>
     Repair = 7,
 }
 
@@ -585,8 +585,11 @@ public static unsafe partial class GameTree
     }
 
     /// <summary>The resource kiln.skills serves (or would serve now): <paramref name="which"/> 0 = expanded, 1 = the
-    /// game's own, 2 = the copy path without additions (round-trip test). <paramref name="check"/> = the round-trip
-    /// report (every game node, link and sub-array compared with the game's).</summary>
+    /// game's own, 2 = the copy path without additions (round-trip test), 3 = the tree this process's next world loads
+    /// (kiln#236). <paramref name="check"/> = the round-trip report (every game node, link and sub-array compared with the
+    /// game's), with <c>"layout"</c> (what the unlock masks and level bytes depend on: a Kiln client and its server compare
+    /// it at the join) and <c>"vanillaClients"</c> (why a game without Kiln would read them on other nodes; "" when it reads
+    /// them right).</summary>
     [RequiresCapability("kiln.skills")]
     public static byte[] Resource(int which, out string check)
     {

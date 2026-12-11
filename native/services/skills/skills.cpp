@@ -175,6 +175,7 @@ std::vector<uint8_t> g_vanilla;     // the game's resource as first read (before
 std::vector<uint8_t> g_built;       // what Kiln serves now (empty: nothing served)
 Built g_last;                       // the last build's numbers
 uint8_t g_key_guid[16] = {};
+uint8_t g_vanilla_guid[16] = {};  // the GUID g_vanilla was read by (kiln#236 review: a handshake may read it before a world does)
 bool g_have_key = false, g_served = false, g_dirty = true;
 uint64_t g_builds = 0, g_worlds = 0;
 // A boot generation's required participants (prepare): their nodes the first tree build leaves out stop the start (kiln.boot
@@ -201,11 +202,12 @@ const char* state_name(int s) {
     }
 }
 
-std::string manifest_id(const fs::path& dir) {
+std::string manifest_id(const fs::path& dir, std::string* version = nullptr) {
     std::ifstream f(dir / L"kiln.mod.json", std::ios::binary);
     if (!f) return {};
     std::string s((std::istreambuf_iterator<char>(f)), {});
     json j = json::parse(s, nullptr, false, true);
+    if (version) *version = j.is_object() && j.contains("version") && j["version"].is_string() ? j["version"].get<std::string>() : std::string();
     return j.is_object() && j.contains("id") && j["id"].is_string() ? j["id"].get<std::string>() : std::string();
 }
 
@@ -245,6 +247,11 @@ std::string add_def(std::unique_ptr<Def> nd, std::string* error) {
 // raw JSON of code definitions per mod (for the boot cache)
 std::map<std::string, std::map<std::string, json>> g_code_json;  // mod -> guid -> node JSON
 std::map<std::string, std::map<std::string, json>> g_code_edits;  // kiln#236: mod -> "0x<node>" -> edit JSON
+// kiln#236 review: the cache is the code's of this run. A mod's first code definition in a process starts its cache again (what an
+// earlier run cached and this one's code no longer defines goes), and the cache names the mod's version: a cache of another version
+// is not read (an update that moved code edits into its files, or dropped them, never meets an old cache).
+std::set<std::string> g_code_fresh;                 // mods whose cache this process started again
+std::map<std::string, std::string> g_mod_version;   // mod id -> kiln.mod.json "version" (the load order's)
 
 void save_cache(const std::string& mod) {
     if (mod.empty()) return;
@@ -261,6 +268,7 @@ void save_cache(const std::string& mod) {
         if (!o) return;
         json doc = {{"format", 1}, {"mod", mod}, {"nodes", arr}};
         if (!earr.empty()) doc["edits"] = earr;
+        if (auto v = g_mod_version.find(mod); v != g_mod_version.end() && !v->second.empty()) doc["version"] = v->second;
         const std::string s = doc.dump(1);
         o.write(s.data(), static_cast<std::streamsize>(s.size()));
     }
@@ -298,14 +306,23 @@ int load_nodes(KilnOwner owner, const std::string& owner_id, const std::string& 
     return n;
 }
 
-// kiln#236: an edit's icon PNG, under the GUID its node's edits use
+// kiln#236: the icon GUID of a mod's edit of a game node: one per node and mod, so two mods' PNGs of one node never share a key
+// (the one whose edit wins is drawn, whichever registered last)
+void edit_icon_guid(uint32_t node, const std::string& owner_id, uint8_t out[16]) {
+    uint8_t g[16];
+    edit_guid(node, g);
+    const uint32_t h = fnv1a(owner_id.data(), owner_id.size());
+    for (int i = 0; i < 4; ++i) g[i] ^= static_cast<uint8_t>(h >> (8 * i));
+    icon_guid(g, out);
+}
+
+// kiln#236: an edit's icon PNG, under its node's and mod's icon GUID
 bool edit_icon_from_file(KilnOwner owner, EditDef& e, const fs::path& base) {
     if (e.icon_file.empty() || !A) return false;
     fs::path p = widen(e.icon_file);
     if (p.is_relative()) p = base / p;
-    uint8_t g[16], ig[16];
-    edit_guid(e.node, g);
-    icon_guid(g, ig);
+    uint8_t ig[16];
+    edit_icon_guid(e.node, e.owner_id, ig);
     const std::string ps = narrow(p.wstring());
     if (A->icon_register_file(owner, ig, kstr(ps)) != KILN_OK) return false;
     std::memcpy(e.icon, ig, 16);
@@ -313,8 +330,11 @@ bool edit_icon_from_file(KilnOwner owner, EditDef& e, const fs::path& base) {
     return true;
 }
 
+bool code_source(const std::string& source) { return source == "code" || source.rfind("cache:", 0) == 0; }
+
 // kiln#236: edits of game nodes; caller holds g_mu. A code edit replaces the same mod's earlier code (or cached) edit of that node;
-// a file's edits stay as the files have them.
+// a file's edits stay as the files have them. A node the mod's own files (or boot definitions) edit is theirs: a code edit of it is
+// refused, as a dedicated server leaves its cached code edit out (it reads its files first), so client and server build one tree.
 int load_edits(KilnOwner owner, const std::string& owner_id, const std::string& source, const json& edits, const fs::path& base,
                json* report) {
     int n = 0;
@@ -323,7 +343,18 @@ int load_edits(KilnOwner owner, const std::string& owner_id, const std::string& 
         std::string why;
         json r = json::object();
         if (e.is_object() && e.contains("node")) r["node"] = e["node"];
-        if (!parse_edit(e, d.get(), &why)) {
+        const bool parsed = parse_edit(e, d.get(), &why);
+        bool filed = false;
+        if (parsed && code_source(source) && !owner_id.empty())
+            for (auto& x : g_edits) filed |= x->node == d->node && x->owner_id == owner_id && x->state != kOrphaned && !code_source(x->source);
+        if (filed) {
+            why = "the mod's own skills/*.json (or boot definitions) edit node " + hex32(d->node) +
+                  ": a code edit of it is left out (one mod edits a node in one place; a dedicated server reads its files before the cache "
+                  "of code edits)";
+            r["state"] = "error";
+            r["error"] = why;
+            SW("%s (mod %s): %s", source.c_str(), owner_id.c_str(), why.c_str());
+        } else if (!parsed) {
             r["state"] = "error";
             r["error"] = why;
             SW("%s: an edit of a game node is refused: %s", source.c_str(), why.c_str());
@@ -332,9 +363,9 @@ int load_edits(KilnOwner owner, const std::string& owner_id, const std::string& 
             edit_icon_from_file(owner, *d, base);
             r["node"] = hex32(d->node);
             bool replaced = false;
-            if (source == "code" || source.rfind("cache:", 0) == 0)
+            if (code_source(source))
                 for (auto& x : g_edits)
-                    if (x->node == d->node && x->state != kOrphaned && (x->source == "code" || x->source.rfind("cache:", 0) == 0) &&
+                    if (x->node == d->node && x->state != kOrphaned && code_source(x->source) &&
                         (x->owner == owner || (!owner_id.empty() && x->owner_id == owner_id))) {
                         x = std::move(d);
                         replaced = true;
@@ -404,7 +435,9 @@ void load_boot_definitions(const kiln::boot::Input* boot = nullptr, std::vector<
     std::set<std::string> mod_ids;
     auto one = [&](const std::string& dir) {
         const fs::path d = widen(dir);
-        const std::string id = manifest_id(d);
+        std::string version;
+        const std::string id = manifest_id(d, &version);
+        if (!id.empty()) g_mod_version[id] = version;
         if (boot && !id.empty() && boot->out(id)) {
             SI("mod %s is out of the boot generation: its skills are not read", id.c_str());
             return;
@@ -500,6 +533,12 @@ void load_boot_definitions(const kiln::boot::Input* boot = nullptr, std::vector<
         std::string s((std::istreambuf_iterator<char>(f)), {});
         json j = json::parse(s, nullptr, false, true);
         if (!j.is_object() || !j.contains("nodes") || !j["nodes"].is_array()) continue;
+        if (const auto v = g_mod_version.find(mod); j.contains("version") && j["version"].is_string() && v != g_mod_version.end() &&
+                                                    !v->second.empty() && j["version"].get<std::string>() != v->second) {
+            SI("cached code definitions of mod %s are of its version %s, not %s: not used (its code defines them again; on a dedicated "
+               "server they are in from the next start)", mod.c_str(), j["version"].get<std::string>().c_str(), v->second.c_str());
+            continue;
+        }
         std::lock_guard lock(g_mu);
         if (j.contains("edits") && j["edits"].is_array()) {  // kiln#236: as for nodes, a node the mod's own files edit stays theirs
             KilnOwner eo = g_mod_owner.count(mod) ? g_mod_owner[mod] : g_api->owner_create(kstr("skills:" + mod));
@@ -511,7 +550,7 @@ void load_boot_definitions(const kiln::boot::Input* boot = nullptr, std::vector<
                 std::string why;
                 if (!parse_edit(e, &probe, &why)) continue;
                 bool filed = false;
-                for (auto& x : g_edits) filed |= x->node == probe.node && x->owner_id == mod && x->source.rfind("cache:", 0) != 0;
+                for (auto& x : g_edits) filed |= x->node == probe.node && x->owner_id == mod && x->state != kOrphaned && !code_source(x->source);
                 if (filed) continue;
                 g_code_edits[mod][hex32(probe.node)] = e;
                 keep.push_back(e);
@@ -582,9 +621,8 @@ void guard_icons() {
     }
     for (auto& e : g_edits) {  // kiln#236: an edit's own icon file the cache does not serve: the node keeps its icon
         if (!e->has_icon || !A) continue;
-        uint8_t g[16], ig[16];
-        edit_guid(e->node, g);
-        icon_guid(g, ig);
+        uint8_t ig[16];
+        edit_icon_guid(e->node, e->owner_id, ig);
         if (std::memcmp(ig, e->icon, 16) != 0) continue;
         if (A->icon_state(ig) != KILN_ICON_SERVED) e->has_icon = false;
     }
@@ -655,8 +693,11 @@ void rebuild_locked(const char* why) {
     }
     shadow::set_tree(g_served ? b.shadow : std::vector<ShadowNode>{});
     {
+        // kiln#236: the login guard repairs every joining character's list against the tree the worlds load, edits or not: a save made
+        // under edits that are gone (a mod removed: its maxLevel, links or hidden nodes) is repaired back to the game's tree, not reset
+        std::vector<RepairNode> graph = g_served ? std::move(b.graph) : native_graph(g_vanilla.data(), g_vanilla.size());
         std::lock_guard lock(g_repair_mu);
-        g_repair = g_served && b.repair ? std::make_shared<const repair::Graph>(repair::make_graph(b.graph)) : nullptr;
+        g_repair = graph.empty() ? nullptr : std::make_shared<const repair::Graph>(repair::make_graph(std::move(graph)));
     }
     if (!b.edited.empty())
         SI("%s: %u game node(s) edited by mods (%u hidden, %u game link(s) taken away)%s", why, b.edited_nodes, b.hidden_nodes,
@@ -711,6 +752,7 @@ void before_load(void* T) {
             SW("a skill tree reads resource %s, not %s: left alone", guid_str(guid).c_str(), guid_str(g_key_guid).c_str());
             return;
         }
+        if (!g_vanilla.empty() && g_builds == 0 && std::memcmp(g_vanilla_guid, guid, 16) != 0) g_vanilla.clear();  // read early by another GUID
         if (g_vanilla.empty()) {
             KilnAssetKey key{};
             std::memcpy(key.guid, guid, 16);
@@ -720,6 +762,7 @@ void before_load(void* T) {
             if ((r == KILN_OK || r == KILN_ERR_BUFFER_TOO_SMALL) && n > 16 && n < (64u << 20)) {
                 g_vanilla.resize(n);
                 r = A->resource_read(&key, g_vanilla.data(), n, &n);
+                std::memcpy(g_vanilla_guid, guid, 16);
             }
             if (r != KILN_OK) {
                 g_vanilla.clear();
@@ -741,6 +784,8 @@ void before_load(void* T) {
         } else if (g_dirty) {
             for (auto& d : g_defs)
                 if (d->state == kDefined) d->state = kPending;
+            for (auto& e : g_edits)  // kiln#236
+                if (e->state == kDefined) e->state = kPending;
             SI("a world loads its skill tree while another holds the current one: it gets the same tree (%u nodes); "
                "changed definitions wait for the next world",
                g_last.nodes);
@@ -1122,6 +1167,12 @@ KilnResult KILN_CALL t_status(KilnSkillsStatus* o) {
             o->refused += d->state == kError;
             o->pending += d->state == kPending || (d->state == kDefined && g_builds);
         }
+        for (auto& e : g_edits) {  // kiln#236: edits of game nodes count as definitions too
+            if (e->state == kOrphaned) continue;
+            ++o->defined;
+            o->refused += e->state == kError;
+            o->pending += e->state == kPending || (e->state == kDefined && g_builds);
+        }
         o->worlds = static_cast<uint32_t>(g_worlds);
         o->builds = static_cast<uint32_t>(g_builds);
     }
@@ -1199,6 +1250,7 @@ KilnResult KILN_CALL t_define(KilnOwner owner, KilnStr text, char* report, size_
                 if (e->owner == owner && e->state == kDefined) e->state = kPending;
         }
         if (!mod.empty() && cache) {
+            if (g_code_fresh.insert(mod).second) g_code_json[mod].clear(), g_code_edits[mod].clear();  // this run's code, not the last's
             for (const json& e : nodes) {
                 uint8_t g[16];
                 if (e.is_object() && e.contains("guid") && e["guid"].is_string() && guid_parse(e["guid"].get<std::string>(), g))
@@ -1480,25 +1532,54 @@ KilnResult KILN_CALL t_strips(uint64_t after, KilnSkillsStrip* out, uint32_t cap
     return v.size() > capacity ? KILN_ERR_BUFFER_TOO_SMALL : KILN_OK;
 }
 
+// kiln#236 review: the game's resource before a world read it (a client's join handshake can come before its world loads the tree):
+// by the GUID a world asked for, else the game's own skill tree. Caller holds g_mu. False when kiln.assets has no such resource.
+bool read_vanilla_locked() {
+    if (!g_vanilla.empty()) return true;
+    if (!A) return false;
+    KilnAssetKey key{};
+    if (g_have_key) std::memcpy(key.guid, g_key_guid, 16);
+    else if (!guid_parse("108ac23f-a77d-4f18-bfac-acc397edaaf0", key.guid)) return false;
+    // keen::SkillTreeResource
+    key.type = 0xe4b6994fu;
+    size_t n = 0;
+    KilnResult r = A->resource_read(&key, nullptr, 0, &n);
+    if ((r != KILN_OK && r != KILN_ERR_BUFFER_TOO_SMALL) || n <= 16 || n >= (64u << 20)) return false;
+    std::vector<uint8_t> v(n);
+    if (A->resource_read(&key, v.data(), n, &n) != KILN_OK || n != v.size()) return false;
+    g_vanilla = std::move(v);
+    std::memcpy(g_vanilla_guid, key.guid, 16);
+    const json sm = summary(g_vanilla.data(), g_vanilla.size());
+    SI("the game's skill tree %s (read before a world did): %s nodes, %s links, levelIndex up to %s (%zu bytes)", guid_str(key.guid).c_str(),
+       sm.value("nodes", json(0)).dump().c_str(), sm.value("links", json(0)).dump().c_str(), sm.value("levelMax", json(0)).dump().c_str(),
+       g_vanilla.size());
+    return true;
+}
+
 KilnResult KILN_CALL t_resource(uint32_t which, void* buffer, size_t cap, size_t* out_len, char* report, size_t rcap) {
     std::vector<uint8_t> bytes;
     std::set<uint32_t> edited;  // kiln#236: the game nodes edits changed or hid (the round trip allows them to differ)
+    std::set<uint32_t> shadow_ids;  // its shadow nodes (Kiln's state, no mask bit)
     json rep;
     {
         std::lock_guard lock(g_mu);
-        if (g_vanilla.empty()) return KILN_ERR_NOT_FOUND;
-        if (which == 1) {
+        if (g_vanilla.empty() && (which != 3 || !read_vanilla_locked())) return KILN_ERR_NOT_FOUND;
+        // 3 (kiln#236): the tree this process's next world loads: a new build when the definitions changed and no world holds the
+        // tree, else what is served now (the game's own when nothing is)
+        const bool next_builds = which == 3 && g_load_on.load() && (g_builds == 0 || (g_dirty && g_live.empty()));  // no loader detour: the game's
+        if (which == 1 || (which == 3 && !next_builds && !g_served)) {
             bytes = g_vanilla;
-        } else if (which == 0 && g_served) {
+        } else if ((which == 0 || which == 3) && g_served && !next_builds) {
             bytes = g_built;  // exactly what the game reads
             edited = g_last.edited;
+            for (const ShadowNode& x : g_last.shadow) shadow_ids.insert(x.id);
         } else {
             // 0: what would be served now (a scratch build of copies of the definitions); 2: the copy path with no
             // additions (every node and link array rebuilt, nothing added)
             std::vector<Def> copy;
             std::vector<LinkDef> lcopy;
             std::vector<EditDef> ecopy;
-            if (which == 0) {
+            if (which != 2) {
                 for (auto& d : g_defs) copy.push_back(*d);
                 for (auto& l : g_links) lcopy.push_back(*l);
                 for (auto& e : g_edits) ecopy.push_back(*e);
@@ -1513,11 +1594,17 @@ KilnResult KILN_CALL t_resource(uint32_t which, void* buffer, size_t cap, size_t
             Built b = build(g_vanilla.data(), g_vanilla.size(), ds, which == 2, g_set_texts != nullptr, shadow::level() >= need, &ls, &es);
             bytes = std::move(b.bytes);
             edited = std::move(b.edited);
+            for (const ShadowNode& x : b.shadow) shadow_ids.insert(x.id);
         }
         if (report) {
             rep = verify(g_vanilla.data(), g_vanilla.size(), bytes.data(), bytes.size(), &edited);
             rep["vanillaIdentical"] = bytes == g_vanilla;
             rep["served"] = g_served && bytes == g_built;
+            // kiln#236: what masks and level bytes depend on (a Kiln client and its server compare it), and why a client without Kiln
+            // would read them on other nodes ("" when it reads them right)
+            rep["layout"] = layout_digest(bytes.data(), bytes.size(), &shadow_ids);
+            rep["vanillaClients"] = vanilla_mismatch(g_vanilla.data(), g_vanilla.size(), bytes.data(), bytes.size(), &shadow_ids);
+            rep["shadow"] = shadow_ids.size();
         }
     }
     if (report) fill(report, rcap, nullptr, rep.dump());
@@ -1787,8 +1874,9 @@ void KILN_CALL on_pre(const KilnTickInfo* tick, void*) {
         std::string ids;
         for (uint32_t k = 0; k < s.count && k < 16; ++k) ids += (k ? ", " : "") + hex32(s.ids[k]) + " L" + std::to_string(s.levels[k] >> 5);
         if (p.repair)
-            SI("player entity %u joined with a tree the mods' edits of the game's skill tree made invalid: %s (levels taken back) so the "
-               "game's join check passes (no free reset of the whole tree; their points are free again)",
+            SI("player entity %u joined with a tree the game's join check would reset whole (saved under other edits of the skill tree: "
+               "a mod's that changed or is gone): %s (levels taken back) are taken out so it passes; their points are free again, the "
+               "rest of the tree stays",
                who, ids.c_str());
         else
             SI("player entity %u joined with %u skill node(s) the tree does not know (a mod that is gone?): %s; removed "

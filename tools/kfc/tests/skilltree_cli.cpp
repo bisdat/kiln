@@ -11,6 +11,7 @@
 #include <iostream>
 #include <iterator>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -80,6 +81,10 @@ int main(int argc, char** argv) {
     out["removedLinks"] = b.removed_links;
     out["nodeCount"] = b.nodes;
     out["linkCount"] = b.links;
+    std::set<uint32_t> shadow;
+    for (const ShadowNode& s : b.shadow) shadow.insert(s.id);
+    out["layout"] = layout_digest(b.bytes.data(), b.bytes.size(), &shadow);
+    out["vanillaClients"] = vanilla_mismatch(v.data(), v.size(), b.bytes.data(), b.bytes.size(), &shadow);
     out["plans"] = json::array();
     const repair::Graph g = repair::make_graph(b.graph);
     for (const json& l : lists) {

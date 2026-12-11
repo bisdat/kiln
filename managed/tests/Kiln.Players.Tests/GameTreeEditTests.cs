@@ -39,6 +39,26 @@ public sealed unsafe class GameTreeEditTests
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static uint FakeUndefine(ulong owner) => 0;
 
+    // review: kiln.skills' resource report for GameTreeGate (only "which" 3 is asked), and a status whose counts a test sets
+    private static string _layoutReport = "{}";
+    private static uint _builds;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeResource(uint which, void* buffer, nuint cap, nuint* len, byte* report, nuint rcap)
+    {
+        *len = 0;
+        if (which != 3) return SkillsNative.NotFound;
+        nuint ignored;
+        return Fill(_layoutReport, report, rcap, &ignored);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeStatus(SkillsNative.Status* s)
+    {
+        s->Builds = _builds;
+        return SkillsNative.Ok;
+    }
+
     private static int Fill(string text, byte* buf, nuint cap, nuint* len)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
@@ -57,6 +77,8 @@ public sealed unsafe class GameTreeEditTests
         table->Define = &FakeDefine;
         table->Definitions = &FakeDefinitions;
         table->UndefineOwner = &FakeUndefine;
+        table->Resource = &FakeResource;
+        table->GetStatus = &FakeStatus;
         lock (Sent) Sent.Clear();
         try
         {
@@ -205,6 +227,57 @@ public sealed unsafe class GameTreeEditTests
         {
             GameTree.ForgetBaked("");
             GameTree.Baking = false;
+        }
+    }
+
+    [Fact]
+    public void The_handshake_sends_the_trees_layout_and_the_server_names_a_difference() => WithFake(() =>
+    {
+        _builds = 0;  // no build yet: every read asks kiln.skills
+        _layoutReport = """{"layout": "0123456789abcdef", "nodes": 244, "vanillaClients": "index 12 is node 0x81d8b64f"}""";
+        var props = GameTreeGate.Properties();
+        Assert.Equal("0123456789abcdef", props[GameTreeGate.KeyLayout]);
+        Assert.Equal("244", props[GameTreeGate.KeyNodes]);
+        Assert.Null(GameTreeGate.Difference(new Dictionary<string, string> { [GameTreeGate.KeyLayout] = "0123456789abcdef" }));
+        Assert.Null(GameTreeGate.Difference(new Dictionary<string, string>()));  // an older Kiln: can't tell
+        var d = GameTreeGate.Difference(new Dictionary<string, string> { [GameTreeGate.KeyLayout] = "fedcba9876543210", [GameTreeGate.KeyNodes] = "243" });
+        Assert.NotNull(d);
+        Assert.Contains("the server's has 244 nodes, yours 243", d);
+        Assert.Contains("Join with the same mods", d);
+        _layoutReport = "{}";  // kiln.skills can't say (no tree yet): nothing to send, nothing to refuse
+        Assert.Empty(GameTreeGate.Properties());
+        Assert.Null(GameTreeGate.Difference(new Dictionary<string, string> { [GameTreeGate.KeyLayout] = "fedcba9876543210" }));
+    });
+
+    [Fact]
+    public void A_code_edit_that_differs_from_the_baked_one_is_left_out()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "kiln236-bake-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(dir, "skills"));
+        try
+        {
+            var baked = new JsonObject
+            {
+                ["format"] = 1,
+                ["comment"] = GameTree.BakedComment,
+                ["gameTree"] = new JsonObject { ["nodes"] = new JsonArray(), ["edits"] = new JsonArray(new JsonObject { ["node"] = "0x81d8b64f", ["cost"] = 2 }) },
+            };
+            File.WriteAllText(Path.Combine(dir, "skills", GameTree.BakedFileName("bake236")), baked.ToJsonString());
+            Assert.Equal(2, (int)GameTree.BakedEditsFile(dir, "bake236")[0x81d8b64f]["cost"]!);
+            WithFake(() =>
+            {
+                var kept = new List<GameNodeEditInfo>();
+                var doc = new JsonObject { ["mod"] = "bake236", ["edits"] = new JsonArray(new JsonObject { ["node"] = "0x81d8b64f", ["cost"] = 5 }) };
+                var rest = GameTree.UnbakedEditsForTests(doc, dir, kept);
+                Assert.Empty(rest["edits"]!.AsArray());  // not sent: kiln.skills would refuse it, and a dedicated server leaves it out
+                var info = Assert.Single(kept);
+                Assert.Equal("error", info.State);
+                Assert.Contains("the baked one stays", info.Error);
+            });
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
         }
     }
 

@@ -108,6 +108,27 @@ class Edits(unittest.TestCase):
         r, _ = self.build([{"mod": "m", "edit": {"node": "0xa598792e", "maxLevel": 3}}, {"list": self.path_to(0xd9c5f716) + [["0xd9c5f716", 1]]}])
         self.assertEqual(r["plans"][0], {"strip": [], "levels": []})
 
+    def test_a_save_made_under_edits_is_repaired_when_the_mod_is_gone(self):
+        # under the mod: 0xab7d6537 hangs on 0x07fdab40 (next to root 0xe2ba2f53) and 0xa598792e has 5 levels; a character took both
+        saved = [["0x07fdab40", 1], ["0xab7d6537", 1], ["0xa598792e", 5]]
+        edits = [{"mod": "m", "edit": {"node": "0xab7d6537", "links": ["0x07fdab40"]}}, {"mod": "m", "edit": {"node": "0xa598792e", "maxLevel": 5}}]
+        r, _ = self.build(edits + [{"list": saved}])
+        self.assertEqual(r["plans"][0], {"strip": [], "levels": []}, "valid under the mod's edits")
+        # the mod is gone: the game's own tree, which the login guard repairs against as well (not the game's reset of the whole tree)
+        game, _ = self.build([{"list": saved}])
+        self.assertFalse(game["repair"])
+        self.assertEqual(game["plans"][0], {"strip": ["0xab7d6537"], "levels": [["0xa598792e", 3]]},
+                         "only what the game's tree no longer allows goes: 0xab7d6537 (cut off again) and the levels above 3")
+
+    def test_the_layout_digest(self):
+        game, _ = self.build([])
+        same, _ = self.build([{"mod": "m", "edit": {"node": "0x81d8b64f", "position": [3047, 4256], "cost": 2}}])
+        self.assertEqual(game["layout"], same["layout"])
+        self.assertEqual(same["vanillaClients"], "", "places and costs: a client without Kiln reads the masks right")
+        moved, _ = self.build([{"mod": "m", "edit": HIDE}])
+        self.assertNotEqual(moved["layout"], game["layout"])
+        self.assertIn("hidden", moved["vanillaClients"])
+
     def path_to(self, nid):
         """Unlocked nodes (level 1) on a shortest path from a root to `nid`'s neighbour, through the game's links either way."""
         roots = [val(n["id"]) for n in self.vanilla["nodes"] if n["type"] in ("Root", 0)]

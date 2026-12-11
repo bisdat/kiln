@@ -355,6 +355,7 @@ Evidence: docs/re/network.md "Vanilla clients".
 | anything | `requireKiln: true` | refused the same way |
 | Kiln-only templates, nothing that refuses (`modSync: off`, or a mod that doesn't state `clients`) | | **let in** after the hold, without those entities |
 | Kiln-only templates, and this build can't withhold them | any | refused, with a warning in kiln.log: letting it in would crash it |
+| a skill tree that puts the game's nodes at other places (a hidden game node, a native node a mod adds, a game level slot another node uses; since 0.2.0-dev.32.37, kiln#236) | any but `off` | **refused** (Kiln.Skills' admission rule `skills.gametree`; kiln.log `game tree: clients without Kiln are refused (...)`): it would show the server's unlocks on other nodes |
 
 **How, in order:**
 1. A Kiln client's `kiln.net` sends a small proof frame (`KILN_NET_KNOCK`) on channel 12: 1 s and 3 s after the connection

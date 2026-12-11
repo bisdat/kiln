@@ -882,12 +882,14 @@ int find_known(const uint8_t* u, uint32_t id) {
 }
 
 // A forced unlock skips the game's rules, and the game checks them again at the character's next join: it resets the whole
-// tree then. So force says so instead of leaving a surprise for later (seen: a forced tree that skipped a link).
+// tree then, unless kiln.skills' login guard repairs it first (kiln#236: it takes out what no root reaches, by the game's own
+// rules). So force says so instead of leaving a surprise for later (seen: a forced tree that skipped a link).
 void warn_forced(KilnProgressionResult& r, const uint8_t* u, const Ctx& x, KilnEntity e) {
     alignas(8) uint8_t ui[kUiSize] = {};
     if (g_ui_rebuild(ui, u, x.tree) != 1) return;
     if (g_connected(ui, x.tree) != 1) {
-        set_res_reason(r, "forced: this tree is not linked to a root, so the game resets it at this character's next join");
+        set_res_reason(r, "forced: this tree is not linked to a root, so at this character's next join Kiln's login guard takes out "
+                          "what no root reaches (without it the game resets the whole tree)");
         return;
     }
     const int64_t spent = g_points_spent(ui, x.tree);

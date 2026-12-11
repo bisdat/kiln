@@ -170,8 +170,9 @@ struct Built {
     uint32_t edited_nodes = 0, hidden_nodes = 0, removed_links = 0;
     std::set<uint32_t> edited;                  // game nodes an edit changed (hidden ones too)
     std::vector<std::pair<uint32_t, json>> edit_texts;  // node id -> the texts its edits give it (their tags: edit_guid)
-    // the tree has edits that can make a saved tree invalid (hidden nodes, links taken away, maxLevel or type changed): the
-    // login guard repairs a joining character's list against `graph` (every native node) before the game's check
+    // the tree has edits that can make a saved tree invalid (hidden nodes, links taken away, maxLevel or type changed). The login
+    // guard repairs every joining character's list against `graph` (the native nodes of `bytes`) before the game's check, edits or
+    // not: a save made under edits that are gone (a mod removed) is repaired the same way.
     bool repair = false;
     std::vector<RepairNode> graph;
     std::vector<std::string> problems;  // warnings and per-definition errors (also set on the defs)
@@ -201,5 +202,20 @@ json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen, const 
 
 // Summary of a resource: {"nodes", "links", "levelMax", "ids": [...]} (for logs and tests).
 json summary(const uint8_t* p, size_t len);
+
+// kiln#236: the nodes of a resource as the game's join check walks them (save_repair.h): every node but the `shadow` ones (Kiln
+// answers for those), with its links' other ends (outgoing, then incoming, as the game's walk). Empty when `p` does not parse.
+std::vector<RepairNode> native_graph(const uint8_t* p, size_t len, const std::set<uint32_t>* shadow = nullptr);
+
+// kiln#236: what a world's unlock masks and level bytes depend on: every node's id in index order with its maxLevel and levelIndex
+// (shadow nodes by id only: their state is Kiln's). A Kiln client and its server must agree (the net handshake's
+// "kiln.skilltree"). FNV-1a 64 as 16 hex digits; "" when `p` does not parse.
+std::string layout_digest(const uint8_t* p, size_t len, const std::set<uint32_t>* shadow = nullptr);
+
+// kiln#236: why a client without Kiln (its own copy of the game's tree `v`) would read the server's masks and level bytes of `n`
+// on other nodes: a native node at another index than the game's (a hidden node before it), a native node past the game's, or a
+// level slot of the game's that another node uses now. "" when it reads them right (edits that keep the indices: places, costs,
+// links, effects, texts). Shadow nodes have no mask bit and do not count.
+std::string vanilla_mismatch(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen, const std::set<uint32_t>* shadow = nullptr);
 
 }  // namespace kiln::skills

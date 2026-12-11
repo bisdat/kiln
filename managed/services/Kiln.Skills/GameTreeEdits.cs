@@ -56,7 +56,8 @@ public sealed class GameNodeEdit
     /// <summary>Moves it by this much (after <see cref="Position"/>, and after other mods' moves).</summary>
     public (float X, float Y)? Move { get; set; }
     /// <summary>Skill points (per level for a node with levels), 0..65535. A raise can put a saved character over their points:
-    /// the game then resets that character's whole tree for free at the next join, as with the skills registry's <c>cost</c>.</summary>
+    /// the game then resets that character's whole tree for free at the next join (their points come back), as with the skills
+    /// registry's <c>cost</c>. Raise the cost of a node players may have taken only with a new world or a note to them.</summary>
     public int? Cost { get; set; }
     /// <summary>0 = one unlock, 1..7 = levels. A node that gets levels takes one of the game's 100 level slots (refused, with a note,
     /// when none is left). A saved level above it is cut to it at the next join (its points come back).</summary>
@@ -99,13 +100,15 @@ public sealed class GameNodeEdit
     public IReadOnlyList<GameNodeRef>? AddLinks { get; set; }
     /// <summary>Links to take away (either way).</summary>
     public IReadOnlyList<GameNodeRef>? RemoveLinks { get; set; }
-    /// <summary>True: the node leaves the tree (the SKILLS page no longer draws it, its links go). A saved character's unlock of it
-    /// is taken out at the next join, and so is what then no root reaches; their points come back. False: shown again (a later mod
-    /// can undo an earlier one's hide).</summary>
+    /// <summary>True: the node leaves the tree (the SKILLS page no longer draws it, its links go, the nodes after it move up one
+    /// index). A saved character's unlock of it is taken out at the next join, and so is what then no root reaches; their points come
+    /// back. A server whose tree hides a node lets in only Kiln clients (a game without Kiln would show the unlocks on other nodes).
+    /// False: shown again (a later mod can undo an earlier one's hide).</summary>
     public bool? Hidden { get; set; }
 
-    /// <summary>The node raises <paramref name="attribute"/> (its GUID) by <paramref name="amount"/>. One place for the attribute's
-    /// identity, so a later Kiln can take an attribute id here as well.</summary>
+    /// <summary>The node raises <paramref name="attribute"/> (its GUID, the attribute's AttributeReference) by
+    /// <paramref name="amount"/>. One place for the attribute's identity, so a Kiln with typed attribute ids takes those here as
+    /// well.</summary>
     public GameNodeEdit SetAttribute(Guid attribute, double amount)
     {
         Attribute = attribute;
@@ -169,7 +172,9 @@ public static unsafe partial class GameTree
     /// effect, hidden. In the tree the next world loads, like <see cref="Define(GameNodeDefinition[])"/>: on a client define them in
     /// OnLoad; a dedicated server reads its tree before managed mods load, so put them in <c>skills/*.json</c>
     /// (<c>"gameTree": {"edits": [...]}</c>), or rely on the cache (in from the next start) or Kiln.Sdk's bake. A mod's later edit of
-    /// the same node replaces its earlier one. Returns kiln.skills' report per edit. Any thread.</summary>
+    /// the same node replaces its earlier one; a node the mod's own <c>skills/*.json</c> edits is refused here (a mod edits a node in
+    /// one place, so a dedicated server builds the same tree). A Kiln client whose tree differs from its server's is refused at the
+    /// join with the reason. Returns kiln.skills' report per edit. Any thread.</summary>
     [RequiresCapability("kiln.skills")]
     public static IReadOnlyList<GameNodeEditInfo> Edit(params GameNodeEdit[] edits)
     {

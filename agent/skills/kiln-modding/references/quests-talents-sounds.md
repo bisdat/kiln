@@ -40,8 +40,11 @@ Both ways need `"side": "both"`, `"clients": "mod"`. Comments allowed, trailing 
   `GameTree.Hide(0x…)`, `GameTree.Edits` (state, `Error`, `Notes`). Fields: `position`/`move`, `cost`, `maxLevel`, `type` (never Root),
   `class`, `like` (another node's effect), `program`, `configs`, `scales`, `refs` (GUID configs), `attribute` (Strength… or a GUID) +
   `amount`, texts, `icon`/`iconFile`, `unlocksAbility` (null: none), `links` (replace), `addLinks`, `removeLinks`, `hidden`. The game's
-  SKILLS page draws the edited tree; saves stay valid (a level above a new maxLevel is cut, a node no root reaches any more is taken
-  out at the join, points back). Mods apply in id order, a later field wins. Hiding nodes needs `clients: "mod"`. A cost raise can still
+  SKILLS page draws the edited tree; saves stay valid both ways (a level above the maxLevel of the tree loaded now is cut, a node no
+  root reaches any more is taken out at the join, points back; also after the mod is removed). Mods apply in id order, a later field
+  wins; one mod's link operations don't depend on its call order. Edit a node in one place: a code edit of a node the mod's own
+  `skills/*.json` edits is refused. Hidden or added native nodes make the server refuse clients without Kiln by itself, and a Kiln
+  client whose tree differs from the server's is refused at the join (declare `clients: "mod"` anyway). A cost raise can still
   over-budget a save: the game's free full reset.
 - **A mod section on the SKILLS page:** a node with `"entry": true` (and a `position`) needs no link and starts the mod's own region of
   the game's canvas; it and what hangs on it are shadow nodes (paid with skill points, unlearned and reset at the Flame Altar, saved

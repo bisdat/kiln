@@ -383,6 +383,14 @@ another machine or over the internet.
   a side without it). A server with the merge refuses a different one under `modSync: warn` too (`off` lets it in and logs a
   warning); a server without it lets a client with it in and logs a line (it never sends a villager a combat state). Code:
   `managed/services/Kiln.Network/VillagerGraphGate.cs`. Not run with a real client.
+- **The game's skill tree** (since 0.2.0-dev.32.37, kiln#236). Compared the same way: every side builds the tree its next world
+  loads from the same mods' nodes and edits ([services/skills.md](services/skills.md), "Editing the game's own nodes"), and the
+  join compares its layout (`kiln.skilltree` and `kiln.skilltree.nodes` in HELLO and WELCOME: every node's id by index with its
+  levels, 16 hex digits). A client whose tree differs is refused with the reason under `modSync: warn` too (its SKILLS page would
+  show the server's unlocks on other nodes; a usual cause is a mod's code edit, which a dedicated server takes in from its next
+  start); `off` lets it in and logs a warning; an older Kiln that sends no layout passes. A client without Kiln is refused by
+  itself while the server's tree moves the game's node indices or level slots. Code: `managed/services/Kiln.Skills/GameTreeGate.cs`
+  over `managed/services/Kiln.Network/HandshakeChecks.cs`. Host-tested (a fake client's hello); not run with a real client.
 - A client without Kiln gets none of this. Refused or let in, see docs/kiln/network.md "Clients without Kiln".
   Real-client runs of that are still open (launches on hold).
 - New items and recipes of mods with `"clients": "kiln"` (and placeholders) travel as `@definitions`; the client

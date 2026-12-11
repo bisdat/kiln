@@ -237,7 +237,23 @@ public static partial class Skills
                 }
                 foreach (var gone in GameTree.TakeStrips())
                     if (Events.HasSubscribers<GameNodesRefundedEvent>()) Events.Post(gone);
+                try
+                {
+                    GameTreeGate.Tick();  // kiln#236: clients without Kiln while the tree moves the game's indices
+                }
+                catch (Exception ex)
+                {
+                    SkillsInternals.Warn($"game tree gate: {ex.Message}");
+                }
             });
+            try
+            {
+                GameTreeGate.Start();  // kiln#236: a Kiln client and its server compare their trees' layouts in the handshake
+            }
+            catch (Exception ex)
+            {
+                SkillsInternals.Warn($"game tree gate: {ex.Message}");
+            }
             TalentNet.Start();
             TalentCommands.Start();
             try
@@ -881,11 +897,15 @@ public static partial class Skills
     }
 
     private static Dictionary<uint, (Guid Program, int MaxLevel)>? _programs;
+    private static int _programsBuild = -1;
 
     private static (Guid Program, int MaxLevel)? GameProgramOf(uint node)
     {
-        if (_programs is null)
+        // the server world's tree as it holds it (edits change programs and levels: read again after kiln.skills built another)
+        var build = GameTree.Status?.Builds ?? -1;
+        if (_programs is null || _programs.Count == 0 || build != _programsBuild)
         {
+            _programsBuild = build;
             _programs = new Dictionary<uint, (Guid, int)>();
             if (JsonNode.Parse(GameTree.Dump())?["nodes"] is JsonArray a)
                 foreach (var x in a)

@@ -12,6 +12,7 @@ namespace SkillsEditTest;
 public sealed class SkillsEditTestMod : Mod
 {
     private int _pass, _fail;
+    private GameNodeEditInfo? _dup, _later;
     private const uint Moved = 0x81d8b64f, NewAnchor = 0xd9c5f716, Hidden = 0xbb3cba58, OldRoot = 0x52125458, After = 0xab7d6537,
         Attr = 0xcfa5985b;
 
@@ -22,6 +23,10 @@ public sealed class SkillsEditTestMod : Mod
             Log.Info("skills-edit-test: the suite runs on a dedicated (lab) server");
             return;
         }
+        // review: code edits from OnLoad (a dedicated server has read its tree by now). One of a node this mod's skills/edit.json
+        // edits is refused (a dedicated server leaves such a cached edit out, so a client must too); another waits for the next world
+        _dup = GameTree.Edit(Attr, e => e.Cost = 9);
+        _later = GameTree.Edit(0x07fdab40, e => e.Move = (0, 10));
         _ = Run();
     }
 
@@ -47,9 +52,10 @@ public sealed class SkillsEditTestMod : Mod
 
     private void TestEdits()
     {
-        var edits = GameTree.Edits.Where(e => e.Owner == "skills-edit-test").ToList();
-        foreach (var e in edits) Log.Info($"skills-edit-test: edit 0x{e.Node:x8} ({e.DisplayName}) {e.State} {e.Error} {string.Join("; ", e.Notes)}");
-        Check(edits.Count == 3 && edits.All(e => e.State == "in-tree" && e.Error is null), $"the three edits are in the tree ({edits.Count})");
+        var all = GameTree.Edits.Where(e => e.Owner == "skills-edit-test").ToList();
+        foreach (var e in all) Log.Info($"skills-edit-test: edit 0x{e.Node:x8} ({e.DisplayName}) {e.Source} {e.State} {e.Error} {string.Join("; ", e.Notes)}");
+        var edits = all.Where(e => e.Source != "code").ToList();
+        Check(edits.Count == 3 && edits.All(e => e.State == "in-tree" && e.Error is null), $"the three edits of skills/edit.json are in the tree ({edits.Count})");
         var st = GameTree.Status!;
         Log.Info($"skills-edit-test: {st}");
         var dump = JsonNode.Parse(GameTree.Dump())!;
@@ -70,6 +76,20 @@ public sealed class SkillsEditTestMod : Mod
         var c = JsonNode.Parse(check)!;
         Check(c["ok"]!.GetValue<bool>() && c["served"]!.GetValue<bool>() && (int)c["hidden"]! == 1,
             $"round trip of the served resource ({expanded.Length} bytes) with the edits: {check}");
+        // review: what the join handshake compares, and why a client without Kiln is refused here (the hidden node moves the indices)
+        var next = GameTree.Resource(3, out var nextCheck);
+        var n3 = JsonNode.Parse(nextCheck)!;
+        Check(next.SequenceEqual(expanded) && (string?)n3["layout"] is { Length: 16 } && (string?)n3["vanillaClients"] is { Length: > 0 } why &&
+              why.Contains("hidden", StringComparison.Ordinal),
+            $"the next world's tree is the served one; its layout {n3["layout"]}; a client without Kiln: {n3["vanillaClients"]}");
+        GameTree.Resource(1, out var gameCheck);
+        Check((string?)JsonNode.Parse(gameCheck)!["layout"] != (string?)n3["layout"], "the game's own tree has another layout");
+        // review: OnLoad's code edits
+        Check(_dup is { State: "error", Error: { } err } && err.Contains("skills/*.json", StringComparison.Ordinal),
+            $"a code edit of a node the mod's own file edits is refused: {_dup?.State} {_dup?.Error}");
+        Check(_later is { State: "pending", Error: null } && all.Any(e => e.Node == 0x07fdab40 && e.Source == "code" && e.State == "pending"),
+            $"a code edit after the world read its tree waits for the next one: {_later?.State}");
+        Check(GameTree.Status is { Pending: >= 1, Defined: >= 6 }, $"the status counts edits too: {GameTree.Status}");
     }
 
     private void TestSimulate()
