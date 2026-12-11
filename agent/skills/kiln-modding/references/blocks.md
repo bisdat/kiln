@@ -58,11 +58,11 @@ dev.32.37+ effect parts (generic, server side):
   `Spawns`, `Vfx`, `Sound`, `Dig` and a teleport to `Place` move there. `ZoneBlock.At` and `SummonBlock.At` do the
   same for a zone or a summon. With no aim, it stays where it happens; with `OnFail` set (and always for a dig or a
   teleport) the effect fails instead.
-- `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = LineOfSight.Voxels | Solid | null, StopShort,
+- `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = LineOfSight.Voxels | Doors | null, StopShort,
   FindGround = GroundSearch.Below | Game | Off, MaxGroundOffset = 10 }` moves the target (`On = Caster`: the caster)
   after Kiln's checks (`Blink`, Kiln.Queries), then the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`.
-  The aim is the client's camera (a modified client can aim through walls): keep `sight` on; `"solid"` also stops at
-  closed doors and gates (not props). Default footing `below`: straight down at most 10 m through the sight check,
+  The aim is the client's camera (a modified client can aim through walls): keep `sight` on; `"doors"` also stops at
+  closed doors, gates and hatches (nothing else: not props or creatures). Default footing `below`: straight down at most 10 m through the sight check,
   refused with none (aiming over a cliff or at the sky is refused); `"game"` = the old ~10 m search, never refused. It
   FAILS CLOSED: an unread way (ray budget, not loaded), no footing, no aim, a refused or timed-out game teleport do not
   move it and run `OnFail`.
@@ -71,7 +71,7 @@ dev.32.37+ effect parts (generic, server side):
   `"onFail": [{ "on": "caster", "restores": { "mana": 20 } }]` (the cast's own cost hook can't: the teleport is decided
   steps after payment). C#: `EffectFailedEvent` (`Failure`, `Reason`, `Blink`). `ZoneBlock`/`SummonBlock` with `At =
   Aim` have their own `OnFail` (no aim: the delivery ends). C# blink: `await Blink.To(player, at, new BlinkOptions { ...
-  })` → `BlinkResult` (`Ok`, `Refusal`, `Reason`); `Queries.LineOfSightBetween(from, to, LineOfSight.Solid)` gives
+  })` → `BlinkResult` (`Ok`, `Refusal`, `Reason`); `Queries.LineOfSightBetween(from, to, LineOfSight.Doors)` gives
   `BlockedAt`.
 - `Leech = new LeechBlock { Health = 0.25f }` is the game's leech perk: a share of what the triggering hit dealt. It
   works only in an `OnHit`/`OnKill` of a weapon, armour, perk or talent (in a spell: lint KL341). For a spell's own
@@ -82,7 +82,8 @@ dev.32.37+ effect parts (generic, server side):
 - `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Depth = 4, Natural, Keep, Sight }` blasts the
   ground, owned by the caster (zones and build rights apply). It cannot raise ground. `Along` bores from the place into
   the surface (`Depth` m, at most 8 blasts; a mod starts 8 blasts/step, more wait). `Natural` skips any blast reaching a
-  player-placed (or unknown-origin) voxel, radius <= 4. `Sight` (default off; `"voxels"`/`"solid"`) refuses a dig
+  player-placed (or unknown-origin) voxel and stops a bore there, radius <= 4; "player-placed" = differs from the
+  shipped world (`Build.BlockAt` provenance), so ruins and refilled natural ground count as natural. `Sight` (default off; `"voxels"`/`"doors"`) refuses a dig
   behind a wall (`OnFail`). A dig at the aim with no aim fails, never digs at the caster.
 - Damage `stone` (also `wood`, `metal`) hurts terrain and structures only, not creatures: earth spells that hurt
   creatures deal `blunt`. `ExplosionSpec.DebuffId = GameBuffs.Ids.X` names a game buff by id (no GUID needed).

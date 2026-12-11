@@ -1345,9 +1345,12 @@ inside a world program). It is Kiln's own synchronous native, registered by the 
   inside the call (job thread, no ray). Nothing is cast until a block that places at the aim is compiled or a program
   first calls the native. After that:
   - a player whose aim a program asked for in the last 2 s is refreshed every step; when the budget below does not
-    reach them all (more than two such players), they take turns from where the last step stopped;
-  - every other player in game is refreshed in turn, two a step;
-  - an answer is at most one step old for a player in use, and never older than 1 s;
+    reach them all, they take turns from where the last step stopped: two such players a step, one while other
+    players wait their turn (so with five casting, each answer is up to five steps old);
+  - every other player in game is refreshed in turn, two a step, and one a step even while casting players fill the
+    budget (since the teleport-blink review of 0.2.0-dev.32.37; before, two casting players left the others none, and
+    their first cast found no aim);
+  - an answer is never older than 1 s;
   - an answer of a player who now stands more than 8 m from where it was cast (a teleport, a respawn) is dropped;
   - each player is cast at up to six ranges of its own (since the teleport-blink lane of 0.2.0-dev.32.37; before, four
     ranges for all mods together): the ranges its own calls asked for last, then the ranges compiled blocks place at

@@ -15,7 +15,7 @@
       "col": 59,
       "file": "blocks/effects.json",
       "line": 17,
-      "message": "\"walls\" is not one of \"voxels\", \"solid\", \"off\"",
+      "message": "\"walls\" is not one of \"voxels\", \"doors\", \"off\"",
       "severity": "error"
     },
     {

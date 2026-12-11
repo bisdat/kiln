@@ -5,7 +5,7 @@
     "every_enum": {
       "on": "caster", "at": "aim", "aimRange": 25, "knockback": "small", "flinch": "medium", "cleanses": ["fire"],
       "area": { "radius": 2, "affects": "friends", "effects": [] },
-      "teleport": { "to": "place", "sight": "solid", "stopShort": false, "findGround": true, "maxGroundOffset": 1 },
+      "teleport": { "to": "place", "sight": "doors", "stopShort": false, "findGround": true, "maxGroundOffset": 1 },
       "dig": { "radius": 2, "strength": "soft", "sight": "voxels", "along": true },
       "onFail": ["refund", { "on": "caster", "restores": { "stamina": 5 } }]
     },

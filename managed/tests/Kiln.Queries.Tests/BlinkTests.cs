@@ -108,8 +108,8 @@ public sealed class BlinkTests
     public void Sight_picks_what_is_in_the_way_and_off_does_not_look()
     {
         var kinds = new List<LineOfSight>();
-        Plan(WayOnly with { Sight = LineOfSight.Solid }, (_, _, k) => { kinds.Add(k); return Sees(true); });
-        Assert.Equal([LineOfSight.Solid], kinds);
+        Plan(WayOnly with { Sight = LineOfSight.Doors }, (_, _, k) => { kinds.Add(k); return Sees(true); });
+        Assert.Equal([LineOfSight.Doors], kinds);
         var asked = 0;
         var off = Plan(WayOnly with { Sight = null }, (_, _, _) => { asked++; return Sees(false, 1); });
         Assert.True(off.Ok);
@@ -120,7 +120,7 @@ public sealed class BlinkTests
     public void Kiln_s_ground_search_looks_straight_down_through_the_same_sight_and_fails_closed()
     {
         var rays = new List<(WorldPosition From, WorldPosition To, LineOfSight Kind)>();
-        var o = BlinkOptions.Default with { Sight = LineOfSight.Solid, MaxGroundOffset = 3 };
+        var o = BlinkOptions.Default with { Sight = LineOfSight.Doors, MaxGroundOffset = 3 };
         // the way is clear; the ground is 2.5 m below the ray's start (1 m above the destination): 1.5 m down
         var r = Plan(o, (f, t, k) =>
         {
@@ -129,7 +129,7 @@ public sealed class BlinkTests
         });
         Assert.True(r.Ok);
         Assert.Equal(2, rays.Count);
-        Assert.Equal((new WorldPosition(10, 1, 0), new WorldPosition(10, -3, 0), LineOfSight.Solid), rays[1]);
+        Assert.Equal((new WorldPosition(10, 1, 0), new WorldPosition(10, -3, 0), LineOfSight.Doors), rays[1]);
         Assert.Equal(-1.5 + Blink.AboveGround, r.Landing!.Value.Y, 6);
 
         // the default looks 10 m down, and refuses with nothing there (no blink into the air)

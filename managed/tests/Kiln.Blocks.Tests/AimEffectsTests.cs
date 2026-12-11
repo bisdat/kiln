@@ -204,12 +204,12 @@ public sealed class AimEffectsTests
         Assert.Equal(LineOfSight.Voxels, Tp("{}").Sight);
         Assert.Equal(LineOfSight.Voxels, Tp("""{ "sight": true }""").Sight);
         Assert.Equal(LineOfSight.Voxels, Tp("""{ "sight": "voxels" }""").Sight);
-        Assert.Equal(LineOfSight.Solid, Tp("""{ "sight": "solid" }""").Sight);
+        Assert.Equal(LineOfSight.Doors, Tp("""{ "sight": "doors" }""").Sight);
         Assert.Null(Tp("""{ "sight": "off" }""").Sight);
         Assert.Null(Tp("""{ "sight": false }""").Sight);
         Assert.ThrowsAny<JsonException>(() => Tp("""{ "sight": "walls" }"""));
-        Assert.Equal(new TeleportBlock { Sight = LineOfSight.Solid, StopShort = false, FindGround = GroundSearch.Below, MaxGroundOffset = 1.5f },
-            Tp("""{ "sight": "solid", "stopShort": false, "findGround": true, "maxGroundOffset": 1.5 }"""));
+        Assert.Equal(new TeleportBlock { Sight = LineOfSight.Doors, StopShort = false, FindGround = GroundSearch.Below, MaxGroundOffset = 1.5f },
+            Tp("""{ "sight": "doors", "stopShort": false, "findGround": true, "maxGroundOffset": 1.5 }"""));
         Assert.Equal(GroundSearch.Below, Tp("{}").FindGround);
         Assert.Equal(10f, Tp("{}").MaxGroundOffset);
         Assert.Equal(GroundSearch.Game, Tp("""{ "findGround": "game" }""").FindGround);
@@ -217,9 +217,9 @@ public sealed class AimEffectsTests
         Assert.Equal(GroundSearch.Off, Tp("""{ "findGround": "off" }""").FindGround);
         Assert.ThrowsAny<JsonException>(() => Tp("""{ "findGround": "around" }"""));
         Assert.Null(JsonSerializer.Deserialize<DigBlock>("{}", BlockJson.SharedOptions)!.Sight);
-        Assert.Equal(LineOfSight.Solid, JsonSerializer.Deserialize<DigBlock>("""{ "sight": "solid" }""", BlockJson.SharedOptions)!.Sight);
+        Assert.Equal(LineOfSight.Doors, JsonSerializer.Deserialize<DigBlock>("""{ "sight": "doors" }""", BlockJson.SharedOptions)!.Sight);
         // written back as it reads
-        foreach (var t in new[] { new TeleportBlock(), new TeleportBlock { Sight = null }, new TeleportBlock { Sight = LineOfSight.Solid, MaxGroundOffset = 2 },
+        foreach (var t in new[] { new TeleportBlock(), new TeleportBlock { Sight = null }, new TeleportBlock { Sight = LineOfSight.Doors, MaxGroundOffset = 2 },
                      new TeleportBlock { FindGround = GroundSearch.Game }, new TeleportBlock { FindGround = GroundSearch.Off } })
             Assert.Equal(t, Tp(JsonSerializer.Serialize(t, BlockJson.SharedOptions)));
     }

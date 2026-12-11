@@ -39,7 +39,7 @@ Kiln.BlinkResult.Refusal.init -> void
 Kiln.BlinkResult.Teleport.get -> Kiln.TeleportResult?
 Kiln.BlinkResult.Teleport.init -> void
 Kiln.LineOfSight
-Kiln.LineOfSight.Solid = 1 -> Kiln.LineOfSight
+Kiln.LineOfSight.Doors = 1 -> Kiln.LineOfSight
 Kiln.LineOfSight.Voxels = 0 -> Kiln.LineOfSight
 Kiln.VoxelSightResult.BlockedAt.get -> double?
 Kiln.VoxelSightResult.BlockedAt.init -> void

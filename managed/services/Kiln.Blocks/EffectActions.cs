@@ -63,8 +63,9 @@ public sealed record TeleportBlock
 
     /// <summary>What counts as in the way from the target's chest to the destination (<c>Queries.LineOfSightBetween</c>):
     /// <see cref="LineOfSight.Voxels"/> (the default; JSON <c>"voxels"</c> or <c>true</c>), walls, floors and the ground;
-    /// <see cref="LineOfSight.Solid"/> (JSON <c>"solid"</c>, since the teleport-blink lane of 0.2.0-dev.32.37), closed doors and
-    /// gates too; null (JSON <c>"off"</c> or <c>false</c>), no check: straight there, through what is between. A way that
+    /// <see cref="LineOfSight.Doors"/> (JSON <c>"doors"</c>, since the teleport-blink lane of 0.2.0-dev.32.37), closed doors,
+    /// gates and hatches too, and nothing else (props, furniture, chests and creatures never stop it: Kiln has no ray against
+    /// them); null (JSON <c>"off"</c> or <c>false</c>), no check: straight there, through what is between. A way that
     /// cannot be read now (not loaded, the step's ray budget spent) is refused, never taken unchecked.</summary>
     [JsonConverter(typeof(SightJson))]
     public LineOfSight? Sight { get; init; } = LineOfSight.Voxels;
@@ -113,7 +114,8 @@ internal sealed class GroundJson : JsonConverter<GroundSearch>
         writer.WriteStringValue(value switch { GroundSearch.Game => "game", GroundSearch.Off => "off", _ => "below" });
 }
 
-/// <summary>JSON of a sight option: <c>"voxels"</c>, <c>"solid"</c>, <c>"off"</c>, or <c>true</c> (voxels) and <c>false</c> (off).</summary>
+/// <summary>JSON of a sight option: <c>"voxels"</c>, <c>"doors"</c> (voxels and closed doors), <c>"off"</c>, or <c>true</c> (voxels) and
+/// <c>false</c> (off).</summary>
 internal sealed class SightJson : JsonConverter<LineOfSight?>
 {
     public override bool HandleNull => true;
@@ -125,15 +127,15 @@ internal sealed class SightJson : JsonConverter<LineOfSight?>
         JsonTokenType.String => reader.GetString() switch
         {
             "voxels" => LineOfSight.Voxels,
-            "solid" => LineOfSight.Solid,
+            "doors" => LineOfSight.Doors,
             "off" => null,
-            var other => throw new JsonException($"\"{other}\" is no sight: \"voxels\", \"solid\" or \"off\""),
+            var other => throw new JsonException($"\"{other}\" is no sight: \"voxels\", \"doors\" or \"off\""),
         },
-        _ => throw new JsonException("a sight is \"voxels\", \"solid\", \"off\", true or false"),
+        _ => throw new JsonException("a sight is \"voxels\", \"doors\", \"off\", true or false"),
     };
 
     public override void Write(Utf8JsonWriter writer, LineOfSight? value, JsonSerializerOptions options) =>
-        writer.WriteStringValue(value switch { LineOfSight.Voxels => "voxels", LineOfSight.Solid => "solid", _ => "off" });
+        writer.WriteStringValue(value switch { LineOfSight.Voxels => "voxels", LineOfSight.Doors => "doors", _ => "off" });
 }
 
 /// <summary>Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back
@@ -189,16 +191,21 @@ public sealed record DigBlock
     /// <summary>With <see cref="Along"/>: how far past the place the bore reaches, in metres (0 to 32, default 4). Since
     /// 0.2.0-dev.32.37 (teleport-blink).</summary>
     public float Depth { get; init; } = 4;
-    /// <summary>True: natural ground only. A blast whose sphere holds a voxel a player placed (a building block of another
-    /// material than the shipped world's, terrain where the shipped world had none: farm soil, a roof, a wall) or one whose
-    /// origin Kiln cannot tell is not dug at all (the game's terraforming spares no single cells), and with none dug
-    /// <see cref="EffectBlock.OnFail"/> runs. <c>Build.BlockAt</c>'s provenance, read per cell: <see cref="Radius"/> at most 4.
-    /// False (the default): everything the strength breaks, as before. Since 0.2.0-dev.32.37 (teleport-blink).</summary>
+    /// <summary>True: natural ground only, as the shipped world has it. A blast whose sphere holds a voxel a player placed or one
+    /// whose origin Kiln cannot tell (not loaded) is not dug at all, since the game's terraforming spares no single cells; a
+    /// bore (<see cref="Along"/>) stops at the first such blast, and with none dug <see cref="EffectBlock.OnFail"/> runs.
+    /// Whether a voxel is a player's is <c>Build.BlockAt</c>'s provenance, a comparison of each cell with the shipped world, not
+    /// a record of who placed it: a building block of another material than the shipped cell's, or terrain where the shipped
+    /// cell had none (a raised mound, a wall of earth), is a player's; the game's own ruins and buildings, and terrain a player
+    /// dug, refilled or repainted where the shipped world had terrain (farm soil laid into the ground), count as natural and are
+    /// dug as far as <see cref="Strength"/> breaks them. Every cell's origin is read: <see cref="Radius"/> at most
+    /// <see cref="MaxNaturalRadius"/>. False (the default): everything the strength breaks, as before. Since 0.2.0-dev.32.37
+    /// (teleport-blink).</summary>
     public bool Natural { get; init; }
     /// <summary>True (the default): the crater stays after a restart outside a base, as a player's digging does.</summary>
     public bool Keep { get; init; } = true;
 
-    /// <summary>Null (the default, JSON <c>"off"</c>): no check. <see cref="LineOfSight.Voxels"/> or <see cref="LineOfSight.Solid"/>:
+    /// <summary>Null (the default, JSON <c>"off"</c>): no check. <see cref="LineOfSight.Voxels"/> or <see cref="LineOfSight.Doors"/>:
     /// the line from the caster's chest to the place (with <see cref="Along"/>, to the first blast) has to be clear of it, up
     /// to 0.5 m short of the place, so a modified client's camera can't dig behind a wall; otherwise nothing is dug and
     /// <see cref="EffectBlock.OnFail"/> runs. Since 0.2.0-dev.32.37 (teleport-blink).</summary>
@@ -506,7 +513,9 @@ internal static class EffectActions
             Root = root, Tag = "blocks-onfail",
             Configs = new ImpactConfigs { [$"0x{EffectEmitter.CfgTarget:x8}"] = target },
         });
-        if (started.IsFaulted) Note(spec, $"onFail did not start: {started.Exception?.GetBaseException().Message}");
+        // RunProgram refuses at once (faulted) or a step later: either way kiln.log says why, once
+        _ = started.ContinueWith(t => Note(spec, $"onFail did not start: {t.Exception?.GetBaseException().Message}"),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     /// <summary>Whether a dig's way is clear (<see cref="DigBlock.Sight"/>): null when it is, else why not. Pure but for
@@ -574,6 +583,33 @@ internal static class EffectActions
         return null;
     }
 
+    /// <summary>The blasts of a <see cref="DigBlock.Natural"/> dig: <paramref name="centres"/> up to the first that would reach a
+    /// player-placed voxel or one of unknown origin (a bore stops there rather than tunnel on past a player's building), and
+    /// in <paramref name="why"/> why it stopped (null: none did). A cell's origin is read once per dig, since a bore's blasts
+    /// overlap. Pure but for <paramref name="cells"/> and <paramref name="provenance"/>.</summary>
+    internal static List<WorldPosition> NaturalBlasts(IReadOnlyList<WorldPosition> centres, double radius,
+        Func<WorldPosition, double, IReadOnlyList<WorldPosition>?> cells, Func<WorldPosition, BlockProvenance?> provenance, out string? why)
+    {
+        why = null;
+        var known = new Dictionary<WorldPosition, BlockProvenance?>();
+        BlockProvenance? Once(WorldPosition c) => known.TryGetValue(c, out var p) ? p : known[c] = provenance(c);
+        var natural = new List<WorldPosition>(centres.Count);
+        foreach (var c in centres)
+        {
+            try
+            {
+                why = NaturalOnly(c, radius, cells, Once);
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException or BuildException)
+            {
+                why = e.Message;
+            }
+            if (why is not null) break;
+            natural.Add(c);
+        }
+        return natural;
+    }
+
     /// <summary>Tests: the occupied cells within a sphere, and a cell's provenance.</summary>
     internal static Func<WorldPosition, double, IReadOnlyList<WorldPosition>?>? CellsOverride;
     internal static Func<WorldPosition, BlockProvenance?>? ProvenanceOverride;
@@ -596,10 +632,12 @@ internal static class EffectActions
         return list;
     }
 
+    // A cell's origin (Build.BlockAt), null when it cannot be read (fail closed). An air cell (a terrain or building material the game
+    // leaves on an empty cell beside a surface) holds nothing to spare: Natural, else a dig near a ruin would read "not known".
     private static BlockProvenance? ProvenanceAt(WorldPosition c)
     {
         var q = Build.BlockAt(c);
-        return q.Info?.Provenance;
+        return q.Info is { Kind: BuildBlockKind.Air } ? BlockProvenance.Natural : q.Info?.Provenance;
     }
 
     /// <summary>Tests: where a dig blasts (after the mod check).</summary>
@@ -633,22 +671,7 @@ internal static class EffectActions
         var centres = Centres(d, chest, place);
         if (d.Natural)
         {
-            // natural ground only: a blast that would reach a player-placed voxel (or one of unknown origin) is left out
-            string? why = null;
-            centres = centres.Where(c =>
-            {
-                try
-                {
-                    var no = NaturalOnly(c, d.Radius, CellsOverride ?? OccupiedCells, ProvenanceOverride ?? ProvenanceAt);
-                    why ??= no;
-                    return no is null;
-                }
-                catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException or BuildException)
-                {
-                    why ??= e.Message;
-                    return false;
-                }
-            }).ToList();
+            centres = NaturalBlasts(centres, d.Radius, CellsOverride ?? OccupiedCells, ProvenanceOverride ?? ProvenanceAt, out var why);
             if (centres.Count == 0)
             {
                 Fail(spec, caster, caster, why?.StartsWith("the ground", StringComparison.Ordinal) == true ? EffectFailure.NotKnown : EffectFailure.Blocked,
@@ -812,7 +835,7 @@ internal sealed partial class EffectEmitter
 
     private void TeleportSignals(EffectBlock e, TeleportBlock tp, int place, int who, int id, string path)
     {
-        if (tp.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.teleport.sight", $"{(int)sight} is no sight: voxels, solid or off");
+        if (tp.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.teleport.sight", $"{(int)sight} is no sight: voxels, doors or off");
         if (!Enum.IsDefined(tp.FindGround)) throw new BlockError(_ctx.Block, $"{path}.teleport.findGround", $"{(int)tp.FindGround} is no ground search: below, game or off");
         if (!(tp.MaxGroundOffset >= 0 && tp.MaxGroundOffset <= Blink.MaxGroundOffsetLimit))
             throw new BlockError(_ctx.Block, $"{path}.teleport.maxGroundOffset", $"{tp.MaxGroundOffset} must be 0 to {Blink.MaxGroundOffsetLimit} metres");
@@ -836,7 +859,7 @@ internal sealed partial class EffectEmitter
     {
         if (!(d.Radius >= 0.25f && d.Radius <= 8f)) throw new BlockError(_ctx.Block, $"{path}.dig.radius", $"{d.Radius} must be 0.25 to 8 metres");
         if (!Enum.IsDefined(d.Strength)) throw new BlockError(_ctx.Block, $"{path}.dig.strength", $"{(int)d.Strength} is not a strength");
-        if (d.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.dig.sight", $"{(int)sight} is no sight: voxels, solid or off");
+        if (d.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.dig.sight", $"{(int)sight} is no sight: voxels, doors or off");
         if (!(d.Depth >= 0 && d.Depth <= 32)) throw new BlockError(_ctx.Block, $"{path}.dig.depth", $"{d.Depth} must be 0 to 32 metres");
         if (d.Natural && d.Radius > DigBlock.MaxNaturalRadius)
             throw new BlockError(_ctx.Block, $"{path}.dig.radius", $"{d.Radius} m: natural reads every cell's origin, so its radius is at most {DigBlock.MaxNaturalRadius} m");

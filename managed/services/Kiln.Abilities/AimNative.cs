@@ -7,8 +7,9 @@
 // What is refreshed, and when (the step's 64 rays are shared by every mod):
 //  - nothing until something asks: a block that places at the aim (AimCache.Want) or a first call of the native;
 //  - a player whose aim a program asked for in the last 2 s: every step (hot), in turn from where the last step stopped when
-//    the budget does not reach them all (more than two hot players with six ranges each);
-//  - every other player in game: two a step, in turn (cold), so a first call finds an answer a few steps old;
+//    the budget does not reach them all (two hot players a step with six ranges each, one while cold players wait);
+//  - every other player in game: in turn (cold), two a step when the budget has room and always one while hot players fill
+//    it, so a first call finds an answer a few steps old;
 //  - an answer of a player who has since moved more than MaxDriftMetres (a teleport, a respawn) is dropped, not served;
 //  - one view ray per player at the longest of its ranges, and a ground ray below the end of each shorter range the view
 //    ray passes (or every range when it met nothing); at most RaysPerStep rays a step for all of it.
@@ -162,6 +163,16 @@ internal static class AimCache
 
     internal static AimEntry? EntryOf(uint player) => _entries.GetValueOrDefault(player);
 
+    /// <summary>How many hot players a step's <paramref name="budget"/> of rays casts (each up to 1 + <see cref="MaxPlayerRanges"/>
+    /// rays): all it fits, but one fewer while <paramref name="cold"/> players wait and more than one fits, so a player who
+    /// has not asked lately still gets a turn and finds an aim at their first cast (before the teleport-blink review, two hot
+    /// players took the whole budget and the rest had none until they asked: a first cast with no aim fails). Pure.</summary>
+    internal static int HotRoom(int budget, int cold)
+    {
+        var room = Math.Max(0, budget) / (1 + MaxPlayerRanges);
+        return cold > 0 && room > 1 ? room - 1 : room;
+    }
+
     /// <summary>Which of <paramref name="count"/> hot players are cast this step: at most <paramref name="room"/> of them, in
     /// turn from <paramref name="start"/>, and where the next step starts (0 once all were reached). Pure.</summary>
     internal static (List<int> Picks, int Next) Turn(int count, int start, int room)
@@ -306,7 +317,7 @@ internal static class AimCache
             (Hot.TryGetValue(p.Entity.Value, out var touched) && now - touched <= HotMs ? hot : cold).Add(p.Entity);
         }
         // hot players in turn from where the last step's budget ran out, so the same ones are not left out every step
-        var (turn, after) = Turn(hot.Count, _hot, (RaysPerStep - rays) / (1 + MaxPlayerRanges));
+        var (turn, after) = Turn(hot.Count, _hot, HotRoom(RaysPerStep - rays, cold.Count));
         foreach (var i in turn)
         {
             rays += Cast(hot[i], RangesFor(hot[i].Value), now, step, next);

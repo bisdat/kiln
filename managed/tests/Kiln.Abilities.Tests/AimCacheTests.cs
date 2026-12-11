@@ -180,7 +180,7 @@ public sealed class AimCacheTests : IDisposable
     [Fact]
     public void Hot_players_past_the_budget_are_cast_in_turn()
     {
-        // five hot players, two fit a step (four ranges: 5 rays each of 12): every one is cast within three steps
+        // five hot players, two fit a step: every one is cast within three steps
         var seen = new HashSet<int>();
         var start = 0;
         for (var step = 0; step < 3; step++)
@@ -196,6 +196,18 @@ public sealed class AimCacheTests : IDisposable
         Assert.Equal(0, all.Next);
         Assert.Empty(AimCache.Turn(0, 4, 2).Picks);
         Assert.Equal([4, 0], AimCache.Turn(5, 4, 2).Picks);
+    }
+
+    [Fact]
+    public void Players_who_have_not_asked_keep_a_turn_while_hot_players_fill_the_budget()
+    {
+        var per = 1 + AimCache.MaxPlayerRanges;
+        Assert.Equal(AimCache.RaysPerStep / per, AimCache.HotRoom(AimCache.RaysPerStep, 0));     // no one waiting: all it fits
+        Assert.Equal(AimCache.RaysPerStep / per - 1, AimCache.HotRoom(AimCache.RaysPerStep, 3)); // one left for a cold player
+        Assert.True(AimCache.RaysPerStep - AimCache.HotRoom(AimCache.RaysPerStep, 3) * per >= per);
+        Assert.Equal(1, AimCache.HotRoom(per, 5));                                               // one fits: the hot one keeps it
+        Assert.Equal(0, AimCache.HotRoom(per - 1, 0));
+        Assert.Equal(0, AimCache.HotRoom(-3, 2));
     }
 
     [Fact]

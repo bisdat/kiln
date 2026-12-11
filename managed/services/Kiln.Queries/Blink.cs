@@ -9,29 +9,31 @@ public enum LineOfSight
     /// <summary>Voxels: terrain and building voxels (walls, floors, roofs), as a voxel ray sees them.</summary>
     Voxels = 0,
     /// <summary>Voxels, and the game's doors, gates and hatches by their state: a closed (or closing) one is in the way, an
-    /// open one is not. Needs <c>queries.doors</c>. Props, chests, plants and creatures are not counted: Kiln has no ray
-    /// against the game's colliders.</summary>
-    Solid = 1,
+    /// open one is not. Needs <c>queries.doors</c>. Nothing else of the game's colliders is counted: props, furniture,
+    /// chests, plants, creatures and players do not stop it, since Kiln has no ray against those (they are physics shapes,
+    /// not voxels). JSON <c>"doors"</c>.</summary>
+    Doors = 1,
 }
 
 public static partial class Queries
 {
     /// <summary>Whether anything of <paramref name="sight"/> stands between two points, and how far along (since
     /// 0.2.0-dev.32.37). <see cref="LineOfSight.Voxels"/> is <see cref="VoxelLineOfSightBetween"/>;
-    /// <see cref="LineOfSight.Solid"/> also counts closed doors and gates. Not <see cref="VoxelSightResult.Visible"/>:
+    /// <see cref="LineOfSight.Doors"/> also counts closed doors, gates and hatches (nothing else: no props or creatures).
+    /// Not <see cref="VoxelSightResult.Visible"/>:
     /// <see cref="VoxelSightResult.BlockedAt"/> is the metres to the nearest thing in the way, a voxel surface
     /// (<see cref="VoxelSightResult.Obstruction"/>) or a closed door (<see cref="VoxelSightResult.Door"/>). Not
-    /// <see cref="VoxelSightResult.Ok"/>: nothing is known (a ray's reasons; with <see cref="LineOfSight.Solid"/> also
+    /// <see cref="VoxelSightResult.Ok"/>: nothing is known (a ray's reasons; with <see cref="LineOfSight.Doors"/> also
     /// <c>DoorStateUnknown</c> or <c>DoorShapeUnknown</c> for a door Kiln cannot judge before anything else in the way, and
     /// <c>DoorIndexUnavailable</c>). One ray of the step's shared budget.</summary>
     /// <exception cref="ArgumentException">A coordinate is not finite, the two points are the same or more than
     /// <see cref="MaxRayLength"/> apart, or <paramref name="sight"/> is no <see cref="LineOfSight"/>.</exception>
-    /// <exception cref="KilnUnavailableException"><c>queries.line_of_sight</c> is off; with <see cref="LineOfSight.Solid"/>,
+    /// <exception cref="KilnUnavailableException"><c>queries.line_of_sight</c> is off; with <see cref="LineOfSight.Doors"/>,
     /// also when <c>queries.doors</c> is.</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread, or inside a world program's update, a wrap
     /// stage or a game system hook.</exception>
     /// <example><code>
-    /// var way = Queries.LineOfSightBetween(chest, target, LineOfSight.Solid);
+    /// var way = Queries.LineOfSightBetween(chest, target, LineOfSight.Doors);
     /// var blocked = way.Ok &amp;&amp; !way.Visible;   // way.BlockedAt: metres out; way.Door: a closed door, else a wall
     /// </code></example>
     [ServerOnly, TickThreadOnly, RequiresCapability("queries.line_of_sight")]
@@ -41,7 +43,7 @@ public static partial class Queries
         Services.RequireTickThread(api);
         if (!Enum.IsDefined(sight)) throw new ArgumentException($"{api}: {(int)sight} is no LineOfSight", nameof(sight));
         QueriesCaps.Require(QueriesCaps.LineOfSight);
-        var layout = sight == LineOfSight.Solid ? Doors.Layout(api) : null;
+        var layout = sight == LineOfSight.Doors ? Doors.Layout(api) : null;
         RayRules.Require(from, to, api);
         var doors = layout is null ? default : DoorSight.On(from, to, EntityId.None, EntityId.None, layout);
         var ray = Ray(from, to, realm, QueriesCaps.LineOfSight, api);
@@ -116,8 +118,8 @@ public sealed record BlinkOptions
 
     /// <summary>What counts as in the way on the line from the entity's chest (1.5 m above its position) to 1 m above the
     /// destination (<see cref="Queries.LineOfSightBetween"/>): <see cref="LineOfSight.Voxels"/> (the default), or
-    /// <see cref="LineOfSight.Solid"/> for closed doors and gates too. Null: no check, straight there through what is
-    /// between. The check also keeps a modified client's camera from aiming a blink through a wall.</summary>
+    /// <see cref="LineOfSight.Doors"/> for closed doors, gates and hatches too (not props or creatures). Null: no check,
+    /// straight there through what is between. The check also keeps a modified client's camera from aiming a blink through a wall.</summary>
     public LineOfSight? Sight { get; init; } = LineOfSight.Voxels;
 
     /// <summary>True (the default): when something is in the way the move stops 0.6 m short of it, and is refused only when
@@ -182,7 +184,7 @@ public static class Blink
     /// the checks of <see cref="To"/> without the move. Uses one or two rays of the step's shared budget.</summary>
     /// <exception cref="ArgumentException"><paramref name="to"/> is not finite, or the options are out of range.</exception>
     /// <exception cref="KilnUnavailableException">The rays the options need are off (<c>queries.line_of_sight</c>, with
-    /// <see cref="LineOfSight.Solid"/> <c>queries.doors</c>).</exception>
+    /// <see cref="LineOfSight.Doors"/> <c>queries.doors</c>).</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread, or inside a world program's update.</exception>
     [TickThreadOnly, RequiresCapability("queries.line_of_sight")]
     public static BlinkResult Check(EntityId entity, WorldPosition to, BlinkOptions? options = null)
@@ -204,7 +206,7 @@ public static class Blink
     /// <example><code>
     /// if (Players.AimPoint(player, 25) is { } aim)
     /// {
-    ///     var r = await Blink.To(player, aim.Position, new BlinkOptions { Sight = LineOfSight.Solid, MaxGroundOffset = 2 });
+    ///     var r = await Blink.To(player, aim.Position, new BlinkOptions { Sight = LineOfSight.Doors, MaxGroundOffset = 2 });
     ///     if (!r.Ok) { /* r.Refusal says why, r.Reason in words: refund, a sound, a message */ }
     /// }
     /// </code></example>

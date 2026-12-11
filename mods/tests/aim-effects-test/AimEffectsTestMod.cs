@@ -11,7 +11,7 @@
 //  - an effect that gives items fills the inventory, and Items.GiveOrDrop drops what does not fit;
 //  - Players.RespawnPointOf names the bot's respawn point, and a teleport to it moves the bot there.
 // The teleport-blink lane (32.37, More Spells' Blink) adds:
-//  - a blink at a closed door: voxels go through it, solid stops short of it, solid without stopping short is refused and onFail runs;
+//  - a blink at a closed door: voxels go through it, doors stops short of it, doors without stopping short is refused and onFail runs;
 //  - a blink whose view meets no surface (over the edge, at the sky): refused with maxGroundOffset 1, and by default when the view ends
 //    high in the air; Blink.Check of a point in the air; EffectFailedEvent for each refusal;
 //  - two checks for the More Spells author: a negative resist-* in a status's modifies on an NPC raises the damage it takes, and a kill
@@ -68,13 +68,13 @@ public sealed class AimEffectsTestMod : Mod
         EffectRef[] failMark = [new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = Twigs, Count = 1 } }];
         Blocks.Define("blink-solid", new AbilityBlock
         {
-            Name = "Blink, solid", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 40, OnFail = failMark,
-                Teleport = new TeleportBlock { Sight = LineOfSight.Solid } }] },
+            Name = "Blink, doors", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 40, OnFail = failMark,
+                Teleport = new TeleportBlock { Sight = LineOfSight.Doors } }] },
         });
         Blocks.Define("blink-strict", new AbilityBlock
         {
-            Name = "Blink, solid, refused", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 40, OnFail = failMark,
-                Teleport = new TeleportBlock { Sight = LineOfSight.Solid, StopShort = false } }] },
+            Name = "Blink, doors, refused", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 40, OnFail = failMark,
+                Teleport = new TeleportBlock { Sight = LineOfSight.Doors, StopShort = false } }] },
         });
         Blocks.Define("blink-cliff", new AbilityBlock
         {
@@ -101,6 +101,7 @@ public sealed class AimEffectsTestMod : Mod
                 Dig = new DigBlock { Radius = 1.5f, Strength = DigStrength.Tnt } }] },
         });
         Blocks.Define("fire-weakness", new StatusBlock { Name = "Fire Weakness", Seconds = 120, Modifies = { [Stat.ResistFire] = -0.5 } });
+        Blocks.Define("ice-ward", new StatusBlock { Name = "Ice Ward", Seconds = 120, Modifies = { [Stat.ResistIce] = 0.25 } });
         Blocks.Define("kill-gift", new PerkBlock
         {
             Name = "Kill Gift", OnKill = new HitsRef { new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = Scraps, Count = 1 } } },
@@ -467,12 +468,12 @@ public sealed class AimEffectsTestMod : Mod
         await Steps(40);
         var state = Doors.State(door);
         var chest = home with { Y = home.Y + 1.5 };
-        var line = Queries.LineOfSightBetween(chest, target with { Y = target.Y + 1 }, LineOfSight.Solid);
+        var line = Queries.LineOfSightBetween(chest, target with { Y = target.Y + 1 }, LineOfSight.Doors);
         var voxels = Queries.LineOfSightBetween(chest, target with { Y = target.Y + 1 }, LineOfSight.Voxels);
-        Info($"door {door} ({state.DisplayName}) at {World.Position(door)}: {state.State} {state.Reason}; solid line: ok {line.Ok} visible {line.Visible} " +
+        Info($"door {door} ({state.DisplayName}) at {World.Position(door)}: {state.State} {state.Reason}; doors line: ok {line.Ok} visible {line.Visible} " +
              $"blocked at {line.BlockedAt:F2} by {line.Door?.DisplayName ?? line.Obstruction?.ToString() ?? "-"} ({line.Reason}); voxels: visible {voxels.Visible} ({voxels.Reason})");
         Check(state.State == DoorOpenState.Closed && line.Ok && !line.Visible && line.Door is not null && voxels.Ok && voxels.Visible,
-            $"LineOfSightBetween: a closed door between the bot and its aim blocks Solid ({line.BlockedAt:F2} m), not Voxels");
+            $"LineOfSightBetween: a closed door between the bot and its aim blocks Doors ({line.BlockedAt:F2} m), not Voxels");
         await Look(bot, target);
         var want = await AimOf(bot);
         Info($"aim through the door: {want}");
@@ -481,7 +482,7 @@ public sealed class AimEffectsTestMod : Mod
         await Look(bot, target);
         Info($"blink (voxels) through the door: {b0} -> {a0}");
         Check(Flat(a0, b0) > 8, $"a voxels blink goes through the closed door: {Flat(a0, b0):F1} m");
-        // solid, stopping short: before the door
+        // doors, stopping short: before the door
         await Kiln.Teleport.To(bot.Entity, home, new TeleportOptions { FindGround = true });
         await Steps(20);
         await Look(bot, target);
@@ -489,13 +490,13 @@ public sealed class AimEffectsTestMod : Mod
         var doorAt = World.Position(door)!.Value;
         Info($"blink-solid: {b1} -> {a1}; door at {doorAt}; failures {string.Join("; ", f1)}");
         Check(Flat(a1, b1) > 1 && Flat(a1, b1) < Flat(doorAt, b1) && t1 == 0,
-            $"a solid blink stops short of the closed door: moved {Flat(a1, b1):F2} m, the door {Flat(doorAt, b1):F2} m out");
-        // solid, refusing: not moved, onFail ran, the event says Blocked
+            $"a doors blink stops short of the closed door: moved {Flat(a1, b1):F2} m, the door {Flat(doorAt, b1):F2} m out");
+        // doors, refusing: not moved, onFail ran, the event says Blocked
         await Look(bot, target);
         var (b2, a2, t2, f2) = await CastBlink(bot, "blink-strict", home);
         Info($"blink-strict: {b2} -> {a2}; twigs +{t2}; failures {string.Join("; ", f2)}");
         Check(Flat(a2, b2) < 0.5 && t2 == 1 && f2.Any(f => f.Failure == EffectFailure.Blocked && f.Target == bot.Entity && f.Caster == bot.Entity && f.Blink?.Refusal == BlinkRefusal.Blocked),
-            $"a solid blink at a closed door with stopShort off is refused and onFail runs: moved {Flat(a2, b2):F2} m, twigs +{t2}, {f2.FirstOrDefault()}");
+            $"a doors blink at a closed door with stopShort off is refused and onFail runs: moved {Flat(a2, b2):F2} m, twigs +{t2}, {f2.FirstOrDefault()}");
         Build.RemoveProp(door, new BuildOptions { Flags = BuildFlags.InBases });
         await Steps(10);
     }
@@ -551,31 +552,56 @@ public sealed class AimEffectsTestMod : Mod
         var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
         _spawned.Add(vukah);
         await Steps(60);
-        // what one hit took, from the Vukah's health (the damage events of a fresh Vukah came late or not at all in two runs)
-        async Task<int> FireHit()
+        // review 12-11: a fresh Vukah took 0 from Kiln's exact blast until a status was on it (runs 3-7). What the game's damage code
+        // made of each hit (Combat.OnDamageCalculated) says whether it landed at all, and if so the Vukah's susceptibility, a block or
+        // an immunity; health and stamina say what it cost.
+        var calc = new List<string>();
+        IDisposable? watch = null;
+        try
         {
+            watch = Combat.OnDamageCalculated((ref DamageCalculation h) =>
+            {
+                if (h.Target != vukah) return;
+                var line = $"by {h.Attacker} cat 0x{h.AttackCategoryMask:x} raw {h.RawAmount} pre {h.PreTarget.Fire:F1}f/{h.PreTarget.Blunt:F1}b " +
+                           $"susceptible {h.Susceptible.Fire:F1}f/{h.Susceptible.Blunt:F1}b game {h.GameAmount} blocked {h.IsBlocked} immune {h.TargetImmune}";
+                lock (calc) calc.Add(line);
+            });
+        }
+        catch (KilnUnavailableException e) { Info($"resist: no damage calculation watch here: {e.Message}"); }
+        async Task<int> Blast(string what, DamageSetup damage, EntityId owner)
+        {
+            lock (calc) calc.Clear();
             var at = World.Position(vukah)!.Value;
-            var h0 = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
-            var r = await Explosions.Explode(at with { Y = at.Y + 1 }, new ExplosionSpec { Radius = 1.5f, ExactRadius = true, Owner = bot.Entity, Targets = ExplosionTargets.Everyone, Damage = new DamageSetup { Fire = 20 }, Look = ExplosionLook.None });
+            var (h0, s0) = (Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0, Abilities.Attributes.Get(vukah, AbilityResource.Stamina) ?? 0);
+            var r = await Explosions.Explode(at with { Y = at.Y + 1 }, new ExplosionSpec { Radius = 1.5f, ExactRadius = true, Owner = owner, Targets = ExplosionTargets.Everyone, Damage = damage, Look = ExplosionLook.None });
             await Steps(20);
-            var h1 = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
-            Info($"fire hit: {r}; health {h0} -> {h1}");
+            var (h1, s1) = (Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0, Abilities.Attributes.Get(vukah, AbilityResource.Stamina) ?? 0);
+            string seen;
+            lock (calc) seen = calc.Count == 0 ? "no hit reached the game's damage code" : string.Join(" | ", calc);
+            Info($"resist blast, {what}: {(r.Exploded ? "exploded" : r.Reason)}; health {h0} -> {h1}, stamina {s0} -> {s1}; {seen}");
             return (int)(h0 - h1);
         }
-        // a fresh Vukah took no hit of an owned NotFriends blast until the bot's status was on it (runs 5-6): the blast hits everyone
-        Info($"wake the Vukah: {await Combat.Damage(vukah, 1, bot.Entity)}");
-        await Steps(30);
-        var plain = await FireHit();
-        var plain2 = await FireHit();
+        var fire = new DamageSetup { Fire = 20 };
+        var plain = await Blast("fire 20 by the bot", fire, bot.Entity);
+        await Blast("blunt 20 by the bot", new DamageSetup { Blunt = 20 }, bot.Entity);
+        await Blast("fire 20, no owner", fire, EntityId.None);
+        Info($"resist: a direct Kiln hit (Combat.Damage 5 by the bot): {await Combat.Damage(vukah, 5, bot.Entity)}");
+        await Steps(10);
+        await Blast("fire 20 by the bot after a direct hit", fire, bot.Entity);
+        // a status of the bot's that does not touch fire: does any status (a modifier, its source) change the blast's hit?
+        await Abilities.ApplyBuff(vukah, Blocks.Find("ice-ward", Me)!.Guid, TimeSpan.FromSeconds(60), bot.Entity);
+        await Steps(10);
+        var afterOther = await Blast("fire 20 by the bot with an ice-resist status on it", fire, bot.Entity);
         var status = Blocks.Find("fire-weakness", Me)!;
         await Abilities.ApplyBuff(vukah, status.Guid, TimeSpan.FromSeconds(60), bot.Entity);
         await Steps(10);
         var has = Abilities.BuffsOf(vukah).Any(b => b.Id == BuffId.Of(status.Guid).Value);
-        var weak = await FireHit();
-        var weak2 = await FireHit();
-        Info($"resist: two 20 fire hits without the status took {plain}, {plain2}; with it {weak}, {weak2}");
-        Info($"resist: a 20 fire hit dealt {plain} to the Vukah; with resist-fire -0.5 ({(has ? "on" : "not on")} it): {weak}");
-        Check(has && plain > 0 && weak > plain, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: {plain} -> {weak}");
+        var weak = await Blast("fire 20 by the bot with resist-fire -0.5 on it", fire, bot.Entity);
+        var weak2 = await Blast("again", fire, bot.Entity);
+        watch?.Dispose();
+        var baseline = Math.Max(plain, afterOther);
+        Info($"resist: 20 fire took {plain} fresh, {afterOther} with another status on; with resist-fire -0.5 ({(has ? "on" : "not on")} it): {weak}, {weak2}");
+        Check(has && baseline > 0 && weak > baseline, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: {baseline} -> {weak}");
         if (Spawn.Exists(vukah)) Spawn.Destroy(vukah);
     }
 
@@ -589,9 +615,10 @@ public sealed class AimEffectsTestMod : Mod
         // control: a hit of the bot's own that kills (a Kiln hit, Combat.Damage) fires onKill
         var control = await KillOne(bot, null);
         Check(control.Dead && control.Gained == 1, $"control: a kill by the bot's own hit fires the perk's onKill: dead {control.Dead}, scraps +{control.Gained}");
-        // an ability's zone: its hits are Kiln effect hits (category Other), which perks skip by design (no self-trigger)
+        // an ability's zone: its hits are Kiln effect hits (category Other), which perks skip by default so an effect cannot trigger
+        // itself (lane debuff-perkhits adds an opt-in for perks to count Kiln-delivered hits)
         var ability = await KillOne(bot, "ability");
-        Info($"an ability's zone kill: dead {ability.Dead}, scraps +{ability.Gained} (effect hits are skipped by a perk by design)");
+        Info($"an ability's zone kill: dead {ability.Dead}, scraps +{ability.Gained} (a perk skips effect hits by default)");
         // a staff spell's zone (its delivery run as the bot's): the main hit, AoE, counts
         var spell = await KillOne(bot, "spell");
         Check(spell.Dead && spell.Gained == 1, $"a kill by a staff spell's zone tick fires a perk's onKill for the zone's caster: dead {spell.Dead}, scraps +{spell.Gained}");

@@ -21,7 +21,7 @@ Two things to know before anything else:
 | `Queries.GroundBelow(from, maxDown = 100, realm = 0)` | `queries.ground` | the first voxel surface below a point (a roof counts), at most `maxDown` metres down |
 | `Queries.VoxelLineOfSight(from, to, options = null)` | `queries.line_of_sight` (with `SeeDoors` also `queries.doors`) | whether voxels stand between two entities (each position plus an offset, 1.5 m up by default); with `options.SeeDoors`, also closed doors ([Doors](#doors)) |
 | `Queries.VoxelLineOfSightBetween(from, to, options = null)` | `queries.line_of_sight` (with `SeeDoors` also `queries.doors`) | since 0.2.0-dev.32.37: the same between two points, exactly (no offsets); not visible: `Obstruction` is the first voxel surface on the way, for a blink that stops short of a wall. The ray gives no surface normal. A name of its own, not an overload: code written for `VoxelLineOfSight` keeps its call shapes |
-| `Queries.LineOfSightBetween(from, to, sight = LineOfSight.Voxels, realm = 0)` | `queries.line_of_sight` (with `LineOfSight.Solid` also `queries.doors`) | since 0.2.0-dev.32.37: what stands between two points and how far along (`BlockedAt`): `Voxels` (walls, floors, the ground) or `Solid` (closed doors and gates too); the nearest of a voxel surface (`Obstruction`) and a closed door (`Door`) decides it ([Blink](#blink-since-020-dev3237)) |
+| `Queries.LineOfSightBetween(from, to, sight = LineOfSight.Voxels, realm = 0)` | `queries.line_of_sight` (with `LineOfSight.Doors` also `queries.doors`) | since 0.2.0-dev.32.37: what stands between two points and how far along (`BlockedAt`): `Voxels` (walls, floors, the ground) or `Doors` (closed doors, gates and hatches too; not props or creatures); the nearest of a voxel surface (`Obstruction`) and a closed door (`Door`) decides it ([Blink](#blink-since-020-dev3237)) |
 | `Blink.Check(entity, to, options = null)`, `Blink.To(entity, to, options = null)` | `queries.line_of_sight` (and `world.teleport` for `To`) | since 0.2.0-dev.32.37: a teleport that checks its way and footing first and fails closed ([Blink](#blink-since-020-dev3237)) |
 | `Doors.State(door)` | `queries.doors` | whether a door is open, closed or unknown, with the door's `DisplayName` ([Doors](#doors)) |
 | `Crops.Of(entity)`, `Crops.IsPlanted(entity)`, `Crops.All(near, radius)` | `queries.crops` | whether an entity is a planted crop's growth stage or the crop itself, as against a wild plant of the same template; every planted crop, nearest first ([Crops](#crops)) |
@@ -160,7 +160,7 @@ exception; only bad options throw.
 ```csharp
 if (Players.AimPoint(player, 25) is { } aim)
 {
-    var r = await Blink.To(player, aim.Position, new BlinkOptions { Sight = LineOfSight.Solid, MaxGroundOffset = 3 });
+    var r = await Blink.To(player, aim.Position, new BlinkOptions { Sight = LineOfSight.Doors, MaxGroundOffset = 3 });
     if (!r.Ok) { /* r.Refusal: Blocked, NoGround, OutOfBounds, NotKnown, NotMoved; r.Reason in words */ }
 }
 ```
@@ -169,7 +169,7 @@ The checks, in order (`BlinkOptions`):
 
 | Option | Default | What it does |
 |---|---|---|
-| `Sight` | `LineOfSight.Voxels` | the line from the entity's chest (1.5 m up) to 1 m above the destination, by `Queries.LineOfSightBetween`; `Solid` counts closed doors and gates too; `null` does not look |
+| `Sight` | `LineOfSight.Voxels` | the line from the entity's chest (1.5 m up) to 1 m above the destination, by `Queries.LineOfSightBetween`; `Doors` counts closed doors, gates and hatches too; `null` does not look |
 | `StopShort` | `true` | something in the way stops the move 0.6 m short of it (`Blink.StopShortMetres`); a stop that leaves under 0.5 m to move (`MinMoveMetres`) is `Blocked`. `false`: anything in the way is `Blocked` |
 | `FindGround` | `GroundSearch.Below` | the footing: `Below` looks straight down from the (stopped) destination at most `MaxGroundOffset` metres, through the same sight, and lands 5 cm above what it meets (`NoGround` with nothing); `Game` is the game's own search (the nearest walkable spot within about 10 m, never refused, in the air when there is none); `Off` stands it exactly there |
 | `MaxGroundOffset` | 10 | metres, 0 to 100 (`Blink.MaxGroundOffsetLimit`) |
@@ -180,14 +180,15 @@ than a ray reaches) refuses the blink as `NotKnown`, and an end outside the real
 goes unchecked. Ask again in a later step. `NotMoved` is the game's teleport refusing or giving up (a destination that
 never loaded: 10 s); `BlinkResult.Teleport` says why.
 
-**Solid** is voxels plus the game's doors, gates and hatches by their state ([Doors](#doors)): what keeps a player from
-walking through. Props, chests, plants and creatures are not counted: the game blocks them with physics colliders (Jolt,
-`docs/re/npc-internals.md`), and Kiln has no ray against those yet. A closed door's `BlockedAt` is where the line crosses
+**Doors** is voxels plus the game's doors, gates and hatches by their state ([Doors](#doors)): what keeps a player from
+walking through. Nothing else is counted: props, furniture, chests, plants, creatures and players do not stop a line,
+since the game blocks them with physics colliders (Jolt, `docs/re/npc-internals.md`) and Kiln has no ray against those
+yet. A closed door's `BlockedAt` is where the line crosses
 the door's shape. It uses one voxel ray, plus the door index (`queries.doors`).
 
 `VoxelSightResult.BlockedAt` (since 0.2.0-dev.32.37) is the distance to what is in the way, set by `LineOfSightBetween`.
 `VoxelLineOfSightBetween` with `SeeDoors` answers a closed door without casting a ray and without a distance; use
-`LineOfSightBetween(from, to, LineOfSight.Solid)` when the distance matters.
+`LineOfSightBetween(from, to, LineOfSight.Doors)` when the distance matters.
 
 ## The budget
 

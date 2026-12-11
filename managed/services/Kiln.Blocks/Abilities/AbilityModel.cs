@@ -108,7 +108,8 @@ public sealed record ZoneBlock : PlacedDelivery
     /// <summary>Metres in front of the caster. 0: at the caster.</summary>
     public float Ahead { get; init; }
     /// <summary>Where it is put: in front of the caster (<see cref="PlaceAt.Here"/>, <see cref="Ahead"/>), or at the point the caster aims at
-    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground). Since 0.2.0-dev.32.37.</summary>
+    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground, or
+    /// with <c>OnFail</c> not at all). Since 0.2.0-dev.32.37.</summary>
     public PlaceAt At { get; init; } = PlaceAt.Here;
     /// <summary>With <see cref="At"/> = aim: how far the caster's view reaches, in metres (more than 0, at most 200). Since 0.2.0-dev.32.37.</summary>
     public float AimRange { get; init; } = 50;
@@ -208,7 +209,8 @@ public sealed record SummonBlock : PlacedDelivery
     /// <summary>Metres in front of the caster.</summary>
     public float Ahead { get; init; } = 2;
     /// <summary>Where they are put: in front of the caster (<see cref="PlaceAt.Here"/>, <see cref="Ahead"/>), or at the point the caster aims at
-    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground). Since 0.2.0-dev.32.37.</summary>
+    /// (<see cref="PlaceAt.Aim"/>, within <see cref="AimRange"/>; in front of the caster when there is no aim on the ground, or
+    /// with <c>OnFail</c> not at all). Since 0.2.0-dev.32.37.</summary>
     public PlaceAt At { get; init; } = PlaceAt.Here;
     /// <summary>With <see cref="At"/> = aim: how far the caster's view reaches, in metres (more than 0, at most 200). Since 0.2.0-dev.32.37.</summary>
     public float AimRange { get; init; } = 50;

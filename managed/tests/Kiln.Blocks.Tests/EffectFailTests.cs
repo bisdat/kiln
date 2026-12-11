@@ -86,8 +86,8 @@ public sealed class EffectFailTests
         Assert.Throws<BlockError>(() => Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock { FindGround = (GroundSearch)9 } }], "tp-bad"));
         Assert.Throws<BlockError>(() => Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock { Sight = (LineOfSight)7 } }], "tp-bad"));
         Assert.Throws<BlockError>(() => Point([new EffectBlock { Dig = new DigBlock { Sight = (LineOfSight)7 } }], "tp-bad"));
-        var o = new TeleportBlock { Sight = LineOfSight.Solid, StopShort = false, MaxGroundOffset = 1 }.Options;
-        Assert.Equal((LineOfSight.Solid, false, GroundSearch.Below, 1.0), (o.Sight!.Value, o.StopShort, o.FindGround, o.MaxGroundOffset));
+        var o = new TeleportBlock { Sight = LineOfSight.Doors, StopShort = false, MaxGroundOffset = 1 }.Options;
+        Assert.Equal((LineOfSight.Doors, false, GroundSearch.Below, 1.0), (o.Sight!.Value, o.StopShort, o.FindGround, o.MaxGroundOffset));
         Assert.Equal(BlinkOptions.Default, new TeleportBlock().Options);  // the blocks' teleport is Blink's defaults
     }
 
@@ -106,7 +106,7 @@ public sealed class EffectFailTests
     {
         const string mod = "fail-server";
         var program = Guid.NewGuid();
-        var tp = new TeleportBlock { Sight = LineOfSight.Solid, MaxGroundOffset = 1 };
+        var tp = new TeleportBlock { Sight = LineOfSight.Doors, MaxGroundOffset = 1 };
         var by = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.By, 25, null, null) { Block = "spell blink", FailProgram = program });
         var to = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.TeleportPlace, 25, tp, null) { Block = "spell blink", FailProgram = program });
         var who = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.TeleportWho, 25, tp, null) { Block = "spell blink", FailProgram = program });
@@ -247,6 +247,32 @@ public sealed class EffectFailTests
     }
 
     [Fact]
+    public void A_natural_bore_stops_at_the_first_blast_that_reaches_a_players_voxel_and_reads_each_cell_once()
+    {
+        // a bore of four blasts a metre apart, radius 1: the third reaches a player's wall at x = 2.5
+        var centres = Enumerable.Range(0, 4).Select(i => new WorldPosition(i, 0, 0)).ToList();
+        IReadOnlyList<WorldPosition> Cells(WorldPosition c, double r) =>
+            Enumerable.Range(-2, 5).Select(k => new WorldPosition(c.X + k * 0.5, 0, 0)).Where(p => Math.Abs(p.X - c.X) <= r).ToList();
+        var reads = new Dictionary<WorldPosition, int>();
+        BlockProvenance? Origin(WorldPosition p)
+        {
+            reads[p] = reads.GetValueOrDefault(p) + 1;
+            return p.X >= 2.5 ? BlockProvenance.PlayerPlaced : BlockProvenance.Natural;
+        }
+        var dug = EffectActions.NaturalBlasts(centres, 1, Cells, Origin, out var why);
+        // not the fourth, natural on its own, behind the player's wall
+        Assert.Equal([new WorldPosition(0, 0, 0), new WorldPosition(1, 0, 0)], dug);
+        Assert.Contains("player-placed", why);
+        Assert.All(reads.Values, n => Assert.Equal(1, n));   // overlapping blasts read a cell once
+        // all natural: every blast, no reason
+        Assert.Equal(4, EffectActions.NaturalBlasts(centres, 1, Cells, _ => BlockProvenance.Natural, out var none).Count);
+        Assert.Null(none);
+        // a cell Kiln cannot read stops it there too (fail closed)
+        Assert.Empty(EffectActions.NaturalBlasts(centres, 1, Cells, _ => null, out var unknown));
+        Assert.Contains("not known", unknown);
+    }
+
+    [Fact]
     public void A_dig_with_sight_is_refused_behind_a_wall_but_not_at_its_own_surface()
     {
         var chest = new WorldPosition(0, 1.5, 0);
@@ -256,10 +282,10 @@ public sealed class EffectFailTests
         Assert.Null(EffectActions.DigWay(chest, place, LineOfSight.Voxels, (_, _, _) => Blocked(9.8)));   // the place's own surface
         var wall = EffectActions.DigWay(chest, place, LineOfSight.Voxels, (_, _, _) => Blocked(4));
         Assert.Equal(EffectFailure.Blocked, wall!.Value.Failure);
-        var unknown = EffectActions.DigWay(chest, place, LineOfSight.Solid, (_, _, _) => new VoxelSightResult(false, "OutOfGrid", false, null));
+        var unknown = EffectActions.DigWay(chest, place, LineOfSight.Doors, (_, _, _) => new VoxelSightResult(false, "OutOfGrid", false, null));
         Assert.Equal(EffectFailure.OutOfBounds, unknown!.Value.Failure);
         var kinds = new List<LineOfSight>();
-        EffectActions.DigWay(chest, place, LineOfSight.Solid, (_, _, k) => { kinds.Add(k); return new VoxelSightResult(true, null, true, null); });
-        Assert.Equal([LineOfSight.Solid], kinds);
+        EffectActions.DigWay(chest, place, LineOfSight.Doors, (_, _, k) => { kinds.Add(k); return new VoxelSightResult(true, null, true, null); });
+        Assert.Equal([LineOfSight.Doors], kinds);
     }
 }
