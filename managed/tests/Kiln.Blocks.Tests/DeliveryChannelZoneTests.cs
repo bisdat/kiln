@@ -91,11 +91,11 @@ public sealed class DeliveryChannelZoneTests
 
     // ---- K8 / K9: zones -----------------------------------------------------------------------------------------
 
-    private static Vm Zone(ZoneBlock z, Vector3[] positions, Vector3 caster = default)
+    private static Vm Zone(ZoneBlock z, Vector3[] positions, Vector3 caster = default, Vector3? aim = null)
     {
         var ctx = new BlockContext(new ModBlocks("zone-test", 1), "ability zone");
         var (_, blob, _, _) = EffectEmitter.DeliveryProgram(ctx, "zone", z, "delivery", null, "onCast", false);
-        var vm = new Vm(blob) { Positions = positions, CasterAt = caster };
+        var vm = new Vm(blob) { Positions = positions, CasterAt = caster, AimAt = aim };
         vm.Run(steps: 400, dt: 0.05);
         return vm;
     }
@@ -136,6 +136,16 @@ public sealed class DeliveryChannelZoneTests
         var vm = Zone(new ZoneBlock { Radius = 1, Seconds = 4, TickEvery = 1, Moves = new ZoneMotion { Speed = 2, Toward = ZoneToward.NearestEnemy }, Effects = [new EffectBlock { Heal = 1 }] },
             [new(0, 0, 9), new(3, 0, 0)]);
         Assert.Equal([Vector3.Zero, new Vector3(2, 0, 0), new Vector3(3, 0, 0), new Vector3(3, 0, 0)], vm.Moves);
+    }
+
+    [Fact]
+    public void A_zone_toward_the_aim_steps_to_the_casters_aim_point_and_stays_without_one()
+    {
+        var aimed = Zone(new ZoneBlock { Radius = 1, Seconds = 3, TickEvery = 1, Moves = new ZoneMotion { Speed = 2, Toward = ZoneToward.Aim }, Effects = [new EffectBlock { Heal = 1 }] },
+            [], aim: new Vector3(0, 0, -3));
+        Assert.Equal([Vector3.Zero, new Vector3(0, 0, -2), new Vector3(0, 0, -3)], aimed.Moves);
+        var none = Zone(new ZoneBlock { Radius = 1, Seconds = 3, TickEvery = 1, Moves = new ZoneMotion { Speed = 2, Toward = ZoneToward.Aim }, Effects = [new EffectBlock { Heal = 1 }] }, []);
+        Assert.All(none.Moves, p => Assert.Equal(Vector3.Zero, p));
     }
 
     [Fact]
@@ -261,6 +271,7 @@ public sealed class DeliveryChannelZoneTests
         private bool _done;
         public Vector3[] Positions = [];
         public Vector3 CasterAt;
+        public Vector3? AimAt;
         public (uint Who, bool Combat)[] Collisions = [];
         public uint[] Friends = [];
         public readonly List<(int Step, uint Who)> Hits = [];
@@ -283,6 +294,7 @@ public sealed class DeliveryChannelZoneTests
             var natives = (Dictionary<string, (uint Hash, int Argc)>)typeof(ProgramBuilder)
                 .GetField("Natives", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
             _argc = natives.Values.ToDictionary(n => n.Hash, n => n.Argc);
+            _argc[EffectEmitter.AimPointNative] = 4;   // kiln.AimPoint(entity, range, out transform, out position)
         }
 
         private byte[] Value(long h) => _values[(int)(h & 0xffff)];
@@ -397,6 +409,11 @@ public sealed class DeliveryChannelZoneTests
                 case 0xac31b17d: return Friends.Contains((uint)Get(a[1])) ? 1 : 0; // isFriend
                 case 0x61b11b03: Put(a[0], 200); SpawnFactions.Add((byte)Get(a[12])); break; // spawnEntity
                 case 0xcf3810a6: case 0x93e40aa9: break; // isValidEntity, destroyFactionQuery
+                case var h when h == EffectEmitter.AimPointNative: // the caster's aim point, or nothing written
+                    if (AimAt is not { } aim) return 0;
+                    PutVec(a[2], aim);
+                    PutVec(a[3], aim);
+                    break;
                 default: throw new InvalidOperationException($"unexpected native {hash:x8}");
             }
             return 1;
