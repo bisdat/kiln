@@ -797,6 +797,23 @@ fn repository_mods_pass_the_schemas() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+/// KL314 knows the premades a look takes (lane B, 32.37): every repository mod's delivery looks ("fireball", "ice-bolt", the
+/// samples' spells, wands and weapon moves) and status looks ("frost", "poison", "fire", inline ones too) pass; only a worn look
+/// names a block. schema/fixtures/lint/cases/blocks-premade-looks has the wrong kinds.
+#[test]
+fn repository_mods_name_premade_looks() {
+    let r = run(&[repo().join("mods")], &opts());
+    let premades = ["\"fireball\"", "\"ice-bolt\"", "\"frost\"", "\"poison\"", "\"fire\""];
+    let bad: Vec<String> = r
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "KL314" && premades.iter().any(|p| d.message.contains(p)))
+        .map(|d| format!("{}:{}: {} {}", d.file, d.line, d.code, d.message))
+        .collect();
+    assert!(r.checked.len() > 60, "{}", r.checked.len());
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 // ----------------------------------------------------------------------------------------------- contract ----
 
 fn normalize_report(v: &mut Value, root: &str) {

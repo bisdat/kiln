@@ -2343,6 +2343,9 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
         }
     }
     // What a field takes when it is a name: the kinds it accepts, and the premades that are names too.
+    // The premades a look takes where it is no block's name: a delivery's (Kiln.Blocks' ProjectileLook) and a status's (StatusLook).
+    const PROJECTILE_LOOKS: &[&str] = &["ice-bolt", "fireball"];
+    const STATUS_LOOKS: &[&str] = &["frost", "poison", "fire"];
     fn wants(k: &str) -> Option<(&'static [&'static str], &'static str, &'static [&'static str])> {
         Some(match k {
             "onImpact" | "effects" | "onApply" | "onTick" | "onExpire" | "then" | "onUse" | "onEat" | "onRefused" | "onCast" | "onStart" | "do" | "onEnd" => (&["effect"], "an effect", &[]),
@@ -2375,6 +2378,27 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
     fn walk(n: &Node, field: Option<&str>, out: &mut Vec<(String, &'static [&'static str], &'static str, Span)>) {
         if let Some(obj) = n.as_object() {
             for mm in obj {
+                // A delivery's look (an object with a "type": projectile, beam, zone, summon ...) is a projectile look premade and an
+                // inline status's (seconds, onTick ...) a status look premade, never a worn look: a premade passes, any other name is
+                // the wrong kind. A cosmetic's or an armor's look still names a worn-look block.
+                if mm.key == "look"
+                    && let Some(text) = mm.value.as_str()
+                {
+                    let delivery = obj.iter().any(|x| x.key == "type" && x.value.as_str().is_some());
+                    let status = !delivery
+                        && obj.iter().any(|x| matches!(x.key.as_str(), "seconds" | "tickEvery" | "onTick" | "onApply" | "onExpire" | "modifies" | "refreshes" | "while"));
+                    if delivery || status {
+                        let (premades, kinds, what): (&[&str], &'static [&'static str], &'static str) = if delivery {
+                            (PROJECTILE_LOOKS, &["projectile look"], "a projectile look (ice-bolt, fireball)")
+                        } else {
+                            (STATUS_LOOKS, &["status look"], "a status look (frost, poison, fire)")
+                        };
+                        if !premades.contains(&text) {
+                            out.push((text.to_string(), kinds, what, mm.value.span));
+                        }
+                        continue;
+                    }
+                }
                 // Status looks are premades. The same words in a cosmetic's look still name worn-look blocks.
                 if mm.key == "statuses" {
                     for b in mm.value.as_object().into_iter().flatten() {
@@ -2514,6 +2538,15 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
                 {
                     out.push(Diagnostic::new(&f.display, codes::BLOCK_REF, span, &format!("the game has no status {name} (the catalog has {} of them)", buffs.ids.len())));
                 }
+                continue;
+            }
+            // a look that takes premades only (a delivery's, a status's): any other name is the wrong kind, a block of the mod or not
+            if matches!(kinds.first(), Some(&"projectile look") | Some(&"status look")) {
+                let message = match known.get(&name) {
+                    Some((other, ..)) => format!("\"{name}\" is {} {other} block; this look takes {what} (Kiln.Blocks refuses it at load)", a_or_an(other)),
+                    None => format!("\"{name}\" is no premade: this look takes {what} (Kiln.Blocks refuses it at load)"),
+                };
+                out.push(Diagnostic::new(&f.display, codes::BLOCK_REF, span, &message));
                 continue;
             }
             match known.get(&name) {
