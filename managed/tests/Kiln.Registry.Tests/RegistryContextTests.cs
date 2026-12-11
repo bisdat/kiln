@@ -7,6 +7,10 @@ using Xunit;
 
 namespace Kiln.RegistryTests;
 
+// One collection with RegistryViewsTests: its AStartWithAViewReaderWarmsTheCatalogOffTheTick calls RegistryRuntime.PublishReady,
+// and run beside ReadyFromANativeThreadIsDeliveredThroughTheOwnersScheduler that ready also reached its process-wide
+// DataRegistry.Ready handler, which then found two queued calls instead of one (failed once in check.sh on hz1, 32.37)
+[Collection("registry views")]
 public sealed class RegistryContextTests
 {
     private static ModContext Mod() => HostAccess.CreateContext(new ModInfo("test", "Test", "1.0.0", "."), 77, ".");
