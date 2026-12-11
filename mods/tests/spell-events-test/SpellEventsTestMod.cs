@@ -12,10 +12,10 @@
 //    releases are logged with their items (whether a creature's cast carries a spell item; INFO: a lab bot draws no aggro);
 //  - a creature's Magic hit made directly (the skeleton mage's ice bolt explosion with a Vukah as root) is a creature impact,
 //    and cancelled it does nothing; a channel spell's SpawnImpact release played on the bot reaches the native link;
-//  - a release's direction and speed (the same spawn path a staff spell's projectile takes): the skeleton mage's ice bolt
-//    attack played on a spawned mage, once as the game aims it and once turned straight up at twice the speed (the
-//    projectile climbs, faster than the first flies); a refused release with refund waives its shooter's payments (the
-//    refund link is in; the mage's attack pays nothing, so no payment is skipped).
+//  - a release's direction and speed (the same spawn path a staff spell's projectile takes): the Black Knight's fog slash
+//    played on the bot (its projectile launches at its event's own velocity, no item needed), once as the game aims it and
+//    once turned straight up at twice the speed (it climbs, faster than the first flies); a refused release with refund
+//    waives its shooter's payments (the refund link is in; the attack pays nothing here, so no payment is skipped).
 // A lab bot has no input for a staff's charge (the game's ranged controls read a real client's input), so start, ready and
 // a player's own release are proven by the host and sigdb tests; here only their links' installation is.
 using System.Diagnostics;
@@ -110,7 +110,7 @@ public sealed class SpellEventsTestMod : Mod
             await TestLanded(near, bot, fireball, staff);
             await TestImpactRelease(bot);
             await TestNpcDirect(sites[0], bot);
-            await TestSteer(anchor);
+            await TestSteer(bot);
             await TestNpc(anchor, bot);
             var s = SpellEvents.Status;
             Info($"status: {s}");
@@ -297,22 +297,24 @@ public sealed class SpellEventsTestMod : Mod
     }
 
     // A release steered and sped up, and a refused one refunded, on the spawn path a staff spell's projectile takes
-    // (items/ActorSpawnUpdate's SpawnEntityEvent loop; a lab bot cannot charge a staff). The skeleton mage's ice bolt attack
-    // (Enemy_Skeleton_Mage_Ice_Bolt_Attack: a SpawnEntityEvent at 2.78 s spawning Projectile_Enemy_Skeleton_IceBolt_Original
-    // at the mage) is played on a spawned mage: first as the game aims it, then turned straight up at twice the speed, then
-    // refused with refund.
-    private async Task TestSteer(WorldPosition anchor)
+    // (items/ActorSpawnUpdate's SpawnEntityEvent loop; a lab bot cannot charge a staff). The Black Knight's fog slash
+    // (Enemy_Fogger_Black_Knight_Attack_Fog_Slash: a SpawnEntityEvent at 1.23 s spawning
+    // Projectile_Enemy_Fogger_Elite_Black_Knight_Fog_Slash at the spawner with the event's own velocity, 10 m/s forward; no item,
+    // no consume) is played on the bot: first as the game aims it, then turned straight up at twice the speed, then refused
+    // with refund. Labs 9 to 11: a mage playing its own attack (its AI dropped it), a creature's ice bolt (no launch velocity of
+    // its own) and the wand's heavy attack (its element events need a wand) measure nothing.
+    private async Task TestSteer(EntityId bot)
     {
-        var seq = new Guid("11393442-065e-424a-b076-d8038b68d8c7");
+        var seq = new Guid("c9809e55-67c5-4e2e-8912-fcbb072082b6");
         var seqId = ReleaseEvent.SequenceIdOf(seq);
-        var at = anchor with { X = anchor.X - 14, Y = anchor.Y + 1 };
-        var mage = await Spawn.Entity("Enemy_Skeleton_Mage01", at, 0, new SpawnOptions { Tag = "spell-events-test", Flags = SpawnFlags.Transient });
-        _spawned.Add(mage);
-        await Steps(30);
+        var mage = bot;  // the shooter
+        var at = World.Position(bot) ?? default;
         var mode = 0;  // 0: the game's; 1: up, x2; 2: refused with refund
         var seen = new List<string>();
+        var any = 0;
         _handles.Add(Combat.OnRelease((ref ReleaseEvent e) =>
         {
+            if (e.Shooter == mage) Interlocked.Increment(ref any);
             if (e.Shooter != mage || e.SequenceId != seqId) return;
             var m = Volatile.Read(ref mode);
             if (m == 1)
@@ -332,7 +334,9 @@ public sealed class SpellEventsTestMod : Mod
         {
             Volatile.Write(ref mode, m);
             var before = World.Query("Projectile").ToHashSet();
-            if (!Abilities.PlaySequence(mage, seq)) return null;
+            var played = Abilities.PlaySequence(mage, seq);
+            Info($"steer mode {m}: played {played} on {mage}");
+            if (!played) return null;
             for (var i = 0; i < 360; i++)
             {
                 await Steps(1);
@@ -355,10 +359,11 @@ public sealed class SpellEventsTestMod : Mod
         await Steps(30);
         var refunded1 = SpellEvents.Status.Refunded;
         lock (seen) foreach (var x in seen.Take(6)) Info($"release: {x}");
-        Info($"the mage's bolt as the game aims it: {game?.Move.ToString() ?? "none"}; steered up x2: {steered?.Move.ToString() ?? "none"} (6 steps each)");
+        Info($"releases by the shooter: {Volatile.Read(ref any)}, of the attack: {seen.Count}");
+        Info($"the fog slash as the game aims it: {game?.Move.ToString() ?? "none"}; steered up x2: {steered?.Move.ToString() ?? "none"} (6 steps each)");
         if (game is null || steered is null)
         {
-            Info("no projectile of the mage's attack was found near it: direction and speed are proven by the host tests only");
+            Check(false, "the fog slash's projectile was found near the bot (direction and speed not measured)");
             return;
         }
         var g = game.Value.Move;
@@ -368,7 +373,7 @@ public sealed class SpellEventsTestMod : Mod
         Check(s.Length() > 1.5f * g.Length(), $"twice the launch speed flies further ({s.Length():F2} m against the game's {g.Length():F2} m in 6 steps)");
         Check(refused is null, $"a refused release spawns nothing ({refused?.Shot.ToString() ?? "none"})");
         Check(refunded1 > refunded0 && SpellEvents.Status.Refunds,
-            $"a refused release with refund waived its shooter's payments of the step (refunds {refunded0} -> {refunded1}; payments skipped {SpellEvents.Status.PaymentsSkipped}: the mage's attack pays none)");
+            $"a refused release with refund waived its shooter's payments of the step (refunds {refunded0} -> {refunded1}; payments skipped {SpellEvents.Status.PaymentsSkipped}: the attack pays none here)");
     }
 
     // A creature's magic hit, made directly: the skeleton mage's ice bolt explosion (Magic, AoE) at the bot with a Vukah as
