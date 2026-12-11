@@ -156,9 +156,9 @@ internal static class StatusControls
                 entities.Add(k.Entity);
                 ends.Add((k.Entity, k.Tag, gone[k.Tag]));
             }
-            foreach (var k in Ends.Keys.Where(k => gone.Contains(k.Tag)).ToList()) Ends.Remove(k);
+            foreach (var k in Ends.Keys.Where(k => gone.ContainsKey(k.Tag)).ToList()) Ends.Remove(k);
             release = Unwanted(entities);
-            foreach (var t in gone) ShieldBarsRuntime.RemoveSource(ShieldBarsRuntime.StatusSource(t));
+            foreach (var t in gone.Keys) ShieldBarsRuntime.RemoveSource(ShieldBarsRuntime.StatusSource(t));
         }
         foreach (var l in release) Release(l);
         EndExtras(ends);
