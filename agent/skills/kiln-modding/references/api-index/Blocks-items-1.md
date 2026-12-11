@@ -348,3 +348,10 @@ enum: Each, One
 - `LootStack(string Item, int Count)`
 - `Count { get; init; } -> int` — How many, 1..65535.
 - `Item { get; init; } -> string` — The item's name in the game.
+
+## LootTableBlock — A table of what drops.
+- `DropsLike { get; init; } -> ItemRef?` — Not a field of a loot table: see `DropPlace.DropsLike`.
+- `Entries { get; init; } -> IReadOnlyList<LootEntry>` — What can come up.
+- `Pick { get; init; } -> LootPick` — What one roll does: every entry tries its own chance, or one entry is picked by weight.
+- `Rolls { get; init; } -> int` — How many times the table rolls, 1..64.
+- `Table { get; init; } -> string?` — Not a field of a loot table: see `DropPlace.Table`.

@@ -1197,8 +1197,9 @@ internal static partial class KilnApis
         "P:Kiln.Animals.CanRead=animals.read", // [CapabilityGuard("animals.read")]
         "P:Kiln.Animals.CanWrite=animals.write", // [CapabilityGuard("animals.write")]
         "P:Kiln.Assets.Available=kiln.assets", // T != null: Services.Get("kiln.assets")
-        "P:Kiln.BaseMembers.Available=bases.members", // Is("bases.members")
-        "P:Kiln.Bases.MayBuildAvailable=bases.may_build", // Is("bases.may_build")
+        "P:Kiln.BaseMembers.Available=bases.members,stations.read", // Is("bases.members"); via Kiln.Bases.Available
+        "P:Kiln.Bases.Available=stations.read", // [CapabilityGuard("stations.read")]
+        "P:Kiln.Bases.MayBuildAvailable=bases.may_build,stations.read", // Is("bases.may_build"); via Kiln.Bases.Available
         "P:Kiln.Blocks.Available=kiln.assets,kiln.gamedata", // via Kiln.Assets.Available; via Kiln.Content.GameDataAvailable
         "P:Kiln.Build.Available=kiln.build", // T != null: Services.Get("kiln.build")
         "P:Kiln.Build.JobsAvailable=build.jobs,kiln.build", // [CapabilityGuard("build.jobs")]; via Kiln.Build.Available
@@ -1312,6 +1313,7 @@ internal static partial class KilnApis
         "P:Kiln.SkillTreeCanvas.Available=skills.canvas", // [CapabilityGuard("skills.canvas")]
         "P:Kiln.Spawn.Available=kiln.spawn", // T != null: Services.Get("kiln.spawn")
         "P:Kiln.Spawn.WorldRunning=kiln.spawn", // T != null: Services.Get("kiln.spawn")
+        "P:Kiln.Stations.Available=stations.read", // [CapabilityGuard("stations.read")]
         "P:Kiln.Taming.Available=taming.steps", // StepsOn(): Is("taming.steps")
         "P:Kiln.Teleport.Available=kiln.world", // WorldNative.T != null: Services.Get("kiln.world")
         "P:Kiln.Time.Available=kiln.time", // T != null: Services.Get("kiln.time")
