@@ -511,6 +511,7 @@ creature.
 | `/creature attack <entity> force <index>|allow <i,j,...>|natural|clear` | attack override |
 | `/creature aiswitch <entity> on|off` | the game's AI switch |
 | `/creature target <entity> <target>` | makes another entity its combat target |
+| `/creature despawn <entity>` / `dead [radius] [x y z]` / `spawned [radius] [x y z]` | since 0.2.0-dev.32.37: removes one creature, the corpses (dead, or at 0 health) among the creatures within `radius` (default 30 m) of you or `x y z`, or every live entity Kiln.Spawn tracks there (what commands and mods spawned: `/creature spawn`, dummies, a mod's `Spawn.Entity`), through `Spawn.Destroy`, and says how many. Never a player (refused by id, skipped in a sweep) |
 | `/creature dummy <template> [count] [x y z]` | since 0.2.0-dev.32.37: spawns as `/creature spawn`, then a training dummy: AI off, deals no damage (`damage 0`), and never dies (`min-health 1 refill`) |
 
 ### Health from commands (since 0.2.0-dev.32.37)
