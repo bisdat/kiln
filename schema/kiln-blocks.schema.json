@@ -1064,7 +1064,7 @@
         "arrowSpeed": { "type": "number", "exclusiveMinimum": 0, "description": "A bow's arrow speed, metres per second (the game's: 75 to 100). The Arrow Speed row follows (the share above 75)." },
         "parryPower": { "type": "number", "minimum": 0, "description": "Parry power (the game's two-handed weapons: 0.7, shields: 1.0). The Parry Power row follows." },
         "attackSpeed": { "type": "number", "minimum": 0.5, "maximum": 10, "description": "How much faster its attacks run, a multiplier of the class's motions (Kiln's action speed); the Attack Speed row shows the class's seconds divided by it." },
-        "extraArrows": { "type": "integer", "minimum": 0, "maximum": 255, "description": "A bow's extra arrows per shot, at no arrow cost: the Multishot row shows it. The shots come with Kiln's release hook." }
+        "extraArrows": { "type": "integer", "minimum": 0, "maximum": 255, "description": "A bow's extra arrows per shot, at no arrow cost: the Multishot row shows it. Not a mechanism yet: no extra arrow flies until a per-weapon release hook reads it." }
       },
       "additionalProperties": false
     },

@@ -129,7 +129,7 @@ enum: Head, UpperBody, Arms, LowerBody, Feet
 - `static readonly BluntDamage -> EquipBonus` `upcoming` — Blunt damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
 - `static readonly BowDamage -> EquipBonus` `upcoming` — Bow damage, a share: 0.05 is 5%.
 - `Config { get; init; } -> string` — The id of the item config the value goes into, as `0x` and eight hex digits.
-- `ConfigId { get; } -> uint` `upcoming` — The config's id as a number.
+- `ConfigId { get; } -> uint` `upcoming` — The config's id as a number; 0 for a bonus that is no item config.
 - `static readonly Constitution -> EquipBonus` `upcoming` — Constitution, points.
 - `static readonly CritChance -> EquipBonus` — Critical hit chance, a share: 0.05 is 5%.
 - `static readonly CritChanceMagic -> EquipBonus` `upcoming` — Magical critical hit chance, a share: 0.05 is 5%.

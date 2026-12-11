@@ -38,7 +38,7 @@ has one. Units: `Whole` = points/seconds/milliseconds, else a share (0.05 = 5%).
 moves the real speed (it wrote only the row before). One-line `WeaponStats` fields, each with its row: `Overcharge` (share; wands roll
 it per hit, Kiln wand attacks too; melee ignores it), `DrawTime` (bows) or `ChargeTime` (staffs; one number, give one), `FireTime`,
 `ArrowSpeed` (m/s; row = share above 75), `ParryPower`, `AttackSpeed` (multiplier via `ActionSpeed.SetItem`; row = class seconds /
-it), `ExtraArrows` (bows; data + Multishot row now, shots need the release hook). Wands: `WandMoves.Spread` (2 shots of half damage)
+it), `ExtraArrows` (bows; the number and the Multishot row only: no extra arrow flies yet). Wands: `WandMoves.Spread` (2 shots of half damage)
 and `WandAttack.Multishot` (n per shot, damage split, Multishot row); a wand block without `Overcharge` has none. Vanilla items: the
 items registry's fields (`stage.Items[id].Overcharge = 0.4`). Page: `docs/kiln/modding/item-blocks.md` "Bonuses", "Weapon numbers".
 
