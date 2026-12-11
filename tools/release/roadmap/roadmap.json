@@ -6358,6 +6358,19 @@
           "gamePending": true
         },
         {
+          "title": "Controller rumble",
+          "text": "With Controller rumble on (Settings > Kiln, off by default as in the game on PC), the controller vibrates where the game's sounds ask for it, as on a console, with a strength setting; mods can play their own rumble too (kiln#251, requested by zetsubou-io).",
+          "area": "content",
+          "gamePending": true
+        },
+        {
+          "title": "Big backpacks work past 128 slots",
+          "text": "The game's sort works for backpacks of more than 128 slots, chest windows take clicks on every backpack cell again, and the right stick scrolls the selected pane (kiln#258, based on sdfox945's prototype and reports).",
+          "area": "content",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
           "title": "Side filter and details column in the launcher's mod list",
           "text": "\"Runs on\" chips filter the mod list by where a mod runs (server, both, client), also on the server's Library pane and the Deck (requested by The Melted Jedi), and a mod's details open beside the list where there is room, never over a row, with Turn off and Remove (requested by HadToRegister).",
           "area": "launcher",
@@ -6385,6 +6398,12 @@
         {
           "title": "Tamed animals for mods",
           "text": "Kiln provides the framework for mods that look after tamed farm animals and pets: their needs, feeders, beds and homes, a Reset that unsticks a hungry or bedless animal the way picking it up does, bed and home links, events when one turns hungry or loses its bed, and an opt-in automatic repair (kiln#257, requested by Lumenlytics).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Enemy loot level and tier",
+          "text": "Mods set the level and loot tier of the container a creature leaves when it dies, applied before the game fills it, even when a player opens it at once (kiln#244, requested by carrsteven).",
           "area": "api",
           "gamePending": true
         },
