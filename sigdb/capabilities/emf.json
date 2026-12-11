@@ -17,11 +17,11 @@
             "combat/AttrAdd",
             "combat/AttrFind"
           ],
-          "at": "native/services/abilities/abilities.cpp:3650-3654"
+          "at": "native/services/abilities/abilities.cpp:3653-3657"
         }
       ],
       "evidence": [
-        "native/services/abilities/abilities.cpp:3650-3654"
+        "native/services/abilities/abilities.cpp:3653-3657"
       ],
       "confidence": "checked",
       "note": "attributes read and added through the game's AttrFind/AttrAdd"

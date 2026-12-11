@@ -180,7 +180,7 @@
         "managed/services/Kiln.Queries/Doors.cs:125-138",
         "managed/services/Kiln.Queries/Doors.cs:161-181",
         "managed/services/Kiln.Queries/DoorSight.cs:71-184",
-        "managed/services/Kiln.Queries/Queries.cs:79-92"
+        "managed/services/Kiln.Queries/Queries.cs:108-121"
       ],
       "confidence": "checked",
       "note": "The game's doors through kiln.world by component name (DirectionalInteraction, BlockWater with isDoor, PathGridInteraction of type Door) and their ServerToggleState.state, every field and the enum value found by name in kiln.types per build; read only. Only the toggle field is required: a missing BlockWater or PathGridInteraction piece takes away its own door kind or the door's shape. kiln.build's grid cell sizes the water box (optional: without it shapes are unknown). kiln.spawn supplies template DisplayNames only when available; otherwise the name is derived, and door state remains available. Discovery and placement have Kiln work budgets: a partial index returns DoorIndexUnavailable, never clear."
