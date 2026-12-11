@@ -217,7 +217,7 @@ enum: Gone, Pending, Active, Off
 - `Register(NativeSyncHandler thunk) -> NativeResult` — Generated code: registers the native for the mod whose code runs (its typed declaration, then `Natives.RegisterSync`).
 - `Registration { get; } -> NativeResult?` — The registration's result; null until Kiln registered it.
 
-## NativeRegistrationRefusedEvent `0.2.4` — A synchronous native that `Natives.RegisterSync` accepted before the server world existed, and that the world's native registry then had no room for (posted in the...
+## NativeRegistrationRefusedEvent `0.2.4` — A synchronous native that `Natives.RegisterSync` accepted before the server world existed, and that the world's setup then refused (posted in the next tick; tick thread).
 - `Hash { get; } -> uint` — FNV-1a-32 of `NativeRegistrationRefusedEvent.Name`.
 - `Name { get; } -> string` — "\<modid>.\<Name>".
 - `Reason { get; } -> string` — Why.
@@ -248,7 +248,7 @@ enum: None, Waiting, Live, Refused, Dead
 - `RegistryKeysFree { get; } -> int` — Keys the registry still takes: what is left for routers of argument counts no program uses yet.
 - `RouteArgcRefused { get; init; } -> long` — Router calls of a native registered again with another argument count than the calling program was checked against...
 - `RoutedCalls { get; init; } -> long` — Calls the routers handed to a Kiln native so far.
-- `RouteMisses { get; init; } -> long` — Router calls with no native to hand them to (a native only declared, or taken off before its slot was made)...
+- `RouteMisses { get; init; } -> long` — Router calls with no native to hand them to (a native only declared and not registered yet): answered 0x1F.
 - `Routers { get; init; } -> int` — Kiln's routers made: one per argument count that registered programs use; each is a key of the registry once the...
 - `Routes { get; init; } -> int` — Call sites of Kiln natives in the programs Kiln registered (each distinct native and site once).
 
