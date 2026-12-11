@@ -26,6 +26,7 @@ public sealed class LabAnswersTestMod : Mod
     private readonly List<EntityDamagedEvent> _hits = [];
     private readonly List<EntityId> _spawned = [];
     private readonly List<(EntityId Target, float Ice, float Fire, float AttackMod)> _applied = [];
+    private readonly List<string> _templates = [];
     private BlockHandle<StatusBlock>? _pulse, _pulseReplace, _resA, _resB, _resFull;
 
     public override void OnLoad()
@@ -36,6 +37,7 @@ public sealed class LabAnswersTestMod : Mod
         _resB = Blocks.Define("resist-b", Resist("Resist B", 0.5));
         _resFull = Blocks.Define("resist-full", Resist("Resist Full", 1.0));
         Events.On<EntityDamagedEvent>(e => { lock (_hits) _hits.Add(e); }, EventPriority.Monitor);
+        Events.On<ImpactStartedEvent>(e => { lock (_templates) _templates.Add(e.TemplateName ?? "?"); });
         Events.On<ImpactNativeEvent>(e =>
         {
             if (e is ImpactDamageEvent h) lock (_applied) _applied.Add((h.Target, h.Damage.Ice, h.Damage.Fire, h.AttackMod));
@@ -139,10 +141,11 @@ public sealed class LabAnswersTestMod : Mod
             while (sw.Elapsed.TotalSeconds < 600 && (at = World.Position(bot)) == null) await Steps(10);
             if (!Check(at != null, $"the bot has a place: {at}")) return;
             Info($"bot {bot} at {at}, health {Combat.GetHealth(bot)}");
-            await Q1Refresh(bot, at!.Value);
-            await Q3Resist(bot, at.Value);
-            await Q2Zone(id, bot, at.Value);
-            await Q4FullBag(bot);
+            var only = Environment.GetEnvironmentVariable("LAB_ANSWERS_ONLY");
+            if (only is null) await Q1Refresh(bot, at!.Value);
+            if (only is null) await Q3Resist(bot, at!.Value);
+            await Q2Zone(id, bot, at!.Value);
+            if (only is null) await Q4FullBag(bot);
             await Q5Creatures(bot);
         }
         catch (Exception e)
@@ -257,6 +260,10 @@ public sealed class LabAnswersTestMod : Mod
         {
             var spell = (SpellHandle)Blocks.Find(name)!;
             var twin = new ItemId(spell.Eternal!.Id);
+            string? V(uint id, string path) => Content.ItemData.Get(id)?.GetJson(path)?["value"]?.ToJsonString();
+            Info($"{name}: placedEntity spell {V(spell.Id, "equipment.placedEntity")}, twin {V(twin.Value, "equipment.placedEntity")}; sequence spell {V(spell.Id, "sequences[0].sequence")}, twin {V(twin.Value, "sequences[0].sequence")}");
+            await Items.Give(bot, new ItemId(spell.Id), 3);
+            await ZoneCast(botId, bot, at, name + " (plain spell)", new ItemId(spell.Id));
             var give = await Items.Give(bot, twin, 1);
             var instance = give.Changes.FirstOrDefault(c => !c.Ref.IsNone).Ref;
             Info($"{name}: twin {twin} given {give}; instance {instance}");
@@ -273,13 +280,16 @@ public sealed class LabAnswersTestMod : Mod
                 Combat.SetInvulnerable(bot, true);
                 await Steps(20);
                 lock (_applied) _applied.Clear();
+                lock (_templates) _templates.Clear();
                 var how = await Cast(botId, bot, twin);
                 await Seconds(5);
                 List<(EntityId Target, float Ice, float Fire, float AttackMod)> got;
                 lock (_applied) got = _applied.Where(a => a.Target == target).ToList();
                 var ice = got.Where(a => a.Ice > 0).Select(a => $"{a.Ice:0.##}x{a.AttackMod:0.##}").ToList();
                 var fire = got.Where(a => a.Fire > 0 && a.Ice == 0).Select(a => $"{a.Fire:0.##}x{a.AttackMod:0.##}").ToList();
-                Info($"ANSWER2 {name} power x{power}: {how}; ice (main) per tick [{string.Join(", ", ice)}], fire (second) per tick [{string.Join(", ", fire)}]");
+                List<string> started;
+                lock (_templates) started = [.. _templates.Distinct()];
+                Info($"ANSWER2 {name} power x{power}: {how}; impacts [{string.Join(", ", started)}]; ice (main) per tick [{string.Join(", ", ice)}], fire (second) per tick [{string.Join(", ", fire)}]");
                 Check(ice.Count >= 2, $"{name} x{power}: the zone ticked on the target ({ice.Count} main hits)");
                 Gone(target);
                 Combat.SetInvulnerable(bot, false);
@@ -287,6 +297,29 @@ public sealed class LabAnswersTestMod : Mod
             }
             if (!instance.IsNone && Items.PowerAvailable) Items.SetPower(instance, 1);
         }
+    }
+
+    private async Task ZoneCast(int botId, EntityId bot, WorldPosition at, string label, ItemId item)
+    {
+        var here = World.Position(bot) ?? at;
+        var target = await Spawn.Entity("1_Player", new WorldPosition(here.X + 1.5, here.Y, here.Z), 0, new SpawnOptions { Tag = "lab-answers", Flags = SpawnFlags.Transient });
+        _spawned.Add(target);
+        await Steps(5);
+        Combat.SetInvulnerable(target, true);
+        Combat.SetInvulnerable(bot, true);
+        await Steps(20);
+        lock (_applied) _applied.Clear();
+        lock (_templates) _templates.Clear();
+        var how = await Cast(botId, bot, item);
+        await Seconds(5);
+        List<(EntityId Target, float Ice, float Fire, float AttackMod)> got;
+        lock (_applied) got = [.. _applied];
+        List<string> started;
+        lock (_templates) started = [.. _templates.Distinct()];
+        Info($"ANSWER2 {label}: {how}; impacts [{string.Join(", ", started)}]; applied {string.Join(" | ", got.Select(a => $"{(a.Target == target ? "target" : a.Target == bot ? "bot" : a.Target.ToString())} ice {a.Ice:0.##} fire {a.Fire:0.##} x{a.AttackMod:0.##}"))}");
+        Gone(target);
+        Combat.SetInvulnerable(bot, false);
+        await Seconds(2);
     }
 
     /// <summary>The spell's cast sequence through the native item use with the spell as the used and cost item (Kiln.Abilities'
@@ -360,7 +393,7 @@ public sealed class LabAnswersTestMod : Mod
         Run($"creature set {c.Value} invulnerable on");
         Combat.SetHealth(c, 10);
         hits = await Blasts(bot, c, 2, 40);
-        Check(Combat.GetHealth(c) is { Dead: false, Current: 10 }, $"invulnerable on: health {Combat.GetHealth(c)}, hits {hits.Count}");
+        Check(Combat.GetHealth(c) is { Dead: false, Current: 25 } && hits.Count == 0, $"invulnerable on: no hit lands and health stays (SetHealth 10 too: god mode keeps it) {Combat.GetHealth(c)}, hits {hits.Count}");
         Run($"creature reset {c.Value}");
         Gone(c);
 
