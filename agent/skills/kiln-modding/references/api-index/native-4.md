@@ -243,18 +243,18 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_hudline.h `KilnUiHudLineApi.post_banner` @24 `0.2.32` — A banner (one line: a '\n' becomes a space).
 
 ## services/kiln_ui_input.h — service `kiln.ui.input`
-### KilnUiInputApi — 48 bytes
+### KilnUiInputApi — 96 bytes
 - kiln_ui_input.h `KilnUiInputApi.subscribe_owned` @8 `0.2.22` — fn(input) for every new press of 'sources' (KILN_UI_OWN_*), and the repeats, release and end of the...
 - kiln_ui_input.h `KilnUiInputApi.unsubscribe` @16 `0.2.22` — Ends a subscription (KILN_OK: a call in flight has ended; from inside a kiln.ui callback it may answer...
 - kiln_ui_input.h `KilnUiInputApi.disown` @24 `0.2.22` — Gives up the subscription's press of 'vk' on 'controller' (vk 0: every press it owns) without a callback...
 - kiln_ui_input.h `KilnUiInputApi.owns` @32 `0.2.22` — The subscription owns the press of 'vk' on 'controller' now.
 - kiln_ui_input.h `KilnUiInputApi.pad_state` @40 `0.2.22` — Controller 0..3 as the game's last poll read it (above; set out->size first).
-- kiln_ui_input.h `KilnUiInputApi.rumble_play` `upcoming` — since 0.2.0-dev.32.37 (mod API 0.2.56): rumble (above); check header.size ---- Starts an effect; *out its...
-- kiln_ui_input.h `KilnUiInputApi.rumble_stop` `upcoming` — Ends an effect at once (the motors follow the other effects on its controller, or stop).
-- kiln_ui_input.h `KilnUiInputApi.rumble_stop_owner` `upcoming` — Ends every effect of 'owner'; returns how many.
-- kiln_ui_input.h `KilnUiInputApi.rumble_state` `upcoming` — Controller 0..3's motors (set out->size first).
-- kiln_ui_input.h `KilnUiInputApi.set_game_rumble` `upcoming` — The player's "Controller rumble" setting: on (1) or off (0), and its strength 0..2 (1: as the game's...
-- kiln_ui_input.h `KilnUiInputApi.game_rumble` `upcoming` — The setting: 1 on, 0 off (the default: Enshrouded has rumble off on PC); *strength (may be NULL) its strength.
+- kiln_ui_input.h `KilnUiInputApi.rumble_play` @48 `upcoming` — since 0.2.0-dev.32.37 (mod API 0.2.56): rumble (above); check header.size ---- Starts an effect; *out its...
+- kiln_ui_input.h `KilnUiInputApi.rumble_stop` @56 `upcoming` — Ends an effect at once (the motors follow the other effects on its controller, or stop).
+- kiln_ui_input.h `KilnUiInputApi.rumble_stop_owner` @64 `upcoming` — Ends every effect of 'owner'; returns how many.
+- kiln_ui_input.h `KilnUiInputApi.rumble_state` @72 `upcoming` — Controller 0..3's motors (set out->size first).
+- kiln_ui_input.h `KilnUiInputApi.set_game_rumble` @80 `upcoming` — The player's "Controller rumble" setting: on (1) or off (0), and its strength 0..2 (1: as the game's...
+- kiln_ui_input.h `KilnUiInputApi.game_rumble` @88 `upcoming` — The setting: 1 on, 0 off (the default: Enshrouded has rumble off on PC); *strength (may be NULL) its strength.
 
 ## services/kiln_ui_inventory.h — service `kiln.ui.inventory`
 ### KilnUiInventoryApi — 48 bytes

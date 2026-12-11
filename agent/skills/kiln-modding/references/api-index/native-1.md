@@ -132,7 +132,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_assets_vfx.h `KilnAssetsVfxApi.resource_put` @24 `0.2.4` — Cooker registration: retains mod with the resource under the store lock, for late omission reports.
 
 ## services/kiln_audio.h — service `kiln.audio`
-### KilnAudioApi — 104 bytes
+### KilnAudioApi — 120 bytes
 - kiln_audio.h `KilnAudioApi.status` @8
 - kiln_audio.h `KilnAudioApi.play` @16 — A cue in a scene: 2D (no AT/FOLLOW), at a position, or following an entity.
 - kiln_audio.h `KilnAudioApi.stop` @24 — fade_ns 0 = the game's default (immediate); typical 20..100 ms.
@@ -145,8 +145,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_audio.h `KilnAudioApi.voiceover_stop` @80
 - kiln_audio.h `KilnAudioApi.narrate` @88
 - kiln_audio.h `KilnAudioApi.status_json` @96 — Diagnostics as JSON (status, live handles, the game's SoundStart threads). out_len gets the full length.
-- kiln_audio.h `KilnAudioApi.subscribe_vibration` `upcoming` — since 0.2.0-dev.32.37 (mod API 0.2.56): the game's vibration sounds (above); check header.size ----...
-- kiln_audio.h `KilnAudioApi.unsubscribe_vibration` `upcoming`
+- kiln_audio.h `KilnAudioApi.subscribe_vibration` @104 `upcoming` — since 0.2.0-dev.32.37 (mod API 0.2.56): the game's vibration sounds (above); check header.size ----...
+- kiln_audio.h `KilnAudioApi.unsubscribe_vibration` @112 `upcoming`
 
 ## services/kiln_base_count.h — service `kiln.rules.base_count`
 ### KilnBaseCountApi — 24 bytes
@@ -281,7 +281,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_client_skill_input.h `KilnClientSkillInputApi.cancel` @24 `0.2.37` — *cancelled 1 for the caller's latest request while QUEUED; a SENT one cannot be called back (0).
 
 ## services/kiln_combat.h — service `kiln.combat`
-### KilnCombatApi — 224 bytes
+### KilnCombatApi — 232 bytes
 - kiln_combat.h `KilnCombatApi.health` @8 — NOT_FOUND: no such entity or it has no Health component.
 - kiln_combat.h `KilnCombatApi.set_health` @16 — Sets current health (clamped to 0..max) with the attribute system's own add (formulas re-evaluated).
 - kiln_combat.h `KilnCombatApi.heal` @24 — Adds 'amount' (> 0) up to max, silently (no HitEvent). *out_healed = health actually added.
@@ -309,7 +309,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat.h `KilnCombatApi.environment_subscribe` @200 `0.2.47` — Environment observations: multicast, owner-scoped and independent of set_listener and hit_subscribe.
 - kiln_combat.h `KilnCombatApi.environment_unsubscribe` @208 `0.2.47`
 - kiln_combat.h `KilnCombatApi.environment_status` @216 `0.2.47`
-- kiln_combat.h `KilnCombatApi.drop_claim` `upcoming` — since 0.2.0-dev.32.37 (kiln#244; appended: check header.size >= offsetof(KilnCombatApi, drop_claim) +...
+- kiln_combat.h `KilnCombatApi.drop_claim` @224 `upcoming` — since 0.2.0-dev.32.37 (kiln#244; appended: check header.size >= offsetof(KilnCombatApi, drop_claim) +...
 
 ## services/kiln_combat_damage.h — service `kiln.combat.damage`
 ### KilnCombatDamageApi — 32 bytes

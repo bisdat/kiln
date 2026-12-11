@@ -1157,6 +1157,8 @@ internal static partial class KilnApis
         "P:Kiln.AltarClasses.Available=rules.altar_classes", // Is("rules.altar_classes")
         "P:Kiln.AltarClasses.HiddenAvailable=rules.altar_classes.hidden", // Is("rules.altar_classes.hidden")
         "P:Kiln.AltarClasses.UncountedAvailable=rules.altar_classes.uncounted", // Is("rules.altar_classes.uncounted")
+        "P:Kiln.Animals.CanRead=animals.read", // [CapabilityGuard("animals.read")]
+        "P:Kiln.Animals.CanWrite=animals.write", // [CapabilityGuard("animals.write")]
         "P:Kiln.Assets.Available=kiln.assets", // T != null: Services.Get("kiln.assets")
         "P:Kiln.BaseMembers.Available=bases.members", // Is("bases.members")
         "P:Kiln.Bases.MayBuildAvailable=bases.may_build", // Is("bases.may_build")
