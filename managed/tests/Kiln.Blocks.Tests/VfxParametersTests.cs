@@ -18,6 +18,7 @@ public sealed class VfxParametersTests
     {
         Assert.True(Vfx.GameLayouts.Count > 1000, $"{Vfx.GameLayouts.Count} game VFX in the catalog");
         Assert.Contains("27234833", Vfx.GameLayoutsSource);
+        Assert.Contains("svn=1321983", Vfx.GameLayoutsSource);
         var l = Vfx.Layout(VfxId.Of(Lantern))!;
         Assert.False(l.IsKiln);
         Assert.False(string.IsNullOrWhiteSpace(l.DisplayName));
@@ -188,17 +189,55 @@ public sealed class VfxParametersTests
     }
 
     [Fact]
-    public void A_zones_game_vfx_by_name_with_no_parameters_of_its_own_still_fills_in()
+    public void A_zones_game_vfx_by_name_follows_its_radius_only_when_its_block_is_written()
     {
-        var low = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "pool", BlockJson.Parse<SpellBlock>(
+        // nothing set, by name: no parameter components before Kiln knows which VFX it is, and the VFX plays as the game made it
+        var plain = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "pool", BlockJson.Parse<SpellBlock>(
             """{ "name": "Pool", "cast": { "manaCost": 8 }, "delivery": { "type": "zone", "radius": 4, "seconds": 6, "vfx": "game:Some_Zone_Look", "effects": [ { "damage": { "fire": 2 } } ] } }""")).Low;
-        var (late, rules) = low.VfxLates.Single(x => x.Late.Vfx.GameName == "Some_Zone_Look");
-        late.Fill(new VfxResolved(Guid.NewGuid(), null, null));            // a VFX the catalog has no layout for: no parameters to set
-        Assert.Equal(0u, (uint)rules["VfxParametersTemplateComponent.parameters.data[0]"]!);
-        var radiusVfx = Vfx.GameLayouts.First(l => l.Find("radius") is { Type: VfxParameterType.Float });
-        var own = radiusVfx.Defaults.ToArray();
-        late.Fill(new VfxResolved(radiusVfx.Vfx, own, null));             // one with a radius: the zone's
+        var carrier = plain.Json["templates"]!.AsArray().Select(x => x!.AsObject()).Single(x => ((string)x["name"]!).Contains(".vfx.", StringComparison.Ordinal));
+        Assert.Null(carrier["addComponents"]);
+        var (late, rules) = plain.VfxLates.Single(x => x.Late.Vfx.GameName == "Some_Zone_Look");
+        var radiusVfx = Vfx.GameLayouts.First(l => l.Find("radius") is { Type: VfxParameterType.Float } && l.TintParameter != null && VfxData.Refusal(l) == null);
+        late.Fill(new VfxResolved(radiusVfx.Vfx, radiusVfx.Defaults.ToArray(), null));
+        Assert.DoesNotContain("VfxParameters", rules.ToJsonString());
+        // with a tint the block is written, and the radius follows the zone's
+        var tinted = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "pool", BlockJson.Parse<SpellBlock>(
+            """{ "name": "Pool", "cast": { "manaCost": 8 }, "delivery": { "type": "zone", "radius": 4, "seconds": 6, "vfx": { "name": "game:Some_Zone_Look", "tint": "#00ff00" }, "effects": [ { "damage": { "fire": 2 } } ] } }""")).Low;
+        (late, rules) = tinted.VfxLates.Single(x => x.Late.Vfx.GameName == "Some_Zone_Look");
+        late.Fill(new VfxResolved(radiusVfx.Vfx, radiusVfx.Defaults.ToArray(), null));
         Assert.Equal(BitConverter.SingleToUInt32Bits(4f), (uint)rules[$"VfxParametersTemplateComponent.parameters.data[{radiusVfx.Find("radius")!.Offset / 4}]"]!);
+        Assert.Equal(radiusVfx.Vfx.ToString(), (string?)rules["VfxComponentResource.vfx"]);
+    }
+
+    // a VFX that takes a model (Prop_Player_Ally_Totem_Projectile_Ice_1's): its references sit beside the block in the game's component, which Kiln's start without
+    private static readonly Guid WithModel = Guid.Parse("1b62793f-38aa-4d18-8df5-cabb56f13b51");
+
+    [Fact]
+    public void A_vfx_that_takes_a_model_gets_no_block_of_kilns()
+    {
+        Assert.NotNull(VfxData.Refusal(Vfx.Layout(VfxId.Of(WithModel))!));
+        var e = Assert.Throws<BlockError>(() => Spell($$"""{ "name": "{{WithModel}}", "tint": "#ff0000" }"""));
+        Assert.Contains("model", e.Message);
+        Assert.Throws<ArgumentException>(() => new GameDataClone { Guid = Guid.NewGuid(), Name = "t.m", Base = "VFX_NPC_Place" }.WithVfxParameters(VfxId.Of(WithModel)));
+        // a zone's radius alone, by GUID: no block, the VFX as the game made it
+        var zone = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "pool", BlockJson.Parse<SpellBlock>(
+            $$"""{ "name": "Pool", "cast": { "manaCost": 8 }, "delivery": { "type": "zone", "radius": 4, "seconds": 6, "vfx": "{{WithModel}}", "effects": [ { "damage": { "fire": 2 } } ] } }""")).Low.Json;
+        Assert.DoesNotContain("VfxParameters", zone.ToJsonString());
+        // by name, known only when content is ready: reported, and the carrier stays without a VFX rather than with a block Kiln can't lay out
+        var low = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "flash", BlockJson.Parse<EffectBlock>("""{ "vfx": { "name": "game:Some_Model_Look", "tint": "#ff0000" } }""")).Low;
+        var (late, rules) = low.VfxLates.Single();
+        Assert.Throws<ArgumentException>(() => late.Fill(new VfxResolved(WithModel, null, null)));
+        Assert.False(rules.ContainsKey("VfxComponentResource.vfx"));
+    }
+
+    [Fact]
+    public void A_vfx_block_of_a_mod_has_kilns_layout()
+    {
+        var mod = ItemCompileGoldenTests.NewMod();
+        var h = Compiler.Lower(mod, "spark_ring", new VfxBlock { Particles = [new ParticleBlock { Burst = 8, Lifetime = 0.5f }] }).Handle;
+        var l = Vfx.Layout(VfxId.Of(h.Guid))!;
+        Assert.True(l.IsKiln);
+        Assert.Equal("Spark Ring", l.DisplayName);
     }
 
     [Fact]

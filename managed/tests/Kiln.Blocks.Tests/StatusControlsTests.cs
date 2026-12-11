@@ -61,6 +61,117 @@ public sealed class StatusControlsTests
         Assert.Null(StatusControls.SpecOf(tag));
     }
 
+    // the seams of a stun, as a test sets them: holds counted, no game
+    private sealed class FakeHolds : IDisposable
+    {
+        public readonly List<ulong> Taken = [], Let = [];
+        public readonly HashSet<uint> Gone = [];
+        private ulong _next = 100;
+        private readonly Func<EntityId, StatusControls.Spec, ControlLeaseId?> _acquire = StatusControls.Acquire;
+        private readonly Action<ControlLeaseId> _release = StatusControls.Release;
+        private readonly Action<EntityId, StatusControls.Spec> _longStun = StatusControls.LongStun;
+        private readonly Func<EntityId, bool> _inWorld = StatusControls.InWorld;
+
+        public FakeHolds()
+        {
+            StatusControls.Acquire = (_, _) => { var l = new ControlLeaseId(++_next); Taken.Add(l.Value); return l; };
+            StatusControls.Release = l => Let.Add(l.Value);
+            StatusControls.LongStun = (_, _) => { };
+            StatusControls.InWorld = e => !Gone.Contains(e.Value);
+        }
+
+        public void Dispose()
+        {
+            StatusControls.Acquire = _acquire;
+            StatusControls.Release = _release;
+            StatusControls.LongStun = _longStun;
+            StatusControls.InWorld = _inWorld;
+        }
+    }
+
+    [Fact]
+    public void Two_stuns_share_one_hold_until_the_last_ends()
+    {
+        using var f = new FakeHolds();
+        var a = StatusControls.TagOf("controls-stun", "daze");
+        var b = StatusControls.TagOf("controls-stun", "freeze");
+        StatusControls.Add(a, new StatusControls.Spec("controls-stun", "daze", null, null, null, true));
+        StatusControls.Add(b, new StatusControls.Spec("controls-stun", "freeze", null, null, null, true));
+        var vukah = new EntityId(5001);
+        StatusControls.OnSignal(Signal(a, vukah));
+        StatusControls.OnSignal(Signal(b, vukah));
+        Assert.Single(f.Taken);
+        StatusControls.OnSignal(Signal(a | StatusControls.EndBit, vukah));
+        Assert.Empty(f.Let);                                   // the freeze still runs
+        Assert.NotNull(StatusControls.HoldOf(vukah));
+        StatusControls.OnSignal(Signal(b | StatusControls.EndBit, vukah));
+        Assert.Equal(f.Taken, f.Let);                          // the last one lets go
+        Assert.Null(StatusControls.HoldOf(vukah));
+        // a player is never held: the status roots it
+        StatusControls.OnSignal(Signal(a, new EntityId(3)));
+        Assert.Single(f.Taken);
+        StatusControls.Forget("controls-stun");
+    }
+
+    [Fact]
+    public void A_holder_that_dies_or_is_gone_is_let_go_and_its_id_starts_clean()
+    {
+        using var f = new FakeHolds();
+        var stun = StatusControls.TagOf("controls-gone", "daze");
+        var ward = StatusControls.TagOf("controls-gone", "ward");
+        StatusControls.Add(stun, new StatusControls.Spec("controls-gone", "daze", null, null, null, true));
+        StatusControls.Add(ward, new StatusControls.Spec("controls-gone", "ward", 50, null, null, false));
+        var dies = new EntityId(5002);
+        StatusControls.OnSignal(Signal(stun, dies));
+        StatusControls.OnSignal(Signal(ward, dies));
+        StatusControls.Drop(dies);                             // EntityDeathEvent, PlayerLeftEvent: no end signal may come
+        Assert.Equal(f.Taken, f.Let);
+        Assert.Null(StatusControls.HeldOf(dies, ward));
+        var reused = Hit(dies, 10);                            // the id of something new
+        StatusControls.OnHurt(reused);
+        Assert.Equal(10, reused.Amount);
+
+        var unloads = new EntityId(5003);
+        StatusControls.OnSignal(Signal(stun, unloads));
+        f.Gone.Add(unloads.Value);
+        StatusControls.Prune();
+        Assert.Equal(f.Taken, f.Let);
+        Assert.Null(StatusControls.HeldOf(unloads, stun));
+        StatusControls.Forget("controls-gone");
+    }
+
+    [Fact]
+    public void Shields_take_a_hit_in_the_order_they_started()
+    {
+        var first = StatusControls.TagOf("controls-order", "zz-first");
+        var second = StatusControls.TagOf("controls-order", "aa-second");
+        StatusControls.Add(first, new StatusControls.Spec("controls-order", "zz-first", 10, null, null, false));
+        StatusControls.Add(second, new StatusControls.Spec("controls-order", "aa-second", 10, null, null, false));
+        var holder = new EntityId(5004);
+        StatusControls.OnSignal(Signal(first, holder));
+        StatusControls.OnSignal(Signal(second, holder));
+        var hit = Hit(holder, 15);
+        StatusControls.OnHurt(hit);
+        Assert.Equal(0, hit.Amount);
+        Assert.Equal(0, StatusControls.HeldOf(holder, first)!.Pool);
+        Assert.Equal(5, StatusControls.HeldOf(holder, second)!.Pool);
+        StatusControls.Forget("controls-order");
+    }
+
+    [Fact]
+    public void A_cancelled_hit_takes_nothing_from_a_shield()
+    {
+        var tag = StatusControls.TagOf("controls-cancel", "ward");
+        StatusControls.Add(tag, new StatusControls.Spec("controls-cancel", "ward", 10, null, null, false));
+        var holder = new EntityId(5005);
+        StatusControls.OnSignal(Signal(tag, holder));
+        var hit = Hit(holder, 4);
+        hit.Cancel();                                           // a handler before it (the shield runs at EventPriority.Lowest) cancelled it
+        StatusControls.OnHurt(hit);
+        Assert.Equal(10, StatusControls.HeldOf(holder, tag)!.Pool);
+        StatusControls.Forget("controls-cancel");
+    }
+
     [Fact]
     public void A_shield_of_some_types_takes_only_their_share()
     {

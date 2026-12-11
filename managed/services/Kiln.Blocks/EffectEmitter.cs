@@ -219,7 +219,7 @@ internal sealed partial class EffectEmitter
     // on a body without that slot, at the target. Parameters, a tint, a size and a zone's radius are the carrier's block (since 0.2.0-dev.32.37; before, a play the server relayed).
     internal void PlaceVfx(VfxRef r, int? target, int? origin, string tag, string path, float? radius = null)
     {
-        var v = VfxData.Lower(_ctx, r, path, parameters: true, radius: radius);
+        var v = VfxData.Lower(_ctx, r, path, radius: radius);
         var template = _b.VGuid($"carrier{tag}", ImpactType.Template, VfxData.Carrier(_ctx, v));
         var place = origin ?? 0;
         if (target is { } t)

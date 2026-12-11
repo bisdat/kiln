@@ -139,14 +139,15 @@ public sealed record VfxRef
     /// one whose name is not known): a name or type it does not have is an error that lists what it takes. A Kiln VFX (a <c>VfxBlock</c>) takes five play settings: <c>color</c>,
     /// <c>size</c>, <c>speed</c>, <c>brightness</c>, <c>count</c> (<see cref="VfxParameterBlock.Names"/>). Since 0.2.0-dev.32.37 every place takes them: a cast, a status, an
     /// effect, an area, a delivery (zone, beam, cone...), a projectile and a prop, written into the game's own data (the sequence, the buff, the template), so joiners see them
-    /// too. A held item's look still refuses them.</summary>
+    /// too. A held item's look still refuses them, and so does a game VFX that takes a model, a mesh or a joint collection. On a game whose data build Kiln's catalog is not
+    /// for (after a game update), a game VFX's parameters, tint and size are left out with a warning.</summary>
     public Dictionary<string, VfxValue>? Parameters { get; init; }
     /// <summary>A colour (<c>"#rrggbb"</c> or <c>"#rrggbbaa"</c>) for the VFX: a Kiln VFX's <c>color</c>, a game VFX's colour parameter (<see cref="VfxLayout.TintParameter"/>: the one
     /// named <c>color</c>, else its first colour). A VFX with no colour is an error. Since 0.2.0-dev.32.37.</summary>
     public string? Tint { get; init; }
     /// <summary>How big it draws: a Kiln VFX's <c>size</c> factor, a game VFX's size parameter (<see cref="VfxLayout.SizeParameter"/>: <c>scaleMultiplier</c>, <c>scale</c> or
-    /// <c>size</c>, the first it has). A game VFX with only a <c>radius</c> takes that in <see cref="Parameters"/>; on a zone or an area it follows the zone's radius by itself.
-    /// Since 0.2.0-dev.32.37.</summary>
+    /// <c>size</c>, the first it has). A game VFX with only a <c>radius</c> takes that in <see cref="Parameters"/>; on a zone or an area it follows the zone's radius by itself
+    /// (a VFX by GUID always; by name when the reference sets something else too). Since 0.2.0-dev.32.37.</summary>
     public float? Size { get; init; }
 
     /// <summary>One of the game's VFX, by its catalog name (<c>GameVfx</c>).</summary>

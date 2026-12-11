@@ -54,7 +54,7 @@
   },
   "effects": {
     "ember_hit": { "damage": { "fire": 20 }, "flinch": "light", "applies": "vfx_sample_glow" },
-    // one of the game's VFX by name, recoloured through its own parameters. Only an effect can set them; `kiln catalog search` or a hover in VS Code says which it has
+    // one of the game's VFX by name, recoloured through its own parameters (any route but an item's look takes them); `kiln catalog search` or a hover in VS Code says which it has
     "orange_flash": { "vfx": { "name": "game:VFX_Dummy_Impact", "parameters": { "radius": 2, "lifetime": 0.8, "color": "#ff9040" } } }
   },
   "spells": {

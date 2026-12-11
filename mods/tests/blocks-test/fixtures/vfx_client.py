@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """A fake Kiln client for what a mod's VFX blocks send: joins a lab running blocks-test (which needs "labPort" in kiln/config/network.json), and checks that a client
-without the mod is refused, that the content sync carries the references, and that an effect's VFX with parameters is relayed on kiln:vfx. No game client, no VFX.
+without the mod is refused, that the content sync carries the references, and that an effect's VFX with parameters is a carrier whose template has the block
+(since 0.2.0-dev.32.37; before, a play relayed on kiln:vfx). No game client, no VFX.
 
     mods/tests/blocks-test/fixtures/vfx_client.py --port <labPort> --lab <lab dir> [--no-vfx-client]
 
@@ -23,7 +24,6 @@ VFX, VERSION = "kiln:vfx", "1"
 MSG_PLAY = 1
 SAMPLE = "frostbolt-block"
 NS = uuid.UUID("6f6d2a44-53c1-5c52-9d51-0a3c6e1f2b77")
-FLOAT, FLOAT3, COLOR, INT = 0x90b5085d, 0x3afc452a, 0x53039620, 0x5655a2c9
 fails = 0
 
 
@@ -32,13 +32,6 @@ def check(ok, what):
     print(("PASS " if ok else "FAIL ") + what, flush=True)
     fails += not ok
     return ok
-
-
-def fnv(s):
-    h = 0x811c9dc5
-    for b in s.encode():
-        h = ((h ^ b) * 0x01000193) & 0xffffffff
-    return h
 
 
 def block_id(kind, name):
@@ -139,20 +132,27 @@ def main():
         check(rows[0].get("offset.orientationOffset.w") == 1, "with an identity rotation, which the receiver's new row needs")
     c.ack_content(state["id"], state["fields"])
 
-    if not a.no_vfx_client and check(VFX in c.channels, f"the server has {VFX}"):
-        c.messages.clear()
-        console(lab, "blockstest vfxcue")
-        m = c.take(VFX, MSG_PLAY, 15)
-        if check(m is not None, "an effect with parameters reaches a client as a relayed play"):
-            p = play(m)
-            print(f"INFO {p}")
-            check(str(p["guid"]).startswith("b0b78a7d"), f"of the game's VFX: {p['guid']}")
-            pp = p["params"]
-            check(pp.get(fnv("radius")) == (FLOAT, struct.pack("<f", 3.0)), "radius 3, a float")
-            check(pp.get(fnv("color")) == (COLOR, bytes([255, 0, 0, 255])), "colour #ff0000")
-            check(pp.get(fnv("targetPosition")) == (FLOAT3, struct.pack("<3f", 1, 2, 3)), "targetPosition [1, 2, 3]")
-            check(pp.get(fnv("count")) == (INT, struct.pack("<i", 7)), "count 7, a whole number")
-            check(p["at"] != (0.0, 0.0, 0.0), f"where the target is: {p['at']}")
+    # blocks-test's "fx-with-parameters": VFX_Dummy_Impact (Base_Orb: radius @0, lifetime @4, scaleMultiplier @8, color @12) with radius 3, tint red, size 2
+    if not a.no_vfx_client:
+        fx = next((x for n, x in adds.items() if n.startswith("blocks-test.vfx.VFX_Dummy_Impact.")), None)
+        if check(fx is not None, f"the carrier of a VFX with parameters is in the definitions: {fx and fx['name']}"):
+            comps = fx.get("addComponents") or []
+            check("VfxParametersTemplateComponent" in comps and "VfxParametersOverwriteComponent" in comps, f"with the game's parameter components: {comps}")
+
+            def word(i):
+                at = f"VfxParametersTemplateComponent.parameters.data[{i}]"
+                v = value("templates", fx["name"], at)
+                return (fx.get("fields") or {}).get(at) if v is None else v
+            f32 = lambda x: struct.unpack("<I", struct.pack("<f", x))[0]
+            check(word(0) == f32(3.0), f"radius 3 in its block: {word(0)}")
+            check(word(2) == f32(2.0), f"size 2 on scaleMultiplier: {word(2)}")
+            check(word(3) == 0xff0000ff, f"tinted red: {word(3)}")
+        # nothing goes on kiln:vfx for it any more
+        if VFX in c.channels:
+            c.messages.clear()
+            console(lab, "blockstest vfxcue")
+            m = c.take(VFX, MSG_PLAY, 5)
+            check(m is None or not str(play(m)["guid"]).startswith("081baeeb"), "and it is no relayed play")
 
     nt.probe_server(a.port)
     p = Client(a.port, "vfx-after", channels=channels)
