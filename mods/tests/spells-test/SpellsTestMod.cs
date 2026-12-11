@@ -39,6 +39,7 @@ public sealed class SpellsTestMod : Mod
     private int _pass, _fail;
     private readonly List<string> _templates = [];
     private readonly List<(EntityId Target, int Amount, ItemId Item)> _hits = [];
+    private readonly List<string> _buffCalls = [];
 
     public override void OnLoad()
     {
@@ -53,6 +54,12 @@ public sealed class SpellsTestMod : Mod
             lock (_hits) _hits.Add((e.Target, e.Amount, item));
         });
         Events.On<NetVanillaClientEvent>(LetBotsIn);
+        // every applyBuff a program calls (the debuff checks: which buff, on whom, for how long, from which program)
+        Events.On<ImpactNativeEvent>(n =>
+        {
+            if (n is ImpactBuffEvent e)
+                lock (_buffCalls) _buffCalls.Add($"{Abilities.IdOf(e.Buff):x8}->{e.Target}/{e.Duration.TotalSeconds:0.##}s@{e.Impact.ProgramId:x8}");
+        });
         _ = Run();
     }
 
@@ -342,6 +349,7 @@ public sealed class SpellsTestMod : Mod
         if (slot == null) return (ItemUseResult.EmptySlot, before, before, [], []);
         lock (_templates) _templates.Clear();
         lock (_hits) _hits.Clear();
+        lock (_buffCalls) _buffCalls.Clear();
         var result = ItemUseResult.NotReady;
         var how = "UseItem";
         var sw = Stopwatch.StartNew();
@@ -385,7 +393,9 @@ public sealed class SpellsTestMod : Mod
         lock (_templates) templates = [.. _templates.Distinct()];
         List<(EntityId, int, ItemId)> hits;
         lock (_hits) hits = [.. _hits];
-        Info($"cast {item} ({how}): {result}, {before} -> {after}; impacts {string.Join(", ", templates)}; hits {hits.Count}");
+        List<string> buffCalls;
+        lock (_buffCalls) buffCalls = [.. _buffCalls.Distinct()];
+        Info($"cast {item} ({how}): {result}, {before} -> {after}; impacts {string.Join(", ", templates)}; hits {hits.Count}; applyBuff {string.Join(", ", buffCalls.Take(12))}");
         return (result, before, after, templates, hits);
     }
 }
