@@ -219,7 +219,7 @@ foreach (var a in Animals.List())                       // AnimalInfo: Kind, Nee
     if (!a.HasBed && Animals.BedsFor(a.Entity).FirstOrDefault() is { } bed)
         await Animals.AssignBed(a.Entity, bed.Entity);  // both ends of the link; a sleeper the bed had is displaced
 }
-Events.On<AnimalBedLostEvent>(e => ...);                // also AnimalHungryChangedEvent: no polling needed
+Events.On<AnimalBedLostEvent>(e => Log.Info($"{e.Animal} lost bed {e.Bed}"));  // also AnimalHungryChangedEvent: no polling
 using var repair = Animals.AutoRepair();                // opt-in: Kiln resets animals whose feeder search is stuck 60 s
 ```
 

@@ -13,7 +13,8 @@
     "agent/skills/kiln-modding/references/api-pets.md": { "cover": "all", "fences": {
       "1": { "wrap": "members" },
       "2": { "wrap": "method", "stubs": ["EntityId player", "EntityId enemy"] },
-      "3": { "wrap": "method", "stubs": ["bool FarFromOwner(PetSnapshot pet) => false", "bool OnCooldown(CharacterKey owner) => false"] }
+      "3": { "wrap": "method", "stubs": ["bool FarFromOwner(PetSnapshot pet) => false", "bool OnCooldown(CharacterKey owner) => false"] },
+      "4": { "wrap": "method" }
     } },
     "agent/skills/kiln-modding/references/api-taming.md": { "cover": "all", "fences": {
       "1": { "wrap": "method" },

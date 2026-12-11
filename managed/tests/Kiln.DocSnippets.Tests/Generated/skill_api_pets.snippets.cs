@@ -96,3 +96,24 @@ Events.On<PetRevivedEvent>(e => Log.Info($"{e.Change.After.DisplayName} is back"
         }
     }
 }
+
+namespace DocSnippets.skill_api_pets_4
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 215 "agent/skills/kiln-modding/references/api-pets.md"
+foreach (var a in Animals.List())                       // AnimalInfo: Kind, Needs, Hungry, Feeders, FeederSearch, Bed, Home...
+{
+    if (a.Hungry && a.FeederSearch == AnimalSearch.Running)
+        await Animals.Reset(a.Entity);                  // what picking it up and putting it down does to its searches and links
+    if (!a.HasBed && Animals.BedsFor(a.Entity).FirstOrDefault() is { } bed)
+        await Animals.AssignBed(a.Entity, bed.Entity);  // both ends of the link; a sleeper the bed had is displaced
+}
+Events.On<AnimalBedLostEvent>(e => Log.Info($"{e.Animal} lost bed {e.Bed}"));  // also AnimalHungryChangedEvent: no polling
+using var repair = Animals.AutoRepair();                // opt-in: Kiln resets animals whose feeder search is stuck 60 s
+#line default
+        }
+    }
+}
