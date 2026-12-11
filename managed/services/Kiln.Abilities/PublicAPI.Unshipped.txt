@@ -1,1 +1,117 @@
 #nullable enable
+Kiln.Abilities.Impacts
+Kiln.ImpactFate
+Kiln.ImpactFate.Ending = 1 -> Kiln.ImpactFate
+Kiln.ImpactFate.Orphaned = 2 -> Kiln.ImpactFate
+Kiln.ImpactFate.Owned = 0 -> Kiln.ImpactFate
+Kiln.ImpactInstanceInfo
+Kiln.ImpactInstanceInfo.Age.get -> System.TimeSpan?
+Kiln.ImpactInstanceInfo.DisplayName.get -> string!
+Kiln.ImpactInstanceInfo.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.ImpactInstanceInfo.Fate.get -> Kiln.ImpactFate
+Kiln.ImpactInstanceInfo.Flags.get -> uint
+Kiln.ImpactInstanceInfo.HasTemplate.get -> bool
+Kiln.ImpactInstanceInfo.ImpactId.get -> uint
+Kiln.ImpactInstanceInfo.Instance.get -> Kiln.ImpactInstance!
+Kiln.ImpactInstanceInfo.IsOrphaned.get -> bool
+Kiln.ImpactInstance.Info() -> Kiln.ImpactInstanceInfo?
+Kiln.ImpactInstanceInfo.OrphanedFor.get -> System.TimeSpan?
+Kiln.ImpactInstanceInfo.Parent.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Program.get -> System.Guid
+Kiln.ImpactInstanceInfo.ProgramId.get -> uint
+Kiln.ImpactInstanceInfo.Reason.get -> Kiln.ImpactOrphanReason
+Kiln.ImpactInstanceInfo.Release() -> Kiln.ImpactReleaseResult
+Kiln.ImpactInstanceInfo.Root.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Self.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Target.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Template.get -> System.Guid
+Kiln.ImpactInstanceInfo.TemplateName.get -> string!
+Kiln.ImpactInstanceInfo.Tracked.get -> bool
+Kiln.ImpactInstance.Release() -> Kiln.ImpactReleaseResult
+Kiln.ImpactOrphanedEvent
+Kiln.ImpactOrphanedEvent.Instance.get -> Kiln.ImpactInstanceInfo!
+Kiln.ImpactOrphanedEvent.Reason.get -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanedEvent.Step.get -> ulong
+Kiln.ImpactOrphanedEvent.Template.get -> System.Guid
+Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.EntityGone = 1 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.ImpactGone = 2 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.None = 0 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.Replaced = 3 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReasons
+Kiln.ImpactOrphanReasons.EntityGone = 2 -> Kiln.ImpactOrphanReasons
+Kiln.ImpactOrphanReasons.ImpactGone = 4 -> Kiln.ImpactOrphanReasons
+Kiln.ImpactOrphanReasons.None = 0 -> Kiln.ImpactOrphanReasons
+Kiln.ImpactOrphanReasons.Orphaned = Kiln.ImpactOrphanReasons.EntityGone | Kiln.ImpactOrphanReasons.ImpactGone | Kiln.ImpactOrphanReasons.Replaced -> Kiln.ImpactOrphanReasons
+Kiln.ImpactOrphanReasons.Replaced = 8 -> Kiln.ImpactOrphanReasons
+Kiln.ImpactPool
+Kiln.ImpactPool.CapacityBytes.get -> long
+Kiln.ImpactPool.CapacityBytes.init -> void
+Kiln.ImpactPool.<Clone>$() -> Kiln.ImpactPool!
+Kiln.ImpactPool.Deconstruct(out long Live, out long LivePeak, out long UsedBytes, out long PeakBytes, out long CapacityBytes, out int Tracks) -> void
+Kiln.ImpactPool.Equals(Kiln.ImpactPool? other) -> bool
+Kiln.ImpactPool.ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks) -> void
+Kiln.ImpactPool.Live.get -> long
+Kiln.ImpactPool.Live.init -> void
+Kiln.ImpactPool.LivePeak.get -> long
+Kiln.ImpactPool.LivePeak.init -> void
+Kiln.ImpactPool.PeakBytes.get -> long
+Kiln.ImpactPool.PeakBytes.init -> void
+Kiln.ImpactPool.PeakPercent.get -> double
+Kiln.ImpactPoolPressureEvent
+Kiln.ImpactPoolPressureEvent.Pool.get -> Kiln.ImpactPool!
+Kiln.ImpactPoolPressureEvent.Threshold.get -> double
+Kiln.ImpactPool.Tracks.get -> int
+Kiln.ImpactPool.Tracks.init -> void
+Kiln.ImpactPool.UsedBytes.get -> long
+Kiln.ImpactPool.UsedBytes.init -> void
+Kiln.ImpactPool.UsedPercent.get -> double
+Kiln.ImpactPressureWatch
+Kiln.ImpactPressureWatch.Crossed -> System.Action<Kiln.ImpactPoolPressureEvent!>?
+Kiln.ImpactPressureWatch.Dispose() -> void
+Kiln.ImpactPressureWatch.Percent.get -> double
+Kiln.ImpactPressureWatch.RearmBelow.get -> double
+Kiln.ImpactReleasedEvent
+Kiln.ImpactReleasedEvent.Instance.get -> Kiln.ImpactInstanceInfo!
+Kiln.ImpactReleasedEvent.Step.get -> ulong
+Kiln.ImpactReleasedEvent.Track.get -> Kiln.ImpactTracker?
+Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.AlreadyEnding = 1 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.NotFound = 3 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.Owned = 2 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.Released = 0 -> Kiln.ImpactReleaseResult
+Kiln.ImpactTracker
+Kiln.ImpactTracker.Active.get -> bool
+Kiln.ImpactTracker.AutoReleaseAfter.get -> System.TimeSpan
+Kiln.ImpactTracker.AutoRelease.get -> Kiln.ImpactOrphanReasons
+Kiln.ImpactTracker.DisplayName.get -> string!
+Kiln.ImpactTracker.Dispose() -> void
+Kiln.ImpactTracker.Key.get -> System.Guid
+Kiln.ImpactTracker.Live() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+Kiln.ImpactTracker.Orphaned -> System.Action<Kiln.ImpactOrphanedEvent!>?
+Kiln.ImpactTracker.Released -> System.Action<Kiln.ImpactReleasedEvent!>?
+Kiln.ImpactTrackOptions
+Kiln.ImpactTrackOptions.AutoReleaseAfter.get -> System.TimeSpan
+Kiln.ImpactTrackOptions.AutoReleaseAfter.init -> void
+Kiln.ImpactTrackOptions.AutoRelease.get -> Kiln.ImpactOrphanReasons
+Kiln.ImpactTrackOptions.AutoRelease.init -> void
+Kiln.ImpactTrackOptions.ImpactTrackOptions() -> void
+override Kiln.ImpactInstanceInfo.ToString() -> string!
+override Kiln.ImpactPool.Equals(object? obj) -> bool
+override Kiln.ImpactPool.GetHashCode() -> int
+override Kiln.ImpactPool.ToString() -> string!
+override Kiln.ImpactTracker.ToString() -> string!
+static Kiln.Abilities.Impacts.AutoRelease(System.Guid programOrTemplate, Kiln.ImpactOrphanReasons when, System.TimeSpan after = default(System.TimeSpan)) -> Kiln.ImpactTracker!
+static Kiln.Abilities.Impacts.Available.get -> bool
+static Kiln.Abilities.Impacts.Get(uint impactId) -> Kiln.ImpactInstanceInfo?
+static Kiln.Abilities.Impacts.Live() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+static Kiln.Abilities.Impacts.Live(System.Guid programOrTemplate) -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+static Kiln.Abilities.Impacts.Orphaned() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+static Kiln.Abilities.Impacts.Pool.get -> Kiln.ImpactPool?
+static Kiln.Abilities.Impacts.Release(Kiln.ImpactInstanceInfo! instance) -> Kiln.ImpactReleaseResult
+static Kiln.Abilities.Impacts.Release(uint impactId) -> Kiln.ImpactReleaseResult
+static Kiln.Abilities.Impacts.Track(string! templateName, Kiln.ImpactTrackOptions? options = null) -> Kiln.ImpactTracker!
+static Kiln.Abilities.Impacts.Track(System.Guid programOrTemplate, Kiln.ImpactTrackOptions? options = null) -> Kiln.ImpactTracker!
+static Kiln.Abilities.Impacts.WatchPressure(double percent, double? rearmBelow = null) -> Kiln.ImpactPressureWatch!
+static Kiln.ImpactPool.operator !=(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
+static Kiln.ImpactPool.operator ==(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool

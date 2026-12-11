@@ -85,6 +85,34 @@ Suspects<8192, 32> g_suspects;                // 160 KiB, the server world's thr
 constexpr uint32_t kCleanupEveryMs = 10 * 1000;  // the server world's count with the cleanup on
 constexpr uint32_t kEndsPerCount = 256;          // instances one count ends at most
 
+// since 0.2.0-dev.32.37 (kiln#116): mods' tracks, the instances they cover, the notes for them and the release requests
+// (kiln_abilities.h impact_*). All on the tick thread, which is the server world's thread: the table's calls and the
+// server world's Pre. Fixed tables: no allocation in a step.
+InCallFn g_in_call = nullptr;
+bool g_usable = false;                         // the watch's offsets resolved (init): the impact_* members can work
+Tracks<64> g_tracks;
+WatchTable<8192, 32> g_watch;                  // 512 KiB
+NoteRing<1024> g_notes;                        // 136 KiB
+ReleaseQueue<1024> g_asks;                     // impact_release's, made in the server world's next Pre
+uint64_t g_step_now = 0;                       // the step of the server world's current Pre
+bool g_sweep_now = false;                      // a track was added: walk the pool in the next Pre
+uint32_t g_next_watch_ms = 0, g_next_sweep_ms = 0, g_watch_cursor = 0;
+constexpr uint32_t kTrackLooks = 1024;         // new instances looked at for tracks per Pre at most
+constexpr uint32_t kWatchEveryMs = 250;        // tracked instances looked at again
+constexpr uint32_t kWatchChecks = 4096;        // per look at most (the rest in the next one)
+constexpr uint32_t kSweepEveryMs = 10 * 1000;  // the pool walk that finds tracked instances Kiln did not see made
+constexpr uint32_t kSweepLooks = 2048;         // instances it records per walk at most
+// kiln.types (looked up once, at the first look): ImpactHierarchy's parent and root, TargetEntity's target; -1: not read
+constexpr uint32_t kTargetEntity = fnv1a("keen::ecs::TargetEntity");
+static_assert(kTargetEntity == 0x76ee19b9u, "keen::ecs::TargetEntity's component hash (sigdb/types)");
+int64_t f_parent = -1, f_root = -1, f_target = -1;
+bool f_looked = false;
+struct TrackCounts {
+    uint64_t looked_over = 0;                  // new instances a Pre had no budget left for (the next walk finds them)
+    uint32_t seen = 0, by_rule = 0, by_call = 0, refused = 0, gone = 0;  // since the last line
+};
+TrackCounts g_tc;
+
 // One orphan count of a world's pool (the counts by program and maker are World's).
 struct Scan {
     uint32_t live = 0, checked = 0, owned = 0, ending = 0, replaced = 0, gone = 0, unchecked = 0, known = 0, early = 0;
@@ -319,6 +347,112 @@ bool impact_of(uintptr_t world, uint32_t entity, uint32_t* impact_id) {
     return c && size >= static_cast<uint64_t>(c_comp_instance) + 4 && read_bytes(c + c_comp_instance, impact_id, 4);
 }
 
+// ---- since 0.2.0-dev.32.37 (kiln#116): what Kiln knows of one instance, for mods ----
+bool entity_exists(uint32_t entity);
+bool schedule_end(uintptr_t system, uint32_t id, uint8_t* inst);
+
+// What a live impact entity says: its template (kiln.spawn), its ImpactHierarchy parent and root, its TargetEntity.
+struct Look {
+    bool lives = false, has_template = false;
+    uint8_t tmpl[16] = {};
+    uint32_t root = 0, parent = 0, target = 0;
+};
+void look_fields() {
+    if (f_looked) return;
+    f_looked = true;
+    const KilnTypesApi* t = kiln::game_enum::types(g_api);
+    // Kiln reads each as an entity id (a u32): a field of another size on this build is left out
+    auto entity_field = [t](const char* type, const char* name) {
+        uint64_t off = 0;
+        uint32_t size = 0;
+        return kiln::game_enum::field(t, type, name, &off, &size) && size == sizeof(uint32_t) ? static_cast<int64_t>(off) : int64_t{-1};
+    };
+    f_parent = entity_field("keen::ecs::ImpactHierarchy", "parentImpactId");
+    f_root = entity_field("keen::ecs::ImpactHierarchy", "rootImpactId");
+    f_target = entity_field("keen::ecs::TargetEntity", "targetId");
+    if (f_parent < 0 || f_root < 0 || f_target < 0)
+        logi("kiln.abilities: impact instances: kiln.types does not name ImpactHierarchy.parentImpactId/rootImpactId or "
+             "TargetEntity.targetId on this build; instances leave those out");
+}
+uint32_t field_u32(uintptr_t world, uint32_t component_hash, uint32_t entity, int64_t off) {
+    uint64_t size = 0;
+    uint32_t v = 0;
+    if (off < 0) return 0;
+    const auto* c = static_cast<const uint8_t*>(component(world, component_hash, entity, &size));
+    return c && size >= static_cast<uint64_t>(off) + 4 && read_bytes(c + off, &v, 4) ? v : 0;
+}
+void look_entity(uintptr_t world, uint32_t entity, Look* l) {
+    look_fields();
+    *l = Look{};
+    l->lives = entity_template(entity, l->tmpl, nullptr);
+    if (!l->lives) return;
+    l->has_template = !zero16(l->tmpl);
+    l->parent = field_u32(world, kImpactHierarchy, entity, f_parent);
+    l->root = field_u32(world, kImpactHierarchy, entity, f_root);
+    l->target = field_u32(world, kTargetEntity, entity, f_target);
+}
+
+// Records a new instance for the tracks: by_program (its program is tracked), else when its entity's template is.
+void watch_new(World& w, uint32_t id, uint32_t program, uint32_t entity, bool by_program) {
+    if (!instance(w.sys, id)) return;  // ended before Kiln looked
+    Look l;
+    look_entity(w.world, entity, &l);
+    if (!by_program && !(l.has_template && g_tracks.any_covers(program, l.tmpl))) return;
+    bool fresh = false;
+    Watched* r = g_watch.put(key_of(1, id), id, &fresh);
+    if (!r) return;
+    if (fresh) r->program = program, r->self = entity;
+    if (!l.lives) return;
+    if (l.has_template) std::memcpy(r->tmpl, l.tmpl, 16), r->has_template = 1;
+    r->root = l.root, r->parent = l.parent, r->target = l.target;
+}
+
+// The view of a live instance (its slot's instance at `inst`): its fate and why it is orphaned, what its entity says
+// while that entity is its own, what tracking recorded of it, its age and its program's GUID.
+void view_of(const World& w, uint8_t* inst, InstanceView* v) {
+    *v = InstanceView{};
+    uint8_t flags = 0;
+    if (!rd(reinterpret_cast<uintptr_t>(inst), &v->id) || !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_program, &v->program) ||
+        !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_entity, &v->self) || !read_bytes(inst + E.inst_flags, &flags, 1))
+        return;
+    v->flags = flags;
+    uint32_t iid = 0;
+    const bool have = impact_of(w.world, v->self, &iid);
+    const Fate f = fate_of(flags, have, iid, v->id);
+    v->fate = abi_fate(f);
+    if (orphaned(f)) v->reason = static_cast<uint32_t>(orphan_of(f, f == Fate::Gone && entity_exists(v->self)));
+    // the entity is this instance's while its Impact names it, or names a later instance (replaced): look at it then
+    if (have && (f == Fate::Owned || f == Fate::Replaced || f == Fate::Ending)) {
+        Look l;
+        look_entity(w.world, v->self, &l);
+        if (l.has_template) std::memcpy(v->tmpl, l.tmpl, 16), v->has_template = 1;
+        v->root = l.root, v->parent = l.parent, v->target = l.target;
+    }
+    const uint32_t now = now_ms();
+    if (const Watched* r = g_watch.get(key_of(1, v->id), v->id)) {
+        if (!v->has_template && r->has_template) std::memcpy(v->tmpl, r->tmpl, 16), v->has_template = 1;
+        if (!v->root) v->root = r->root;
+        if (!v->parent) v->parent = r->parent;
+        if (!v->target) v->target = r->target;
+        if (r->orphan_ms != kNever && orphaned(f)) v->orphaned_ms = now - r->orphan_ms;
+    }
+    v->tracked = g_tracks.any_covers(v->program, v->has_template ? v->tmpl : nullptr) ? 1 : 0;
+    if (const auto* e = g_ages.find(key_of(1, v->id))) {
+        const uint64_t s = e->stamp.load(std::memory_order_acquire);
+        if (stamp_id(s) == v->id) v->age_ms = age_ms(stamp_ms(s), now);
+    }
+    uintptr_t reg = 0;
+    const uint8_t* p = rd(w.sys + E.system_registry, &reg) ? get_program(reg, v->program) : nullptr;
+    if (p && read_bytes(p + offsetof(ProgramHeader, guid), v->program_guid, 16)) v->has_program = 1;
+}
+
+void note(uint32_t kind, uint64_t track, uint64_t owner, const World& w, uint8_t* inst) {
+    Note n;
+    n.kind = kind, n.track = track, n.owner = owner, n.step = g_step_now;
+    view_of(w, inst, &n.v);
+    g_notes.push(n);
+}
+
 // The server world's Pre: the creations since the last one, kLookBudget of them looked at (an even sample beyond that).
 void look_at_new(World& w) {
     // the second look: the instances the last Pre found owned by their entity, one step later
@@ -344,8 +478,18 @@ void look_at_new(World& w) {
         }
     }
     const uint64_t queued = g_made.head.load(std::memory_order_acquire) - g_made_rd.tail;
+    const bool tracks = g_tracks.any(), by_template = tracks && g_tracks.by_template();
+    uint32_t track_looks = 0;
     Made m{};
     for (uint64_t i = 0; i < kMadeRing && g_made_rd.pop(g_made, &m); ++i) {
+        // since 0.2.0-dev.32.37: every new instance a track covers (not sampled; kTrackLooks a Pre, the walk finds the rest)
+        if (tracks) {
+            const bool by_program = g_tracks.program_tracked(m.program);
+            if (by_program || by_template) {
+                if (track_looks < kTrackLooks) ++track_looks, watch_new(w, m.id, m.program, m.entity, by_program);
+                else ++g_tc.looked_over;
+            }
+        }
         if (!sample(i, queued, kLookBudget)) {
             ++w.unsampled;
             continue;
@@ -454,6 +598,130 @@ bool count_orphans(uint32_t kind, World& w, Scan* out, bool clean = false) {
     if (clean) g_suspects.prune(gen);
     out->ok = true;
     return true;
+}
+
+// ---- since 0.2.0-dev.32.37 (kiln#116): tracks, in the server world's Pre ----
+// Each track's kind from this world's ImpactRegistry: a program it holds, else a template (a mod's program registered
+// later is found at a later walk: Template is looked at again each time).
+void classify_tracks(const World& w) {
+    uintptr_t reg = 0;
+    if (!rd(w.sys + E.system_registry, &reg) || !reg) return;
+    for (auto& k : g_tracks.t)
+        if (k.handle && k.kind != TrackKind::Program) k.kind = get_program(reg, k.program) ? TrackKind::Program : TrackKind::Template;
+}
+
+// impact_release's requests of the last calls, made now (no world job runs in a Pre): the instance looked at again.
+void do_asks(World& w) {
+    for (uint32_t i = 0; i < g_asks.n; ++i) {
+        const ReleaseAsk a = g_asks.v[i];
+        uint8_t* inst = instance(w.sys, a.id);
+        uint32_t entity = 0, program = 0, iid = 0;
+        uint8_t flags = 0;
+        if (!inst || !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_entity, &entity) ||
+            !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_program, &program) || !read_bytes(inst + E.inst_flags, &flags, 1) ||
+            program != a.program || entity != a.entity)
+            continue;  // it ended meanwhile (the id's generation has 128 values: the program and entity must match too)
+        const Fate f = fate_of(flags, impact_of(w.world, entity, &iid), iid, a.id);
+        if (release_verdict(f, flags) != Verdict::Release) continue;
+        if (schedule_end(w.sys, a.id, inst)) {
+            ++g_tc.by_call;
+            if (Watched* r = g_watch.get(key_of(1, a.id), a.id)) r->released = 1;
+            note(KILN_IMPACT_NOTE_RELEASED, 0, a.owner, w, inst);
+        } else {
+            ++g_tc.refused;
+        }
+    }
+    g_asks.clear();
+}
+
+// The tracked instances looked at again (at most kWatchChecks, round robin): ended ones go, an orphan is noted the first
+// time it is seen, and a track's release rule ends it once it has been orphaned long enough.
+void watch_check(World& w, uint32_t now) {
+    constexpr uint32_t N = static_cast<uint32_t>(sizeof g_watch.e / sizeof g_watch.e[0]);
+    uint32_t checks = 0, k = 0;
+    for (; k < N && checks < kWatchChecks && g_watch.used(); ++k) {
+        Watched& r = g_watch.e[(g_watch_cursor + k) & (N - 1)];
+        if (!r.key) continue;
+        ++checks;
+        uint8_t* inst = instance(w.sys, r.id);
+        uint32_t program = 0;
+        uint8_t flags = 0;
+        if (!inst || !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_program, &program) || program != r.program ||
+            !read_bytes(inst + E.inst_flags, &flags, 1)) {
+            g_watch.erase(&r);  // ended (the lookup checks the id's generation: a reused slot is another instance)
+            continue;
+        }
+        const uint8_t* tmpl = r.has_template ? r.tmpl : nullptr;
+        if (!g_tracks.any_covers(program, tmpl)) {
+            g_watch.erase(&r);  // its track went
+            continue;
+        }
+        uint32_t iid = 0;
+        const Fate f = fate_of(flags, impact_of(w.world, r.self, &iid), iid, r.id);
+        if (!orphaned(f)) {
+            if (f == Fate::Owned) r.orphan_ms = kNever, r.reason = 0;
+            continue;
+        }
+        if (r.orphan_ms == kNever) {
+            r.orphan_ms = now;
+            r.reason = static_cast<uint8_t>(orphan_of(f, f == Fate::Gone && entity_exists(r.self)));
+            ++g_tc.seen;
+            note(KILN_IMPACT_NOTE_ORPHANED, 0, 0, w, inst);
+        }
+        if (r.released || release_verdict(f, flags) != Verdict::Release) continue;
+        const Track* rule = g_tracks.rule(program, tmpl, static_cast<Orphan>(r.reason));
+        if (!rule || now - r.orphan_ms < rule->after_ms) continue;
+        if (f == Fate::Gone) {  // the world may have given the id out since: the reason now
+            r.reason = static_cast<uint8_t>(orphan_of(f, entity_exists(r.self)));
+            rule = g_tracks.rule(program, tmpl, static_cast<Orphan>(r.reason));
+            if (!rule || now - r.orphan_ms < rule->after_ms) continue;
+        }
+        if (schedule_end(w.sys, r.id, inst)) {
+            r.released = 1;
+            ++g_tc.by_rule;
+            note(KILN_IMPACT_NOTE_RELEASED, rule->handle, rule->owner, w, inst);
+        } else {
+            r.released = 1;  // the game did not take it: not asked again (counted, logged in the minute's line)
+            ++g_tc.refused;
+        }
+    }
+    g_watch_cursor = (g_watch_cursor + k) & (N - 1);
+}
+
+// The pool walked for instances the tracks cover that Kiln did not see made (made before the track, or beyond a Pre's
+// budget): recorded, with what their entity says when it still lives. False on a fault.
+bool watch_sweep(World& w) {
+    classify_tracks(w);
+    if (!g_tracks.any()) return true;
+    const bool by_template = g_tracks.by_template();
+    uint32_t looks = 0;
+    uint64_t visited = 0;
+    bool bad = false;
+    if (!walk(w.sys, [&](uintptr_t slot) {
+            const uintptr_t inst = slot + static_cast<uintptr_t>(c_slot_program - E.inst_program);
+            uint32_t id = 0, program = 0, entity = 0;
+            if (!rd(inst, &id) || !rd(inst + E.inst_program, &program) || !rd(inst + E.inst_entity, &entity)) return void(bad = true);
+            const bool by_program = g_tracks.program_tracked(program);
+            if ((!by_program && !by_template) || looks >= kSweepLooks || g_watch.get(key_of(1, id), id)) return;
+            ++looks;
+            watch_new(w, id, program, entity, by_program);
+        }, &visited) || bad) {
+        fault("the instance pool");
+        return false;
+    }
+    return true;
+}
+
+void to_abi(const InstanceView& v, KilnImpactInstance* o) {
+    const uint32_t size = o->size;
+    std::memset(o, 0, sizeof *o);
+    o->size = size;
+    o->impact_id = v.id, o->program_id = v.program, o->flags = v.flags;
+    o->self = v.self, o->root = v.root, o->parent = v.parent, o->target = v.target;
+    o->fate = v.fate, o->reason = v.reason, o->age_ms = v.age_ms, o->orphaned_ms = v.orphaned_ms;
+    o->has_template = v.has_template, o->tracked = v.tracked, o->has_program = v.has_program;
+    std::memcpy(o->program.b, v.program_guid, 16);
+    std::memcpy(o->template_guid.b, v.tmpl, 16);
 }
 
 // "843 x 0c3a7176-... (the game's generic melee hit: ...) made by X (root Y), 612 within a minute of a load or teleport;
@@ -707,13 +975,34 @@ void step(uint32_t kind) {
             g_makers.clear();
             g_again.clear();
             g_suspects.clear();
+            // since 0.2.0-dev.32.37: the last world's tracked instances, notes and requests go; the tracks stay (their
+            // kinds are read again from this world's registry)
+            g_watch.clear();
+            g_notes.clear();
+            g_asks.clear();
+            for (auto& k : g_tracks.t) k.kind = TrackKind::Unknown;
+            g_sweep_now = g_tracks.any();
+            g_watch_cursor = 0;
+            g_tc = TrackCounts{};
         }
     }
     if (w.layout_bad) return;
     const uint32_t now = now_ms();
     if (kind == KILN_WORLD_SERVER && w.sys && w.announced && c_comp_instance >= 0) {
         if (!g_gameplay_looked) subscribe_teleports();
+        do_asks(w);      // since 0.2.0-dev.32.37: impact_release's requests, before the game's next step
         look_at_new(w);  // every Pre: a melee hit's entity lives a few steps
+        if (g_tracks.any() || g_watch.used()) {
+            if (g_sweep_now || static_cast<int32_t>(now - g_next_sweep_ms) >= 0) {
+                g_sweep_now = false;
+                g_next_sweep_ms = now + kSweepEveryMs;
+                if (!watch_sweep(w)) return;
+            }
+            if (static_cast<int32_t>(now - g_next_watch_ms) >= 0) {
+                g_next_watch_ms = now + kWatchEveryMs;
+                watch_check(w, now);
+            }
+        }
     }
     const bool dump_asked = w.dump_seen != g_dump_gen.load();
     if (!dump_asked && static_cast<int32_t>(now - static_cast<uint32_t>(w.next_ms)) < 0) return;
@@ -787,6 +1076,15 @@ void step(uint32_t kind) {
                 w.unmarked = w.second_ended = w.reinit_unmarked = 0;
                 w.reinit_by.clear();
                 w.vanished_by.clear();
+                if (kind == KILN_WORLD_SERVER && (g_tc.seen || g_tc.by_rule || g_tc.by_call || g_tc.refused)) {
+                    logi("kiln.abilities: impact tracks (server world): %u tracks cover %u live instances; since the last line %u "
+                         "tracked instances were seen orphaned, %u ended by a track's release rule and %u by a mod's release call "
+                         "(put on the game's end list)%s", g_tracks.n, g_watch.used(), g_tc.seen, g_tc.by_rule, g_tc.by_call,
+                         g_tc.refused ? "; some the game did not take (they stay)" : "");
+                    const uint64_t over = g_tc.looked_over;
+                    g_tc = TrackCounts{};
+                    g_tc.looked_over = over;
+                }
             }
         }
     }
@@ -805,7 +1103,11 @@ void subscribe_teleports() {
         logi("kiln.abilities: impact pool watch: kiln.gameplay is not there; the makers of new instances leave out the time since a teleport");
 }
 
-void KILN_CALL on_pre(const KilnTickInfo* tick, void*) { step(tick && tick->size >= 8 ? tick->world_kind : KILN_WORLD_SERVER); }
+void KILN_CALL on_pre(const KilnTickInfo* tick, void*) {
+    const uint32_t kind = tick && tick->size >= 8 ? tick->world_kind : KILN_WORLD_SERVER;
+    if (kind == KILN_WORLD_SERVER && tick && tick->size >= 16) g_step_now = tick->step;
+    step(kind);
+}
 
 int64_t cst(const char* name) {
     int64_t v = -1;
@@ -818,12 +1120,25 @@ void KILN_CALL on_world(const KilnWorldEvent* ev, void*) {
         g_session[ev->kind].store(ev->session, std::memory_order_relaxed);
 }
 
+// since 0.2.0-dev.32.37: the server world's state when the impact_* members may read it (tick thread), else nullptr.
+World* ready_world() {
+    if (!g_usable || g_faulted.load() || g_ctl_off.load()) return nullptr;
+    World& w = g_world[KILN_WORLD_SERVER];
+    const uintptr_t world = g_api->world(KILN_WORLD_SERVER);
+    if (!world || world != w.world || w.session != g_session[KILN_WORLD_SERVER].load(std::memory_order_relaxed) || !w.sys ||
+        !w.announced || w.layout_bad)
+        return nullptr;
+    return &w;
+}
+bool tick_ok() { return g_api && g_api->on_tick_thread() && !(g_in_call && g_in_call()); }
+
 }  // namespace
 
-void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla) {
+void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla, InCallFn in_call) {
     g_api = api;
     g_owner = owner;
     g_is_vanilla = is_vanilla;
+    g_in_call = in_call;
     if (!api->feature(KilnStr{"impact.pool", 11}) || !E.has_get_component) {
         logi("kiln.abilities: impact pool watch unavailable on this build (sigdb feature impact.pool)");
         return;
@@ -848,9 +1163,10 @@ void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla) {
     if (c_comp_instance != 0x14 && c_comp_instance >= 0) c_comp_instance = -1;  // keen::ecs::Impact.impactId on every build seen
     g_settings = impact_settings(read_kiln_json());
     if (!g_settings.note.empty()) logw("kiln.abilities: kiln.json: %s", g_settings.note.c_str());
+    // the game's end path: the opt-in cleanup's and, since 0.2.0-dev.32.37, mods' releases (impact_release, track rules)
+    g_has_schedule_end = c_comp_instance >= 0 && kiln::gate::functions::abilities::scheduleEnd::is_resolved();
     if (g_settings.orphan_cleanup) {
-        if (c_comp_instance >= 0 && kiln::gate::functions::abilities::scheduleEnd::is_resolved()) {
-            g_has_schedule_end = true;
+        if (g_has_schedule_end) {
             g_cleanup = true;
             logi("kiln.abilities: impact orphan cleanup on (kiln.json impacts.orphanCleanup): on the server world, an impact instance "
                  "whose impact entity has been gone for %u s is put on the game's own end list (checked every 10 s)",
@@ -879,6 +1195,7 @@ void init(const KilnApi* api, KilnOwner owner, VanillaFn is_vanilla) {
     if (api->size >= offsetof(KilnApi, subscribe_world_tick) + sizeof(void*) && api->subscribe_world_tick)
         api->subscribe_world_tick(owner, KILN_WORLD_CLIENT, KILN_TICK_PRE, &on_pre, nullptr, &h);
     g_on.store(true);
+    g_usable = c_comp_instance >= 0;  // since 0.2.0-dev.32.37: the impact_* members (fates need impact.end's offset)
 }
 
 void on_created(uintptr_t system, uint32_t id, uint32_t program, uint32_t entity) {
@@ -888,6 +1205,137 @@ void on_created(uintptr_t system, uint32_t id, uint32_t program, uint32_t entity
     const uint32_t ms = now_ms();
     g_ages.insert_id(key_of(idx, id), id, ms);
     if (idx == 1) g_made.push(id, program, entity, ms);  // the server world: who made it, looked at in its next Pre
+}
+
+// ---- since 0.2.0-dev.32.37 (kiln#116): the table's impact_* members (kiln_abilities.h) ----
+KilnResult KILN_CALL t_impact_pool(KilnImpactPool* out) {
+    if (!out || out->size < sizeof(KilnImpactPool)) return KILN_ERR_INVALID_ARGUMENT;
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    World* w = ready_world();
+    Reading r{};
+    if (!w) return KILN_ERR_UNAVAILABLE;
+    if (!read_pool(w->sys, &r)) return fault("the impact pool's counters"), KILN_ERR_UNAVAILABLE;
+    const uint32_t size = out->size;
+    std::memset(out, 0, sizeof *out);
+    out->size = size;
+    out->tracks = g_tracks.n;
+    out->live = r.live, out->live_peak = r.live_peak;
+    out->used_bytes = r.used, out->peak_bytes = r.peak, out->capacity_bytes = r.capacity;
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_impact_list(uint32_t program_id, KilnImpactInstance* out, uint32_t cap, uint32_t* count) {
+    if (!count || (cap && !out)) return KILN_ERR_INVALID_ARGUMENT;
+    for (uint32_t i = 0; i < cap; ++i)
+        if (out[i].size < sizeof(KilnImpactInstance)) return KILN_ERR_INVALID_ARGUMENT;
+    *count = 0;
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    World* w = ready_world();
+    if (!w) return KILN_ERR_UNAVAILABLE;
+    uint32_t n = 0;
+    uint64_t visited = 0;
+    bool bad = false;
+    if (!walk(w->sys, [&](uintptr_t slot) {
+            uint32_t program = 0;
+            if (!rd(slot + c_slot_program, &program)) return void(bad = true);
+            if (program_id && program != program_id) return;
+            if (n < cap) {
+                InstanceView v;
+                view_of(*w, reinterpret_cast<uint8_t*>(slot + static_cast<uintptr_t>(c_slot_program - E.inst_program)), &v);
+                to_abi(v, &out[n]);
+            }
+            ++n;
+        }, &visited) || bad) {
+        fault("the instance pool");
+        return KILN_ERR_UNAVAILABLE;
+    }
+    *count = n;
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_impact_get(uint32_t impact_id, KilnImpactInstance* out) {
+    if (!out || out->size < sizeof(KilnImpactInstance) || !impact_id) return KILN_ERR_INVALID_ARGUMENT;
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    World* w = ready_world();
+    if (!w) return KILN_ERR_UNAVAILABLE;
+    uint8_t* inst = instance(w->sys, impact_id);
+    if (!inst) return KILN_ERR_NOT_FOUND;
+    InstanceView v;
+    view_of(*w, inst, &v);
+    if (v.id != impact_id) return KILN_ERR_NOT_FOUND;
+    to_abi(v, out);
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_impact_release(KilnOwner owner, uint32_t impact_id, uint32_t* out_result) {
+    if (!out_result || !impact_id) return KILN_ERR_INVALID_ARGUMENT;
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    World* w = ready_world();
+    if (!w || !g_has_schedule_end) return KILN_ERR_UNAVAILABLE;
+    uint8_t* inst = instance(w->sys, impact_id);
+    uint32_t entity = 0, program = 0, iid = 0;
+    uint8_t flags = 0;
+    if (!inst || !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_entity, &entity) ||
+        !rd(reinterpret_cast<uintptr_t>(inst) + E.inst_program, &program) || !read_bytes(inst + E.inst_flags, &flags, 1))
+        return KILN_ERR_NOT_FOUND;
+    const Fate f = fate_of(flags, impact_of(w->world, entity, &iid), iid, impact_id);
+    const Verdict v = release_verdict(f, flags);
+    *out_result = static_cast<uint32_t>(v);
+    if (v == Verdict::Release && !g_asks.push(impact_id, program, entity, owner)) return KILN_ERR_BUFFER_TOO_SMALL;
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_impact_track(KilnOwner owner, const KilnImpactTrack* track, KilnHandle* out) {
+    if (!track || !out || track->size < sizeof(KilnImpactTrack) || zero16(track->guid.b) || (track->release & ~kOrphanBits) ||
+        track->reserved)
+        return KILN_ERR_INVALID_ARGUMENT;
+    *out = 0;
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    if (!g_usable) return KILN_ERR_UNAVAILABLE;
+    if (track->release && !g_has_schedule_end) return KILN_ERR_UNAVAILABLE;
+    const uint64_t h = g_tracks.add(owner, track->guid.b, track->release, track->release_after_ms);
+    if (!h) return KILN_ERR_BUFFER_TOO_SMALL;
+    if (World* w = ready_world()) classify_tracks(*w);
+    g_sweep_now = true;  // the instances already live: in the next Pre
+    *out = h;
+    char g[48];
+    const uint8_t* b = track->guid.b;
+    std::snprintf(g, sizeof g, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", b[3], b[2], b[1], b[0], b[5],
+                  b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    logi("kiln.abilities: impact track %llu for owner %llu: %s%s", static_cast<unsigned long long>(h), static_cast<unsigned long long>(owner),
+         g, track->release ? " (Kiln ends its orphans by the track's rule)" : "");
+    return KILN_OK;
+}
+
+KilnResult KILN_CALL t_impact_untrack(KilnHandle handle) {
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    return g_tracks.remove(handle) ? KILN_OK : KILN_ERR_NOT_FOUND;
+}
+
+KilnResult KILN_CALL t_impact_notes(KilnImpactNote* out, uint32_t cap, uint32_t* count) {
+    if (!count || (cap && !out)) return KILN_ERR_INVALID_ARGUMENT;
+    for (uint32_t i = 0; i < cap; ++i)
+        if (out[i].size < sizeof(KilnImpactNote)) return KILN_ERR_INVALID_ARGUMENT;
+    *count = 0;
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    Note n;
+    uint32_t got = 0;
+    while (got < cap && g_notes.pop(&n)) {
+        KilnImpactNote& o = out[got++];
+        const uint32_t size = o.size;
+        std::memset(&o, 0, sizeof o);
+        o.size = size;
+        o.kind = n.kind, o.track = n.track, o.owner = n.owner, o.step = n.step;
+        o.instance.size = sizeof(KilnImpactInstance);
+        to_abi(n.v, &o.instance);
+    }
+    *count = got;
+    return KILN_OK;
+}
+
+void drop_owner(KilnOwner owner) {
+    if (const uint32_t n = owner ? g_tracks.remove_owner(owner) : 0)
+        logi("kiln.abilities: impact tracks: owner %llu's %u track(s) dropped", static_cast<unsigned long long>(owner), n);
 }
 
 }  // namespace kab::iw

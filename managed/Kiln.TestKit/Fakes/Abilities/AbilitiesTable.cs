@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The fake kiln.abilities table (native/core/abi/services/kiln_abilities.h, v1 with the dev.29 and dev.30.3 members) under the real
+// The fake kiln.abilities table (native/core/abi/services/kiln_abilities.h, v1 with the dev.29, dev.30.3 and dev.32.37 members) under the real
 // Kiln.Abilities. Only its natives are modelled (06c: same-step natives, attachments, typed declarations, the ECS bridge);
 // every other function answers as the native service does when it is unavailable.
 using System.Runtime.CompilerServices;
@@ -165,6 +165,16 @@ internal static unsafe class AbilitiesAbi
         public delegate* unmanaged[Cdecl]<NativeCall*, Str, uint, void*, uint, uint, void*, void*, int> NativeEcsWrite;
         // since 0.2.0-dev.30.3: item_use (KilnItemUse*)
         public delegate* unmanaged[Cdecl]<void*, int> ItemUse;
+        // buff_apply_item: not modelled (null: Kiln.Abilities reports abilities.buff_item as needing a newer service)
+        public void* BuffApplyItem;
+        // since 0.2.0-dev.32.37 (kiln#116): impact instances (ImpactsFake.cs)
+        public delegate* unmanaged[Cdecl]<ImpactsAbi.Pool*, int> ImpactPool;
+        public delegate* unmanaged[Cdecl]<uint, ImpactsAbi.Instance*, uint, uint*, int> ImpactList;
+        public delegate* unmanaged[Cdecl]<uint, ImpactsAbi.Instance*, int> ImpactGet;
+        public delegate* unmanaged[Cdecl]<ulong, uint, uint*, int> ImpactRelease;
+        public delegate* unmanaged[Cdecl]<ulong, ImpactsAbi.Track*, ulong*, int> ImpactTrack;
+        public delegate* unmanaged[Cdecl]<ulong, int> ImpactUntrack;
+        public delegate* unmanaged[Cdecl]<ImpactsAbi.Note*, uint, uint*, int> ImpactNotes;
     }
 
     public static uint Fnv(ReadOnlySpan<byte> bytes)
@@ -232,6 +242,13 @@ internal static unsafe class AbilitiesTable
         t->NativeEcsRead = &NativeEcsRead;
         t->NativeEcsWrite = &NativeEcsWrite;
         t->ItemUse = &ItemUse;
+        t->ImpactPool = &ImpactPool;
+        t->ImpactList = &ImpactList;
+        t->ImpactGet = &ImpactGet;
+        t->ImpactRelease = &ImpactRelease;
+        t->ImpactTrack = &ImpactTrack;
+        t->ImpactUntrack = &ImpactUntrack;
+        t->ImpactNotes = &ImpactNotes;
         _table = t;
         return (nint)t;
     }
@@ -370,6 +387,47 @@ internal static unsafe class AbilitiesTable
         if (value == null || size == 0) return FakeTables.InvalidArgument;
         var name = AbilitiesAbi.Text(component);
         return Guard(m => m.EcsWrite(call, name, entity, (byte*)value, size, flags, (byte*)before, (byte*)after));
+    }
+
+    // ---- since 0.2.0-dev.32.37 (kiln#116): impact instances (ImpactsFake.cs) ----
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ImpactPool(ImpactsAbi.Pool* o) =>
+        o == null || o->Size < (uint)sizeof(ImpactsAbi.Pool) ? FakeTables.InvalidArgument : Guard(m => m.Impacts.Pool(o));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ImpactList(uint program, ImpactsAbi.Instance* o, uint cap, uint* count)
+    {
+        if (count == null || (cap != 0 && o == null)) return FakeTables.InvalidArgument;
+        for (var i = 0; i < cap; i++)
+            if (o[i].Size < (uint)sizeof(ImpactsAbi.Instance)) return FakeTables.InvalidArgument;
+        *count = 0;
+        return Guard(m => m.Impacts.List(program, o, cap, count));
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ImpactGet(uint id, ImpactsAbi.Instance* o) =>
+        o == null || o->Size < (uint)sizeof(ImpactsAbi.Instance) || id == 0 ? FakeTables.InvalidArgument : Guard(m => m.Impacts.Get(id, o));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ImpactRelease(ulong owner, uint id, uint* result) =>
+        result == null || id == 0 ? FakeTables.InvalidArgument : Guard(m => m.Impacts.Release(owner, id, result));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ImpactTrack(ulong owner, ImpactsAbi.Track* t, ulong* handle) =>
+        t == null || handle == null ? FakeTables.InvalidArgument : Guard(m => m.Impacts.AddTrack(owner, t, handle));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ImpactUntrack(ulong handle) => Guard(m => m.Impacts.Untrack(handle));
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int ImpactNotes(ImpactsAbi.Note* o, uint cap, uint* count)
+    {
+        if (count == null || (cap != 0 && o == null)) return FakeTables.InvalidArgument;
+        for (var i = 0; i < cap; i++)
+            if (o[i].Size < (uint)sizeof(ImpactsAbi.Note)) return FakeTables.InvalidArgument;
+        *count = 0;
+        return Guard(m => m.Impacts.Notes(o, cap, count));
     }
 
     // ---- not modelled offline: answered as the native service does when it is unavailable ----

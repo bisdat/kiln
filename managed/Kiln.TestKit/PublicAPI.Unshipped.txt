@@ -1,1 +1,22 @@
 #nullable enable
+Kiln.TestKit.FakeImpactOrphan
+Kiln.TestKit.FakeImpactOrphan.EntityGone = 1 -> Kiln.TestKit.FakeImpactOrphan
+Kiln.TestKit.FakeImpactOrphan.ImpactGone = 2 -> Kiln.TestKit.FakeImpactOrphan
+Kiln.TestKit.FakeImpactOrphan.Replaced = 3 -> Kiln.TestKit.FakeImpactOrphan
+Kiln.TestKit.HarnessImpacts
+Kiln.TestKit.HarnessImpacts.Add(System.Guid program, System.Guid template = default(System.Guid), uint self = 0, uint root = 0, uint parent = 0, uint target = 0) -> uint
+Kiln.TestKit.HarnessImpacts.Available.get -> bool
+Kiln.TestKit.HarnessImpacts.Available.set -> void
+Kiln.TestKit.HarnessImpacts.BytesPerInstance.get -> long
+Kiln.TestKit.HarnessImpacts.BytesPerInstance.set -> void
+Kiln.TestKit.HarnessImpacts.CapacityBytes.get -> long
+Kiln.TestKit.HarnessImpacts.CapacityBytes.set -> void
+Kiln.TestKit.HarnessImpacts.Ended.get -> System.Collections.Generic.IReadOnlyList<uint>!
+Kiln.TestKit.HarnessImpacts.End(uint impactId) -> void
+Kiln.TestKit.HarnessImpacts.IsLive(uint impactId) -> bool
+Kiln.TestKit.HarnessImpacts.Live.get -> int
+Kiln.TestKit.HarnessImpacts.Orphan(uint impactId, Kiln.TestKit.FakeImpactOrphan why = Kiln.TestKit.FakeImpactOrphan.EntityGone) -> void
+Kiln.TestKit.HarnessImpacts.Tracks.get -> int
+Kiln.TestKit.HarnessImpacts.UsedBytes.get -> long?
+Kiln.TestKit.HarnessImpacts.UsedBytes.set -> void
+Kiln.TestKit.KilnHarness.Impacts.get -> Kiln.TestKit.HarnessImpacts!

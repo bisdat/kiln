@@ -18,7 +18,7 @@ internal sealed class AbilitiesFake : IKitFake
     public void Register()
     {
         KitBackend.Instance.RegisterTable(AbilitiesAbi.Service, AbilitiesTable.Create());
-        FakeTables.Features([AbilitiesAbi.NativesFeature, "abilities.ecs_pin"]);
+        FakeTables.Features([AbilitiesAbi.NativesFeature, "abilities.ecs_pin", "impact.pool", "impact.end"]);
         foreach (var row in AbilitiesAbi.OfflineFeatures)
             FakeTables.Offline(row, "the test kit's fake of kiln.abilities has its natives only (no programs, instances, attributes or sequences)");
     }
@@ -29,7 +29,20 @@ internal sealed class AbilitiesFake : IKitFake
 
     public void End(KilnHarness harness) => ModelOf(harness).End();
 
-    public void AddCoverage(List<CoverageRow> rows) => rows.Add(new CoverageRow("Impact natives", CoverageKind.RecordingFake,
+    public void AddCoverage(List<CoverageRow> rows)
+    {
+        rows.Add(new CoverageRow("Impact instances", CoverageKind.RecordingFake, ["impact.pool", "impact.end"],
+            "Kiln.Abilities' Abilities.Impacts on the kit's server world (since 0.2.0-dev.32.37, kiln#116): the pool's live count " +
+            "and bytes, instances the test makes (KilnHarness.Impacts.Add), orphans (Orphan: entity gone, Impact gone, replaced) " +
+            "and normal ends (End); tracks by a program's or a template's GUID (64 at most), their notes (ImpactOrphanedEvent, " +
+            "ImpactReleasedEvent), a track's release rule after its wait in virtual time, Release checked at the call and made in " +
+            "kiln.abilities' next Pre, the game's DrainEnds in the step after (KilnHarness.Impacts.Ended lists Kiln's calls), a " +
+            "mod's tracks dropped when it unloads. Offline: the native's 250 ms between looks (every step here), its 10 s pool " +
+            "walk, unknown templates, the programs themselves"));
+        AddNativesCoverage(rows);
+    }
+
+    private static void AddNativesCoverage(List<CoverageRow> rows) => rows.Add(new CoverageRow("Impact natives", CoverageKind.RecordingFake,
         [AbilitiesAbi.Service, AbilitiesAbi.NativesFeature, "abilities.natives.sync", "abilities.natives.attach", AbilitiesAbi.EcsRow],
         "Kiln.Abilities' own natives code on the kit's kiln.abilities: RegisterSync, an [ImpactNative] method's generated " +
         "registration, DeclareTyped, Attach and Detach, StateOf, Natives.All. As on a dedicated server, the world's native " +
@@ -113,6 +126,9 @@ internal sealed unsafe class AbilitiesModel
 
     private readonly object _lock = new();
     private KilnHarness? _harness;
+
+    /// <summary>The server world's impact instances (since 0.2.0-dev.32.37: ImpactsFake.cs).</summary>
+    public readonly ImpactsModel Impacts = new();
     private bool _nativesIn, _programsIn, _ecsOn;
     private uint _ecsReason;
     public bool Serial { get; set; } = true;
@@ -163,6 +179,7 @@ internal sealed unsafe class AbilitiesModel
             _attachments.Clear();
             _nativesIn = _programsIn = false;
         }
+        Impacts.End();
     }
 
     public void BeforeStep(ulong step)
@@ -177,7 +194,9 @@ internal sealed unsafe class AbilitiesModel
                 CheckAttachments();
             }
         }
+        Impacts.BeforeListener(step, _harness?.VirtualMs ?? 0);  // the game's step since the last Pre (DrainEnds)
         AbilitiesTable.RunListener();  // kiln.abilities' Pre: Kiln.Abilities' listener
+        Impacts.AfterListener();       // the impact watch's Pre: release requests, tracked instances
     }
 
     private void Log(LogLevel level, string text) => KitBackend.Instance.Log(0, level, text);
@@ -462,6 +481,7 @@ internal sealed unsafe class AbilitiesModel
                 if (n.Owner == owner && n.State != AbilitiesAbi.StateDead) TakeOff(n);
             _attachments.RemoveAll(a => a.Owner == owner);
         }
+        Impacts.DropOwner(owner);  // since 0.2.0-dev.32.37: its impact tracks
         return FakeTables.Ok;
     }
 

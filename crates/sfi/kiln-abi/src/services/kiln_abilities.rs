@@ -14,6 +14,18 @@ pub const KILN_ABILITY_EV_MANAGED_CALL: i32 = 5;
 pub const KILN_ABILITY_EV_NATIVE: i32 = 3;
 pub const KILN_ABILITY_EV_SIGNAL: i32 = 4;
 pub const KILN_ABILITY_INTEREST_HOLD: u32 = 2147483648;
+pub const KILN_IMPACT_ENDING: i32 = 1;
+pub const KILN_IMPACT_NOTE_ORPHANED: i32 = 1;
+pub const KILN_IMPACT_NOTE_RELEASED: i32 = 2;
+pub const KILN_IMPACT_ORPHANED: i32 = 2;
+pub const KILN_IMPACT_ORPHAN_ENTITY_GONE: i32 = 1;
+pub const KILN_IMPACT_ORPHAN_IMPACT_GONE: i32 = 2;
+pub const KILN_IMPACT_ORPHAN_NONE: i32 = 0;
+pub const KILN_IMPACT_ORPHAN_REPLACED: i32 = 3;
+pub const KILN_IMPACT_OWNED: i32 = 0;
+pub const KILN_IMPACT_RELEASED: i32 = 0;
+pub const KILN_IMPACT_RELEASE_ENDING: i32 = 1;
+pub const KILN_IMPACT_RELEASE_OWNED: i32 = 2;
 pub const KILN_IMPACT_TYPE_BOOL: u32 = 3365180733;
 pub const KILN_IMPACT_TYPE_FLOAT32: u32 = 3902764048;
 pub const KILN_IMPACT_TYPE_SINT32: u32 = 2556031774;
@@ -279,6 +291,62 @@ pub struct KilnItemUse {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnImpactInstance {
+    pub size: u32,
+    pub impact_id: u32,
+    pub program_id: u32,
+    pub flags: u32,
+    pub self_: KilnEntity,
+    pub root: KilnEntity,
+    pub parent: KilnEntity,
+    pub target: KilnEntity,
+    pub fate: u32,
+    pub reason: u32,
+    pub age_ms: u32,
+    pub orphaned_ms: u32,
+    pub has_template: u8,
+    pub tracked: u8,
+    pub has_program: u8,
+    pub reserved: [u8; 5],
+    pub program: KilnGuid,
+    pub template_guid: KilnGuid,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnImpactPool {
+    pub size: u32,
+    pub tracks: u32,
+    pub live: u64,
+    pub live_peak: u64,
+    pub used_bytes: u64,
+    pub peak_bytes: u64,
+    pub capacity_bytes: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnImpactTrack {
+    pub size: u32,
+    pub release: u32,
+    pub guid: KilnGuid,
+    pub release_after_ms: u32,
+    pub reserved: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnImpactNote {
+    pub size: u32,
+    pub kind: u32,
+    pub track: KilnHandle,
+    pub owner: KilnOwner,
+    pub step: u64,
+    pub instance: KilnImpactInstance,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnAbilitiesApi {
     pub header: KilnServiceHeader,
     pub status: Option<unsafe extern "C" fn(*mut KilnAbilitiesStatus) -> KilnResult>,
@@ -321,4 +389,11 @@ pub struct KilnAbilitiesApi {
     pub native_ecs_write: Option<unsafe extern "C" fn(*mut KilnNativeCall, KilnStr, u32, *const core::ffi::c_void, u32, u32, *mut core::ffi::c_void, *mut core::ffi::c_void) -> KilnResult>,
     pub item_use: Option<unsafe extern "C" fn(*mut KilnItemUse) -> KilnResult>,
     pub buff_apply_item: Option<unsafe extern "C" fn(KilnOwner, KilnEntity, KilnGuid, u32, i64, KilnEntity, *mut KilnEntity) -> KilnResult>,
+    pub impact_pool: Option<unsafe extern "C" fn(*mut KilnImpactPool) -> KilnResult>,
+    pub impact_list: Option<unsafe extern "C" fn(u32, *mut KilnImpactInstance, u32, *mut u32) -> KilnResult>,
+    pub impact_get: Option<unsafe extern "C" fn(u32, *mut KilnImpactInstance) -> KilnResult>,
+    pub impact_release: Option<unsafe extern "C" fn(KilnOwner, u32, *mut u32) -> KilnResult>,
+    pub impact_track: Option<unsafe extern "C" fn(KilnOwner, *const KilnImpactTrack, *mut KilnHandle) -> KilnResult>,
+    pub impact_untrack: Option<unsafe extern "C" fn(KilnHandle) -> KilnResult>,
+    pub impact_notes: Option<unsafe extern "C" fn(*mut KilnImpactNote, u32, *mut u32) -> KilnResult>,
 }

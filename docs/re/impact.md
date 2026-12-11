@@ -455,6 +455,28 @@ orphans by program and maker each minute; the opt-in cleanup (`kiln.json` `impac
 entity is gone through `impact/ScheduleEnd`, the call the destroy callback makes
 (docs/kiln/services/abilities.md "Makers and orphaned instances").
 
+**Re-measure on server 27235125 / client 27234833 (kiln#116, 0.2.0-dev.32.37)** [static]. `tools/sigport/tests/test_impact_end.py`
+pins this (`ServerEndNew` / `ClientEndNew`; evidence in dev32/out/impact-pool-116/re-27235125.md). ScheduleEnd (S
+`0x9a09d0`, C `0x1267430`) still has one direct caller, ImpactDestroyed (S `0x99650`, C `0x28a560`), which checks
+`Initialized` first; nothing else references it. ScheduleEnd returns for id 0, an out-of-range block or slot, a
+generation that is not the slot's, or an instance that already has `ShutdownSheduled`. A freed slot never matches: live
+slots hold odd generations, a free stores generation + 1 with bit 31. ScheduleEnd now sets 0x80 before the push. When
+the push fails it logs "Could not defer Shutdown of impact. Trigger Overflow" and sets ImpactSystem `+0x1D0`; the next
+DrainEnds then walks every live slot and pushes each flagged instance, so the instance does not leak. DrainEnds (S
+`0x9a23c0`, C `0x1268e20`) ends every listed id whose slot still matches and then empties the list. EndInstance (S
+`0x9aad40`) runs `codeShutdown` only when the instance is `Initialized`, not `CleanupDone` and its program exists; it
+always ends in FreeInstance (S `0x9a1710`) and SlotFree (S `0x9a0cc0`: generation + 1, bit 31, block and pool live
+counts − 1). An id whose program is gone is now freed without shutdown instead of staying on the list. The shutdown
+code's `self` comes from DrainEnds' iterator, not from a live entity. impact_simulation skips an entity whose
+`Impact.impactId` no longer finds a live `Initialized` instance; it does not crash or re-create. impact_initialize
+creates a new instance for such an id only when the entity has no `ImpactInitialized`. Every other reader of
+`Impact.impactId` also does nothing when the lookup fails. A slot's generation takes 128 values and freed slots are
+reused first, so a stale id left on a live entity can later name a new instance. Kiln's mod release
+(`Abilities.Impacts.Release`, docs/kiln/services/abilities.md "Impact instances") therefore ends only orphans (entity
+gone, without `Impact`, or its `Impact` names another instance) and checks the id, program and entity again in the Pre
+it calls ScheduleEnd. Mode 4 still skips the component callbacks (S `0x65aed9`); its one user is S `0x617870`, reached
+only from the 32-snapshot ring walk at `0x6a2070`.
+
 **A LifeTime ends an impact entity the normal way** [static]. `lifetime_init` (S `0x217bf0`, an init program: new
 entities) sets `endOfLife` = now + `lifeTime` when `endOfLife` is 0 (saturating for the ±infinite values). `lifetime`
 (S `0x217830`) compares the ECS time with `endOfLife`; past it, unless a Health/Aging rule takes the entity (`0x217590`,

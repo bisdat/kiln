@@ -1040,6 +1040,9 @@ runtime verdict of each rule, and the C++ verifier matches all of them).
 | `SequenceStartedEvent` / `SequenceEndedEvent` | an actor's `Actor.sequenceRuntimeId` changed | observe |
 | `AbilityCastEvent` | a scripted ability passed its checks, before anything is paid | `Cost`, `Reason`, `Cancel()` |
 | `AbilityCastedEvent` | the cost was paid, the cooldown started, OnCast is starting | observe |
+| `ImpactOrphanedEvent` (since 0.2.0-dev.32.37) | a tracked instance was seen orphaned, once ([Impact instances](#impact-instances-since-020-dev3237-kiln116)) | observe; `Instance.Release()` |
+| `ImpactReleasedEvent` (since 0.2.0-dev.32.37) | Kiln put an instance on the game's end list for a mod (a track's rule or `Release`) | observe |
+| `ImpactPoolPressureEvent` (since 0.2.0-dev.32.37) | the pool reached a mod's `WatchPressure` threshold | observe |
 
 Events are built only while someone subscribes (the native side collects nothing without interest).
 
@@ -1058,7 +1061,9 @@ calls a typed declaration refused, retirements finished late, watchdog reports, 
 `native_declare_typed` (`KilnNativeArg`), `native_state` (`KILN_NATIVE_STATE_*`), `native_attach_state`
 (`KILN_NATIVE_ATTACH_*`), `native_ecs_read` / `native_ecs_write` (the ECS bridge inside a call; state in
 `KilnNativeCounters.ecs_state`, `KILN_NATIVE_ECS_*`); appended in 0.2.0-dev.30.3 (check `header.size` >= 320):
-`item_use` (an item used from a player's slot, [Using an item](#using-an-item-since-020-dev303-mod-api-0213)). `release_owner` must be called on the tick thread (else `KILN_ERR_WRONG_THREAD`): it closes
+`item_use` (an item used from a player's slot, [Using an item](#using-an-item-since-020-dev303-mod-api-0213)); appended in
+0.2.0-dev.32.37 (check `header.size` >= 384): `impact_pool`, `impact_list`, `impact_get`, `impact_release`,
+`impact_track`, `impact_untrack`, `impact_notes` ([Impact instances](#impact-instances-since-020-dev3237-kiln116)). `release_owner` must be called on the tick thread (else `KILN_ERR_WRONG_THREAD`): it closes
 the owner's natives and attachments to new calls first, waits at most 2 ms for calls inside, and finishes the rest in
 a later Pre (`owner N retired K step(s) late: its last native call left`). At the server world's stop it waits up to
 the same bound for calls inside (`the server world stops with no Kiln native call inside`).
@@ -1143,7 +1148,9 @@ Fuzen777's report on kiln#116 showed 875 such melee hits (`0c3a7176-…`) whose 
   `Initialized`, as the callback asks first. The game ends it at its next
   step: its shutdown code runs, its memory and slot go back. At most 256 per count. Instances whose entity lives (one
   whose `Impact` runs another instance) are left alone: their shutdown code would run on that entity. The minute's line
-  says how many it ended and of which programs. Restart the game or server after changing kiln.json.
+  says how many it ended and of which programs. Restart the game or server after changing kiln.json. It stays the
+  server admin's switch for every program (off by default); since 0.2.0-dev.32.37 a mod can do the same for the programs
+  or templates it chooses, case by case: [Impact instances](#impact-instances-since-020-dev3237-kiln116).
 
 ### Stamina hits of Chain Lightning and Lightning Channel (since 0.2.0-dev.31.33, kiln#116)
 The game's `1704a6f1-…` program (four templates: `Base_Player_ApplyStaminaDamage_IntScaling`,
@@ -1154,6 +1161,116 @@ resources come up (before the game reads them), so the game's own lifetime progr
 the instance ends normally. The hit is done in the program's first run. On by default;
 `"impacts": {"staminaLifeTime": false}` in `kiln/kiln.json` switches it off. kiln.log: `gamedata: impacts: 4 of 4
 stamina-damage impact templates of Chain Lightning and Lightning Channel get a 2 s LifeTime …`.
+
+## Impact instances (since 0.2.0-dev.32.37, kiln#116)
+`Abilities.Impacts` lets a mod read the server world's impact instances, track the ones it cares about, hear when one is
+orphaned and end it through the game's own end path. The owner's decision on kiln#116: Kiln gives the mechanism, and each
+mod manages these objects itself, case by case. Kiln ends nothing here unless a mod asks: a track can carry a clean-up
+rule, which belongs to the mod and goes with it. kiln.json's `impacts.orphanCleanup` (off by default) and
+`staminaLifeTime` (on by default) are unchanged.
+
+Server world only (a dedicated server, or the PC that hosts), tick thread. Capabilities: `impact.pool` (read, track),
+`impact.end` (release, a track's clean-up): list them in `kiln.mod.json` `"features"` or check `Capabilities.Is` first
+(KILN121). Kiln.Abilities in `KilnServices`. Without a server world's pool (a joined client, before the world runs, a
+build without the signatures) the members throw `KilnUnavailableException` and `Pool` is null.
+
+```csharp
+// The game's generic melee hit (kiln.log names it in its orphan lines), and a projectile template this mod spawns
+static readonly Guid MeleeHit = new("0c3a7176-9336-47a3-ae98-d9433ac5ffbb");
+static readonly Guid MyBolt = new("6f1c2d3e-0000-4000-8000-000000000b01");
+
+public override void OnLoad()
+{
+    // Watch it, and end each one the game can no longer end itself once its hit entity has been gone for 30 s
+    var track = Abilities.Impacts.AutoRelease(MeleeHit, ImpactOrphanReasons.EntityGone, TimeSpan.FromSeconds(30));
+    track.Orphaned += e => Context.Log.Info($"orphaned: {e.Instance} ({e.Reason}), made by {e.Instance.Root}");
+    track.Released += e => Context.Log.Info($"ended: {e.Instance}");
+
+    // Or decide per instance: a track with no rule only tells
+    Abilities.Impacts.Track(MyBolt).Orphaned += e =>
+    {
+        if (e.Reason == ImpactOrphanReason.EntityGone && e.Instance.Release() != ImpactReleaseResult.Released)
+            Context.Log.Warn($"could not end {e.Instance}");
+    };
+
+    // React to the pool itself
+    Abilities.Impacts.WatchPressure(75).Crossed += e => Context.Log.Warn($"impact memory: {e.Pool}");
+}
+```
+
+**Read.**
+- `Abilities.Impacts.Pool` → `ImpactPool` (`Live`, `LivePeak`, `UsedBytes`, `PeakBytes`, `CapacityBytes`, `UsedPercent`,
+  `PeakPercent`, `Tracks`), null when no server world's pool can be read. `Abilities.Impacts.Available` says whether the
+  members work now.
+- `Abilities.Impacts.Live()` (every live instance), `Live(guid)` (one program's or template's), `Orphaned()`,
+  `Get(impactId)` → `ImpactInstanceInfo`: `ImpactId`, `ProgramId` and `Program` (GUID), `Template` (the impact entity's
+  template, read while that entity lived; `Guid.Empty` when Kiln did not see it), `TemplateName`, `DisplayName` and
+  `DisplayNameSource` (never empty: the template's name, a name Kiln ships for the game's melee and stamina hits, else
+  "Impact 0c3a7176"), `Self` (the impact entity), `Root` (its ImpactHierarchy root: the attacker, caster or owner),
+  `Parent`, `Target` (its `TargetEntity`), `Flags`, `Fate` and `Reason`, `IsOrphaned`, `Age` (null when Kiln did not see
+  it made), `OrphanedFor` (tracked instances), `Tracked`, `Instance` (the live `ImpactInstance` handle: its variables).
+  Each listed instance costs a few component reads and a template lookup: call `Live()` when needed, not every step.
+- `ImpactFate`: `Owned` (its impact entity's `Impact` names it: the game ends it when the entity goes), `Ending` (on the
+  game's end list: gone in the game's next impact step), `Orphaned` (nothing names it: the game never ends it).
+  `ImpactOrphanReason`: `EntityGone` (no entity of its entity's id is left: the melee leak of kiln#116), `ImpactGone` (an
+  entity of that id lives without an `Impact` component: it was removed, or the id names another entity now), `Replaced`
+  (its entity lives and its `Impact` runs another instance).
+
+**Track.** `Abilities.Impacts.Track(guid, options)`, `Track(templateName, options)` → `ImpactTracker` (`Key`,
+`DisplayName`, `AutoRelease`, `AutoReleaseAfter`, `Active`, `Live()`, events `Orphaned` and `Released`, `Dispose()`).
+The GUID is a program's (the one kiln.log names) or an impact template's (the entity template that runs it); Kiln tells
+them apart from the world's ImpactRegistry. Kiln records each new instance it covers in the step after its creation (its
+template, hierarchy and target while its entity lives), finds those already live within the next step (a pool walk,
+then every 10 s; their template is not known when their entity is already gone), looks at them every 250 ms, and posts
+`ImpactOrphanedEvent` (and the tracker's `Orphaned`, in the mod's context) once, the first time each one is orphaned. 64
+tracks at most, every mod's together (`InvalidOperationException` beyond). A tracker belongs to the mod that made it and
+goes when that mod unloads (Kiln.Abilities drops it, and the native service drops the mod's owner's tracks).
+
+**Clean up.**
+- `Abilities.Impacts.Release(impactId)`, `Release(info)`, `ImpactInstanceInfo.Release()`, `ImpactInstance.Release()` →
+  `ImpactReleaseResult`: `Released` (accepted), `AlreadyEnding`, `Owned` (its entity still runs it: destroy the entity to
+  end it), `NotFound`. Kiln checks the instance at the call, and again (same id, program and entity) in its next Pre,
+  outside the game's step, where it makes the call the game's own `Impact` destroy callback makes, `impact/ScheduleEnd`.
+  The game's next impact step runs the instance's shutdown code (a single HALT for the melee hit) and frees its stack,
+  data, hit memory and slot: `ImpactPool.Live` drops then. `ImpactReleasedEvent` (`Instance`, `Track` null, `Step`)
+  follows. Released from an `ImpactOrphanedEvent` handler, the call is made in the same Pre.
+- A track's clean-up: `ImpactTrackOptions { AutoRelease = reasons, AutoReleaseAfter = wait }`, or
+  `Abilities.Impacts.AutoRelease(guid, when, after)`. Kiln ends the track's orphans of those reasons once they have been
+  orphaned that long (0: at the next look, within 250 ms) through the same path, and posts `ImpactReleasedEvent` with
+  `Track` set and the tracker's `Released`. `ImpactOrphanReasons.Orphaned` is every reason. Several tracks covering one
+  instance: the shortest wait of the rules that cover its reason ends it.
+- An owned instance is never ended this way: its entity's `Impact.impactId` would then name a freed slot (the entity goes
+  inert, and after 128 reuses of the slot its stale id names another instance). The re-measure on server 27235125 and
+  client 27234833 ([impact RE](../../re/impact.md), section 10) shows `ScheduleEnd` checking the id's generation and the
+  `ShutdownSheduled` flag first, and every other reader of an impact id doing nothing when its lookup misses: a stale or
+  already ending id is safe, and an orphan of each reason is freed whole.
+
+**Pressure.** `Abilities.Impacts.WatchPressure(percent, rearmBelow)` → `ImpactPressureWatch` (`Percent`, `RearmBelow`,
+event `Crossed`, `Dispose()`): `ImpactPoolPressureEvent` (`Pool`, `Threshold`) when the pool's bytes in use reach the
+threshold, once per crossing; it fires again after the usage fell below `rearmBelow` (default 5 points under the
+threshold). Kiln reads the pool every 12 steps (about 0.5 s on a dedicated server) while a watch exists. The watch goes
+with its mod.
+
+**Costs.** With no track the createImpactInstance detour and the Pre are as before. With tracks: each new instance a track
+may cover is looked at once in the next Pre (a kiln.spawn lookup and three component reads; 1,024 a step at most, the
+walk finds the rest), the covered ones are looked at every 250 ms (one instance lookup and one component read each,
+4,096 a look at most), and the pool is walked every 10 s. Fixed tables (8,192 tracked instances, 1,024 notes, 1,024
+release requests a step): no allocation in a step. Kiln.Abilities drains the notes in its tick with a fixed buffer.
+kiln.log, once a minute while something happened: `impact tracks (server world): 1 tracks cover 37 live instances; since
+the last line 12 tracked instances were seen orphaned, 12 ended by a track's release rule and 0 by a mod's release call`.
+`<game>/kiln/control/impacts` `off` pauses tracking with the watch.
+
+**Test kit.** `KilnHarness.Impacts`: `Add(program, template, ...)`, `Orphan(id, FakeImpactOrphan)`, `End(id)`, `Live`,
+`Ended` (the instances Kiln put on the end list), `Available`, `CapacityBytes`, `BytesPerInstance`, `UsedBytes`. Tests:
+`managed/tests/Kiln.Abilities.Tests/ImpactInstancesTests.cs`; the native rules: `native/services/abilities/tests/
+impact_watch_test.cpp`.
+
+Native (`kiln_abilities.h`, appended in 0.2.0-dev.32.37; check `header.size` >= 384): `impact_pool` (`KilnImpactPool`),
+`impact_list` / `impact_get` (`KilnImpactInstance`, 88 bytes: fate `KILN_IMPACT_OWNED` / `_ENDING` / `_ORPHANED`, reason
+`KILN_IMPACT_ORPHAN_*`), `impact_release` (`KILN_IMPACT_RELEASED` / `_RELEASE_ENDING` / `_RELEASE_OWNED`),
+`impact_track` (`KilnImpactTrack`: GUID, `release` bits `1 << KILN_IMPACT_ORPHAN_*`, `release_after_ms`) /
+`impact_untrack`, `impact_notes` (`KilnImpactNote`: `KILN_IMPACT_NOTE_ORPHANED` / `_RELEASED`). All tick, outside a Kiln
+native call.
 
 ## Costs and limits
 - Without subscribers the hot paths are one atomic load each (createImpactInstance, runImpact, the three wrapped

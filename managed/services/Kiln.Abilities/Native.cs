@@ -163,6 +163,73 @@ internal static unsafe class AbilitiesNative
         public delegate* unmanaged[Cdecl]<ItemUseRequest*, int> ItemUseFn;
     }
 
+    /// <summary>Since 0.2.0-dev.32.37 (kiln#116; appended after buff_apply_item, read a member only when
+    /// <see cref="HasV3"/> says the native table reaches it): the server world's impact instances.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TableV3
+    {
+        public TableV2 V2;
+        public delegate* unmanaged[Cdecl]<ulong, uint, Guid, uint, long, uint, uint*, int> BuffApplyItem;
+        public delegate* unmanaged[Cdecl]<ImpactPoolRaw*, int> ImpactPool;
+        public delegate* unmanaged[Cdecl]<uint, ImpactInstanceRaw*, uint, uint*, int> ImpactList;
+        public delegate* unmanaged[Cdecl]<uint, ImpactInstanceRaw*, int> ImpactGet;
+        public delegate* unmanaged[Cdecl]<ulong, uint, uint*, int> ImpactRelease;
+        public delegate* unmanaged[Cdecl]<ulong, ImpactTrackRaw*, ulong*, int> ImpactTrack;
+        public delegate* unmanaged[Cdecl]<ulong, int> ImpactUntrack;
+        public delegate* unmanaged[Cdecl]<ImpactNoteRaw*, uint, uint*, int> ImpactNotes;
+    }
+
+    /// <summary>KilnImpactInstance (88 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ImpactInstanceRaw
+    {
+        public uint Size, ImpactId, ProgramId, Flags, Self, Root, Parent, Target, Fate, Reason, AgeMs, OrphanedMs;
+        public byte HasTemplate, Tracked, HasProgram, R0, R1, R2, R3, R4;
+        public Guid Program, Template;
+    }
+
+    /// <summary>KilnImpactPool (48 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ImpactPoolRaw
+    {
+        public uint Size, Tracks;
+        public ulong Live, LivePeak, UsedBytes, PeakBytes, CapacityBytes;
+    }
+
+    /// <summary>KilnImpactTrack (32 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ImpactTrackRaw
+    {
+        public uint Size, Release;
+        public Guid Guid;
+        public uint ReleaseAfterMs, Reserved;
+    }
+
+    /// <summary>KilnImpactNote (120 bytes).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ImpactNoteRaw
+    {
+        public uint Size, Kind;
+        public ulong Track, Owner, Step;
+        public ImpactInstanceRaw Instance;
+    }
+
+    // KILN_IMPACT_NOTE_*, KILN_IMPACT_RELEASE*
+    public const uint NoteOrphaned = 1, NoteReleased = 2;
+    public const uint UnknownMs = uint.MaxValue;
+
+    /// <summary>True when the native table reaches the member <paramref name="field"/> of <see cref="TableV3"/>.</summary>
+    public static bool HasV3(Table* t, string field) =>
+        t != null && t->Header.Size >= (uint)Marshal.OffsetOf<TableV3>(field) + (uint)sizeof(nint) &&
+        ((nint*)((byte*)t + (int)Marshal.OffsetOf<TableV3>(field)))[0] != 0;
+
+    /// <summary>The table with the dev.32.37 members up to <paramref name="field"/>, or null.</summary>
+    public static TableV3* V3(string field)
+    {
+        var t = T;
+        return HasV3(t, field) ? (TableV3*)t : null;
+    }
+
     /// <summary>KilnItemUse (since 0.2.0-dev.30.3): one use of an item from a player's slot.</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct ItemUseRequest
