@@ -82,6 +82,8 @@
     <InternalsVisibleTo Include="Kiln.Replication.Tests" />
     <InternalsVisibleTo Include="Kiln.Mounts.Tests" />
     <InternalsVisibleTo Include="Kiln.Pets.Tests" />
+    <!-- Animals over a fake game (AnimalsTests: a test backend on the tick thread) -->
+    <InternalsVisibleTo Include="Kiln.Creatures.Tests" />
     <InternalsVisibleTo Include="Kiln.Terrain.Tests" />
     <InternalsVisibleTo Include="Kiln.ClientOptions.Tests" />
     <InternalsVisibleTo Include="Kiln.SlotUi.Tests" />

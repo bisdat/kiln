@@ -239,6 +239,13 @@ void program_register(const void* api) {
         const KilnResult rc = W->write_declare(g_owner, kstr(KILN_CREATURES_SERVICE), &home, 1);
         if (rc == KILN_OK) KC_I("tracked writes of ActiveNpcStateSaved declared (Villager.SetHome)");
         else KC_W("tracked writes of ActiveNpcStateSaved not declared (%d): Villager.SetHome is off", static_cast<int>(rc));
+        // Animals (since 0.2.0-dev.32.37, kiln#257): the tamed animals' bed and feeder links and their search memory
+        // (Animals.Reset, AssignBed, UnassignBed, SetHome in Kiln.Creatures; docs/kiln/services/animals.md). A list of
+        // its own, so a build without one of these types leaves Villager.SetHome declared.
+        const KilnStr animals[] = {kstr("DynamicAnimal"), kstr("NpcCommon"), kstr("DynamicAnimalTarget"), kstr("AnimalSaved")};
+        const KilnResult ra = W->write_declare(g_owner, kstr(KILN_CREATURES_SERVICE), animals, 4);
+        if (ra == KILN_OK) KC_I("tracked writes of DynamicAnimal, NpcCommon, DynamicAnimalTarget, AnimalSaved declared (Animals)");
+        else KC_W("tracked writes of the animals' components not declared (%d): Animals' writes are off", static_cast<int>(ra));
     }
     // commands
     if (F.commands) {
