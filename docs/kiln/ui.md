@@ -1578,6 +1578,13 @@ b.OnRelease = …;  b.IsDown;  b.TakePresses();  b.Consume = false;  b.WhileCapt
     controller, at each poll of the game. A binding fires on the thread the game polls the pad from, during play or while
     a Kiln screen is open (never while a Kiln screen has the input, when the pad navigates the screen); set
     `OnGameScreens = true` to fire it on the game's own menus and screens too.
+  - Kiln hooks the pad once the game has started (its first swapchain, else its first UI screen; since 0.2.0-dev.32.37),
+    and never with the overlay's drawing off. A hook another loader or mod makes on XInput during Kiln's start (a Greeneye
+    mod's) then lies under Kiln's, as with that loader on its own: the game's poll comes to Kiln first, and that mod's own
+    reads of the pad are not the game's polls to Kiln. A hook a mod makes after the game's start goes over Kiln's (with
+    Greeneye's own loader too), and Kiln cannot tell that mod's own reads from the game's polls it passes on (both come
+    from the mod's code). kiln.log says what each XInput export held when Kiln hooked it, and the first poll through Kiln's
+    hook (who called it, whether controller 0 answers connected, its first button).
   - A matching binding keeps the button from the game (`Consume`) until it is let go: the game reads it as not pressed (a
     trigger as not pulled). The buttons held for a combination (LB, RB, LT, RT) reach the game: `Pad:LB+A` keeps A, not LB.
   - `KeyChord.IsPad`; pad chords use `KeyMods.PadLB`, `PadRB`, `PadLT`, `PadRT` and never mix with Ctrl, Shift or Alt

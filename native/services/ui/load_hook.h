@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // kiln.ui's hook on LoadLibraryExW. ui.cpp installs it when vulkan-1.dll is not loaded yet: the overlay's Vulkan hooks
-// and the gamepad hook are made after the load that brings their library. The code is in a header so that
+// and the gamepad hook are made after the load that brings their library (the gamepad hook only once the game has
+// started: xinput_order.h). The code is in a header so that
 // tests/load_hook/harness.cpp runs the same lines in a Windows process (tests/test-load-hook-wine.sh).
 //
 // The original is called without the hook's mutex. SafetyHookInline::call() holds that mutex for the whole original

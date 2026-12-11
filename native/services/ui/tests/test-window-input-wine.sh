@@ -14,3 +14,6 @@ export WAYLAND_DISPLAY=kiln-no-display
 mkdir -p "$WINEPREFIX"
 [[ -f $WINEPREFIX/system.reg ]] || wine wineboot -i >/dev/null 2>&1
 wine "$KILN_OUT/cmake/bin/ui-window-input-test.exe" | tr -d '\r'
+# greeneye-pad-freeze: Kiln's XInput hook over one a Greeneye mod made during Kiln's start (a fresh process: the hooks
+# are made once per process)
+wine "$KILN_OUT/cmake/bin/ui-window-input-test.exe" pad-order | tr -d '\r'

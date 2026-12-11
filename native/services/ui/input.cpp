@@ -29,6 +29,7 @@
 //    taps B when its key T goes down). The game and the key subscribers get them as before.
 #include <windows.h>
 #include <windowsx.h>
+#include <intrin.h>
 
 #include <algorithm>
 #include <atomic>
@@ -60,6 +61,7 @@
 #include "../../core/src/owners_internal.h"
 #include "raw_input_source.h"
 #include "wndproc_chain.h"
+#include "xinput_order.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -1723,6 +1725,11 @@ struct XState {
 };
 constexpr size_t kXinputDlls = 3;  // xinput1_4, xinput1_3, xinput9_1_0 (input_hook_xinput)
 constexpr size_t kXinputExports = 2;  // XInputGetState by name, XInputGetStateEx at ordinal 100
+const wchar_t* const kXinputDllNames[kXinputDlls] = {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"};
+const char* const kXinputDllNamesA[kXinputDlls] = {"xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll"};
+const char* const kXinputExportNames[kXinputExports] = {"XInputGetState", "XInputGetStateEx (ordinal 100)"};
+kui::xorder::ArmGate g_xinput_arm;  // hooked only once the game has started (xinput_order.h)
+kui::xorder::Once g_xinput_once;    // kiln.log's one-time pad poll notes (xinput_poll)
 SafetyHookInline g_xinput_hooks[kXinputDlls][kXinputExports];  // made once each (input_hook_xinput), never replaced
 thread_local int t_xinput_depth = 0;  // inside a hooked poll on this thread: one export that calls the other is one poll
 std::mutex g_pad_mu;
@@ -1867,14 +1874,99 @@ uint32_t pad_presses(DWORD user, const PadState& pad, bool captured, bool* b_kep
     return kept;
 }
 
+// ---- what kiln.log says about the XInput hooks (greeneye-pad-freeze; xinput_order.h) ----
+// "<module>+0x<offset>", or "memory of no module at 0x..." (a hook's stub or thunk).
+void where_text(uintptr_t a, char* out, size_t n) {
+    HMODULE mod = nullptr;
+    wchar_t path[1024];
+    if (a && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<LPCWSTR>(a), &mod) && mod) {
+        const DWORD len = GetModuleFileNameW(mod, path, 1024);
+        const wchar_t* name = path;
+        for (DWORD i = 0; i < len && i < 1024; ++i)
+            if (path[i] == L'\\' || path[i] == L'/') name = path + i + 1;
+        char narrow[96] = "";
+        // a name too long for the buffer is left out whole ("a module"), never written in part
+        if (!len || len >= 1024 || !WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, sizeof narrow, nullptr, nullptr))
+            narrow[0] = 0;
+        std::snprintf(out, n, "%s+0x%llx", narrow[0] ? narrow : "a module",
+                      static_cast<unsigned long long>(a - reinterpret_cast<uintptr_t>(mod)));
+        return;
+    }
+    std::snprintf(out, n, "memory of no module at 0x%llx", static_cast<unsigned long long>(a));
+}
+
+// Reads n bytes of committed, readable memory; false otherwise (never faults). The bytes may run on into the next region
+// (a short jump at the end of one): each region they touch must be committed and readable, and none a guard page.
+__declspec(noinline) void copy_code(void* out, const void* at, size_t n) { std::memcpy(out, at, n); }
+bool read_code(uintptr_t at, void* out, size_t n) {
+    if (!at || at + n < at) return false;
+    for (uintptr_t p = at; p < at + n;) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(reinterpret_cast<const void*>(p), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT ||
+            (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) || !mbi.RegionSize)
+            return false;
+        p = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+    }
+    __try {
+        copy_code(out, reinterpret_cast<const void*>(at), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// What a call of the export at fn runs into: "its own code", or the chain of hook jumps ("a jump: A -> B -> C").
+void entry_text(const void* fn, char* out, size_t n) {
+    uintptr_t hops[6] = {};
+    const size_t count = kui::xorder::walk(
+        reinterpret_cast<uintptr_t>(fn), [](uintptr_t a, uint8_t* b) { return read_code(a, b, 12); },
+        [](uintptr_t a, uint64_t* p) { return read_code(a, p, 8); }, hops, 6);
+    if (count <= 1) {
+        std::snprintf(out, n, "%s", count ? "its own code" : "unreadable");
+        return;
+    }
+    size_t used = static_cast<size_t>(std::snprintf(out, n, "a jump:"));
+    for (size_t i = 1; i < count && used < n; ++i) {
+        char w[160];
+        where_text(hops[i], w, sizeof w);
+        used += static_cast<size_t>(std::snprintf(out + used, n - used, "%s %s", i == 1 ? "" : " ->", w));
+    }
+}
+
+// One-time notes on the polls through Kiln's hook: the first of each export (who called it: the game, or a hook above
+// Kiln's), each controller's first answer as connected and its first button. They tell from one kiln.log whether the game's
+// polls reach Kiln's hook, from where, and whether the pad's input comes through it.
+void note_poll(size_t dll, size_t exp, const void* caller, DWORD user, DWORD r, const XState* st) {
+    const bool first_poll = g_xinput_once.first(static_cast<uint32_t>(dll * kXinputExports + exp));
+    const bool ok = r == ERROR_SUCCESS && st && user < 4;
+    const bool first_connected = ok && g_xinput_once.first(8 + user);
+    const bool pressed = ok && (st->pad.buttons || st->pad.lt >= kiln::ui::kTriggerThreshold || st->pad.rt >= kiln::ui::kTriggerThreshold);
+    const bool first_button = pressed && g_xinput_once.first(16 + user);
+    if (!first_poll && !first_connected && !first_button) return;
+    char from[160];
+    where_text(reinterpret_cast<uintptr_t>(caller), from, sizeof from);
+    if (first_poll)
+        logf(KILN_LOG_INFO, "ui: gamepad: first poll through Kiln's hook of %s %s: controller %lu, result %lu, called from %s",
+             kXinputDllNamesA[dll], kXinputExportNames[exp], static_cast<unsigned long>(user), static_cast<unsigned long>(r), from);
+    if (first_connected)
+        logf(KILN_LOG_INFO, "ui: gamepad: controller %lu answers connected (packet %lu, %s %s, called from %s)",
+             static_cast<unsigned long>(user), static_cast<unsigned long>(st->packet), kXinputDllNamesA[dll], kXinputExportNames[exp], from);
+    if (first_button)
+        logf(KILN_LOG_INFO, "ui: gamepad: controller %lu: first button through Kiln's hook (buttons 0x%04x, LT %u, RT %u, packet %lu, "
+             "called from %s)", static_cast<unsigned long>(user), static_cast<unsigned>(st->pad.buttons), static_cast<unsigned>(st->pad.lt),
+             static_cast<unsigned>(st->pad.rt), static_cast<unsigned long>(st->packet), from);
+}
+
 // One poll of the pad the game made through a hooked export (`hook`: its trampoline). XInputGetStateEx's state starts as
 // XInputGetState's (packet, then the 12-byte XINPUT_GAMEPAD with the Guide button as bit 0x0400, which the key presses
 // and ImGui leave alone); nothing past those 16 bytes is read or written.
-DWORD xinput_poll(SafetyHookInline& hook, DWORD user, XState* st) {
+DWORD xinput_poll(SafetyHookInline& hook, size_t dll, size_t exp, const void* caller, DWORD user, XState* st) {
     if (t_xinput_depth > 0) return hook.call<DWORD>(user, st);  // an export calling the other: the outer call counts
     ++t_xinput_depth;
     const DWORD r = hook.call<DWORD>(user, st);
     --t_xinput_depth;
+    note_poll(dll, exp, caller, user, r, st);
     if (user >= 4) return r;
     if (r != ERROR_SUCCESS || !st) {
         device_pad(user, nullptr);
@@ -1948,7 +2040,8 @@ DWORD xinput_poll(SafetyHookInline& hook, DWORD user, XState* st) {
 
 template <size_t Dll, size_t Export>
 DWORD WINAPI hk_xinput(DWORD user, XState* st) {
-    return xinput_poll(g_xinput_hooks[Dll][Export], user, st);
+    // the caller is whoever jumped into Kiln's hook: the game, or a hook above Kiln's (kiln.log's first-poll note)
+    return xinput_poll(g_xinput_hooks[Dll][Export], Dll, Export, _ReturnAddress(), user, st);
 }
 using XinputHookFn = DWORD(WINAPI*)(DWORD, XState*);
 constexpr XinputHookFn kXinputHooks[kXinputDlls][kXinputExports] = {
@@ -2056,32 +2149,34 @@ void input_hook_xinput() {
             return;
         }
         again.store(false);
-        static const wchar_t* const dlls[kXinputDlls] = {L"xinput1_4.dll", L"xinput1_3.dll", L"xinput9_1_0.dll"};
         bool all = true;
         for (size_t d = 0; d < kXinputDlls; ++d) {
             if (done[d]) continue;
-            HMODULE m = GetModuleHandleW(dlls[d]);
+            HMODULE m = GetModuleHandleW(kXinputDllNames[d]);
             if (!m) {
                 all = false;
                 continue;
             }
             bool failed = false;
-            char name[32];
-            std::snprintf(name, sizeof name, "%ls", dlls[d]);
+            const char* name = kXinputDllNamesA[d];
             for (size_t e = 0; e < kXinputExports; ++e) {
-                const char* what = e == 0 ? "XInputGetState" : "XInputGetStateEx (ordinal 100)";
+                const char* what = kXinputExportNames[e];
                 void* fn = reinterpret_cast<void*>(e == 0 ? GetProcAddress(m, "XInputGetState") : GetProcAddress(m, MAKEINTRESOURCEA(100)));
                 if (!fn || g_xinput_hooks[d][e].enabled()) continue;  // xinput9_1_0 has no ordinal 100: its XInputGetState is polled
                 bool seen = false;
                 for (const auto& row : targets)
                     for (void* t : row) seen = seen || t == fn;
                 if (seen) continue;
+                // what Kiln's hook goes over: the export's own code, or another module's hook jump (which then runs under
+                // Kiln's; kiln.log tells the order, greeneye-pad-freeze)
+                char over[512];
+                entry_text(fn, over, sizeof over);
                 // made disabled and switched on once in place: a poll from another thread never finds its slot empty
                 g_xinput_hooks[d][e] =
                     safetyhook::create_inline(fn, reinterpret_cast<void*>(kXinputHooks[d][e]), SafetyHookInline::StartDisabled);
                 const bool ok = g_xinput_hooks[d][e] && g_xinput_hooks[d][e].enable().has_value();
-                logf(ok ? KILN_LOG_INFO : KILN_LOG_WARN, "ui: gamepad: %s %s %s", name, what,
-                     ok ? "hooked (idle for the game while Kiln has the input)" : "could not be hooked");
+                logf(ok ? KILN_LOG_INFO : KILN_LOG_WARN, "ui: gamepad: %s %s %s; its entry held %s", name, what,
+                     ok ? "hooked (idle for the game while Kiln has the input)" : "could not be hooked", over);
                 if (!ok) {
                     failed = true;  // the next load tries again
                     continue;
@@ -2095,6 +2190,33 @@ void input_hook_xinput() {
         if (all) all_done.store(true);
         busy.clear();
     }
+}
+
+// After every library load (ui.cpp after_library_load): Kiln's XInput hook is made there only once the game has started
+// (input_xinput_game_ready). A library a module of the process loads during Kiln's start (a Greeneye mod's LoadLibraryW in
+// on_ready) is hooked later, over whatever that module's loader hooked meanwhile, as with Greeneye's own loader
+// (xinput_order.h, greeneye-pad-freeze).
+void input_xinput_after_load() {
+    if (g_xinput_arm.after_load()) input_hook_xinput();
+}
+
+// The game has started (its first swapchain, else its first UI screen; any thread, never under the loader lock): from now
+// on XInput is hooked, at once where a library is loaded already, else after the load that brings it. With the overlay's
+// drawing off Kiln makes no XInput hook, as before (after_library_load hooks only with it on). Every later call (a new
+// swapchain, a screen change) looks again, and only hooks a library none of the loads hooked: without the LoadLibraryExW
+// hook (vulkan-1.dll loaded before kiln.ui and no DLSS setting) that is the only way a library the game loads after its
+// start gets hooked. Cheap: a look at the three libraries, never a second hook of an export.
+void input_xinput_game_ready(const char* why) {
+    if (!overlay_drawing_on()) return;
+    if (!g_xinput_arm.arm()) {
+        input_hook_xinput();
+        return;
+    }
+    bool loaded = false;
+    for (const wchar_t* dll : kXinputDllNames) loaded = loaded || GetModuleHandleW(dll) != nullptr;
+    logf(KILN_LOG_INFO, "ui: gamepad: the game has started (%s): Kiln hooks XInput from now on (%s)", why,
+         loaded ? "a library is loaded already: now, over any hook made before" : "after the game loads it");
+    input_hook_xinput();
 }
 
 namespace {

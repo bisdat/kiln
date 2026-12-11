@@ -34,7 +34,8 @@ target_link_libraries(ui-addon-harness PRIVATE kiln-safetyhook kiln-imgui user32
 # message-only window under Wine (tests/test-window-input-wine.sh).
 add_executable(ui-window-input-test EXCLUDE_FROM_ALL tests/window_input/harness.cpp input.cpp input_own.cpp keys.cpp
     owner_retire.cpp)
-target_include_directories(ui-window-input-test PRIVATE . ${CMAKE_SOURCE_DIR}/core/abi ${CMAKE_SOURCE_DIR}/third_party)
+target_include_directories(ui-window-input-test PRIVATE . ${CMAKE_SOURCE_DIR}/core/abi ${CMAKE_SOURCE_DIR}/third_party
+    ${CMAKE_SOURCE_DIR}/plugins/greeneye/include)
 target_link_libraries(ui-window-input-test PRIVATE kiln-safetyhook kiln-imgui user32 imm32 dwmapi gdi32)
 # Its stand-in xinput1_4.dll next to it (XInputGetStateEx at ordinal 100, as Windows' and Wine's): the XInput hooks.
 add_library(ui-xinput-fake SHARED EXCLUDE_FROM_ALL tests/window_input/xinput_fake.cpp tests/window_input/xinput_fake.def)

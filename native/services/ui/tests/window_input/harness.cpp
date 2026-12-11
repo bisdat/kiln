@@ -55,6 +55,8 @@
 #include "backends/imgui_impl_win32.h"
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "safetyhook.hpp"
+#include <greeneye/jumppatch.h>
 
 // ---- what input.cpp needs from ui.cpp ----
 namespace kui {
@@ -2896,6 +2898,127 @@ void pad_wine_builtin_xinput() {
           "pad (Wine's xinput1_3): both answer through the hooks (controller 3 not connected: %lu, %lu)", r_ex, r_name);
 }
 
+// greeneye-pad-freeze (ewabsgm 12-10, Kiln 32.35: a Steam Controller 2 through Steam Input froze on the main menu with
+// Greeneye mods that Kiln hosts; Greeneye's own dbgcore.dll loader worked). A Greeneye mod loads xinput1_4 itself in
+// Kiln's on_ready (The Worst Map Mod, Radiance: LoadLibraryW, then host->hook on XInputGetState and ordinal 100), before
+// the game has a window. Kiln's hook used to go in right after that load, and the mod's hook then chained onto Kiln's jump
+// (kiln-greeneye hot.cpp: jumppatch Rel32), so Kiln's sat under the mod and the mod's own pad reads went through it. In
+// both set-ups that worked, Kiln's hook is the outermost (Greeneye's own loader hooks at the exe's entry point, before
+// Kiln's start; Kiln alone hooks after the game's own load). Run in a fresh process ("pad-order"), as during Kiln's start:
+// the mod's load (the load hook runs after it), the mod's hook (as kiln-greeneye makes it: onto a jump already there, else
+// its own), then the game's start (its first swapchain). Kiln's hook must then be over the mod's: with Kiln's menu open the
+// game reads an idle pad while the mod, under Kiln, reads it as it is, and a mod's own read is not a poll of the game's to
+// Kiln (its B is no Escape). A library the game loads after its start is hooked at that load, as before.
+XPollFn g_mod_next = nullptr;      // what the mod's hook calls on (its trampoline, or the jump's previous destination)
+volatile int g_mod_saw = -1;       // the buttons the mod's hook read from below it
+DWORD WINAPI mod_xinput(DWORD user, XPad* st) {
+    const DWORD r = g_mod_next(user, st);
+    if (r == ERROR_SUCCESS && st && user == 0) g_mod_saw = st->buttons;
+    return r;
+}
+void pad_hook_order() {
+    // 1. a Greeneye mod's LoadLibraryW during Kiln's start; Kiln's load hook runs after it (ui.cpp after_library_load)
+    HMODULE m = LoadLibraryW(L"xinput1_4.dll");
+    auto set = m ? reinterpret_cast<void(WINAPI*)(WORD)>(GetProcAddress(m, "KilnFakeXInputSet")) : nullptr;
+    auto* ex = m ? reinterpret_cast<uint8_t*>(GetProcAddress(m, MAKEINTRESOURCEA(100))) : nullptr;
+    check(m && set && ex, "pad order: this exe's xinput1_4.dll is the test's (WINEDLLOVERRIDES xinput1_4=n)");
+    if (!m || !set || !ex) return;
+    kui::input_xinput_after_load();
+    check(jumppatch::KindOf(ex) == jumppatch::None,
+          "pad order: during Kiln's start (before the game's first swapchain) the load hook leaves XInput alone (entry byte 0x%02x)", ex[0]);
+    // with the overlay's drawing off (KILN_UI_OVERLAY=0, the overlay guard) Kiln makes no XInput hook at the game's start
+    // either (after_library_load makes none with it off): the game's first UI screen leaves XInput alone and arms nothing
+    kui::g_overlay_mode = kui::OverlayMode::drawing_off;
+    kui::input_xinput_game_ready("test: the first UI screen, drawing off");
+    kui::g_overlay_mode = kui::OverlayMode::on;
+    check(jumppatch::KindOf(ex) == jumppatch::None,
+          "pad order: drawing off: the game's start makes no XInput hook (entry byte 0x%02x)", ex[0]);
+    // 2. the mod's hook, as kiln-greeneye makes it at a place outside the exe: onto the jump found there (Rel32: a stub
+    //    near it; the jump's old destination is the mod's "next"), else a hook of its own
+    static SafetyHookInline own;
+    if (jumppatch::KindOf(ex) != jumppatch::None) {
+        g_mod_next = reinterpret_cast<XPollFn>(jumppatch::Chain(ex, reinterpret_cast<void*>(&mod_xinput)));
+    } else {
+        own = safetyhook::create_inline(ex, reinterpret_cast<void*>(&mod_xinput));
+        g_mod_next = own ? own.original<XPollFn>() : nullptr;
+    }
+    check(g_mod_next != nullptr, "pad order: the mod's hook of ordinal 100 is made");
+    if (!g_mod_next) return;
+    // 3. the game's start: Kiln hooks what is loaded, over the mod's hook
+    kui::input_xinput_game_ready("test: the game's first swapchain");
+    check(jumppatch::KindOf(ex) != jumppatch::None, "pad order: after the game's start Kiln's hook is at the entry");
+    const auto game = reinterpret_cast<XPollFn>(ex);  // the game polls through the entry
+    auto poll = [](XPollFn fn) {
+        XPad p{};
+        return fn(0, &p) == ERROR_SUCCESS ? static_cast<int>(p.buttons) : -1;
+    };
+    constexpr WORD kA = 0x1000, kB = 0x2000;
+    kui::g_menu_open = false;
+    set(kA);
+    g_mod_saw = -1;
+    const int play_read = poll(game), play_mod = g_mod_saw;
+    check(play_read == kA && play_mod == kA, "pad order: in play the game and the mod both read A (game 0x%x, mod 0x%x)",
+          play_read, play_mod);
+    set(0);
+    poll(game);
+    kui::g_menu_open = true;  // Kiln has the input
+    set(kA);
+    g_mod_saw = -1;
+    const int game_read = poll(game);
+    const int mod_read = g_mod_saw;
+    check(game_read == 0, "pad order: menu open: the game reads an idle pad (read 0x%x)", game_read);
+    check(mod_read == kA,
+          "pad order: menu open: the mod's hook, made during Kiln's start, lies under Kiln's and reads the pad as it is "
+          "(read 0x%x, idle 0 means Kiln's hook is under the mod's)", mod_read);
+    set(0);
+    poll(game);
+    set(kB);
+    size_t before = kui::g_kiln_keys.size();
+    XPad own_read{};
+    const DWORD r = g_mod_next(0, &own_read);  // the mod's own read (Radiance's and The Worst Map Mod's PadReadFn)
+    const size_t own_escapes = escapes(before);
+    check(r == ERROR_SUCCESS && own_read.buttons == kB && own_escapes == 0,
+          "pad order: a mod's own read of B is not a poll of the game's: it reads B, Kiln makes no Escape of it (buttons 0x%x, "
+          "Escapes %zu)", own_read.buttons, own_escapes);
+    before = kui::g_kiln_keys.size();
+    const int b_read = poll(game);
+    const size_t b_escapes = escapes(before);
+    check(b_read == 0 && b_escapes == 1, "pad order: the game's poll of the same B: idle to the game, one Escape (read 0x%x, %zu)",
+          b_read, b_escapes);
+    set(0);
+    poll(game);
+    kui::g_menu_open = false;
+    // 4. after the game's start, a library loaded where no load hook saw it (vulkan-1.dll loaded before kiln.ui and no
+    //    DLSS setting: no LoadLibraryExW hook) is hooked at the game's next swapchain or screen change
+    HMODULE m13 = LoadLibraryW(L"xinput1_3.dll");  // Wine's builtin (not overridden)
+    const auto* ex13 = m13 ? reinterpret_cast<const uint8_t*>(GetProcAddress(m13, MAKEINTRESOURCEA(100))) : nullptr;
+    const auto* name13 = m13 ? reinterpret_cast<const uint8_t*>(GetProcAddress(m13, "XInputGetState")) : nullptr;
+    check(ex13 && name13 && jumppatch::KindOf(ex13) == jumppatch::None && jumppatch::KindOf(name13) == jumppatch::None,
+          "pad order: Wine's xinput1_3 loads unhooked");
+    if (!ex13 || !name13) return;
+    kui::input_xinput_game_ready("test: a later screen");
+    check(jumppatch::KindOf(ex13) != jumppatch::None && jumppatch::KindOf(name13) != jumppatch::None,
+          "pad order: a library no load hooked is hooked at the game's next screen (entry bytes 0x%02x, 0x%02x)", ex13[0], name13[0]);
+    // the hook over the mod's stays the one made at the start: a later look never hooks an export twice
+    const uint8_t entry_now = ex[0];
+    kui::input_xinput_game_ready("test: another screen");
+    XPad again{};
+    set(kA);
+    g_mod_saw = -1;
+    const DWORD ra = reinterpret_cast<XPollFn>(ex)(0, &again);
+    check(ex[0] == entry_now && ra == ERROR_SUCCESS && again.buttons == kA && g_mod_saw == kA,
+          "pad order: a later screen leaves the hooks as they are (game 0x%x, mod 0x%x)", again.buttons, g_mod_saw);
+    set(0);
+    // 5. after the game's start, a library loaded later (the game's own load of XInput) is hooked at that load
+    HMODULE m9 = LoadLibraryW(L"xinput9_1_0.dll");  // Wine's builtin (not overridden)
+    const auto* name9 = m9 ? reinterpret_cast<const uint8_t*>(GetProcAddress(m9, "XInputGetState")) : nullptr;
+    check(name9 && name9 != name13 && jumppatch::KindOf(name9) == jumppatch::None,
+          "pad order: Wine's xinput9_1_0 loads unhooked, its own XInputGetState (not xinput1_3's)");
+    if (!name9 || name9 == name13) return;
+    kui::input_xinput_after_load();
+    check(jumppatch::KindOf(name9) != jumppatch::None, "pad order: after the game's start the load hook hooks a library at its load");
+}
+
 // With raw keyboard input seen, a key whose first raw record never came (Proton): its WM_KEYDOWN reaches the game, then the
 // raw record of its auto-repeat is a new press to Kiln, which an owner takes. The game saw the key go down, so it must get
 // the WM_KEYUP too (the stuck-press guard: the claim is leaked), and the owner hears the release marked leaked (review 31.13).
@@ -3051,6 +3174,12 @@ int main(int argc, char** argv) {
     const RAWINPUTDEVICE keyboard{1, 6, 0, nullptr};
     check(RegisterRawInputDevices(&keyboard, 1, sizeof keyboard), "raw keyboard registered");
 
+    if (argc == 2 && std::strcmp(argv[1], "pad-order") == 0) {
+        pad_hook_order();
+        DestroyWindow(g_win);
+        std::printf("pad_order: %d checks, %d failed\n", g_checks, g_fails);
+        return g_fails ? 1 : 0;
+    }
     if (argc == 2 && std::strcmp(argv[1], "pad-back") == 0) {
         synthetic_escape();
         pad_back_in_menu();
