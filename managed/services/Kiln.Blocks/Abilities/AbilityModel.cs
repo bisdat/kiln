@@ -13,7 +13,8 @@ public abstract record PlacedDelivery : IDeliveryBlock
 {
     /// <summary>On a spell, what shows in the hand.</summary>
     public ProjectileLook Look { get; init; } = ProjectileLook.IceBolt;
-    /// <summary>A VFX where it happens, facing where it goes. Its size is the VFX's own.</summary>
+    /// <summary>A VFX where it happens, facing where it goes. A zone's or an around's game VFX with a <c>radius</c> parameter draws at the delivery's radius unless its parameters
+    /// say otherwise (since 0.2.0-dev.32.37); <see cref="VfxRef.Size"/>, <see cref="VfxRef.Tint"/> and <see cref="VfxRef.Parameters"/> set the rest.</summary>
     [ClientsModWhen(VfxRef.OwnName)]
     public VfxRef? Vfx { get; init; }
     /// <summary>Game fields this block does not cover, set on the template it is placed as. It wins over what the block sets.</summary>

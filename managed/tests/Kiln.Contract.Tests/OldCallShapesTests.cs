@@ -130,6 +130,9 @@ public sealed class OldCallShapesTests
         // ambiguous already; the two of dev.29 take a second argument, DefinitionRegistrationOptions (chapter 17 I1: result-
         // bearing overloads with an options argument), so no one-argument call can meet them
         ["Kiln.GameDataRegistry.Define"] = "the two result-bearing overloads of dev.29 (chapter 17 I1)",
+        // four overloads in dev.26 (float, Vector3, Color, int): `var s = p.Set;` was ambiguous already; the four of 0.2.0-dev.32.37 take bool,
+        // Vector2, Vector4 and Quaternion, which none of the old argument types converts to (K12: the types of the game's VFX parameters)
+        ["Kiln.VfxParams.Set"] = "the bool, Vector2, Vector4 and Quaternion overloads of 0.2.0-dev.32.37 (K12)",
     };
 
     [Theory]

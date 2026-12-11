@@ -229,7 +229,8 @@ internal static partial class Compiler
         if (s.Seconds < 0) throw new BlockError(ctx.Block, "seconds", $"{s.Seconds} is less than 0");
         var key = s.Was ?? name;
         var guid = BlockIds.Derive(ctx.Mod.Id, "buff", key);
-        var (program, blob, listing) = EffectEmitter.StatusProgram(ctx, $"{key}.status", s);
+        var (controlled, signal) = StatusControlsOf(ctx, low, key, name, s);
+        var (program, blob, listing) = EffectEmitter.StatusProgram(ctx, $"{key}.status", controlled, signal);
         low.Program(program, $"{key}.status", blob, listing);
         var game = $"{ctx.Mod.Id}.{name}";
         if (s.Icon is { } png && png.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
@@ -366,6 +367,41 @@ internal static partial class Compiler
         foreach (var (k, v) in add) into[k] = v?.DeepClone();
     }
 
+    /// <summary>A status's shield and controls (since 0.2.0-dev.32.37): a root is <c>move-speed: -1</c> in what it modifies (a stun roots too: a player has no hold
+    /// yet); a shield or a stun has its program signal Kiln when it starts and ends (<see cref="StatusControls"/>), and a shield's OnAbsorb is a program of its own.</summary>
+    private static (StatusBlock Status, uint? Signal) StatusControlsOf(BlockContext ctx, Lowered low, string key, string name, StatusBlock s)
+    {
+        if (!Enum.IsDefined(s.Controls)) throw new BlockError(ctx.Block, "controls", $"{s.Controls} is not a control: none, root or stun");
+        var status = s;
+        if (s.Controls != StatusControl.None)
+        {
+            if (s.Modifies.ContainsKey(Stat.MoveSpeed))
+                throw new BlockError(ctx.Block, "controls", $"{s.Controls.ToString().ToLowerInvariant()} sets move-speed to -1 itself: leave move-speed out of modifies");
+            status = s with { Modifies = new Dictionary<Stat, double>(s.Modifies) { [Stat.MoveSpeed] = -1 } };
+        }
+        if (s.Absorbs == null && s.Controls != StatusControl.Stun) return (status, null);
+        Guid? onAbsorb = null;
+        DamageType[]? types = null;
+        if (s.Absorbs is { } a)
+        {
+            if (a.Amount < 1) throw new BlockError(ctx.Block, "absorbs.amount", $"{a.Amount} must be 1 or more: the health points it takes");
+            if (a.Types is { Count: 0 }) throw new BlockError(ctx.Block, "absorbs.types", "an empty list takes nothing: leave types out for every type, or name them");
+            foreach (var t in a.Types ?? [])
+                if (!Enum.IsDefined(t)) throw new BlockError(ctx.Block, "absorbs.types", $"{t} is not a damage type");
+            types = a.Types?.Distinct().ToArray();
+            if (a.OnAbsorb is { Count: > 0 } effects)
+            {
+                var (g, blob, listing) = EffectEmitter.TargetProgram(ctx, $"{key}.absorb", effects, "absorbs.onAbsorb");
+                low.Program(g, $"{key}.absorb", blob, listing);
+                onAbsorb = g;
+            }
+        }
+        var tag = StatusControls.TagOf(ctx.Mod.Id, key);
+        var spec = new StatusControls.Spec(ctx.Mod.Id, name, s.Absorbs?.Amount, types, onAbsorb, s.Controls == StatusControl.Stun);
+        low.AfterCommit(() => StatusControls.Add(tag, spec));
+        return (status, tag);
+    }
+
     // A status's VFX are the buff's own lists, which clients play from the buff they get from the server. Lists are rules, as a tooltip's rows are.
     private static void StatusVfx(BlockContext ctx, Lowered low, string game, StatusBlock s)
     {
@@ -458,16 +494,21 @@ internal sealed class Lowered(ModBlocks mod)
     }
 
     /// <summary>A template a VFX rides on, shared by every block of the mod that plays it: it is listed for each, and defined once.</summary>
-    public void Carrier(Guid guid, string name, string baseName, JsonObject fields)
+    public void Carrier(Guid guid, string name, string baseName, JsonObject fields, IReadOnlyList<string>? addComponents = null)
     {
         if (!mod.Carriers.Contains(guid) && _carriers.Add(guid))
         {
-            Clone("templates", guid, name, baseName, fields);
+            Clone("templates", guid, name, baseName, fields, addComponents: addComponents);
             AfterCommit(() => mod.Carriers.Add(guid));
             return;
         }
-        Arr("templates").Add(new JsonObject { ["guid"] = guid.ToString(), ["name"] = name, ["base"] = baseName, ["fields"] = fields.DeepClone() });
+        var again = new JsonObject { ["guid"] = guid.ToString(), ["name"] = name, ["base"] = baseName, ["fields"] = fields.DeepClone() };
+        if (addComponents is { Count: > 0 }) again["addComponents"] = new JsonArray(addComponents.Select(c => (JsonNode)JsonValue.Create(c)).ToArray());
+        Arr("templates").Add(again);
     }
+
+    /// <summary>The game VFX names waiting for their GUID, with the rules each fills (for tests).</summary>
+    internal IReadOnlyList<(VfxLate Late, JsonObject Rules)> VfxLates => _vfxLates.Select(x => (x.Late, x.Rules)).ToList();
 
     /// <summary>A game VFX's name: <paramref name="fill"/> writes what it stands for into this entry's rules once the running game can answer.</summary>
     public void Late(VfxTarget v, string section, string entry, Action<JsonObject, VfxResolved> fill)

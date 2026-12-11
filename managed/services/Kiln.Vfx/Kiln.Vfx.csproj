@@ -11,6 +11,10 @@
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <!-- The game VFX parameter catalog (tools/kfc/kfc/vfxparams.py): a dedicated server has no VFX resources to read it from. -->
+    <EmbeddedResource Include="Data/game-vfx-params.tsv" LogicalName="Kiln.Vfx.game-vfx-params.tsv" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Kiln.Blocks defines VfxBlocks through the service's table. -->
     <InternalsVisibleTo Include="Kiln.Blocks" />
     <!-- Kiln.Sdk's bake (managed/Kiln.Sdk/bake) takes the VFX and materials a mod's code defines at build: VfxBake.cs. -->
@@ -24,5 +28,7 @@
     <ProjectReference Include="../Kiln.Network/Kiln.Network.csproj" Private="false" />
     <ProjectReference Include="../Kiln.World/Kiln.World.csproj" Private="false" />
     <ProjectReference Include="../Kiln.Ui/Kiln.Ui.csproj" Private="false" />
+    <!-- Templates' parameter blocks (Vfx.SetParameters on a GameDataEntry, GameDataClone.WithVfxParameters). -->
+    <ProjectReference Include="../Kiln.Content/Kiln.Content.csproj" Private="false" />
   </ItemGroup>
 </Project>

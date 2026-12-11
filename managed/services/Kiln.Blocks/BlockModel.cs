@@ -108,7 +108,8 @@ public sealed record AreaBlock
     public AreaAffects Affects { get; init; } = AreaAffects.Enemies;
     /// <summary>What each one in the area gets.</summary>
     public required IReadOnlyList<EffectRef> Effects { get; init; }
-    /// <summary>A VFX where the area is, once. Its size is the VFX's own: it does not follow <see cref="Radius"/>.</summary>
+    /// <summary>A VFX where the area is, once. A game VFX with a <c>radius</c> parameter draws at <see cref="Radius"/> unless its parameters say otherwise (since 0.2.0-dev.32.37);
+    /// <see cref="VfxRef.Size"/> and <see cref="VfxRef.Tint"/> change any VFX that has a size or a colour.</summary>
     [ClientsModWhen(VfxRef.OwnName)]
     public VfxRef? Vfx { get; init; }
 }
@@ -144,6 +145,14 @@ public enum Flinch
     Medium = 3,
     /// <summary>A heavy flinch.</summary>
     Heavy = 4,
+    /// <summary>The stagger of a boss's hit. Since 0.2.0-dev.32.37.</summary>
+    Boss = 5,
+    /// <summary>A long stun: the game's own stun of a creature (its stunned state). With no damage it stuns and hurts nothing. Since 0.2.0-dev.32.37.</summary>
+    LongStun = 6,
+    /// <summary>The stun of a trap. Since 0.2.0-dev.32.37.</summary>
+    TrapStun = 7,
+    /// <summary>The target is thrown into the air. Since 0.2.0-dev.32.37.</summary>
+    ThrowIntoAir = 9,
 }
 
 /// <summary>How far a hit pushes its target: the game's push-back strength, by its number. The two <c>Pull</c> values pull the target instead.</summary>
@@ -282,6 +291,40 @@ public sealed record StatusBlock : IBlock, ITweakable
 
     /// <summary>The name this block had before a rename. Ids come from the oldest name, so saves keep it.</summary>
     public string? Was { get; init; }
+
+    /// <summary>A shield: damage whoever has it takes is taken from this pool first, until it is used up or the status ends. Since 0.2.0-dev.32.37.</summary>
+    public AbsorbBlock? Absorbs { get; init; }
+
+    /// <summary>What it stops whoever has it doing: <see cref="StatusControl.Root"/> (no moving) or <see cref="StatusControl.Stun"/> (a creature stands and does
+    /// nothing; a player is rooted). Since 0.2.0-dev.32.37.</summary>
+    public StatusControl Controls { get; init; } = StatusControl.None;
+}
+
+/// <summary>An absorb shield (temporary health) on a status: <c>Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }</c>, in JSON
+/// <c>"absorbs": { "amount": 50, "types": ["fire"], "onAbsorb": [ { "damage": { "fire": 5 } } ] }</c>. Kiln keeps the pool on the server, per holder and status,
+/// and takes each hit's damage from it first (Kiln.Combat's <c>EntityHurtEvent</c>: the damage after armour and resistances). Since 0.2.0-dev.32.37.</summary>
+public sealed record AbsorbBlock
+{
+    /// <summary>The health points it absorbs in all, 1 or more.</summary>
+    public required int Amount { get; init; }
+
+    /// <summary>The damage it absorbs: null, every type; else only the share of a hit of these types (the game's own split of the hit). <c>fog</c> is the shroud.</summary>
+    public IReadOnlyList<DamageType>? Types { get; init; }
+
+    /// <summary>Runs on whoever dealt a hit the shield absorbed part of: a thorns, a hit back. The holder is its caster.</summary>
+    public IReadOnlyList<EffectRef>? OnAbsorb { get; init; }
+}
+
+/// <summary>What a status stops its holder doing (<see cref="StatusBlock.Controls"/>). Since 0.2.0-dev.32.37.</summary>
+public enum StatusControl
+{
+    /// <summary>Nothing.</summary>
+    None = 0,
+    /// <summary>No moving: the holder's movement speed goes down by all of it (<c>move-speed: -1</c>). It can still turn, attack and cast.</summary>
+    Root = 1,
+    /// <summary>A creature stands and does nothing while it lasts: its AI is held off through Kiln.CreatureControl (a hold starts once its current action has
+    /// ended), after the game's long stun as it starts. A player is rooted (the game has no hold for a player's input yet).</summary>
+    Stun = 2,
 }
 
 /// <summary>Whether a status is a buff or a debuff.</summary>

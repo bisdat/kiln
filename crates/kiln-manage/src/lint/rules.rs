@@ -2755,12 +2755,16 @@ fn rarity_rolls_crafted(out: &mut Out, m: &LMod, files: &[&LFile]) {
     }
 }
 
+/// The play settings every VFX block takes (`VfxParameterBlock.Names` in Kiln.Blocks).
+const KILN_VFX_PARAMETERS: [&str; 5] = ["color", "size", "speed", "brightness", "count"];
+
 /// One `vfx` field of a blocks file: "burst", "other-mod:burst", "game:<name>", a GUID, or { "name": ..., "parameters": ... }.
 struct VfxUse<'a> {
     name: &'a str,
     span: Span,
     parameters: Option<&'a Node>,
-    /// The field can't set parameters: only an effect's does, because anything else starts the VFX from data a server can't lay out.
+    /// The field can't set parameters: since 0.2.0-dev.32.37 every route lays a VFX's block out (Kiln ships the game's layouts), but an item's look
+    /// takes no parameter component.
     fixed_route: Option<&'static str>,
 }
 
@@ -2777,32 +2781,25 @@ impl VfxUse<'_> {
 
 /// Every `vfx` field below a blocks file's root, leaving out the root's own `vfx` section of definitions.
 fn vfx_uses(root: &Node) -> Vec<VfxUse<'_>> {
-    fn route(key: &str, holder: &Node) -> Option<&'static str> {
-        match key {
-            "cast" => Some("a spell's cast"),
-            "delivery" | "projectile" => Some("a projectile"),
-            "visual" => Some("a look"),
-            _ if holder.str_of("type") == Some("projectile") => Some("a projectile"),
-            // a status has a name and its seconds, and an effect never does
-            _ if holder.str_of("name").is_some() && holder.get("seconds").is_some() => Some("a status"),
-            _ => None,
-        }
+    // an item's look (a prop's visual takes them: its template gets the parameter components)
+    fn route(key: &str, section: &str) -> Option<&'static str> {
+        (key == "visual" && section != "props").then_some("an item's look")
     }
-    fn go<'a>(n: &'a Node, key: &str, out: &mut Vec<VfxUse<'a>>) {
+    fn go<'a>(n: &'a Node, key: &str, section: &str, out: &mut Vec<VfxUse<'a>>) {
         if let Some(o) = n.as_object() {
             for mm in o {
                 if mm.key == "vfx" {
                     let name = mm.value.as_str().map(|t| (t, mm.value.span)).or_else(|| mm.value.get("name").and_then(|x| x.as_str().map(|t| (t, x.span))));
                     if let Some((name, span)) = name {
-                        out.push(VfxUse { name, span, parameters: mm.value.get("parameters"), fixed_route: route(key, n) });
+                        out.push(VfxUse { name, span, parameters: mm.value.get("parameters"), fixed_route: route(key, section) });
                     }
                     continue;
                 }
-                go(&mm.value, &mm.key, out);
+                go(&mm.value, &mm.key, section, out);
             }
         } else if let Some(a) = n.as_array() {
             for x in a {
-                go(x, key, out);
+                go(x, key, section, out);
             }
         }
     }
@@ -2810,7 +2807,7 @@ fn vfx_uses(root: &Node) -> Vec<VfxUse<'_>> {
     for mm in root.as_object().into_iter().flatten().filter(|m| m.key != "vfx") {
         // a section's blocks: the key is the block's name, which says nothing about what it is
         for b in mm.value.as_object().into_iter().flatten() {
-            go(&b.value, if mm.key == "looks" { "visual" } else { "" }, &mut out);
+            go(&b.value, if mm.key == "looks" { "visual" } else { "" }, &mm.key, &mut out);
         }
     }
     out
@@ -3065,9 +3062,14 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
         for u in vfx_uses(root) {
             if let Some(p) = u.parameters {
                 if let Some(route) = u.fixed_route {
-                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, p.span, &format!("{route} cannot set a VFX's parameters: the game's data takes a block laid out by the VFX, which only clients have (Kiln.Blocks refuses it). Put the VFX on an effect, or leave them out")).severity(Severity::Error));
+                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, p.span, &format!("{route} cannot set a VFX's parameters: its template takes no parameter component (Kiln.Blocks refuses it). Put the VFX on an effect, a cast, a status, a delivery, a projectile or a prop, or leave them out")).severity(Severity::Error));
                 } else if !u.is_game() {
-                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, p.span, &format!("\"{}\" is a VFX block, which has no named parameters yet (Kiln.Blocks refuses it). Only a game VFX takes them", u.name)).severity(Severity::Error));
+                    // a VFX block (a mod's own) takes Kiln's five play settings
+                    for mm in p.as_object().into_iter().flatten() {
+                        if !KILN_VFX_PARAMETERS.contains(&mm.key.as_str()) {
+                            out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, mm.key_span, &format!("\"{}\" is a VFX block, which has no parameter \"{}\" (Kiln.Blocks refuses it); it has {}", u.name, mm.key, KILN_VFX_PARAMETERS.join(", "))).severity(Severity::Error));
+                        }
+                    }
                 }
             }
             if !u.is_game() {
@@ -3113,7 +3115,7 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
                     let known: Vec<&str> = info.params.iter().filter_map(|p| p.name.as_deref()).collect();
                     let unnamed = info.params.len() - known.len();
                     let mut d = Diagnostic::new(&f.display, codes::VFX_PARAMETER, mm.key_span, &format!(
-                        "{} has no parameter \"{}\", and the game ignores what it doesn't have; it has {}{}", info.name, mm.key,
+                        "{} has no parameter \"{}\", and Kiln refuses the block when it loads; it has {}{}", info.name, mm.key,
                         if known.is_empty() { "no named ones".to_string() } else { known.join(", ") },
                         if unnamed > 0 { format!(" and {unnamed} without a known name") } else { String::new() }
                     ));
@@ -3121,22 +3123,24 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
                         d.message.push_str(&format!("; did you mean \"{b}\"?"));
                         d.fixes.push(Fix::new(&format!("Rename to \"{b}\""), vec![TextEdit::new(&f.display, mm.key_span, &quote(b))]));
                     }
-                    out.push(d);
+                    out.push(d.severity(Severity::Error));
                     continue;
                 };
                 let Some(given) = vfx_value_type(&mm.value) else { continue };
-                if given != param.ty {
-                    let settable = matches!(param.ty.as_str(), "float" | "int" | "float3" | "color");
+                // Kiln fits a whole number to an unsigned, a true-or-false (0 or 1) or a float parameter (VfxLayout.Apply)
+                let fits = given == param.ty || (given == "int" && matches!(param.ty.as_str(), "uint" | "bool" | "float"));
+                if !fits {
+                    let settable = matches!(param.ty.as_str(), "float" | "int" | "uint" | "bool" | "float3" | "color");
                     let how = match param.ty.as_str() {
                         "float" => "a number",
-                        "int" => "{\"int\": n}",
+                        "int" | "uint" | "bool" => "{\"int\": n}",
                         "float3" => "[x, y, z]",
                         "color" => "\"#rrggbb\"",
                         _ => "",
                     };
                     let note = if settable { format!("write it as {how}") } else { format!("a block can't set {}", param.ty) };
                     let article = |t: &str| if t.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
-                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, mm.value.span, &format!("\"{}\" of {} is {} {}, and this is {} {given}: the game ignores it; {note}", mm.key, info.name, article(&param.ty), param.ty, article(given))));
+                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, mm.value.span, &format!("\"{}\" of {} is {} {}, and this is {} {given}: Kiln refuses it when the block loads; {note}", mm.key, info.name, article(&param.ty), param.ty, article(given))).severity(Severity::Error));
                 }
             }
         }

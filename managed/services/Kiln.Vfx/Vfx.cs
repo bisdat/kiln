@@ -54,8 +54,14 @@ public readonly record struct VfxId
         return Named(mod.Info.Id, name);
     }
 
-    /// <summary>A VFX of the mod <paramref name="modId"/>, whether or not that mod is here. Unknown to the game means it is ignored.</summary>
-    public static VfxId Named(string modId, string name) => new(Derive(modId, "vfx", name));
+    /// <summary>A VFX of the mod <paramref name="modId"/>, whether or not that mod is here. Unknown to the game means it is ignored.
+    /// Since 0.2.0-dev.32.37 the id is also known as a Kiln VFX: <see cref="Vfx.Layout"/> answers its parameters.</summary>
+    public static VfxId Named(string modId, string name)
+    {
+        var g = Derive(modId, "vfx", name);
+        VfxLayouts.NoteKiln(g, modId, name);
+        return new(g);
+    }
 
     /// <summary>The game name given to <see cref="Game"/>, or the GUID's text.</summary>
     public override string ToString() => _game ?? _guid.ToString();
@@ -179,7 +185,9 @@ public enum Slot : byte
 public readonly record struct Offset(Vector3 Local = default, Vector3 World = default, Quaternion? Rotation = null);
 
 /// <summary>Named parameters of an effect, set when it starts. A name or type the VFX does not have is ignored. Parameters are
-/// the VFX's own: <c>radius</c>, <c>duration</c>, <c>color</c>, <c>speed</c>, <c>count</c>, <c>targetPosition</c> are common.</summary>
+/// the VFX's own: <c>radius</c>, <c>duration</c>, <c>color</c>, <c>speed</c>, <c>count</c>, <c>targetPosition</c> are common.
+/// <see cref="Vfx.Layout"/> lists what a VFX takes. A name may also be its hash, <c>"#1a2b3c4d"</c>, for the game's parameters whose
+/// names are not known (since 0.2.0-dev.32.37).</summary>
 public sealed class VfxParams
 {
     internal readonly List<VfxParam> Items = [];
@@ -211,31 +219,77 @@ public sealed class VfxParams
         Items.Add(VfxParam.Of(name, value));
         return this;
     }
+
+    /// <summary>Adds a true-or-false parameter. Returns this, to chain. Since 0.2.0-dev.32.37.</summary>
+    public VfxParams Set(string name, bool value)
+    {
+        Items.Add(VfxParam.Of(name, value));
+        return this;
+    }
+
+    /// <summary>Adds a two-number parameter (most often a min and a max). Returns this, to chain. Since 0.2.0-dev.32.37.</summary>
+    public VfxParams Set(string name, Vector2 value)
+    {
+        Items.Add(VfxParam.Of(name, value));
+        return this;
+    }
+
+    /// <summary>Adds a four-number parameter. Returns this, to chain. Since 0.2.0-dev.32.37.</summary>
+    public VfxParams Set(string name, Vector4 value)
+    {
+        Items.Add(VfxParam.Of(name, value));
+        return this;
+    }
+
+    /// <summary>Adds a rotation parameter. Returns this, to chain. Since 0.2.0-dev.32.37.</summary>
+    public VfxParams Set(string name, Quaternion value)
+    {
+        Items.Add(VfxParam.Of(name, value));
+        return this;
+    }
+
+    /// <summary>How many values are set.</summary>
+    public int Count => Items.Count;
 }
 
 /// <summary>One parameter as the game takes it: FNV-1a of the name, keen::DsTypeId, the bytes.</summary>
 internal readonly record struct VfxParam(uint Hash, uint Type, byte[] Data)
 {
-    // DsTypeIds in the game's VFX data and setters (docs/re/vfx.md 2.6). A wrong one is ignored by the game.
-    private const uint TypeFloat = 0x90b5085d, TypeFloat3 = 0x3afc452a, TypeColor = 0x53039620, TypeInt = 0x5655a2c9;
+    // DsTypeIds in the game's VFX data and setters (docs/re/vfx.md 2.6; VfxLayouts has them all). A wrong one is ignored by the game.
+    // A whole number goes as the game's unsigned type, as its `count` is (and as Kiln sent it before 0.2.0-dev.32.37); VfxLayout.Block also fits it to a signed one.
+    private const uint TypeFloat = VfxLayouts.TypeFloat, TypeFloat3 = VfxLayouts.TypeFloat3, TypeColor = VfxLayouts.TypeColor, TypeInt = VfxLayouts.TypeUInt;
 
-    public static VfxParam Of(string name, float v) => new(Fnv1a(name), TypeFloat, BitConverter.GetBytes(v));
+    /// <summary>The name as given, for messages (not sent).</summary>
+    public string Name { get; init; } = "";
 
-    public static VfxParam Of(string name, Vector3 v)
+    public static VfxParam Of(string name, float v) => new(Fnv1a(name), TypeFloat, BitConverter.GetBytes(v)) { Name = name };
+
+    public static VfxParam Of(string name, Vector3 v) => Floats(name, TypeFloat3, v.X, v.Y, v.Z);
+
+    public static VfxParam Of(string name, Vector2 v) => Floats(name, VfxLayouts.TypeFloat2, v.X, v.Y);
+
+    public static VfxParam Of(string name, Vector4 v) => Floats(name, VfxLayouts.TypeFloat4, v.X, v.Y, v.Z, v.W);
+
+    public static VfxParam Of(string name, Quaternion v) => Floats(name, VfxLayouts.TypeQuaternion, v.X, v.Y, v.Z, v.W);
+
+    public static VfxParam Of(string name, Color v) => new(Fnv1a(name), TypeColor, [v.R, v.G, v.B, v.A]) { Name = name };
+
+    public static VfxParam Of(string name, int v) => new(Fnv1a(name), TypeInt, BitConverter.GetBytes(v)) { Name = name };
+
+    public static VfxParam Of(string name, bool v) => new(Fnv1a(name), VfxLayouts.TypeBool, BitConverter.GetBytes(v ? 1 : 0)) { Name = name };
+
+    private static VfxParam Floats(string name, uint type, params float[] f)
     {
-        var b = new byte[12];
-        BitConverter.TryWriteBytes(b.AsSpan(0), v.X);
-        BitConverter.TryWriteBytes(b.AsSpan(4), v.Y);
-        BitConverter.TryWriteBytes(b.AsSpan(8), v.Z);
-        return new(Fnv1a(name), TypeFloat3, b);
+        var b = new byte[f.Length * 4];
+        for (var i = 0; i < f.Length; i++) BitConverter.TryWriteBytes(b.AsSpan(i * 4), f[i]);
+        return new(Fnv1a(name), type, b) { Name = name };
     }
 
-    public static VfxParam Of(string name, Color v) => new(Fnv1a(name), TypeColor, [v.R, v.G, v.B, v.A]);
-
-    public static VfxParam Of(string name, int v) => new(Fnv1a(name), TypeInt, BitConverter.GetBytes(v));
-
+    /// <summary>FNV-1a of the name, as the game hashes it; <c>"#1a2b3c4d"</c> is that hash already.</summary>
     public static uint Fnv1a(string s)
     {
+        if (s.Length == 9 && s[0] == '#' && uint.TryParse(s.AsSpan(1), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var given))
+            return given;
         var h = 0x811c9dc5u;
         foreach (var b in Encoding.UTF8.GetBytes(s)) h = (h ^ b) * 0x01000193u;
         return h;
@@ -363,7 +417,7 @@ public sealed record VfxStatus(
 /// instance stays for its kill time at most (10 s for almost every game VFX), then goes whatever is alive. Pass
 /// <see cref="UntilStopped"/> to keep a loop going. A mod's VFX stop when it unloads.</para>
 /// </remarks>
-public static unsafe class Vfx
+public static unsafe partial class Vfx
 {
     /// <summary>As a lifetime: runs until <see cref="Stop"/>.</summary>
     public static readonly TimeSpan UntilStopped = Timeout.InfiniteTimeSpan;

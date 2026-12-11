@@ -77,8 +77,9 @@ serves a blue frost and a red ember, a small and a large burst:
 Vfx.PlayAt(burst, at, parameters: new VfxParams().Set("color", new Color(64, 160, 255)).Set("size", 2f).Set("count", 2f));
 Vfx.Set(handle, "brightness", 0.5f);   // on a running one: colour, size and brightness change at once, count and speed for what spawns next
 ```
-A cast, a status and an effect take them on a Kiln VFX; a projectile's or a prop's VFX can't yet (its template has no parameter component). A
-name or a type that isn't one of the five is an error that names the field.
+Every place takes them since 0.2.0-dev.32.37 (a cast, a status, an effect, a delivery, a projectile, a prop: the last two in their template's parameter
+component), and `"tint"` and `"size"` on a reference are short for `color` and `size`. A name or a type that isn't one of the five is an error that names
+the field. The game's own VFX take their own parameters the same way ([blocks.md](blocks.md#vfx)).
 
 ### Your own particle code
 Advanced: `"shader": {"file": "shaders/build/swirl.spv", "constants": [...]}` runs your own HLSL hooks on spawn, every tick and before drawing,

@@ -77,7 +77,6 @@ public sealed partial class BlocksTestMod : Mod
         Events.On<ImpactSignalEvent>(e =>
         {
             if (e.Tag == ProbeTag) _probe = e.Value;
-            else if ((e.Tag & 0xFFFF0000) == 0xB10D0000) _vfxCues.Add((e.Tag, BitConverter.ToSingle(e.Value, 0), BitConverter.ToSingle(e.Value, 8)));
             else if ((e.Tag & 0xFFFF0000) == 0xB10C0000) _sounds.Add((e.Tag, BitConverter.ToSingle(e.Value, 0), BitConverter.ToSingle(e.Value, 8)));
         });
         _ = Run();

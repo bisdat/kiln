@@ -1,6 +1,6 @@
 {
   // Emberlance: a spell whose looks are the game's own VFX, by name, on every route. "game:" takes a template that carries the VFX, a sequence that plays it, or a GUID.
-  // The hit's flash is an effect with parameters: the game's explosion in blue, relayed to Kiln clients near it.
+  // The hit's flash is an effect with parameters: the game's explosion in blue, its carrier's parameter block (every client, joiners too).
   "format": 1,
   "statuses": {
     "singed": {

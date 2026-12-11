@@ -135,10 +135,19 @@ public sealed record VfxRef
     public bool Attach { get; init; } = true;
     /// <summary>On an effect, how long it plays. Null: the VFX's own length; the template's for a game VFX named after one, else 5 s.</summary>
     public double? Seconds { get; init; }
-    /// <summary>Named parameters. A game VFX's are its own (<c>["radius"] = 3f, ["color"] = "#ff0000"</c>; a name or type it does not have does nothing). A Kiln VFX (a <c>VfxBlock</c>)
-    /// takes five play settings: <c>color</c>, <c>size</c>, <c>speed</c>, <c>brightness</c>, <c>count</c> (<see cref="VfxParameterBlock.Names"/>). An effect, a cast and a status can set them;
-    /// a projectile's, a look's or a prop's VFX refuses them. An effect's parameters reach Kiln clients near it through <see cref="Vfx.PlayAt"/>'s relay, not a joiner.</summary>
+    /// <summary>Named parameters. A game VFX's are its own, as <see cref="Vfx.Layout"/> lists them (<c>["radius"] = 3f</c>, <c>["light_color"] = "#ff0000"</c>, <c>["#1a2b3c4d"]</c> for
+    /// one whose name is not known): a name or type it does not have is an error that lists what it takes. A Kiln VFX (a <c>VfxBlock</c>) takes five play settings: <c>color</c>,
+    /// <c>size</c>, <c>speed</c>, <c>brightness</c>, <c>count</c> (<see cref="VfxParameterBlock.Names"/>). Since 0.2.0-dev.32.37 every place takes them: a cast, a status, an
+    /// effect, an area, a delivery (zone, beam, cone...), a projectile and a prop, written into the game's own data (the sequence, the buff, the template), so joiners see them
+    /// too. A held item's look still refuses them.</summary>
     public Dictionary<string, VfxValue>? Parameters { get; init; }
+    /// <summary>A colour (<c>"#rrggbb"</c> or <c>"#rrggbbaa"</c>) for the VFX: a Kiln VFX's <c>color</c>, a game VFX's colour parameter (<see cref="VfxLayout.TintParameter"/>: the one
+    /// named <c>color</c>, else its first colour). A VFX with no colour is an error. Since 0.2.0-dev.32.37.</summary>
+    public string? Tint { get; init; }
+    /// <summary>How big it draws: a Kiln VFX's <c>size</c> factor, a game VFX's size parameter (<see cref="VfxLayout.SizeParameter"/>: <c>scaleMultiplier</c>, <c>scale</c> or
+    /// <c>size</c>, the first it has). A game VFX with only a <c>radius</c> takes that in <see cref="Parameters"/>; on a zone or an area it follows the zone's radius by itself.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public float? Size { get; init; }
 
     /// <summary>One of the game's VFX, by its catalog name (<c>GameVfx</c>).</summary>
     public static VfxRef Game(string name) => new($"game:{name}");
@@ -539,6 +548,8 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
         var attach = true;
         double? seconds = null;
         Dictionary<string, VfxValue>? parameters = null;
+        string? tint = null;
+        float? size = null;
         foreach (var p in doc.RootElement.EnumerateObject())
         {
             switch (p.Name)
@@ -548,15 +559,17 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
                 case "attach": attach = p.Value.GetBoolean(); break;
                 case "seconds": seconds = p.Value.GetDouble(); break;
                 case "parameters": parameters = p.Value.Deserialize<Dictionary<string, VfxValue>>(o); break;
+                case "tint": tint = p.Value.GetString(); break;
+                case "size": size = p.Value.GetSingle(); break;
                 case "offset":
                     var a = p.Value.EnumerateArray().Select(x => x.GetSingle()).ToArray();
                     if (a.Length != 3) throw new JsonException("offset takes [x, y, z]");
                     offset = new Vector3(a[0], a[1], a[2]);
                     break;
-                default: throw new JsonException($"\"{p.Name}\" is not part of a vfx; it takes name, slot, offset, attach, seconds and parameters");
+                default: throw new JsonException($"\"{p.Name}\" is not part of a vfx; it takes name, slot, offset, attach, seconds, parameters, tint and size");
             }
         }
-        return new VfxRef(name ?? throw new JsonException("a vfx needs a name")) { Slot = slot, Offset = offset, Attach = attach, Seconds = seconds, Parameters = parameters };
+        return new VfxRef(name ?? throw new JsonException("a vfx needs a name")) { Slot = slot, Offset = offset, Attach = attach, Seconds = seconds, Parameters = parameters, Tint = tint, Size = size };
     }
 
     public override void Write(Utf8JsonWriter w, VfxRef v, JsonSerializerOptions o)
@@ -578,6 +591,8 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
             w.WritePropertyName("parameters");
             JsonSerializer.Serialize(w, parameters, o);
         }
+        if (v.Tint is { } tint) w.WriteString("tint", tint);
+        if (v.Size is { } size) w.WriteNumber("size", size);
         w.WriteEndObject();
     }
 }

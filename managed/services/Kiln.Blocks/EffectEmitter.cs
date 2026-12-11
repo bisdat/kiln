@@ -117,7 +117,7 @@ internal sealed partial class EffectEmitter
         {
             if (area.Radius <= 0) throw new BlockError(_ctx.Block, $"{path}.area.radius", $"{area.Radius} must be more than 0");
             FirstRadius ??= area.Radius;
-            if (area.Vfx is { } areaVfx) PlaceVfx(areaVfx, target, origin, $"Area{id}", $"{path}.area.vfx");
+            if (area.Vfx is { } areaVfx) PlaceVfx(areaVfx, target, origin, $"Area{id}", $"{path}.area.vfx", area.Radius);
             Area(area, origin ?? PlaceOf(target!.Value, id), id, $"{path}.area");
         }
         if (e.Spawns is { } spawns) Spawn(spawns, origin ?? PlaceOf(target!.Value, id), id, $"{path}.spawns");
@@ -192,15 +192,10 @@ internal sealed partial class EffectEmitter
     }
 
     // Impact programs have no "play VFX": they spawn a template that carries one, as the game's own programs do. Spawned where the effect happens, or at the target's slot;
-    // on a body without that slot, at the target.
-    private void PlaceVfx(VfxRef r, int? target, int? origin, string tag, string path)
+    // on a body without that slot, at the target. Parameters, a tint, a size and a zone's radius are the carrier's block (since 0.2.0-dev.32.37; before, a play the server relayed).
+    internal void PlaceVfx(VfxRef r, int? target, int? origin, string tag, string path, float? radius = null)
     {
-        var v = VfxData.Lower(_ctx, r, path, parameters: true);
-        if (r.Parameters is { Count: > 0 })
-        {
-            RelayVfx(r, v, target, tag, path);
-            return;
-        }
+        var v = VfxData.Lower(_ctx, r, path, parameters: true, radius: radius);
         var template = _b.VGuid($"carrier{tag}", ImpactType.Template, VfxData.Carrier(_ctx, v));
         var place = origin ?? 0;
         if (target is { } t)
@@ -216,29 +211,6 @@ internal sealed partial class EffectEmitter
         }
         var no = _b.VBool("no", false);
         _b.Call("spawnEntity", null, _b.V($"carrierEntity{tag}", ImpactType.Entity), no, no, no, no, template, place, null, null, null, null, null, null);
-        _b.Pop();
-    }
-
-    // Named parameters take a play from code: what a carrier plays comes from data a server can't lay out. So the program says where, as a sound's does, and the server relays the play.
-    private void RelayVfx(VfxRef r, VfxTarget v, int? target, string tag, string path)
-    {
-        var cue = BlockRuntime.VfxCue(_ctx.Mod.Id, v, VfxData.Parameters(_ctx, r, path));
-        // what a name stands for is only checked here: the relay asks at each play
-        if (v.GameName != null) _ctx.Low!.Late(v, "templates", "", (_, _) => { });
-        int at;
-        if (target is { } t)
-        {
-            at = _b.V($"cueAt{tag}", ImpactType.Float3);
-            _b.Call("getTransform", null, null, at, t);
-            _b.Pop();
-            if (v.Slot != Slot.Root)
-            {
-                _b.Call("GetSlotTransform", null, null, at, _b.VSlot($"cueSlot{tag}", v.Slot, _ctx.Block, $"{path}.slot"), t, null);
-                _b.Pop();
-            }
-        }
-        else at = _originPosition;
-        _b.Call("kiln.Signal", null, at, _b.V($"cue{tag}", ImpactType.Uint32, BitConverter.GetBytes(cue)));
         _b.Pop();
     }
 
@@ -605,7 +577,12 @@ internal sealed partial class EffectEmitter
     }
 
     /// <summary>A status's program: it runs on the status's own entity while the status lasts.</summary>
-    public static (Guid Guid, byte[] Blob, string Listing) StatusProgram(BlockContext ctx, string key, StatusBlock s)
+    /// <param name="ctx">The block being compiled.</param>
+    /// <param name="key">The program's key.</param>
+    /// <param name="s">The status.</param>
+    /// <param name="signal">Since 0.2.0-dev.32.37: the tag it signals its holder with when it starts, and with <see cref="StatusControls.EndBit"/> when it ends
+    /// (an absorb shield, a stun: <see cref="StatusControls"/>).</param>
+    public static (Guid Guid, byte[] Blob, string Listing) StatusProgram(BlockContext ctx, string key, StatusBlock s, uint? signal = null)
     {
         var b = new ProgramBuilder(key);
         var e = new EffectEmitter(b, ctx);
@@ -616,6 +593,11 @@ internal sealed partial class EffectEmitter
         b.Pop();
         b.Call("getRoot", null, e.Caster);
         b.Pop();
+        if (signal is { } started)
+        {
+            b.Call("kiln.Signal", null, target, b.V("statusStarted", ImpactType.Uint32, BitConverter.GetBytes(started)));
+            b.Pop();
+        }
         if (s.Screen is { } screenOn) e.ScreenWhile(screenOn, target, starts: true);
         foreach (var (stat, value) in s.Modifies)
         {
@@ -650,7 +632,7 @@ internal sealed partial class EffectEmitter
             e.OnTarget(onTick, target, "onTick");
             b.Goto(tick);
         }
-        else if (s.OnExpire is { Count: > 0 } || modifies.Count > 0 || s.Screen != null)
+        else if (s.OnExpire is { Count: > 0 } || modifies.Count > 0 || s.Screen != null || signal != null)
         {
             var idle = b.NewLabel();     // it stays alive so that its shutdown code runs when the status ends
             b.Mark(idle);
@@ -666,7 +648,32 @@ internal sealed partial class EffectEmitter
             b.Pop();
         }
         if (s.Screen is { } screenOff) e.ScreenWhile(screenOff, target, starts: false);
+        if (signal is { } ends)
+        {
+            b.Call("kiln.Signal", null, target, b.V("statusEnded", ImpactType.Uint32, BitConverter.GetBytes(ends | StatusControls.EndBit)));
+            b.Pop();
+        }
         e.EmitShutdown();
+        b.Halt();
+        var (guid, blob) = ctx.Build(b);
+        return (guid, blob, b.Listing.ToString());
+    }
+
+    /// <summary>A program that runs effects on a target Kiln names when it starts it (<see cref="CfgTarget"/> in its configs), with its root as the caster:
+    /// what an NPC's rule does to its target, what a shield does to whoever hit through it.</summary>
+    public static (Guid Guid, byte[] Blob, string Listing) TargetProgram(BlockContext ctx, string key, IReadOnlyList<EffectRef> effects, string path)
+    {
+        var b = new ProgramBuilder(key);
+        var em = new EffectEmitter(b, ctx);
+        var target = b.V("target", ImpactType.Entity, default, CfgTarget);
+        b.BeginCode();
+        b.Call("getRoot", null, em.Caster);
+        b.Pop();
+        em.OnTarget(effects, target, path);
+        b.DestroySelf();
+        b.Halt();
+        b.BeginShutdown();
+        em.EmitShutdown();
         b.Halt();
         var (guid, blob) = ctx.Build(b);
         return (guid, blob, b.Listing.ToString());

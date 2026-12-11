@@ -536,7 +536,7 @@
       "additionalProperties": false
     },
     "knockback": { "enum": ["none", "small", "normal", "big", "veryBig", "verySmall", "pullSmall", "pullNormal"], "description": "How far the hit pushes the target." },
-    "flinch": { "enum": ["none", "veryLight", "light", "medium", "heavy"], "description": "How the target flinches." },
+    "flinch": { "enum": ["none", "veryLight", "light", "medium", "heavy", "boss", "longStun", "trapStun", "throwIntoAir"], "description": "How the target flinches. longStun (0.2.0-dev.32.37+) is the game's stun of a creature; with no damage it stuns and hurts nothing." },
     "damage": {
       "type": "object",
       "description": "Damage per kind. On a spell the first one is its main hit: the tooltip's number, and the staff's power adds to it unless flat. Elsewhere exactly this number. Armour and the attacker's stats apply after it.",
@@ -581,9 +581,11 @@
             "offset": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Metres from the slot, in the slot's own axes." },
             "attach": { "type": "boolean", "description": "Follows the slot while it plays (default), or stays where it started. What an effect spawns stays where the effect happened." },
             "seconds": { "type": "number", "exclusiveMinimum": 0, "description": "On an effect, how long it plays. Default: the VFX's own length." },
+            "tint": { "type": "string", "pattern": "^#?([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$", "description": "A colour for the VFX: a Kiln VFX's color, a game VFX's colour parameter (the one named color, else its first)." },
+            "size": { "type": "number", "minimum": 0, "description": "How big it draws: a Kiln VFX's size factor, a game VFX's scaleMultiplier, scale or size parameter. On a zone or an area a game VFX's radius follows the zone's by itself." },
             "parameters": {
               "type": "object",
-              "description": "Named parameters of a game VFX. Only on an effect: anything else starts the VFX from data a server can't lay out, and is refused at load. A name or type the VFX does not have does nothing.",
+              "description": "Named parameters: a game VFX's own (Vfx.Layout lists them; \"#1a2b3c4d\" names one by its hash), or a Kiln VFX's color, size, speed, brightness, count. Every place takes them (cast, status, effect, area, delivery, projectile, prop) except a held item's look; a name or type the VFX does not have is refused at load with what it takes.",
               "additionalProperties": {
                 "oneOf": [
                   { "type": "number", "description": "A float." },
@@ -664,6 +666,16 @@
         "onTick": { "$ref": "#/$defs/effects" },
         "tickEvery": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between onTick (default 1)." },
         "onExpire": { "$ref": "#/$defs/effects" },
+        "absorbs": {
+          "type": "object", "required": ["amount"], "additionalProperties": false,
+          "description": "A shield (since 0.2.0-dev.32.37): damage whoever has it takes comes out of this pool first, until it is used up or the status ends.",
+          "properties": {
+            "amount": { "type": "integer", "minimum": 1, "description": "The health points it absorbs in all." },
+            "types": { "type": "array", "minItems": 1, "items": { "enum": ["cut", "pierce", "blunt", "fire", "ice", "fog", "lightning", "healing", "poison", "wood", "stone", "metal", "explosion"] }, "description": "Only these damage types (fog is the shroud). Default: every type." },
+            "onAbsorb": { "$ref": "#/$defs/effects", "description": "Runs on whoever dealt a hit it absorbed part of; the holder is the caster." }
+          }
+        },
+        "controls": { "enum": ["none", "root", "stun"], "description": "Since 0.2.0-dev.32.37: root (no moving: move-speed -1) or stun (a creature stands and does nothing; a player is rooted)." },
         "was": { "$ref": "#/$defs/name", "description": "The name this block had before a rename. Ids come from the oldest name, so saves keep it." }
       },
       "additionalProperties": false, "allOf": [{"if": {"not": {"required": ["while"]}}, "then": {"properties": {"seconds": {"exclusiveMinimum": 0}}}}] },

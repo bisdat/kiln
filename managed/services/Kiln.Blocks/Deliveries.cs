@@ -58,9 +58,12 @@ internal static partial class Compiler
             em.Adopt(fem);
         }
         var projectileGuid = BlockIds.Derive(mod, "template", $"{key}.projectile");
-        if (p.Vfx is { } vfx) Merge(flight, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx"), $"{mod}.{name}.projectile"));
+        // a VFX with parameters gives the flight the game's parameter components (since 0.2.0-dev.32.37)
+        var addFlight = new List<string>();
+        if (p.Vfx is { } vfx) Merge(flight, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx", parameters: true), $"{mod}.{name}.projectile", addFlight));
         if (p.Homing is { } homing) HomingFields(ctx, low, flight, p, homing, $"{path}.homing", $"{mod}.{name}.projectile");
-        low.Clone("templates", projectileGuid, $"{mod}.{name}.projectile", p.Homing != null ? HomingStarter : p.Look.Projectile, flight);
+        low.Clone("templates", projectileGuid, $"{mod}.{name}.projectile", p.Homing != null ? HomingStarter : p.Look.Projectile, flight,
+            addComponents: addFlight.Count > 0 ? addFlight : null);
 
         // a clone can name another clone once both are registered: a rule, not a field
         low.TemplateRules($"{mod}.{name}.projectile", new JsonObject { ["ImpactConfiguration.configValues.0xf6a785cd"] = impactGuid.ToString() });

@@ -115,7 +115,7 @@ internal sealed partial class EffectEmitter
             case AroundBlock a:
                 e.FirstRadius ??= a.Radius;
                 var around = e.PlaceOf(e.Caster, id);
-                if (a.Vfx is { } aroundVfx) e.PlaceVfx(aroundVfx, null, around, "Delivery", $"{path}.vfx");
+                if (a.Vfx is { } aroundVfx) e.PlaceVfx(aroundVfx, null, around, "Delivery", $"{path}.vfx", a.Radius);
                 e.Area(new AreaBlock { Radius = a.Radius, Affects = a.Affects, Effects = a.Effects }, around, id, path);
                 break;
             case ConeBlock c:
@@ -202,7 +202,7 @@ internal sealed partial class EffectEmitter
             _b.Call("SetTransform", null, place);
             _b.Pop();
         }
-        if (z.Vfx is { } vfx) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.Seconds } : vfx, null, place, "Delivery", $"{path}.vfx");
+        if (z.Vfx is { } vfx) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.Seconds } : vfx, null, place, "Delivery", $"{path}.vfx", z.Radius);
         var end = _b.V("end", ImpactType.Time);
         _b.Deadline(end, _b.VTime("seconds", z.Seconds));
         var every = _b.VTime("every", z.TickEvery);

@@ -370,6 +370,7 @@ internal sealed class ModBlocks(string id, ulong owner)
         UiRuntime.Forget(Id);
         ContainerRuntime.Forget(Id);
         InteractRuntime.Forget(Id);
+        StatusControls.Forget(Id);
         VfxRaw.Clear();
         VfxLates.Clear();
         Carriers.Clear();

@@ -1,0 +1,11 @@
+{
+  "id": "spells-status-test",
+  "name": "VFX parameters, status shields and controls lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "SpellsStatusTest.dll",
+  "side": "server",
+  "clients": "kiln",
+  "writes": ["VfxParametersOverwriteComponent"],
+  "description": "Lab only (0.2.0-dev.32.37): once a lab bot is in the world, checks K12 (VFX parameters on a status's carrier, a clone and an entity, read on the server), K5 (an absorb shield on a Vukah) and K6 (root and stun on a Vukah), and prints 'spells-status-test: PASS|FAIL|INFO ...' and 'spells-status-test: done' to kiln.log."
+}

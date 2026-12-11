@@ -133,6 +133,32 @@ about 1%), and `Stat.Parry` adds a flat amount to the parry base. Both still wor
 regeneration" modifier (`Stat.Of(GameAttributes.ManaRechargeMod)`) does nothing on players: the game's player has no
 ManaRechargeMod. Use `ManaRegen` or `ManaRegenDelay`.
 
+**Who a status's stats act on.** `Modifies` changes its **holder's** attributes, creatures and NPCs as much as players (the
+game's frost slow is `move-speed -0.5` on enemies). A creature has a modifier's attribute only when its kind carries that
+attribute group (`AttributeValues.Read(creature, GameAttributes.MeleeDamageMod) != null` says), so `MeleeDamage` on an enemy
+raises what it deals where it has the group: the game reads every damage modifier from the **attacker**. `Healing` is
+healing **done**: what the holder heals others and itself for; what a holder receives is `EntityHealEvent.Amount` in C#.
+**Damage taken**: a negative resist is a vulnerability, `"resist-fire": -0.25` is a quarter more fire damage taken
+(`resist-physical` and `resist-magical` for whole families). Fall damage has no attribute: `EntityFallEvent.Damage` in C# is
+writable. Jump height, a player's stun and an NPC's attack speed have no primitive yet.
+
+**Shields** (since 0.2.0-dev.32.37). `Absorbs` takes damage from a pool before the holder's health: `Absorbs = new AbsorbBlock
+{ Amount = 50, Types = [DamageType.Fire], OnAbsorb = [new EffectBlock { Damage = Damage.Fire(5) }] }`, in JSON
+`"absorbs": { "amount": 50, "types": ["fire"], "onAbsorb": [ { "damage": { "fire": 5 } } ] }`. `Amount` is health points in all,
+for the damage after armour and resistances; `Types` takes only those types' share of a hit (`fog` is the shroud; default every
+type); `OnAbsorb` runs on whoever dealt a hit it took part of (a thorns), with the holder as caster. The pool is per holder and
+status, kept by Kiln on the server; it fills when the status starts, and with `Refreshes` (the default) a reapplication keeps
+what is left: say `"refreshes": false` to refill it on every cast. Kiln holds every hit one step to change it while any loaded
+status has a shield (Kiln.Combat's `EntityHurtEvent`). In C#, the same without a block: subscribe `EntityHurtEvent` and lower
+`e.Amount` ([combat.md](../services/combat.md#an-absorb-shield-in-c)).
+
+**Controls** (since 0.2.0-dev.32.37). `Controls = StatusControl.Root` (`"controls": "root"`) stops the holder moving: it is
+`move-speed: -1` (leave `move-speed` out of `Modifies`), and it can still turn, attack and cast. `StatusControl.Stun` stops a
+creature: the game's long stun as it starts, then Kiln.CreatureControl holds it still (AI off) from when its current action
+ends until the status does. A player is rooted, since the game has no hold for a player's input yet. An effect stuns too:
+`Flinch = Flinch.LongStun` (`"flinch": "longStun"`; also `boss`, `trapStun`, `throwIntoAir`) is the game's own hit reaction, with
+no damage a stun that hurts nothing.
+
 ## Spells
 `Cast` (`ManaCost`, `StaminaCost`, `Charges`, `Animation`, `ReleaseAt`), `Delivery`, `OnCast`, `Level`, `MaxCharges`, `Recipe`, `Description` (yours or none: never the text of the game spell it starts from). A cast takes its costs and `Charges` from the stack: 1 by default, 0 for a spell that is never used up. The tooltip's rows follow from the spell: mana, stamina, charge time, the first status's time, the first area's radius.
 
@@ -308,12 +334,18 @@ To say more, write the reference out: `new VfxRef("frost_burst") { Slot = VfxSlo
 | `Offset` | Metres from the slot, in its axes |
 | `Attach` | Follow the slot while it plays, the default. What an effect spawns stays where the effect happened |
 | `Seconds` | On an effect, how long it plays. A VFX that runs until stopped needs this on an effect, or it is refused. A game VFX defaults to its template's life, else 5 s |
-| `Parameters` | Named parameters of a game VFX: `["radius"] = 3f`, `{ "radius": 3 }` |
+| `Parameters` | Named parameters: a game VFX's own (`["radius"] = 3f`, `{ "radius": 3 }`), or a `VfxBlock`'s `color`, `size`, `speed`, `brightness`, `count` |
+| `Tint` | A colour, `"#rrggbb"` or `"#rrggbbaa"`: a `VfxBlock`'s `color`, a game VFX's colour parameter (the one named `color`, else its first). Since 0.2.0-dev.32.37 |
+| `Size` | How big it draws: a `VfxBlock`'s `size` factor, a game VFX's `scaleMultiplier`, `scale` or `size` (the first it has). Since 0.2.0-dev.32.37 |
 
-**Parameters** work only on an effect's VFX, and only on one of the game's. Everywhere else the game takes a block laid out by the VFX itself, which a server doesn't have, so a cast, a projectile or a status with parameters is refused by name. A `VfxBlock` has none yet. An effect with parameters is a relayed play, not a hidden template: Kiln clients near it see it, a joiner doesn't. A number is a float, `VfxValue.Int(7)` (`{ "int": 7 }`) a whole number, a `Vector3` (`[x, y, z]`) three floats, `"#rrggbb"` or `"#rrggbbaa"` a colour. The game ignores a name or type its VFX doesn't have.
+**Parameters, tint and size** work on every route since 0.2.0-dev.32.37: a cast (the sequence's VFX event), a status (the buff's rows), an effect, an area, a delivery (zone, around, beam, cone, chain, summon), a projectile and a prop. A server has no VFX, so Kiln ships a catalog of the game's VFX parameters (names, types, places in the 64-byte block, defaults; [services/vfx.md](../services/vfx.md#parameters-on-templates-and-entities)) and lays the block out itself, into the game's own data: every client starts the VFX with it, joiners too. An effect's VFX with parameters is a hidden template like any other (before 0.2.0-dev.32.37 it was a play relayed to Kiln clients near it). A projectile's and a prop's template get the game's two parameter components (`VfxParametersTemplateComponent`, `VfxParametersOverwriteComponent`). Only a held item's look still refuses them. A game VFX on a **zone, around or area** with a number parameter `radius` draws at the delivery's radius unless the reference sets it. A name or a type the VFX doesn't have is refused by name, with the list of what it takes; a game VFX by name (`game:<template>`) is checked when content is ready, and its block starts from that template's own. `Vfx.Layout(vfx)` and `Vfx.GameLayouts` list them; an unnamed one is `"#1a2b3c4d"` (its hash). A number is a float (a whole number also fills a whole-number or true-or-false parameter), `VfxValue.Int(7)` (`{ "int": 7 }`) a whole number, a `Vector3` (`[x, y, z]`) three floats, `"#rrggbb"` or `"#rrggbbaa"` a colour.
+```jsonc
+"pool": { "name": "Pool", "cast": { "manaCost": 8 }, "delivery": { "type": "zone", "radius": 4.5, "seconds": 6,
+  "vfx": { "name": "game:VFX_Dummy_Impact", "tint": "#40ff80", "size": 1.5 }, "effects": [ { "damage": { "poison": 2 } } ] } }
+```
 
 `VisualBlock.Vfx` attaches a VFX to an item's own visual template or a placed prop; it takes the same `VfxRef`.
-A game VFX on an effect plays with its own default parameters unless the reference supplies `Parameters`.
+A game VFX plays with its own default parameters (by name: its template's) unless the reference supplies `Parameters`, `Tint` or `Size`.
 
 **Limits.** The game has room for 473 new VFX across all mods and about 240 KB of mesh memory. Going over either aborts the game, so a mod that doesn't fit is refused as a whole, and each of its blocks says why when it loads. A server has no builder and counts VFX only. See [the builder's checks](../services/vfx-cook.md#the-limits-and-the-checks-before-them).
 

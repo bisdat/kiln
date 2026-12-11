@@ -50,3 +50,49 @@ static readonly Kiln.Stat.ThrowingDamage -> Kiln.Stat!
 static readonly Kiln.Stat.TwoHandedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.UnarmedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
+Kiln.VfxRef.Tint.get -> string?
+Kiln.VfxRef.Tint.init -> void
+Kiln.VfxRef.Size.get -> float?
+Kiln.VfxRef.Size.init -> void
+Kiln.AbsorbBlock
+Kiln.AbsorbBlock.AbsorbBlock() -> void
+Kiln.AbsorbBlock.Amount.get -> int
+Kiln.AbsorbBlock.Amount.init -> void
+Kiln.AbsorbBlock.<Clone>$() -> Kiln.AbsorbBlock!
+Kiln.AbsorbBlock.Equals(Kiln.AbsorbBlock? other) -> bool
+Kiln.AbsorbBlock.OnAbsorb.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.AbsorbBlock.OnAbsorb.init -> void
+Kiln.AbsorbBlock.Types.get -> System.Collections.Generic.IReadOnlyList<Kiln.DamageType>?
+Kiln.AbsorbBlock.Types.init -> void
+Kiln.Flinch.Boss = 5 -> Kiln.Flinch
+Kiln.Flinch.LongStun = 6 -> Kiln.Flinch
+Kiln.Flinch.ThrowIntoAir = 9 -> Kiln.Flinch
+Kiln.Flinch.TrapStun = 7 -> Kiln.Flinch
+Kiln.StatusBlock.Absorbs.get -> Kiln.AbsorbBlock?
+Kiln.StatusBlock.Absorbs.init -> void
+Kiln.StatusBlock.Controls.get -> Kiln.StatusControl
+Kiln.StatusBlock.Controls.init -> void
+Kiln.StatusControl
+Kiln.StatusControl.None = 0 -> Kiln.StatusControl
+Kiln.StatusControl.Root = 1 -> Kiln.StatusControl
+Kiln.StatusControl.Stun = 2 -> Kiln.StatusControl
+override Kiln.AbsorbBlock.Equals(object? obj) -> bool
+override Kiln.AbsorbBlock.GetHashCode() -> int
+override Kiln.AbsorbBlock.ToString() -> string!
+static Kiln.AbsorbBlock.operator !=(Kiln.AbsorbBlock? left, Kiln.AbsorbBlock? right) -> bool
+static Kiln.AbsorbBlock.operator ==(Kiln.AbsorbBlock? left, Kiln.AbsorbBlock? right) -> bool
+Kiln.StatusHold
+Kiln.StatusHold.<Clone>$() -> Kiln.StatusHold!
+Kiln.StatusHold.Deconstruct(out int? ShieldLeft, out bool Held) -> void
+Kiln.StatusHold.Equals(Kiln.StatusHold? other) -> bool
+Kiln.StatusHold.Held.get -> bool
+Kiln.StatusHold.Held.init -> void
+Kiln.StatusHold.ShieldLeft.get -> int?
+Kiln.StatusHold.ShieldLeft.init -> void
+Kiln.StatusHold.StatusHold(int? ShieldLeft, bool Held) -> void
+override Kiln.StatusHold.Equals(object? obj) -> bool
+override Kiln.StatusHold.GetHashCode() -> int
+override Kiln.StatusHold.ToString() -> string!
+static Kiln.StatusHold.operator !=(Kiln.StatusHold? left, Kiln.StatusHold? right) -> bool
+static Kiln.StatusHold.operator ==(Kiln.StatusHold? left, Kiln.StatusHold? right) -> bool
+static Kiln.Blocks.StatusOn(Kiln.EntityId entity, Kiln.BlockHandle! status) -> Kiln.StatusHold?

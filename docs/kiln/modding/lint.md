@@ -630,17 +630,18 @@ blocks/many.json:4:5: error KL320: This mod asks for 474 new VFX, and the game h
 Fix: share effects between blocks, or split the mod so that a player chooses.
 
 ### KL321 vfx-parameter
-`"parameters"` on a `vfx` field.
+Error. `"parameters"` on a `vfx` field that Kiln.Blocks refuses when the block loads.
 
-An error where Kiln.Blocks refuses it: on a spell's `cast`, a projectile or a status, because the game's data takes a block laid out by the VFX, which only clients have; and on a VFX block of the mod, which has no named
-parameters yet. An effect can set them on a game VFX, and so can an area, an on-hit and the effects inside a status.
-
-A warning, with the catalog, for a name or type the game VFX doesn't have: the game ignores those without a word, so this is the only place that says so. The value's form decides the type: a number is a float (`3` too), `{"int": 7}`
-an int, `[x, y, z]` a float3, `"#rrggbb"` or `"#rrggbbaa"` a colour. Hover a `game:` name in VS Code, or look the VFX up with `kiln catalog search`, for what it takes. Not every parameter has a known name, because the game stores only their hashes.
+Since 0.2.0-dev.32.37 every route takes parameters (a cast, a status, an effect, an area, a delivery, a projectile, a prop): Kiln ships the layouts of
+the game's VFX and writes the block into the game's own data. Refused: an item's look (its template takes no parameter component); on a VFX block of
+the mod, a name that isn't one of its five (`color`, `size`, `speed`, `brightness`, `count`); and, with the catalog, a name or a type the game VFX
+doesn't have. The value's form decides the type: a number is a float (`3` too), `{"int": 7}` an int, `[x, y, z]` a float3, `"#rrggbb"` or
+`"#rrggbbaa"` a colour. Hover a `game:` name in VS Code, or look the VFX up with `kiln catalog search`, for what it takes; `Vfx.Layout` answers the same
+in C#. Not every parameter has a known name, because the game stores only their hashes: `"#1a2b3c4d"` names one by its hash.
 ```text
-blocks/fx.json:7:80: warning KL321: Explosion_Fixture_Frost has no parameter "radus", and the game ignores what it doesn't have; it has radius, color, count; did you mean "radius"?
-blocks/fx.json:9:92: warning KL321: "count" of Explosion_Fixture_Frost is an int, and this is a float: the game ignores it; write it as {"int": n}
-blocks/fx.json:22:95: error KL321: a spell's cast cannot set a VFX's parameters: the game's data takes a block laid out by the VFX, which only clients have (Kiln.Blocks refuses it). Put the VFX on an effect, or leave them out
+blocks/fx.json:7:80: error KL321: Explosion_Fixture_Frost has no parameter "radus", and Kiln refuses the block when it loads; it has radius, color, count; did you mean "radius"?
+blocks/fx.json:9:92: error KL321: "count" of Explosion_Fixture_Frost is an int, and this is a float: Kiln refuses it when the block loads; write it as {"int": n}
+blocks/fx.json:22:95: error KL321: an item's look cannot set a VFX's parameters: its template takes no parameter component (Kiln.Blocks refuses it). Put the VFX on an effect, a cast, a status, a delivery, a projectile or a prop, or leave them out
 ```
 
 ### KL322 vfx-texture
