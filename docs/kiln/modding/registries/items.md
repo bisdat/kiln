@@ -4,7 +4,7 @@
 
 Every item the game or a mod defines: stack sizes, rarity, levels, the gear numbers a tooltip shows (power, speed, damage, armour), costs, perks and sockets.
 
-Schema version 0.1.10, experimental (KILNX031: may change in any release until it is marked stable). C# entry type `Kiln.Registry.ItemEntry`. What registries are, the stages, the conflict rules and how ids are made: [README](README.md).
+Schema version 0.1.11, experimental (KILNX031: may change in any release until it is marked stable). C# entry type `Kiln.Registry.ItemEntry`. What registries are, the stages, the conflict rules and how ids are made: [README](README.md).
 
 Edits per call: 4,096. One `OnRegistry` callback (one phase of one entry point) or one `Registries.Change` takes at most this many edits of this registry; a call with more is refused whole, with the reason in kiln.log and registry.json, and nothing of it applies (the other calls do). The default for a registry whose schema declares none (4,096).
 
@@ -98,6 +98,7 @@ Groups of fields:
 | `bonus.magicDamage` | float -10..10 | now | number | 0.1.3 | mapped | now | What the item adds to its user's magic damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change). |
 | `bonus.movement` | float -1..10 | now | number | 0.1.4 | mapped | now | What the item adds to its user's movement speed, as a share (below 0: a slow; the bad butter's -0.9, a gem's -0.3). It replaces the amount of the buff the item applies (buffs.magnitude) whenever this item applies it. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change). |
 | `bonus.attribute` | float -100000..100000 | now | number | 0.1.4 | mapped | now | What the item adds to the attribute the item names (an attribute flask's amount, some armour's share): the item's own amount, which replaces that of the buff it applies (buffs.magnitude). Its unit is the attribute's (points, a share, seconds). Whole numbers on the items that keep it whole (a fraction is refused there). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change). |
+| `bonus.shroudTime` | int s -86400..86400 | now | number | 0.1.11 | mapped | now | The Time in the Shroud the item gives or takes from its wearer, in seconds (a fog armour piece +30, a ring +60), through the game's equipment program while the item is worn. The Shroud Beam and Shroud Meteor spells carry -240 with its tooltip row, but a game spell item names no equipment impact, so no program applies it to the player (lab, server 27235125); a Kiln spell with a bonus names one (SpellBlock.Bonus), and then its value applies while the spell is selected. 0 removes it and its row. Since items 0.1.11. Items without it read null; an absolute value adds it to such an item with its tooltip row, a relative edit is refused there. |
 | `bonus.fellDamage` | float -10..10 | now | number | 0.1.5 | mapped | now | What the item adds to its user's damage against the Fell (the shroud's fogger enemies), as a share (0.1 is 10%): the Fog Elixir's buff (its 0.1 on this build) while it lasts. A food's or a ring's damage against the Fell is another config, not this field. Read when the buff starts (the next use). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change). |
 | `restore.health` | float 0..100000 | now | number | 0.1.3 | mapped | now | The health a use of the item gives (a health potion's heal). Most potions keep it as whole points (a fraction is refused there). The game's unused heal-over-time potions hold it twice, a whole number and a fraction: Kiln's field is the last of the two, the one a program of the variable's type reads (the whole number on four of them, the fraction on T1 and T4). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change). |
 | `restore.mana` | float 0..100000 | now | number | 0.1.3 | mapped | now | The mana a use of the item gives (a mana potion's). A whole number on this game build: a fraction is refused. Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change). |
@@ -105,7 +106,10 @@ Groups of fields:
 | `restore.manaGain` | float 0..100000 | now | number | 0.1.4 | mapped | now | The mana a use gains as it goes: a mana-over-time potion's at each tick, a mana leech beam spell's at each hit. It replaces the amount of the buff the item applies (buffs.magnitude). The spells keep it as whole numbers (a fraction is refused there). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change). |
 | `category` | enum (customization, equipment, weapons, tools, instrument, fishingRod, buildTools, consumables, ammunition, materials, blueprints, currency, collectibles, animalFood, petFood, weaponGem, colorPalette) | now | read-only | 0.1.6 | mapped | serverOnly | The item's category: where the inventory sorts it and what kind of item the game treats it as. |
 | `equipSlot` | enum (none, meleeWeapon, tool, buildTool, midRangeWeapon, rangeWeapon, arrow, spell, fishingBait, terrainMaterial, wallMaterial, roofMaterial, overgrowthMaterial, head, chest, hands, legs, feet, shield, bodyHead, bodyHair, bodyEyebrows, bodyBeard, bodyNeck, bodyCollar, bodyChest, bodyWaist, bodyCrotch, bodyUpperArms, bodyLowerArms, bodyHands, bodyUpperLegs, bodyLowerLegs, bodyFeet, hookShot, glider, consumable, ring, backpack) | now | read-only | 0.1.6 | mapped | serverOnly | The equipment slot the item goes in (none: an item no slot takes): a weapon, a tool, an armour piece, a ring, a body part of the character, a building material. |
-| `placedTemplate` | ref templates, optional | now | read-only | 0.1.6 | mapped | serverOnly | What the item places or launches: the template of a placed prop, a station, a projectile or a thrown bomb; absent for an item that places nothing. |
+| `placedTemplate` | ref templates, optional | now | set | 0.1.6 | mapped | now | What the item places or launches: the template of a placed prop, a station, a projectile or a thrown bomb; absent for an item that places nothing. Writable since items 0.1.11: a spell, an arrow or a thrown item then launches another template, a game one or a mod's own (an impacts or creatures entry the mod added, a template a block or kiln.gamedata made). Read at each use (a cast's or a shot's spawn, a placement): the next one takes it. A cast whose spawn names a template of its own ignores the item's (as for launch.speed). An id that is no template in this world is refused; null clears it (the item then places or launches nothing of its own). |
+| `ability` | ref abilities, optional | now | set | 0.1.11 | mapped | now | The ability the item plays when it is used: the timed sequence of its first use entry (a spell's cast, a weapon's first attack, a food's eating; a wand's first entry is its plain attack). Since items 0.1.11. Another ability, the game's or a mod's own (an abilities entry the mod added: a cast with other timing, releases or costs), makes the item play that one, so a spell item can cast a cloned sequence. Read at each use: the next one takes it. An id that is no ability in this world is refused. Null on an item that plays nothing; an edit of such an item is refused (it has no use entry to point elsewhere). |
+| `debuff` | ref buffs, optional | now | set | 0.1.11 | mapped | now | The status a hit made with the item applies, for programs that read it from the item: a spell's or a bomb's explosion, a gem's effect (the game's hit programs take the used item's value over their own). Since items 0.1.11. Items without one read null (no spell of the game carries one: its explosion's template holds it); an absolute value adds it to such an item. A Kiln block's program applies its own statuses and does not read it. An id that is no buff in this world is refused. Not yet seen working: in a lab (server 27235125, 12-11) a cloned spell with it set hit a Vukah through its projectile's explosion and the Vukah got no status; whether the used item's configs reach an impact its projectile spawns is not traced, and the field is unproven (its edits are refused) on every build so far. |
+| `debuffDuration` | time s 0..86400 | now | number | 0.1.11 | mapped | now | How long the status a hit made with the item applies lasts, in seconds, for programs that read it from the item (with debuff). Since items 0.1.11. Items without one read null; an absolute value adds it to such an item, a relative edit is refused there. |
 | `visualTemplate` | ref templates, optional | now | read-only | 0.1.6 | mapped | serverOnly | The template the item is drawn with while equipped: the one a holster shows on the back or the belt; absent for an item without one. |
 | `glider.acceleration` | float m/s -1000..1000 | now | number | 0.1.8 | mapped | now | The speed the glider adds along its nose at each 1/60 s of a glide, in metres per second (negative: a push backwards). Against the drag it sets the glide's speed: about 11 m/s for the first glider, 20 m/s for the last. |
 | `glider.dragForward` | float 0..1000 | now | number | 0.1.8 | mapped | now | The drag along the glider's nose: each step takes the share speed x drag x time of that part of the speed away (0: none, so the speed grows while the glide lasts). Never negative: a negative drag would make the speed grow without end. |
@@ -197,12 +201,42 @@ by name. A config a named field covers is that field (`configs.0x9d74c0c0` is `b
 
 Configs and rows an edit adds go after the item's own, in a stable order: the named fields by name, then `configs.*` keys by id. An
 added row whose label the item already shows (another config's row of the same name) takes the number there instead of a second row.
+- `bonus.shroudTime` (items 0.1.11): the Time in the Shroud the item gives or takes from its wearer, in seconds (fog armour +30,
+  rings +60), through the game's equipment program while it is worn. The Shroud Beam and Shroud Meteor spells carry -240 and its
+  tooltip row, but a game spell item names no equipment impact, so nothing applies it to the player (lab, server 27235125). A
+  copy of one shows the row unless you set it to 0: `{ "registry": "items", "select": "my-mod:fire-beam", "field": "bonus.shroudTime", "op": 0 }`.
 - `bonus.fellDamage` (items 0.1.5): the damage against the Fell the Fog Elixir's buff adds, as a share (its 0.1 on this build). A
   food's or a ring's damage against the Fell is another config, not this field.
 - Read-only (items 0.1.6, round 3): `category` (where the inventory sorts it), `equipSlot` (the slot it goes in: a weapon, a
-  tool, an armour piece, a ring, a body part, a building material; `none` for an item no slot takes), `placedTemplate` (what it
-  places, casts or throws: a `templates` id) and `visualTemplate` (what it is drawn with while equipped, the template a holster
-  shows). Select by them with `where`: `{"where": {"equipSlot": "ring"}}`.
+  tool, an armour piece, a ring, a body part, a building material; `none` for an item no slot takes) and `visualTemplate` (what it
+  is drawn with while equipped, the template a holster shows). Select by them with `where`: `{"where": {"equipSlot": "ring"}}`.
+
+A spell item's links (items 0.1.11): a spell is an item that names its cast, what it launches and what that applies. These are
+cross-registry references, so a cloned spell can use cloned parts:
+
+| Field | What it names | Reads |
+|---|---|---|
+| `placedTemplate` | what the item places, casts or throws: a `templates` id, a game template or a mod's own (an `impacts` or `creatures` entry the mod added, a block's or kiln.gamedata's clone). Read-only up to items 0.1.10 | at each spawn: a cast's, a shot's, a throw's, a placement's |
+| `ability` | the ability (an `abilities` id: a timed sequence) its first use entry plays: a spell's cast, a weapon's first attack | at each use |
+| `debuff`, `debuffDuration` | the status (a `buffs` id) and its time that the hits made with the item apply, for programs that read them from the item; added to an item without them. `debuff` is unproven: a lab hit through a spell's projectile explosion applied no status | at each hit's start |
+
+```json
+{ "registry": "impacts", "entry": "add", "id": "my-mod:lance-bolt", "like": "game:projectile_player_staff_icebolt_1", "fields": { "lifetime": 2 } },
+{ "registry": "abilities", "entry": "add", "id": "my-mod:lance-cast", "like": "game:attack_player_staff_fixedanim_icebolt_fast", "fields": { "timing.release": 0.3 } },
+{ "registry": "items", "entry": "add", "id": "my-mod:lance", "like": "game:ammo_t1_spell_ice_bolt_lvl5" }
+```
+
+and then, in `alter`:
+
+```json
+{ "registry": "items", "select": "my-mod:lance", "field": "placedTemplate", "op": "my-mod:lance-bolt" },
+{ "registry": "items", "select": "my-mod:lance", "field": "ability", "op": "my-mod:lance-cast" },
+{ "registry": "items", "select": "my-mod:lance", "field": "debuff", "op": "game:buff_5f425faf" }
+```
+
+An id that names no entry (or an entry another edit refused) refuses the edit with the cause; reverting the edit puts the game's
+reference back (`ability` keeps the entry's 32-bit sequence id in step with its reference). The spell builder
+([spells.md](../spells.md)) makes these entries for you from one definition.
 
 ## Edit it from C#
 
@@ -297,6 +331,14 @@ and `mod` for assets of your own ([choosing clients](README.md#registry-only-pac
   vanilla client keeps the game's values in its prediction, so its glide stutters toward the server's; Kiln clients get the edit.
   The drags are never negative (a negative drag grows the speed at every step without end). `altarSlot` is read at each
   placement: altars already placed keep counting as they did.
+- `placedTemplate`, `ability`, `debuffDuration` and `bonus.shroudTime` (items 0.1.11) are proven on server 27235125 and client
+  27234833 (a lab round trip of each write); on an older build an edit of them is refused with "no lab round trip of its write on
+  this build yet". `debuff` is unproven on every build so far, so its edits are refused there too: the proof's producer cannot
+  sample a config that holds a reference yet. A new template or ability (a clone) needs Kiln on a joined client to be drawn and played;
+  a vanilla client predicts its own spell's cast and charge time (docs/re/abilities.md). `debuff` matters only for programs that
+  read it from the item: a Kiln block's own program applies the statuses its effects name. `ability` names the item's first use
+  entry; an item without one refuses it. Null writes a zero reference and id into the entry: what the game does when such an item
+  is used is not traced, so point it at another ability instead.
 - `placedMaterial` and `placedTerrain` (since 0.2.0-dev.32.1) are read-only: what a block or terrain item places is named by a
   material number and the material's own reference, and Kiln does not yet write the reference in step with the number.
 - Not yet seen in a real game: a glide and a Flame Altar placement after an edit (both traced in the game's code only).

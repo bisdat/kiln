@@ -331,6 +331,7 @@ internal static partial class Compiler
         if (cast.Channel != null) throw new BlockError(ctx.Block, "cast.channel", "a held cast is a staff spell's (SpellBlock): the staff holds it while the player does");
         if (cast.Animation?.Sequence == CastAnimation.Channel.Sequence) throw new BlockError(ctx.Block, "cast.animation", "the channel motion is a held staff spell's (SpellBlock with cast.channel)");
         if (cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{cast.Charges} is less than 0");
+        if (cast.ChargeSeconds != null) throw new BlockError(ctx.Block, "cast.chargeSeconds", "an ability's cast has no charge time: it is a staff spell's");
         if (cast.Charges != null && a.Item == null) throw new BlockError(ctx.Block, "cast.charges", "an ability with no item has no charges to take: give it an item, or use cooldown");
         if (a.Delivery == null && a.OnCast is not { Count: > 0 }) throw new BlockError(ctx.Block, "delivery", "an ability that does nothing: give it a delivery or onCast");
         if (a.Key != null) ctx.Need(ClientsLevel.Mod, "key", "binding a key needs the mod on the player's game");

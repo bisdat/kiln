@@ -150,9 +150,21 @@ public sealed partial class ItemEntry : IRegistryEntry
     [RegistryField("items.equipSlot", RegistryApplies.Now, JoinedClient = "serverOnly")]
     public RegistryEquipSlot EquipSlot => (RegistryEquipSlot)RegistryCells.Enum(_c, ItemFields.EquipSlot, _i, RegistryEquipSlotNames.All);
 
-    /// <summary>What the item places or launches: the template of a placed prop, a station, a projectile or a thrown bomb; absent for an item that places nothing.</summary>
-    [RegistryField("items.placedTemplate", RegistryApplies.Now, JoinedClient = "serverOnly")]
-    public RegistryId? PlacedTemplate => RegistryCells.OptionalId(_c, ItemFields.PlacedTemplate, _i);
+    /// <summary>What the item places or launches: the template of a placed prop, a station, a projectile or a thrown bomb; absent for an item that places nothing. Writable since items 0.1.11: a spell, an arrow or a thrown item then launches another template, a game one or a mod's own (an impacts or creatures entry the mod added, a template a block or kiln.gamedata made). Read at each use (a cast's or a shot's spawn, a placement): the next one takes it. A cast whose spawn names a template of its own ignores the item's (as for launch.speed). An id that is no template in this world is refused; null clears it (the item then places or launches nothing of its own).</summary>
+    [RegistryField("items.placedTemplate", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? PlacedTemplate { get => RegistryCells.OptionalId(_c, ItemFields.PlacedTemplate, _i); set => RegistryCells.SetOptional(_c, ItemFields.PlacedTemplate, _i, value); }
+
+    /// <summary>The ability the item plays when it is used: the timed sequence of its first use entry (a spell's cast, a weapon's first attack, a food's eating; a wand's first entry is its plain attack). Since items 0.1.11. Another ability, the game's or a mod's own (an abilities entry the mod added: a cast with other timing, releases or costs), makes the item play that one, so a spell item can cast a cloned sequence. Read at each use: the next one takes it. An id that is no ability in this world is refused. Null on an item that plays nothing; an edit of such an item is refused (it has no use entry to point elsewhere).</summary>
+    [RegistryField("items.ability", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? Ability { get => RegistryCells.OptionalId(_c, ItemFields.Ability, _i); set => RegistryCells.SetOptional(_c, ItemFields.Ability, _i, value); }
+
+    /// <summary>The status a hit made with the item applies, for programs that read it from the item: a spell's or a bomb's explosion, a gem's effect (the game's hit programs take the used item's value over their own). Since items 0.1.11. Items without one read null (no spell of the game carries one: its explosion's template holds it); an absolute value adds it to such an item. A Kiln block's program applies its own statuses and does not read it. An id that is no buff in this world is refused. Not yet seen working: in a lab (server 27235125, 12-11) a cloned spell with it set hit a Vukah through its projectile's explosion and the Vukah got no status; whether the used item's configs reach an impact its projectile spawns is not traced, and the field is unproven (its edits are refused) on every build so far.</summary>
+    [RegistryField("items.debuff", RegistryApplies.Now, JoinedClient = "now")]
+    public RegistryId? Debuff { get => RegistryCells.OptionalId(_c, ItemFields.Debuff, _i); set => RegistryCells.SetOptional(_c, ItemFields.Debuff, _i, value); }
+
+    /// <summary>How long the status a hit made with the item applies lasts, in seconds, for programs that read it from the item (with debuff). Since items 0.1.11. Items without one read null; an absolute value adds it to such an item, a relative edit is refused there.</summary>
+    [RegistryField("items.debuffDuration", RegistryApplies.Now, JoinedClient = "now")]
+    public global::System.TimeSpan DebuffDuration { get => RegistryCells.Time(_c, ItemFields.DebuffDuration, _i); set => RegistryCells.Set(_c, ItemFields.DebuffDuration, _i, value); }
 
     /// <summary>The template the item is drawn with while equipped: the one a holster shows on the back or the belt; absent for an item without one.</summary>
     [RegistryField("items.visualTemplate", RegistryApplies.Now, JoinedClient = "serverOnly")]
@@ -416,6 +428,10 @@ public sealed partial class ItemBonus
     /// <summary>What the item adds to the attribute the item names (an attribute flask's amount, some armour's share): the item's own amount, which replaces that of the buff it applies (buffs.magnitude). Its unit is the attribute's (points, a share, seconds). Whole numbers on the items that keep it whole (a fraction is refused there). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.attribute", RegistryApplies.Now, JoinedClient = "now")]
     public double Attribute { get => RegistryCells.Double(_c, ItemFields.BonusAttribute, _i); set => RegistryCells.Set(_c, ItemFields.BonusAttribute, _i, value); }
+
+    /// <summary>The Time in the Shroud the item gives or takes from its wearer, in seconds (a fog armour piece +30, a ring +60), through the game's equipment program while the item is worn. The Shroud Beam and Shroud Meteor spells carry -240 with its tooltip row, but a game spell item names no equipment impact, so no program applies it to the player (lab, server 27235125); a Kiln spell with a bonus names one (SpellBlock.Bonus), and then its value applies while the spell is selected. 0 removes it and its row. Since items 0.1.11. Items without it read null; an absolute value adds it to such an item with its tooltip row, a relative edit is refused there.</summary>
+    [RegistryField("items.bonus.shroudTime", RegistryApplies.Now, JoinedClient = "now")]
+    public int ShroudTime { get => RegistryCells.Int(_c, ItemFields.BonusShroudTime, _i); set => RegistryCells.Set(_c, ItemFields.BonusShroudTime, _i, value); }
 
     /// <summary>What the item adds to its user's damage against the Fell (the shroud's fogger enemies), as a share (0.1 is 10%): the Fog Elixir's buff (its 0.1 on this build) while it lasts. A food's or a ring's damage against the Fell is another config, not this field. Read when the buff starts (the next use). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.fellDamage", RegistryApplies.Now, JoinedClient = "now")]
@@ -725,6 +741,7 @@ internal static class ItemFields
     internal const int BonusMagicDamage = 0x00010034;
     internal const int BonusMovement = 0x00010038;
     internal const int BonusAttribute = 0x00010039;
+    internal const int BonusShroudTime = 0x00010059;
     internal const int BonusFellDamage = 0x0001003c;
     internal const int RestoreHealth = 0x00010035;
     internal const int RestoreMana = 0x00010036;
@@ -733,6 +750,9 @@ internal static class ItemFields
     internal const int Category = 0x0001003d;
     internal const int EquipSlot = 0x0001003e;
     internal const int PlacedTemplate = 0x0001003f;
+    internal const int Ability = 0x00010056;
+    internal const int Debuff = 0x00010057;
+    internal const int DebuffDuration = 0x00010058;
     internal const int VisualTemplate = 0x00010040;
     internal const int GliderAcceleration = 0x00010042;
     internal const int GliderDragForward = 0x00010043;

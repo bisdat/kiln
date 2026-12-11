@@ -56,7 +56,8 @@ int main() {
         entry_check(body.value("name", "").find(':') == std::string::npos && body.value("registryId", "") == "a:logs", "internal legal debug name does not replace the public Kiln identity");
     }
     // attr-gear review (with spells-registry-builder's 4e59f8db): the like item's raw config map is the clone's own bytes, never a first
-    // value (newcontent refused the whole clone over it: no registry items add registered)
+    // value (newcontent refused the whole clone over it: no registry items add registered); spells-registry-builder (32.37): so is a
+    // reference the like item already has (placedTemplate), while one the add gives a value of its own is a first value
     {
         registry::EntryDefinition dm = d;
         registry::Value cfgs;
@@ -64,18 +65,30 @@ int main() {
         cfgs.keys = {"0xc0ffee01"};
         cfgs.list = {registry::Value::integer(7)};
         dm.constructor_values["configs"] = cfgs;
-        // items.configs proven on the fixture's build, as on server 27235125 (41bef056): only a mapped field is a first value at all
+        // items.configs and items.placedTemplate proven on the fixture's build, as on server 27235125 (41bef056): only a mapped field
+        // is a first value at all
         auto proven = std::make_shared<registry::map::RegMap>(*in.regmap);
         proven->build.rows["items.configs"] = registry::map::BuildRow::Ok;
+        proven->build.rows["items.placedTemplate"] = registry::map::BuildRow::Ok;
         RegistryLive in2 = in;
         in2.regmap = proven;
+        for (auto& e : in2.base.registries["items"])
+            if (e.id == "game:material_t1_wood_logs") e.fields["placedTemplate"] = registry::Value::text("game:projectile_a");
+        dm.constructor_values["placedTemplate"] = registry::Value::text("game:projectile_a");
         std::string mapped_why;
         entry_check(in2.regmap->mapping("items", "configs", &mapped_why) == registry::map::Mapping::Mapped, ("items.configs is mapped here: " + mapped_why).c_str());
+        entry_check(in2.regmap->mapping("items", "placedTemplate", &mapped_why) == registry::map::Mapping::Mapped,
+                    ("items.placedTemplate is mapped here: " + mapped_why).c_str());
         std::string why2;
         auto bm = registry_entry_definition({"items", "a:logs"}, dm, in2, &why2);
-        entry_check(bm.is_object() && !bm["registryFields"].contains("configs") && bm["registryFields"]["maxStack"] == 99,
-                    ("an added item with the like item's configs map registers, the map no first value: " +
+        entry_check(bm.is_object() && !bm["registryFields"].contains("configs") && !bm["registryFields"].contains("placedTemplate") &&
+                        bm["registryFields"]["maxStack"] == 99,
+                    ("an added item with the like item's configs map and placedTemplate registers, neither a first value: " +
                      (bm.is_object() ? bm["registryFields"].dump() : why2)).c_str());
+        dm.constructor_values["placedTemplate"] = registry::Value::text("game:projectile_b");
+        auto own = registry_entry_definition({"items", "a:logs"}, dm, in2, &why2);
+        entry_check(own.is_object() && own["registryFields"].value("placedTemplate", "") == "game:projectile_b",
+                    ("a placedTemplate the add gives of its own is a first value: " + (own.is_object() ? own["registryFields"].dump() : why2)).c_str());
     }
     d.like.clear();
     entry_check(registry_entry_definition({"items", "a:logs"}, d, in, &why).is_null(), "add without a clone source is honestly refused");

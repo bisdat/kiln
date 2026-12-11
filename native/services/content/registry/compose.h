@@ -39,6 +39,12 @@ struct EntryRef {
     std::string registry, id;
     auto operator<=>(const EntryRef&) const = default;
 };
+
+// The registries whose entries are templates (spells-registry-builder, 32.37). A "templates" reference (items.placedTemplate,
+// creatures.favoriteBait) names a game template by its templates id, or an entry of one of these: a mod's own template, an
+// impacts or creatures entry it added, a block's or kiln.gamedata's clone adopted as one. A game template has the same id in
+// both tables (both are its name in lower case), so the order only matters for a mod's own.
+inline constexpr const char* kTemplateRegistries[] = {"impacts", "creatures", "storage"};
 struct FieldRef {
     std::string registry, id, field;
     auto operator<=>(const FieldRef&) const = default;

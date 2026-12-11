@@ -170,6 +170,17 @@ json content_definition(const registry::EntryRef& ref, const registry::EntryDefi
         // clone ("configs: a list holds plain values"), so every registry items add failed to register once attr-gear's configs
         // map came in (lane spells-registry-builder's lab, its fix 4e59f8db; the edit chain writes a key an add gives, after publish)
         if (f->type == registry::FieldType::Map) continue;
+        // spells-registry-builder (32.37): a reference the like item already has (items.placedTemplate, ability) is the clone's own
+        // bytes too, never a first value; only a reference the add gives a value of its own (another template, another cast) is one
+        if (f->type == registry::FieldType::Id) {
+            const auto base_list = in.base.registries.find(ref.registry);
+            const registry::Value* inherited = nullptr;
+            if (base_list != in.base.registries.end())
+                for (const auto& e : base_list->second)
+                    if (e.id == d.like)
+                        if (const auto v = e.fields.find(field); v != e.fields.end()) inherited = &v->second;
+            if (!inherited || *inherited == value) continue;
+        }
         body["registryFields"][field] = value.to_json();
     }
     if (ref.registry == "items") {
@@ -917,6 +928,7 @@ size_t registry_entries_adopt(RegistryLive* target, const std::vector<FrontEndEn
     };
     std::map<std::pair<std::string, std::string>, Group> groups;
     size_t count = 0;
+    in.adopt_unresolved = 0;
     for (const FrontEndEntry& def : defs) {
         std::vector<std::string> registries;
         if (!def.gamedata) registries = {def.section == KILN_CONTENT_ITEMS ? "items" : "recipes"};
@@ -928,6 +940,17 @@ size_t registry_entries_adopt(RegistryLive* target, const std::vector<FrontEndEn
         if (def.mod.empty() || !registry::mod_id_ok(def.mod, &invalid)) continue;
         uint8_t g[16]{};
         if (!guid_parse(def.guid, g)) continue;
+        // a partial base (a data-only start) may name none of a registry's entries: its base is unknown here, not missing
+        bool named_by_one = false, unknown_here = false;
+        for (const std::string& reg : registries)
+            if (in.schema->registry(reg)) {
+                named_by_one = named_by_one || !like_of(reg, def.base).empty();
+                unknown_here = unknown_here || names[reg].ids.empty() || !in.base.registries.count(reg);
+            }
+        if (in.partial_base && !named_by_one && unknown_here) {
+            ++in.adopt_unresolved;
+            continue;
+        }
         for (const std::string& reg : registries) {
             if (!in.schema->registry(reg)) continue;
             const std::string like = like_of(reg, def.base);

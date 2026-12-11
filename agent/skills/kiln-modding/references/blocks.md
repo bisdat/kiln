@@ -15,6 +15,15 @@ When updating dev.19 C# code, an item's `Loot.Tables` entries are now `DropPlace
 selects UI blocks. Consult `kiln new --list` for the installed template's options. Clone templates remain useful only when
 blocks do not express the required field.
 
+**Spells (dev.32.37; docs/kiln/modding/spells.md):** `Spells.Define(name, SpellBlock)` = `Blocks.Define` with a `SpellHandle`
+(its `Eternal` names the twin's item). `SpellBlock.Like = "<game spell item>"` starts from a game spell (cast, delivery, hand look,
+rows kept); `Delivery = GameDelivery.Keep` (JSON `{ "type": "game" }`) keeps its projectile/beam/meteor, `Damage` its kinds; a
+Kiln delivery is launched from its cast. `Rarity`, `Perks` (as a weapon's), `Bonus` (`EquipBonus`), `Cast.ChargeSeconds`.
+`Eternal = new EternalSpell { Level, ManaCost, Damage, Rarity (legendary), Perks, Bonus, Recipe, Like }` makes `<name>-eternal`
+(stack 1, an item of its own, from `Ammo_T7_Spell_Fire_Ball_lvl45_Eternal` or `Eternal.Like`; required when the spell keeps a
+game cast or delivery; default recipe 20 of the spell). A `Bonus` names the game's equipment impact (the staff's): it applies
+while a staff is in use with the spell selected (game spells name none; lab-proven). No cooldown field: cancel `SpellEvents.OnCastStart`.
+
 **Weapon moves (dev.26+; no player has seen a move):** `WeaponBlock.Moves` (`WeaponMoves`): `Primary`
 and `Heavy` take one `MoveBlock` or a chain (`[first, second]`); `HeavyAir`, `DodgeAttack`, `JumpAttack`, `PlungeAttack`,
 `Block`, `Parry`, `Special`, `Execution`, `SneakAttack` one each. A `MoveBlock` has `Animation` (a mod state or a game

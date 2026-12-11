@@ -4,7 +4,7 @@
 
 namespace DocSnippets.docs_modding_registries_items_1
 {
-#line 210 "docs/kiln/modding/registries/items.md"
+#line 244 "docs/kiln/modding/registries/items.md"
 [RegistryEntryPoints(RegistryEntryPoint.GameStart | RegistryEntryPoint.WorldLoad)]
 public sealed class Stacks : Mod
 {
@@ -36,7 +36,7 @@ namespace DocSnippets.docs_modding_registries_items_2
     {
         public async Task Run()
         {
-#line 232 "docs/kiln/modding/registries/items.md"
+#line 266 "docs/kiln/modding/registries/items.md"
 stage.Items["game:weapon_t5_1h_wand_01_ice"].Overcharge = 0.4;
 stage.Items["game:weapon_t2_2h_bow_02"].DrawTime = 0.6;              // seconds; ChargeTime is the same value for staffs and spells
 stage.Items["game:weapon_t1_2h_greatsword_01"].AttackSpeed = 1.25;   // 25 % faster swings (kiln.combat's action speed)

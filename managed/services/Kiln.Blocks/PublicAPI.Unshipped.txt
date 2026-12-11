@@ -15,6 +15,8 @@ Kiln.AreaShape.Line = 1 -> Kiln.AreaShape
 Kiln.AreaShape.Ring = 2 -> Kiln.AreaShape
 Kiln.CastBlock.Channel.get -> Kiln.ChannelBlock?
 Kiln.CastBlock.Channel.init -> void
+Kiln.CastBlock.ChargeSeconds.get -> double?
+Kiln.CastBlock.ChargeSeconds.init -> void
 Kiln.ChainBlock.Targets.get -> Kiln.DeliveryTargets?
 Kiln.ChainBlock.Targets.init -> void
 Kiln.ChannelBlock
@@ -72,10 +74,38 @@ Kiln.EquipBonus.Scale.get -> double
 Kiln.EquipBonus.Scale.init -> void
 Kiln.EquipBonus.Signed.get -> bool
 Kiln.EquipBonus.Signed.init -> void
+Kiln.EternalSpell
+Kiln.EternalSpell.<Clone>$() -> Kiln.EternalSpell!
+Kiln.EternalSpell.Bonus.get -> System.Collections.Generic.IDictionary<Kiln.EquipBonus!, double>?
+Kiln.EternalSpell.Bonus.init -> void
+Kiln.EternalSpell.Damage.get -> Kiln.DamageBlock?
+Kiln.EternalSpell.Damage.init -> void
+Kiln.EternalSpell.Description.get -> string?
+Kiln.EternalSpell.Description.init -> void
+Kiln.EternalSpell.Equals(Kiln.EternalSpell? other) -> bool
+Kiln.EternalSpell.EternalSpell() -> void
+Kiln.EternalSpell.Level.get -> int?
+Kiln.EternalSpell.Level.init -> void
+Kiln.EternalSpell.Like.get -> string?
+Kiln.EternalSpell.Like.init -> void
+Kiln.EternalSpell.ManaCost.get -> int?
+Kiln.EternalSpell.ManaCost.init -> void
+Kiln.EternalSpell.Name.get -> string?
+Kiln.EternalSpell.Name.init -> void
+Kiln.EternalSpell.Perks.get -> System.Collections.Generic.IReadOnlyList<Kiln.PerkRef>?
+Kiln.EternalSpell.Perks.init -> void
+Kiln.EternalSpell.Rarity.get -> Kiln.Rarity
+Kiln.EternalSpell.Rarity.init -> void
+Kiln.EternalSpell.Recipe.get -> Kiln.RecipeBlock?
+Kiln.EternalSpell.Recipe.init -> void
 Kiln.Flinch.Boss = 5 -> Kiln.Flinch
 Kiln.Flinch.LongStun = 6 -> Kiln.Flinch
 Kiln.Flinch.ThrowIntoAir = 9 -> Kiln.Flinch
 Kiln.Flinch.TrapStun = 7 -> Kiln.Flinch
+Kiln.GameDelivery
+Kiln.GameDelivery.<Clone>$() -> Kiln.GameDelivery!
+Kiln.GameDelivery.Equals(Kiln.GameDelivery? other) -> bool
+Kiln.GameDelivery.GameDelivery() -> void
 Kiln.GiveBlock
 Kiln.GiveBlock.<Clone>$() -> Kiln.GiveBlock!
 Kiln.GiveBlock.Count.get -> int
@@ -101,6 +131,36 @@ Kiln.ProjectileBlock.Count.get -> int
 Kiln.ProjectileBlock.Count.init -> void
 Kiln.ProjectileBlock.Spread.get -> float
 Kiln.ProjectileBlock.Spread.init -> void
+Kiln.SpellBlock.Bonus.get -> System.Collections.Generic.IDictionary<Kiln.EquipBonus!, double>?
+Kiln.SpellBlock.Bonus.init -> void
+Kiln.SpellBlock.Damage.get -> Kiln.DamageBlock?
+Kiln.SpellBlock.Damage.init -> void
+Kiln.SpellBlock.Eternal.get -> Kiln.EternalSpell?
+Kiln.SpellBlock.Eternal.init -> void
+Kiln.SpellBlock.Like.get -> string?
+Kiln.SpellBlock.Like.init -> void
+Kiln.SpellBlock.Perks.get -> System.Collections.Generic.IReadOnlyList<Kiln.PerkRef>?
+Kiln.SpellBlock.Perks.init -> void
+Kiln.SpellBlock.Rarity.get -> Kiln.Rarity?
+Kiln.SpellBlock.Rarity.init -> void
+Kiln.SpellHandle
+Kiln.SpellHandle.DisplayName.get -> string!
+Kiln.SpellHandle.Eternal.get -> Kiln.SpellItem?
+Kiln.SpellItem
+Kiln.SpellItem.<Clone>$() -> Kiln.SpellItem!
+Kiln.SpellItem.Deconstruct(out System.Guid Guid, out string! GameName, out string! RegistryId, out string! DisplayName) -> void
+Kiln.SpellItem.DisplayName.get -> string!
+Kiln.SpellItem.DisplayName.init -> void
+Kiln.SpellItem.Equals(Kiln.SpellItem? other) -> bool
+Kiln.SpellItem.GameName.get -> string!
+Kiln.SpellItem.GameName.init -> void
+Kiln.SpellItem.Guid.get -> System.Guid
+Kiln.SpellItem.Guid.init -> void
+Kiln.SpellItem.Id.get -> uint
+Kiln.SpellItem.RegistryId.get -> string!
+Kiln.SpellItem.RegistryId.init -> void
+Kiln.SpellItem.SpellItem(System.Guid Guid, string! GameName, string! RegistryId, string! DisplayName) -> void
+Kiln.Spells
 Kiln.Stat.DisplayChange(double value) -> string!
 Kiln.Stat.DisplayName.get -> string!
 Kiln.Stat.Id.get -> Kiln.AttributeId
@@ -231,6 +291,8 @@ Kiln.ZoneToward.NearestEnemy = 1 -> Kiln.ZoneToward
 [KILNX031]Kiln.EquipBonusRegistry
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus) -> double?
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus, double value) -> void
+const Kiln.EternalSpell.DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal" -> string!
+const Kiln.EternalSpell.RecipeCount = 20 -> int
 const Kiln.Stations.TimeLeftCapability = "stations.time_left" -> string!
 override Kiln.AbsorbBlock.Equals(object? obj) -> bool
 override Kiln.AbsorbBlock.GetHashCode() -> int
@@ -241,12 +303,21 @@ override Kiln.ChannelBlock.ToString() -> string!
 override Kiln.DigBlock.Equals(object? obj) -> bool
 override Kiln.DigBlock.GetHashCode() -> int
 override Kiln.DigBlock.ToString() -> string!
+override Kiln.EternalSpell.Equals(object? obj) -> bool
+override Kiln.EternalSpell.GetHashCode() -> int
+override Kiln.EternalSpell.ToString() -> string!
+override Kiln.GameDelivery.Equals(object? obj) -> bool
+override Kiln.GameDelivery.GetHashCode() -> int
+override Kiln.GameDelivery.ToString() -> string!
 override Kiln.GiveBlock.Equals(object? obj) -> bool
 override Kiln.GiveBlock.GetHashCode() -> int
 override Kiln.GiveBlock.ToString() -> string!
 override Kiln.LeechBlock.Equals(object? obj) -> bool
 override Kiln.LeechBlock.GetHashCode() -> int
 override Kiln.LeechBlock.ToString() -> string!
+override Kiln.SpellItem.Equals(object? obj) -> bool
+override Kiln.SpellItem.GetHashCode() -> int
+override Kiln.SpellItem.ToString() -> string!
 override Kiln.StationCycleStartedEvent.ToString() -> string!
 override Kiln.StatusHold.Equals(object? obj) -> bool
 override Kiln.StatusHold.GetHashCode() -> int
@@ -270,10 +341,18 @@ static Kiln.DigBlock.operator ==(Kiln.DigBlock? left, Kiln.DigBlock? right) -> b
 static Kiln.EquipBonus.Find(string! key) -> Kiln.EquipBonus?
 static Kiln.EquipBonus.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.EquipBonus!
 static Kiln.EquipBonus.Values.get -> System.Collections.Generic.IReadOnlyList<Kiln.EquipBonus!>!
+static Kiln.EternalSpell.operator !=(Kiln.EternalSpell? left, Kiln.EternalSpell? right) -> bool
+static Kiln.EternalSpell.operator ==(Kiln.EternalSpell? left, Kiln.EternalSpell? right) -> bool
+static Kiln.GameDelivery.operator !=(Kiln.GameDelivery? left, Kiln.GameDelivery? right) -> bool
+static Kiln.GameDelivery.operator ==(Kiln.GameDelivery? left, Kiln.GameDelivery? right) -> bool
 static Kiln.GiveBlock.operator !=(Kiln.GiveBlock? left, Kiln.GiveBlock? right) -> bool
 static Kiln.GiveBlock.operator ==(Kiln.GiveBlock? left, Kiln.GiveBlock? right) -> bool
 static Kiln.LeechBlock.operator !=(Kiln.LeechBlock? left, Kiln.LeechBlock? right) -> bool
 static Kiln.LeechBlock.operator ==(Kiln.LeechBlock? left, Kiln.LeechBlock? right) -> bool
+static Kiln.SpellItem.implicit operator Kiln.ItemRef(Kiln.SpellItem! item) -> Kiln.ItemRef
+static Kiln.SpellItem.operator !=(Kiln.SpellItem? left, Kiln.SpellItem? right) -> bool
+static Kiln.SpellItem.operator ==(Kiln.SpellItem? left, Kiln.SpellItem? right) -> bool
+static Kiln.Spells.Define(string! name, Kiln.SpellBlock! spell) -> Kiln.SpellHandle!
 static Kiln.Stat.Of(Kiln.AttributeId attribute) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.AttributeId attribute, Kiln.StatKind kind) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!
@@ -391,6 +470,7 @@ static readonly Kiln.EquipBonus.UnarmedDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WandDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WetTimeReduction -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.WoodChopping -> Kiln.EquipBonus!
+static readonly Kiln.GameDelivery.Keep -> Kiln.GameDelivery!
 static readonly Kiln.Stat.BackstabDamage -> Kiln.Stat!
 static readonly Kiln.Stat.BowDamage -> Kiln.Stat!
 static readonly Kiln.Stat.CritChanceMagic -> Kiln.Stat!

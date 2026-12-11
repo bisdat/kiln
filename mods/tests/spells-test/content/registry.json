@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "comment": "A spell built in the registry alone: a cloned projectile (the Fireball's) and a cloned cast released at 0.1 s, linked from a cloned Ice Bolt item; the clone's hits apply the game's Poisoned debuff (items.debuff).",
+  "registry": {
+    "add": [
+      { "registry": "impacts", "entry": "add", "id": "spells-test:bolt", "like": "game:projectile_player_staff_fireball_1" },
+      { "registry": "abilities", "entry": "add", "id": "spells-test:quick-cast", "like": "game:attack_player_staff_fixedanim_icebolt_fast",
+        "fields": { "timing.release": 0.1 } },
+      { "registry": "items", "entry": "add", "id": "spells-test:clone", "like": "game:ammo_t1_spell_ice_bolt_lvl5" }
+    ],
+    "alter": [
+      { "registry": "items", "select": "spells-test:clone", "field": "placedTemplate", "op": "spells-test:bolt" },
+      { "registry": "items", "select": "spells-test:clone", "field": "ability", "op": "spells-test:quick-cast" },
+      { "registry": "items", "select": "spells-test:clone", "field": "debuff", "op": "game:buff_5f425faf" },
+      { "registry": "items", "select": "spells-test:clone", "field": "debuffDuration", "op": 4 }
+    ]
+  }
+}

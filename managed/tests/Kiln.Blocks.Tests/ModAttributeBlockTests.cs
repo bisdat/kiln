@@ -151,6 +151,23 @@ public sealed class ModAttributeBlockTests : IDisposable
     }
 
     [Fact]
+    public void A_spell_with_a_mod_attribute_bonus_runs_a_worn_program_and_names_no_equipment_impact()
+    {
+        // spells-registry-builder review: the worn program follows every impact slot, the spell's (10) too; the equipment impact is only
+        // for the game's configs
+        var mod = new ModBlocks(Mod, 1) { ManifestClients = "mod" };
+        var j = Compiler.Lower(mod, "echo-spell", new SpellBlock
+        {
+            Name = "Echo Spell", Cast = new CastBlock { ManaCost = 5 },
+            Delivery = new ProjectileBlock { Speed = 40, OnHit = [new EffectBlock { Damage = Damage.Fire(10) }] },
+            Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(_rage)] = 3 },
+        }).Low.Json;
+        Assert.NotNull(j["onHitProgram"]);
+        Assert.True(Holds(mod, _rage.Guid), Listing(mod));
+        Assert.False(j["items"]![0]!["refs"]!.AsObject().ContainsKey("equipment.impactEntity"), "no game config: no equipment impact");
+    }
+
+    [Fact]
     public void A_wand_with_a_mod_attribute_bonus_runs_a_worn_program()
     {
         var mod = new ModBlocks(Mod, 1) { ManifestClients = "mod" };

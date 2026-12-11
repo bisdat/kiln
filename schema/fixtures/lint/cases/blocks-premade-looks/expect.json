@@ -1,0 +1,29 @@
+{
+  "description": "Premade looks by context (lane B, 32.37): a delivery's look takes the projectile look premades (fireball, ice-bolt) and an inline status's the status look premades (frost), never a worn look; a delivery look that names a status block is the wrong kind (KL314, and the schema's KL109); a cosmetic's look still names a worn-look block (KL314 for a projectile premade there).",
+  "diagnostics": [
+    {
+      "code": "KL109",
+      "col": 60,
+      "file": "blocks/looks.json",
+      "line": 7,
+      "message": "matches none of the alternatives",
+      "severity": "error"
+    },
+    {
+      "code": "KL314",
+      "col": 104,
+      "file": "blocks/looks.json",
+      "line": 7,
+      "message": "\"cold\" is a status block; this look takes a projectile look (ice-bolt, fireball) (Kiln.Blocks refuses it at load)",
+      "severity": "warning"
+    },
+    {
+      "code": "KL314",
+      "col": 66,
+      "file": "blocks/looks.json",
+      "line": 9,
+      "message": "no worn look block \"fireball\" in this mod's blocks/*.json or code (Kiln.Blocks refuses it at load); another mod's is \"mod-id:fireball\"",
+      "severity": "warning"
+    }
+  ]
+}

@@ -843,35 +843,56 @@ void bind_flag(const std::shared_ptr<Binding>& b, uint32_t kind, uint32_t id, in
 // written as a dangling reference; null (an optional ref) writes the zero GUID ("none"). `check` (optional, per row): a
 // rule of the row's own on the id it names (favoriteBait: a bait template), refusing with its reason. ----
 using RefCheck = bool (*)(const std::string& id, std::string* why);
+// A "templates" reference also names an entry of the registries whose entries are templates (registry::kTemplateRegistries: a mod's
+// own template, which is no templates entry), by the same GUID (spells-registry-builder, 32.37: items.placedTemplate).
 Value ref_kiln(const std::string& reg, const uint8_t* bytes) {
     bool zero = true;
     for (int i = 0; i < 16; ++i) zero = zero && bytes[i] == 0;
     if (zero) return Value{};
     const std::string guid = lower(guid_text(bytes));
     auto it = g.kiln_by_guid.find(reg + "|" + guid);
-    return Value::text(it != g.kiln_by_guid.end() ? it->second : "#guid:" + guid);
+    if (it == g.kiln_by_guid.end() && reg == "templates")
+        for (const char* r : registry::kTemplateRegistries)
+            if ((it = g.kiln_by_guid.find(std::string(r) + "|" + guid)) != g.kiln_by_guid.end()) break;
+    if (it != g.kiln_by_guid.end()) return Value::text(it->second);
+    // spells-registry-builder (32.37): a registry whose entries the id table names by their 32-bit id only (buffs: the BuffType's
+    // id is the FNV-1a of its GUID, as the game keys it), so a reference to one (items.debuff) is read through that id
+    if (reg == "buffs")
+        if (const auto k = g.kiln_of.find(num_key(reg, fnv1a(bytes, 16))); k != g.kiln_of.end()) return Value::text(k->second);
+    return Value::text("#guid:" + guid);
 }
 bool ref_guid(const std::string& reg, const Value& v, uint8_t out[16]) {
     if (v.kind != Value::Text || v.t.empty()) return false;
     if (v.t.rfind("#guid:", 0) == 0) return guid_parse(v.t.substr(6), out);
     auto it = g.in->ids.find(reg + "|" + v.t);
-    return it != g.in->ids.end() && !it->second.empty() && guid_parse(it->second, out);
+    if ((it == g.in->ids.end() || it->second.empty()) && reg == "templates")
+        for (const char* r : registry::kTemplateRegistries)
+            if ((it = g.in->ids.find(std::string(r) + "|" + v.t)) != g.in->ids.end() && !it->second.empty()) break;
+    if (it != g.in->ids.end() && !it->second.empty()) return guid_parse(it->second, out);
+    // a buff named by its 32-bit id only: its GUID is kiln.gamedata's entry's (the BuffType record holds it)
+    if (reg == "buffs")
+        if (const auto n = g.in->nums.find(reg + "|" + v.t); n != g.in->nums.end() && n->second) {
+            Entry e;
+            if (gd_section_entry(gd_section_of(reg), std::string(), n->second, &e) && std::any_of(e.guid, e.guid + 16, [](uint8_t x) { return x != 0; }))
+                return std::memcpy(out, e.guid, 16), true;
+        }
+    return false;
 }
-void bind_ref(const std::shared_ptr<Binding>& b, uint32_t kind, uint32_t id, int32_t field_index, uintptr_t at, const Field& f,
-              RefCheck check) {
-    const Field fc = f;
+// The registry's value of a 16-byte reference over the bytes below it: its GUID, the zero GUID for none (an optional ref), the bytes
+// below when it changes nothing; an id the stage does not know is refused, never written as a dangling reference.
+LayerEval ref_eval(const std::shared_ptr<Binding>& b, uint32_t bytes, RefCheck check) {
     const std::string reg = b->spec.ref;
-    LayerEval ev = [b, fc, reg, check](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+    return [b, bytes, reg, check](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
         const Value under = ref_kiln(reg, below);
         Value v;
         if (!evaluate_binding(b, under, &v, why)) return false;
         if (v == under) {  // nothing to change: the game's bytes stay as they are
-            std::memcpy(out, below, fc.bytes);
+            std::memcpy(out, below, bytes);
             return true;
         }
         if (v.kind == Value::None) {
             if (!b->spec.optional) return fail(b, *why = kiln_field_name(b->ref) + " names an entry (it cannot be cleared)");
-            std::memset(out, 0, fc.bytes);
+            std::memset(out, 0, bytes);
             return true;
         }
         uint8_t guid[16] = {};
@@ -881,8 +902,44 @@ void bind_ref(const std::shared_ptr<Binding>& b, uint32_t kind, uint32_t id, int
         std::memcpy(out, guid, 16);
         return true;
     };
-    if (!put_at(b, kind, id, field_index, -1, at, fc.bytes, std::move(ev))) return (void)fail(b, "the field is not readable");
-    fields_target().insert_or_assign(b->ref, LiveField{b->spec, {{at, fc.bytes}},
+}
+void bind_ref(const std::shared_ptr<Binding>& b, uint32_t kind, uint32_t id, int32_t field_index, uintptr_t at, const Field& f,
+              RefCheck check) {
+    const std::string reg = b->spec.ref;
+    if (!put_at(b, kind, id, field_index, -1, at, f.bytes, ref_eval(b, f.bytes, check))) return (void)fail(b, "the field is not readable");
+    fields_target().insert_or_assign(b->ref, LiveField{b->spec, {{at, static_cast<uint8_t>(f.bytes)}},
+        [reg](const std::vector<SlotBytes>& bytes, std::vector<double>*) -> std::optional<Value> { return ref_kiln(reg, bytes[0].data()); }});
+}
+// ---- ref of two members kept in step: [the 32-bit id, the reference] (spells-registry-builder, 32.37: items.ability, an item's
+// sequence entry {sequenceId, sequence}). The reference is written as bind_ref writes one; the id follows it, the FNV-1a of the
+// reference's 16 bytes (the game's id of a sequence, as kiln.gamedata keeps an ItemSequence's: gamedata_packs.cpp), evaluated over
+// the reference's own value below the registry so the two never disagree; zero for none. ----
+void bind_ref_pair(const std::shared_ptr<Binding>& b, const GdValueSlot& id, const GdValueSlot& ref) {
+    const std::string reg = b->spec.ref;
+    const uintptr_t ref_at = ref.addr;
+    if (!put_at(b, ref.kind, ref.id, ref.field, -1, ref.addr, ref.f.bytes, ref_eval(b, ref.f.bytes, nullptr)))
+        return (void)fail(b, "the field is not readable");
+    const uint8_t band = b->band;
+    LayerEval follow = [b, reg, ref_at, band](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+        uint8_t under[kSlotBytes] = {};
+        below_band(band, ref_at, 16, under);
+        const Value was = ref_kiln(reg, under);
+        Value v;
+        if (!evaluate_binding(b, was, &v, why)) return false;
+        if (v == was) return std::memcpy(out, below, 4), true;  // the registry changes nothing: the id below stays
+        uint8_t guid[16] = {};
+        if (v.kind != Value::None && !ref_guid(reg, v, guid))
+            return fail(b, *why = (v.kind == Value::Text ? v.t : v.text_of()) + " is no entry of " + reg + " in this world");
+        uint32_t h = 0;
+        if (v.kind != Value::None) {
+            h = 0x811c9dc5u;
+            for (uint8_t x : guid) h = (h ^ x) * 0x01000193u;
+        }
+        std::memcpy(out, &h, 4);
+        return true;
+    };
+    if (!put_at(b, id.kind, id.id, id.field, -1, id.addr, 4, std::move(follow))) return (void)fail(b, "the field's id is not readable");
+    fields_target().insert_or_assign(b->ref, LiveField{b->spec, {{ref.addr, 16}, {id.addr, 4}},
         [reg](const std::vector<SlotBytes>& bytes, std::vector<double>*) -> std::optional<Value> { return ref_kiln(reg, bytes[0].data()); }});
 }
 // creatures.favoriteBait: a wild animal senses only a placed bait entity of exactly this template; the game's baits are its
@@ -1788,7 +1845,11 @@ void bind_impact_add(const std::shared_ptr<Binding>& b, const std::string& path,
         return (void)fail(b, "Kiln cannot add this config to the item: " + why);
     }
     const Field vf = a.value;
-    LayerEval ev = [b, vf](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
+    // spells-registry-builder (32.37): a reference config (items.debuff, a BuffType) is a GUID, written as bind_ref writes one
+    const bool is_ref = b->spec.type == registry::FieldType::Id;
+    if (is_ref && (vf.bytes != 16 || !(vf.ref || vf.vt == KILN_CV_GUID)))
+        return (void)fail(b, "Kiln cannot add this config to the item: the game's config of this id holds no reference on this game build");
+    LayerEval ev = is_ref ? ref_eval(b, vf.bytes, nullptr) : LayerEval([b, vf](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
         Value v;
         if (!evaluate_binding(b, to_kiln(vf, nullptr, b->spec, below), &v, why)) return false;
         if (vf.vt == KILN_CV_INT && v.numeric() && std::isfinite(v.as_double()) && std::trunc(v.as_double()) != v.as_double())
@@ -1796,7 +1857,7 @@ void bind_impact_add(const std::shared_ptr<Binding>& b, const std::string& path,
                 " is a whole number on this build; " + v.text_of() + " was not written");
         if (!in_range(b->spec, v, why) || !to_game(vf, nullptr, b->spec, v, out, why, kiln_field_name(b->ref))) return fail(b, *why);
         return true;
-    };
+    });
     const LiveState::ValueCheck check{std::make_shared<const LayerEval>(ev), a.value_addr, static_cast<uint8_t>(vf.bytes), b->band};
     if (!put_at(b, a.kind, a.id, a.value_field, -1, a.value_addr, vf.bytes, std::move(ev))) return (void)fail(b, "the added config's value is not writable");
     auto& adds = g.cfg_adds[{a.header, b->band}];
@@ -1806,9 +1867,11 @@ void bind_impact_add(const std::shared_ptr<Binding>& b, const std::string& path,
     // the field's slots: its value (what reads and the report decode), then the lists it is in, so a failed write or another writer
     // of either is this field's and its change's (P17, P44)
     std::vector<LiveSlot> slots = {{a.value_addr, static_cast<uint8_t>(vf.bytes)}, {a.header, 8}};
-    if (row && row->loca && !add_row(b, a.value_addr, vf, *row, &slots, check)) return;
+    if (!is_ref && row && row->loca && !add_row(b, a.value_addr, vf, *row, &slots, check)) return;
     fields_target().insert_or_assign(b->ref, LiveField{b->spec, std::move(slots),
-        [b, vf](const std::vector<SlotBytes>& bytes, std::vector<double>*) { return std::optional<Value>(to_kiln(vf, nullptr, b->spec, bytes[0].data())); }});
+        [b, vf, is_ref](const std::vector<SlotBytes>& bytes, std::vector<double>*) {
+            return std::optional<Value>(is_ref ? ref_kiln(b->spec.ref, bytes[0].data()) : to_kiln(vf, nullptr, b->spec, bytes[0].data()));
+        }});
 }
 
 // `row`: the field's tooltip row (regmap "row"; a raw map key's from gear_rows.g.h): followed by the config's own row where the item
@@ -1821,6 +1884,13 @@ void bind_impact(const std::shared_ptr<Binding>& b, const std::string& path, con
         // absolute value; a read of it in a world is null, as its base reads it before one (P52; review of J1c)
         if (s.absent) return bind_impact_add(b, path, row, why);
         return (void)fail(b, why);
+    }
+    // spells-registry-builder (32.37): a reference config (items.debuff, the BuffType a hit applies) is a GUID of the field's ref
+    // registry, written as bind_ref writes one; it has no tooltip row
+    if (b->spec.type == registry::FieldType::Id) {
+        if (s.f.bytes != 16 || !(s.f.ref || s.f.vt == KILN_CV_GUID))
+            return (void)fail(b, "the game's value of this config is not a reference on this game build");
+        return bind_ref(b, s.kind, s.id, s.field, s.addr, s.f, nullptr);
     }
     const Field vf = s.f;
     LayerEval ev = [b, vf](const uint8_t* below, uint8_t, uint8_t* out, std::string* why) {
@@ -3561,12 +3631,35 @@ void bind_band(const registry::FieldRef& fr, const registry::FieldOutcome& fo, c
         }
         return bind_flag(b, b->kind, b->entry.id, index_of(b->kind, f), b->entry.addr + f->offset, *f, req ? b->entry.addr + req->offset : 0, req, req_why);
     }
+    if (conv == "ref" && rw.paths.size() == 2 && !b->spec.ref.empty() && b->kind == KILN_CONTENT_ITEMS) {
+        // spells-registry-builder (32.37), items.ability: [the 32-bit id, the reference] in one of the item's lists (its sequence
+        // entry), resolved through kiln.gamedata's item paths; the id follows the reference
+        GdValueSlot id, ref;
+        std::string w1, w2;
+        if (!gd_item_config_slot(b->entry, rw.paths[0], &id, &w1) || !gd_item_config_slot(b->entry, rw.paths[1], &ref, &w2)) {
+            if (id.absent || ref.absent) return (void)fail(b, "the item has none of it (" + (w1.empty() ? w2 : w1) + ")");
+            return refuse_mapping(fr, rows, std::string("the game's value of this field is missing on this game build") + kMappingUpdate, member0);
+        }
+        if (id.f.bytes != 4 || ref.f.bytes != 16 || !(ref.f.ref || ref.f.vt == KILN_CV_GUID))
+            return refuse_mapping(fr, rows, std::string("the game's values of this field are not an id and a reference on this game build") + kMappingUpdate, member0);
+        if (writing && (!id.f.writable || !ref.f.writable)) return refuse_mapping(fr, rows, "the game's value of this field is read-only on this game build", member0);
+        return bind_ref_pair(b, id, ref);
+    }
     if (conv == "ref" && rw.paths.size() == 1 && !b->spec.ref.empty()) {  // one reference member (creatures.favoriteBait)
         const Field* f = sc.find(rw.paths[0]);
         if (!f) return refuse_mapping(fr, rows, std::string("the game's value of this field is missing on this game build") + kMappingUpdate, member0);
         if (f->bytes != 16 || !(f->ref || f->vt == KILN_CV_GUID))
             return refuse_mapping(fr, rows, std::string("the game's value of this field is not a 16-byte reference on this game build") + kMappingUpdate, member0);
-        if (writing && !f->writable) return refuse_mapping(fr, rows, "the game's value of this field is read-only on this game build", member0);
+        if (writing && !f->writable && b->kind != KILN_CONTENT_ITEMS) return refuse_mapping(fr, rows, "the game's value of this field is read-only on this game build", member0);
+        // spells-registry-builder (32.37): an item's reference member (items.placedTemplate) is read-only in kiln.content's flat item
+        // schema; kiln.gamedata's item paths write it (as item rules do)
+        if (writing && !f->writable && b->kind == KILN_CONTENT_ITEMS) {
+            GdValueSlot gs;
+            std::string gw;
+            if (gd_item_config_slot(b->entry, rw.paths[0], &gs, &gw) && gs.f.writable && gs.f.bytes == 16)
+                return bind_ref(b, gs.kind, gs.id, gs.field, gs.addr, gs.f, nullptr);
+            return refuse_mapping(fr, rows, "the game's value of this field is read-only on this game build", member0);
+        }
         return bind_ref(b, b->kind, b->entry.id, index_of(b->kind, f), b->entry.addr + f->offset, *f,
                         fr.registry == "creatures" && fr.field == "favoriteBait" ? &bait_check : nullptr);
     }
@@ -5175,7 +5268,10 @@ void registry_live_publish() {
             const uint64_t fg = g.in->front_end_gen();
             if (fg != g.front_end_gen) {
                 g.front_end_gen = fg;
-                if (g.in->adopt(g.in.get())) {
+                const bool adopted_now = g.in->adopt(g.in.get());
+                // a base the partial base cannot name: the whole base, which adopts again (as at a world's begin)
+                if (g.in->partial_base && g.in->adopt_unresolved > 0 && prepare_live_base()) ++g.epoch, ++g.bind_epoch;
+                if (adopted_now) {
                     g.stage_result = std::make_shared<const registry::Result>(g.in->result);
                     g.prepared.reset();
                     index_base();
@@ -6534,7 +6630,7 @@ void registry_live_world_begin(uint32_t kind) {
     // never call out under the store's lock (it is recursive: a caller holding it keeps the last world's suspects)
     const bool ask = suspects && !store_locked_here();
     std::vector<std::string> named = ask ? suspects() : std::vector<std::string>{};
-    std::lock_guard lock(store_mutex()); g.world = ++g_next_world; g.world_kind = kind; ++g.epoch, ++g.bind_epoch;
+    std::unique_lock lock(store_mutex()); g.world = ++g_next_world; g.world_kind = kind; ++g.epoch, ++g.bind_epoch;
     if (ask) g.suspects = std::move(named);
     // G6: the older front-ends' definitions as registry entries, before this world binds anything: those of the boot and of
     // the mods' OnLoad (on a dedicated server it runs after the stage's hand-over), registered by the world's ready just now.
@@ -6545,6 +6641,21 @@ void registry_live_world_begin(uint32_t kind) {
             g.stage_result = std::make_shared<const registry::Result>(g.in->result);
             g.prepared.reset();
             index_base();
+        }
+        // spells-registry-builder (32.37): a definition whose base the partial base cannot name (an item clone of a game spell
+        // in a start whose packs edit no items) is no "no entry on this build": the whole base is prepared (which adopts again),
+        // so a mod's later alter of its own block or pack items finds them (More Spells' 50 refusals)
+        if (g.in->partial_base && g.in->adopt_unresolved > 0) {
+            const size_t unresolved = g.in->adopt_unresolved;
+            // the decode reads the archive (seconds on a cold cache): outside the store's lock, as every first use's (review4 NS1;
+            // a caller that holds the recursive lock keeps it); install_live_base adopts again over the whole base
+            const auto t0 = std::chrono::steady_clock::now();
+            lock.unlock();
+            const bool whole = ensure_live_base();
+            lock.lock();
+            LOGI("registry (live): %zu front-end definition(s) name a base outside this start's partial base: the whole base %s (%lld ms)",
+                 unresolved, whole ? "was read and they were adopted again" : "could not be read",
+                 static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()));
         }
     }
     put_stand_ins();  // J3c: a replayed package's values below every pack, before this world's packs apply

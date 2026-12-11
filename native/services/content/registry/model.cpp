@@ -684,6 +684,8 @@ std::optional<Value> decode(const map::RegistryMap& reg, const map::Row& row, co
         }
         if (a.is_object() && a.contains("value")) a = a["value"];
         if (a.is_null()) return Value{};  // the live view gives an absent config as null (dev.32 J1c: every kind, as enums)
+        // spells-registry-builder (32.37): a reference config (items.debuff, a BuffType) names an entry of the field's ref registry
+        if (f.type == FieldType::Id && !f.ref.empty()) return ref_of(f.ref, json(), a);
         if (f.type == FieldType::Enum) {  // dev.32 round 2 (impacts.pushBack): an enum config, its game name as Kiln's (the row's values)
             if (a.is_null()) return Value{};  // an impact whose configurations do not hold it: no value, never a note per entry
             if (auto k = kiln_enum(row, a)) return Value::text(*k);
@@ -1276,6 +1278,22 @@ std::optional<Value> Model::value(const std::string& registry, size_t i, const s
             if (const size_t open = p0.rfind('[', sel); open != std::string::npos && open > 0 && !get(p0, &j, &w) &&
                                                           get(p0.substr(0, open), &j, &w) && j.is_array())
                 return done(Value{}, "");
+    }
+    // spells-registry-builder (32.37, items.ability): a row into one element of a list ("sequences[0].sequence") of an entry whose
+    // list is shorter (an item that plays no sequence) has none of the value: null, never a note per entry; a list that is not
+    // there stays an error
+    if (R.src && !row->second.paths.empty()) {
+        const std::string& p0 = row->second.paths[0];
+        const size_t open = p0.find('['), close = open == std::string::npos ? open : p0.find(']', open);
+        if (open != std::string::npos && open > 0 && close != std::string::npos && close > open + 1 &&
+            std::all_of(p0.begin() + static_cast<std::ptrdiff_t>(open) + 1, p0.begin() + static_cast<std::ptrdiff_t>(close),
+                        [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)) != 0; })) {
+            json j;
+            std::string w;
+            if (!get(p0, &j, &w) && get(p0.substr(0, open), &j, &w) && j.is_array() &&
+                j.size() <= std::stoul(p0.substr(open + 1, close - open - 1)))
+                return done(Value{}, "");
+        }
     }
     RefFn refs = [this](const std::string& reg, const std::string& guid, uint32_t num) -> std::optional<std::string> {
         std::string w;

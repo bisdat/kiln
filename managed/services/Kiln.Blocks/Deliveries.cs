@@ -37,6 +37,7 @@ internal static partial class Compiler
         HitScale? hits = null, bool channel = false, (Guid? Item, Guid? Sequence)? volley = null)
     {
         using var scale = EffectEmitter.Hits(hits ?? HitScale.None);
+        if (d is GameDelivery) throw new BlockError(ctx.Block, path, "the game's own delivery is a spell's that is like a game spell (SpellBlock.Like): here, give a delivery of Kiln's");
         if (channel)
             return d is BeamBlock beam ? LowerChannelBeam(ctx, low, key, name, beam, path, onCast, onCastPath, primary)
                 : throw new BlockError(ctx.Block, path, $"a held cast (cast.channel) delivers a beam: {d.GetType().Name} can't be held yet");

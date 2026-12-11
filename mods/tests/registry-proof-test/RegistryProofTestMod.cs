@@ -490,11 +490,16 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
     internal static IReadOnlyList<string> RefIds(JsonObject idTables, string leafName)
     {
         // attr-gear R4: a release's skill references (abilities' releases[].skill, .forbiddenSkill) name skill nodes
+        // spells-registry-builder (items 0.1.11): a spell item's links, probed with ids of their kind (a staff projectile, a staff cast,
+        // any buff) so the round trip writes a value the game reads the same way
         var table = leafName switch { "item" => "items", "category" => "inputCategories", "perks" => "perks", "favoriteBait" => "templates",
+                                      "placedTemplate" => "templates", "ability" => "abilities", "debuff" => "buffs",
                                       "skill" or "forbiddenSkill" => "skills", _ => "" };
         if (table.Length == 0) return new List<string>();
         var all = idTables[table]?.AsObject().Select(p => (string?)p.Value).Where(v => v != null).Cast<string>() ?? Enumerable.Empty<string>();
         if (leafName == "favoriteBait") all = all.Where(v => v.StartsWith("game:foodbait_", StringComparison.Ordinal));
+        if (leafName == "placedTemplate") all = all.Where(v => v.StartsWith("game:projectile_player_staff_", StringComparison.Ordinal));
+        if (leafName == "ability") all = all.Where(v => v.StartsWith("game:attack_player_staff_", StringComparison.Ordinal));
         return all.Take(64).ToList();
     }
 
@@ -574,6 +579,9 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
             foreach (var (kiln, game) in values)
                 if (kiln != "none" && game is JsonValue g && g.TryGetValue<string>(out var name) && !string.Equals(name, enumBelow, StringComparison.OrdinalIgnoreCase))
                     return JsonValue.Create(kiln);
+        // spells-registry-builder: a reference config (items.debuff) is probed as a reference, another id of its table
+        if ((string?)row["conv"] == "impactConfig" && otherIds.Count > 0 && v is JsonValue rv && rv.TryGetValue<string>(out var cur))
+            return otherIds.FirstOrDefault(i => i != cur) is { } other ? JsonValue.Create(other) : null;
         return Probe(v, row, otherIds);
     }
 
@@ -856,7 +864,8 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
         var conv = (string?)row["conv"] ?? "";
         var leafName = element ? field[(field.IndexOf("[].", StringComparison.Ordinal) + 3)..] : field;
         // the table a reference names (the schema's target): items, input categories, perks, a bait template; others get no probe
-        var table = conv is "ref" or "refList" ? leafName switch { "item" => "items", "category" => "inputCategories", "perks" => "perks", "favoriteBait" => "templates", _ => "" } : "";
+        var table = conv is "ref" or "refList" || leafName == "debuff" ? leafName switch { "item" => "items", "category" => "inputCategories", "perks" => "perks", "favoriteBait" => "templates",
+            "placedTemplate" => "templates", "ability" => "abilities", "debuff" => "buffs", _ => "" } : "";
         IReadOnlyList<string> ids = table.Length > 0 ? RefIds(idTables, leafName) : new List<string>();
         if (conv == "impactConfig" && (string?)row["config"] != "shown" && ConfigId((string?)row["config"]) is null)
         {

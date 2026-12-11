@@ -19,12 +19,18 @@
     "native/core/abi/services/kiln_combat_resources.h:51": "#define KILN_COMBAT_RESOURCES_SERVICE",
     "native/core/abi/services/kiln_combat_shelter.h:59": "#define KILN_COMBAT_SHELTER_SERVICE",
     "native/core/abi/services/kiln_villager_guard.h:42": "#define KILN_VILLAGER_GUARD_SERVICE",
-    "native/services/combat/action_speed.cpp:367-387": {"text": "KilnResult activate()", "offset": 1},
+    "native/services/combat/action_speed.cpp:367-387": {
+      "text": "KilnResult activate()",
+      "offset": 1
+    },
     "native/services/combat/action_speed.cpp:374": "auto seq_sub = gf::combat",
     "native/services/combat/action_speed.cpp:374-384": "auto seq_sub = gf::combat",
     "native/services/combat/action_speed.cpp:379": "auto bind_sub = gf::",
     "native/services/combat/action_speed.cpp:381": "? gf::combat::graphEval",
-    "native/services/combat/action_speed.cpp:400-430": {"text": "return g_seq_on || g_bow_on", "offset": 1},
+    "native/services/combat/action_speed.cpp:400-430": {
+      "text": "return g_seq_on || g_bow_on",
+      "offset": 1
+    },
     "native/services/combat/action_speed.cpp:421": "auto writer_sub = gf",
     "native/services/combat/action_speed.cpp:423": "? gf::combat::impactPrepareHelper",
     "native/services/combat/action_speed.cpp:426": "? gf::combat::animGraphSlotsUpdate",
@@ -32,8 +38,14 @@
     "native/services/combat/action_speed.cpp:1022-1036": "if (!feat(\"combat.melee_sampling",
     "native/services/combat/action_speed.cpp:1056-1070": "g_owner = owner;",
     "native/services/combat/action_speed.cpp:1065-1066": "cst(\"speed/seq.modrm",
-    "native/services/combat/action_speed.cpp:1073-1078": {"text": "if (client) {", "offset": 1},
-    "native/services/combat/action_speed.cpp:1073-1081": {"text": "if (client) {", "offset": 1},
+    "native/services/combat/action_speed.cpp:1073-1078": {
+      "text": "if (client) {",
+      "offset": 1
+    },
+    "native/services/combat/action_speed.cpp:1073-1081": {
+      "text": "if (client) {",
+      "offset": 1
+    },
     "native/services/combat/action_speed.cpp:1082-1088": "if (feat(\"combat.bow_timing",
     "native/services/combat/combat.cpp:690-704": "// reaction, knockback",
     "native/services/combat/combat.cpp:780": "bool inline_before(uint8_t",
@@ -42,11 +54,17 @@
     "native/services/combat/combat.cpp:1109-1123": "void hk_regen(gf::combat",
     "native/services/combat/combat.cpp:1122": "ev.regenPoints = 0; //",
     "native/services/combat/combat.cpp:1126-1132": "void hk_attr(const gf",
-    "native/services/combat/combat.cpp:1309-1312": {"text": "static const char kBody", "offset": 2},
+    "native/services/combat/combat.cpp:1309-1312": {
+      "text": "static const char kBody",
+      "offset": 2
+    },
     "native/services/combat/combat.cpp:2104": "// kiln.attributes: every",
     "native/services/combat/combat.cpp:2693-2745": "// where one is missing",
     "native/services/combat/combat.cpp:3115-3190": "KilnResult attrs_read_one",
-    "native/services/combat/combat.cpp:3263-3333": {"text": "void resolve() {", "offset": 1},
+    "native/services/combat/combat.cpp:3263-3333": {
+      "text": "void resolve() {",
+      "offset": 1
+    },
     "native/services/combat/combat.cpp:3265-3271": "cst(\"combat/actor.state\",",
     "native/services/combat/combat.cpp:3273-3297": "const bool singletons",
     "native/services/combat/combat.cpp:3295-3307": "cst(\"combat/hit.health_change",
@@ -81,7 +99,10 @@
     "native/services/combat/hostility.cpp:1-10": "// SPDX-License-Identifier",
     "native/services/combat/hostility.cpp:194": "void attach_all() {",
     "native/services/combat/hostility.cpp:194-210": "void attach_all() {",
-    "native/services/combat/hostility.cpp:376-405": {"text": "void boot(const KilnApi* api, KilnOwner owner) {", "offset": 1},
+    "native/services/combat/hostility.cpp:376-405": {
+      "text": "void boot(const KilnApi* api, KilnOwner owner) {",
+      "offset": 1
+    },
     "native/services/combat/hostility.cpp:385": "cst(\"combat/pvp.ctx_impact",
     "native/services/combat/hostility.cpp:387": "F.var_offset >= 0 &&",
     "native/services/combat/hostility.cpp:411-412": "g_natives = why.empty",
@@ -96,7 +117,10 @@
     "native/services/combat/release_core.h:221-222": "std::memcpy(params +",
     "native/services/combat/sampler_bind.h:71-79": "const Want w[] = {{v",
     "native/services/combat/shelter.cpp:1-20": "// SPDX-License-Identifier",
-    "native/services/combat/shelter.cpp:157-167": {"text": "std::string buffs;", "offset": 1},
+    "native/services/combat/shelter.cpp:157-167": {
+      "text": "std::string buffs;",
+      "offset": 1
+    },
     "native/services/combat/shelter.cpp:550-580": "if (g_types && g_types",
     "native/services/combat/shelter.cpp:563": "const bool feature =",
     "native/services/combat/shelter.cpp:563-573": "const bool feature =",

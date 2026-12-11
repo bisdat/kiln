@@ -1,0 +1,10 @@
+{
+  "format": 1,
+  "statuses": { "cold": { "name": "Cold", "seconds": 3, "look": "frost" } },
+  "spells": {
+    "ember": { "name": "Ember", "cast": { "manaCost": 5 }, "delivery": { "type": "projectile", "look": "fireball", "onHit": [ { "damage": { "fire": 5 } } ] } },
+    "chill": { "name": "Chill", "cast": { "manaCost": 5 }, "delivery": { "type": "projectile", "look": "ice-bolt", "onHit": [ { "damage": { "ice": 5 }, "applies": { "status": { "name": "Shiver", "seconds": 2, "look": "frost" } } } ] } },
+    "wrong": { "name": "Wrong", "cast": { "manaCost": 5 }, "delivery": { "type": "projectile", "look": "cold", "onHit": [ { "damage": { "fire": 5 } } ] } }
+  },
+  "cosmetics": { "hat": { "name": "Hat", "slot": "head", "look": "fireball" } }
+}

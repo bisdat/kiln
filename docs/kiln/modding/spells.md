@@ -1,0 +1,205 @@
+# Spells
+
+A spell in Enshrouded is an item: the staff's ammunition. The spell item names the cast the staff plays, the projectile it
+launches, its mana cost, charge time, damage, perks, rarity and level. Kiln makes spells the same way, as data the game
+already knows how to use, so tooltips, perks, rarity upgrades, eternal spells and rolled attributes work as they do for the
+game's own spells. A spell the builder makes is a new item: players need Kiln to see it ([multiplayer](#in-multiplayer)).
+
+This page covers:
+- [what a spell is made of](#what-a-spell-is-made-of) and the registry links between the parts;
+- [the spell builder](#the-spell-builder): `Spells.Define` in C# and the `spells` section of `blocks/*.json`, one definition that
+  makes all the parts;
+- [spells like a game spell](#a-spell-like-a-game-spell);
+- [eternal spells](#eternal-spells);
+- [bonuses](#bonuses), [cooldowns](#cooldowns), [VFX and tint](#vfx-and-tint), [events](#events), [multiplayer](#in-multiplayer) and
+  [known limits](#known-limits).
+
+Since 0.2.0-dev.32.37. The blocks themselves (effects, statuses, deliveries) are in [blocks.md](blocks.md).
+
+## What a spell is made of
+
+| Part | Registry | Read |
+|---|---|---|
+| the spell item: name, level, rarity, perks, mana cost, charge time, damage kinds, stack of charges | [items](registries/items.md) | at each cast |
+| its cast: the timed sequence the staff plays (charge, release, cost, sounds) | [abilities](registries/abilities.md), linked by `items.ability` | at each cast |
+| what it launches: a projectile or an area template | [impacts](registries/impacts.md), linked by `items.placedTemplate` | at each release |
+| what the hit applies: the explosion's damage and status | the template's program (`items.debuff` / `items.debuffDuration` on the item: [known limits](#known-limits)) | at each hit |
+
+A cast starts on both sides: the server runs the staff's state machine for every player, and the casting player's own game runs
+the same machine on its own copy of the data to predict the cast (charge time, cast, cost). What each side reads at the start is
+in [docs/re/abilities.md](../../re/abilities.md).
+
+The links are registry fields, so a data pack can build a spell from parts without code:
+
+```jsonc
+// add
+{ "registry": "impacts", "entry": "add", "id": "my-mod:lance-bolt", "like": "game:projectile_player_staff_icebolt_1", "fields": { "lifetime": 2 } },
+{ "registry": "abilities", "entry": "add", "id": "my-mod:lance-cast", "like": "game:attack_player_staff_fixedanim_icebolt_fast", "fields": { "timing.release": 0.3 } },
+{ "registry": "items", "entry": "add", "id": "my-mod:lance", "like": "game:ammo_t1_spell_ice_bolt_lvl5", "fields": { "manaCost": 12 } }
+// alter
+{ "registry": "items", "select": "my-mod:lance", "field": "placedTemplate", "op": "my-mod:lance-bolt" },
+{ "registry": "items", "select": "my-mod:lance", "field": "ability", "op": "my-mod:lance-cast" }
+```
+
+A reference to an entry that does not exist, or that another edit refused, refuses the edit with the cause. Reverting puts the
+game's references back. Field details: [items registry](registries/items.md).
+
+## The spell builder
+
+One definition makes the spell item, its cast, the projectile it launches and the program of what it does, and optionally its
+eternal twin. In C#:
+
+```csharp
+var ember = Spells.Define("ember", new SpellBlock
+{
+    Name = "Ember", Level = 10,
+    Cast = new CastBlock { ManaCost = 12, Animation = CastAnimation.Lob, ChargeSeconds = 1.5 },
+    Delivery = new ProjectileBlock
+    {
+        Look = ProjectileLook.Fireball, Gravity = 0.5f,
+        OnImpact = [new EffectBlock { Area = new AreaBlock { Radius = 3, Effects = [new EffectBlock { Damage = Damage.Fire(30) }] } }],
+    },
+    Perks = ["Perk_Mana_Cost_Mod_5"],
+    Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.MagicDamage] = 0.05 },
+    Recipe = new RecipeBlock { Makes = 20, Needs = { ["Material_T1_Twigs"] = 2 } },
+    Eternal = new EternalSpell { Level = 45, ManaCost = 20 },  // the starter eternal's five perks, legendary
+});
+// ember.Id: the spell's item id; ember.Eternal.Id: its twin's (ember.Eternal.RegistryId is "<mod>:ember-eternal")
+```
+
+The same in `blocks/*.json`:
+
+```json
+{
+  "format": 1,
+  "spells": {
+    "ember": {
+      "name": "Ember", "level": 10,
+      "cast": { "manaCost": 12, "animation": "lob", "chargeSeconds": 1.5 },
+      "delivery": { "type": "projectile", "look": "fireball", "gravity": 0.5,
+                    "onImpact": [ { "area": { "radius": 3, "effects": [ { "damage": { "fire": 30 } } ] } } ] },
+      "perks": [ "Perk_Mana_Cost_Mod_5" ],
+      "bonus": { "magic-damage": 0.05 },
+      "recipe": { "makes": 20, "needs": { "Material_T1_Twigs": 2 } },
+      "eternal": { "level": 45, "manaCost": 20 }
+    }
+  }
+}
+```
+
+`Spells.Define` is `Blocks.Define` with a `SpellBlock`; both return a `SpellHandle` (its `Eternal` names the twin's item).
+
+| Field | What it does |
+|---|---|
+| `Name`, `Description` | what players read on the item |
+| `Cast` | `ManaCost`, `StaminaCost`, `Charges` (0: never used up), `Animation` (the cast: `fast-bolt`, `lob`, or a moved one), `ReleaseAt`, `ChargeSeconds` (the Charge Time), `Vfx` on the hand |
+| `Delivery` | how it gets there and what it does: a projectile, a zone, a beam, a summon... ([blocks.md](blocks.md)); `game` keeps a game spell's own (below) |
+| `OnCast` | effects on the caster as it leaves the staff |
+| `Level`, `MaxCharges`, `Recipe` | its item level (its power follows from the main damage), its stack, how it is crafted |
+| `Like` | the game spell it starts from ([below](#a-spell-like-a-game-spell)) |
+| `Damage` | the damage kinds of a `Like` spell that keeps its game delivery |
+| `Rarity`, `Perks` | its rarity and enhancement slots, as a weapon's: game perks by name or GUID, a `PerkBlock` of the mod, `none` |
+| `Bonus` | what having it selected adds (`EquipBonus`), with the game's tooltip row ([below](#bonuses)) |
+| `Eternal` | its eternal twin ([below](#eternal-spells)) |
+| `Tweak` | game fields the block does not cover, on the item |
+
+## A spell like a game spell
+
+`Like` starts from one of the game's spell items: its cast, what it launches, its look in the hand and its tooltip rows come
+with it. What the block says replaces those parts.
+
+- `"delivery": { "type": "game" }` (C# `GameDelivery.Keep`) keeps the game spell's own projectile, beam or meteor with its own hit;
+  `Damage` gives its damage kinds (the power follows from `Level`). This is how a Shroud Beam or a Meteor of the mod's own is made
+  today, with the game's channel and meteor behaviour.
+- A delivery of Kiln's launches Kiln's projectile from the game spell's cast.
+- Without `Cast.Animation` the game spell's cast plays, and without `Cast.ChargeSeconds` its charge time stays. `ReleaseAt`, a cast
+  VFX, `Charges = 0` and moves need an animation Kiln knows (`fast-bolt`, `lob`): a game spell's own cast is not retimed.
+- Its tooltip rows stay, each following its config (the mana cost row follows `ManaCost`); a bonus adds its row.
+- The Shroud Beam and Shroud Meteor show a Time in the Shroud row of -240 s (the item's `bonus.shroudTime`); as on every game
+  spell, no program applies it to the player ([bonuses](#bonuses)). A fire or ice copy shows that row unless it says otherwise:
+  the registry field `items.bonus.shroudTime` set to 0 removes it.
+
+```json
+"shroud-lance": {
+  "name": "Shroud Lance", "like": "Ammo_T5_Spell_Fog_Beam_Channel_lvl30", "level": 30,
+  "cast": { "manaCost": 8 }, "delivery": { "type": "game" }, "damage": { "shroud": 40 },
+  "eternal": { "like": "Ammo_T7_Spell_Fog_Beam_Channel_lvl45_Eternal", "manaCost": 12 }
+}
+```
+
+## Eternal spells
+
+The game ships every spell twice: the ammunition spell, where a cast uses a charge, and the eternal spell, which is never used
+up, has an item of its own (so rolled attributes, rarity upgrades and unlocked perks stay with it), one level and stronger
+numbers. `Eternal` makes the twin `<name>-eternal` from one definition:
+
+- It starts from a game eternal (`Eternal.Like`, default `Ammo_T7_Spell_Fire_Ball_lvl45_Eternal`): that item brings the item of
+  its own and the flags of an eternal. A twin of a spell that keeps a game spell's cast or delivery must name the game's eternal
+  of that kind (`Ammo_T7_Spell_Fog_Beam_Channel_lvl45_Eternal` for a beam), whose cast and delivery it keeps.
+- It casts what the spell casts: the spell's cast and what it launches, with the twin's `ManaCost`, `Damage` (at its own level),
+  `Bonus`, `Perks`, `Rarity` (default legendary) and `Level` (default the spell's). Its stack is one.
+- `Perks`: the game unlocks them with upgrades, as on its own eternals; null keeps the starter's five. A rarity below legendary
+  leaves rarity steps for players (an anvil, a [`RarityUpgradeBlock`](item-blocks.md)): give that many perk slots.
+- `Recipe`: default the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none without one).
+
+## Bonuses
+
+`Bonus` (and `Eternal.Bonus`) is a worn item's bonus on a spell: `{ [EquipBonus.MagicDamage] = 0.05 }`, `"bonus": { "health": 40 }`.
+The game applies an item's bonuses through its equipment program, which it starts for each of the player's impact slots whose
+item names it: the held weapon, the shield, armour, rings, the arrow and the spell the staff in use has selected. A game spell
+item names none (lab, server 27235125: the Shroud Beam, Shroud Meteor, Ice Bolt and eternal Fireball read `equipment.impactEntity` none), so the game runs nothing of a spell's
+configs on the player. A spell with a `Bonus` names the one staffs, wands and worn gear run, so the bonus applies while a staff
+is the weapon in use with that spell selected, and stops when either changes (lab: a spell's Health 40 took a player's max health
+from 100 to 140 with a staff in hand, and back to 100 when the staff was put away). Its tooltip row comes with it. A mod's own
+attribute (`EquipBonus.Of`) goes to Kiln's worn program, which follows the spell slot the same way.
+
+## Cooldowns
+
+The game has no cooldown of its own for a player's spell: its "cooldowns" are a cast's timing and costs. A mod makes one with
+the cast events: cancel `SpellEvents.OnCastStart` while the caster's timer runs ([events](#events), [spell-events.md](spell-events.md)).
+Nothing is spent, and the staff stays aiming as for a cast the game refuses. `SpellBlock` has no cooldown field.
+
+## VFX and tint
+
+A spell item carries no VFX of its own: the projectile's VFX is its template's, the cast's are its sequence's notifier events,
+and the hit's are its explosion's. `ProjectileBlock.Vfx`, `CastBlock.Vfx` and an effect's `Vfx` set them; tint, size and other
+VFX parameters are the VFX API's ([vfx.md](vfx.md)), not the spell item's.
+
+## Events
+
+Four cancellable events follow a staff spell from the press to every hit (since 0.2.0-dev.32.37; full page:
+[spell-events.md](spell-events.md)):
+
+| Event | When | Cancel does |
+|---|---|---|
+| `SpellEvents.OnCastStart` | the staff begins to charge (nothing spent) | the staff goes back to aiming, as for a cast the game refuses; no sequence, no mana; asked again next step while held. `ChargeTime` / `FireTime` are settable |
+| `SpellEvents.OnCastReady` | charged, about to fire | `Cancel()` holds the charge this step; `Abort()` ends the cast, nothing released or spent |
+| `SpellEvents.OnCast` | each release (a bolt 1, a meteor 10, a channel 1 per tick) | nothing launched by it, and (`Refund`, the default) its costs of that step are given back: no mana, no spent charge. `Count`, `Spread`, `Direction` and `SpeedScale` are settable. Runs after every `Combat.OnRelease` handler |
+| `SpellEvents.OnImpact` | each hit, heal, buff or world touch of what it delivered | that one impact is ignored (no damage, healing, buff or follow-up debuff; a world touch passes through for the step) |
+
+A cooldown is `OnCastStart` + `e.Cancel()` while the caster's timer runs (nothing is spent). A release can be aimed
+(`Direction`, a world vector) and sped up (`SpeedScale`) per cast for bolts; a beam's length, gravity and lifetime are the
+spell's data (build them here). Wands raise none of these (a wand's bolt is the wand's own attack); creatures raise
+`OnCast` with a spell item and `OnImpact` for spell and Magic hits.
+
+## In multiplayer
+
+The spell, its cast and its projectile are new game data: a joined Kiln client gets them from the server and draws, predicts and
+shows them as the server has them (`clients` at least `kiln`). A vanilla client cannot draw a new item or template. A spell's
+registry links (`placedTemplate`, `ability`) reach Kiln clients through the content sync; the casting player's game predicts the
+cast from its own copy, so a vanilla client of a server that edits a game spell's cast or charge time predicts the game's.
+
+## Known limits
+
+- Seen in a lab (server 27235125, a lab bot, no game client): a builder spell's cast launching its projectile and hitting; its
+  eternal twin doing the same at its own level, with its item of its own, an affix added and a rarity step; a cloned item's
+  `placedTemplate` and `ability` launching the cloned projectile from the cloned cast; a spell's `Bonus` reaching the player
+  with a staff in hand. The lab plays the spell's cast sequence with the spell as the used item; a staff's charge needs a
+  player's held input, so the staff's own state machine was not run.
+- Not yet seen: an eternal twin not being used up (the lab's use takes no charge of the plain spell either: a staff's cast
+  consumes its ammunition, which the lab's use has none of; the twin starts from a game eternal, whose own sequence the game
+  shares with the plain spell, so "never used up" is the eternal item's own, as in the game), tooltips and prediction in a
+  joined client.
+- `items.debuff` is unproven (its edits are refused), and a lab hit through a cloned spell's projectile explosion applied no
+  status; a Kiln block's program applies the statuses its effects name.
+- A game spell's own cast is not retimed (`ReleaseAt` needs a Kiln cast animation).
