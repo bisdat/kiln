@@ -1,5 +1,19 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
+## ProjectileBlock — A projectile: it flies, and where it stops `ProjectileBlock.OnImpact` happens.
+- `Count { get; init; } -> int` `upcoming` — How many fly at each shot, fanned out by `ProjectileBlock.Spread` around the aim: a staff spell's, a wand attack's...
+- `Gravity { get; init; } -> float` — 0 flies straight, 1 falls like a thrown stone.
+- `Homing { get; init; } -> HomingBlock?` — It turns toward what it was aimed at.
+- `Look { get; init; } -> ProjectileLook` — What the projectile and its impact look and sound like.
+- `OnHit { get; init; } -> IReadOnlyList<EffectRef>?` — What happens to the creature it strikes, if it struck one.
+- `OnImpact { get; init; } -> IReadOnlyList<EffectRef>?` — What happens at the place it stops.
+- `Pierce { get; init; } -> int` — How many creatures it flies through, each struck once (`ProjectileBlock.OnHit` on each), before the next one stops it.
+- `Range { get; init; } -> float` — Metres before it fizzles.
+- `Speed { get; init; } -> float` — Metres per second.
+- `Spread { get; init; } -> float` `upcoming` — Degrees between the extra ones (`ProjectileBlock.Count`): the first turns by +Spread, the second by -Spread, the...
+- `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the template it flies as...
+- `Vfx { get; init; } -> VfxRef?` — A VFX on the projectile while it flies, in place of the `ProjectileBlock.Look`'s.
+
 ## ProjectileLook — What a projectile and its impact look and sound like.
 - `ProjectileLook(string Key, string Projectile, string Impact, string HandItem)`
 - `static readonly Fireball -> ProjectileLook` — The Fireball staff spell's projectile, impact and hand item.

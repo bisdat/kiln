@@ -302,19 +302,44 @@ enum: Target, Caster
 - `Inline { get; } -> EffectBlock?` — The effect itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The effect's name: `mod:name` when made from a handle.
 
+## EternalCast `upcoming` — An eternal twin's cast numbers (`EternalSpell.Cast`), each its own or the spell's times a factor.
+- `ChargeSeconds { get; init; } -> EternalValue?` — Its charge time in seconds (the tooltip's Charge Time).
+- `ManaCost { get; init; } -> EternalValue?` — Mana one cast takes (whole, rounded).
+- `StaminaCost { get; init; } -> EternalValue?` — Stamina one cast takes (whole, rounded).
+
+## EternalDamage `upcoming` — An eternal twin's damage (`EternalSpell.Damage`): one of `EternalDamage.Kinds`, `EternalDamage.Amount` and `EternalDamage.Mul`.
+- `Amount { get; init; } -> double?` — The spell's main damage at this amount, in the same kinds and shares.
+- `static implicit operator EternalDamage(DamageBlock kinds) -> EternalDamage` — Its own main damage.
+- `static implicit operator EternalDamage(double amount) -> EternalDamage` — The spell's main damage at this amount.
+- `Kinds { get; init; } -> DamageBlock?` — Its own main damage, kinds and amounts, at its own level (the staff's power adds to it as to the spell's).
+- `Mul { get; init; } -> double?` — The spell's damage times this factor (more than 0): its main damage, and every other hit of its delivery, flat ones...
+- `static Times(double factor) -> EternalDamage` — The spell's damage times `factor`: every hit of its delivery.
+
 ## EternalSpell `upcoming` — The eternal twin of a `SpellBlock`: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity upgrades and perks stay with...
 - `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What having it selected adds, as `SpellBlock.Bonus`.
-- `Damage { get; init; } -> DamageBlock?` — The kinds and amount of its main damage, at its own level.
+- `Cast { get; init; } -> EternalCast?` — Its cast's numbers: mana, charge time, stamina, each its own or the spell's times a factor.
+- `Damage { get; init; } -> EternalDamage?` — Its damage: its own main damage (a `DamageBlock`, at its own level), the spell's main damage at another amount (a...
 - `const DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal" -> string` — The eternal a twin starts from when it names none: the Fireball's (a projectile spell with an item of its own).
+- `Delivery { get; init; } -> IDictionary<string, EternalValue>?` — The numbers of its delivery, by the delivery's field name, each its own or the spell's times a factor: a zone's...
 - `Description { get; init; } -> string?` — What it does, as players read it.
 - `Level { get; init; } -> int?` — Its one item level.
 - `Like { get; init; } -> string?` — The game's eternal spell it starts from, by item name or GUID (it brings the item of its own and the flags of an...
 - `ManaCost { get; init; } -> int?` — Mana one cast takes.
 - `Name { get; init; } -> string?` — Its name as players read it.
+- `OnCast { get; init; } -> IReadOnlyList<EffectRef>?` — More effects on the caster as it leaves the staff, after the spell's `SpellBlock.OnCast`.
+- `OnHit { get; init; } -> IReadOnlyList<EffectRef>?` — More effects on each one its delivery reaches, after the spell's: a projectile's `ProjectileBlock.OnHit`, or the...
+- `OnImpact { get; init; } -> IReadOnlyList<EffectRef>?` — More effects where its projectile stops, after the spell's `ProjectileBlock.OnImpact`.
+- `OnStart { get; init; } -> IReadOnlyList<EffectRef>?` — More effects at its zone's first hit, after the spell's `ZoneBlock.OnStart`.
 - `Perks { get; init; } -> IReadOnlyList<PerkRef>?` — Its enhancements (5 at most): a game perk, a `PerkBlock` of this mod, `none`.
 - `Rarity { get; init; } -> Rarity` — Its rarity.
 - `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
 - `const RecipeCount = 20 -> int` — How many of the spell the default recipe takes, as the game's eternal recipes do.
+
+## EternalValue `upcoming` — A number an eternal twin changes (`EternalSpell.Cast`, `EternalSpell.Delivery`): its own value (a number, in C# and JSON), or the spell's times a factor...
+- `static implicit operator EternalValue(double value) -> EternalValue` — A value of its own.
+- `Mul { get; init; } -> double?` — The spell's value times this factor (more than 0).
+- `static Times(double factor) -> EternalValue` — The spell's value times `factor`.
+- `Value { get; init; } -> double?` — Its own value.
 
 ## Flinch — How hard a hit makes its target flinch: the game's hit reaction, by its number.
 enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming`, TrapStun `upcoming`, ThrowIntoAir `upcoming`
@@ -368,17 +393,3 @@ enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 
 ## PlaceAt `upcoming` — Where an effect's place, a zone or a summon is (`EffectBlock.At`, `ZoneBlock.At`, `SummonBlock.At`).
 enum: Here, Aim
-
-## ProjectileBlock — A projectile: it flies, and where it stops `ProjectileBlock.OnImpact` happens.
-- `Count { get; init; } -> int` `upcoming` — How many fly at each shot, fanned out by `ProjectileBlock.Spread` around the aim: a staff spell's, a wand attack's...
-- `Gravity { get; init; } -> float` — 0 flies straight, 1 falls like a thrown stone.
-- `Homing { get; init; } -> HomingBlock?` — It turns toward what it was aimed at.
-- `Look { get; init; } -> ProjectileLook` — What the projectile and its impact look and sound like.
-- `OnHit { get; init; } -> IReadOnlyList<EffectRef>?` — What happens to the creature it strikes, if it struck one.
-- `OnImpact { get; init; } -> IReadOnlyList<EffectRef>?` — What happens at the place it stops.
-- `Pierce { get; init; } -> int` — How many creatures it flies through, each struck once (`ProjectileBlock.OnHit` on each), before the next one stops it.
-- `Range { get; init; } -> float` — Metres before it fizzles.
-- `Speed { get; init; } -> float` — Metres per second.
-- `Spread { get; init; } -> float` `upcoming` — Degrees between the extra ones (`ProjectileBlock.Count`): the first turns by +Spread, the second by -Spread, the...
-- `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the template it flies as...
-- `Vfx { get; init; } -> VfxRef?` — A VFX on the projectile while it flies, in place of the `ProjectileBlock.Look`'s.
