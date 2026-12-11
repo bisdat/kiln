@@ -141,10 +141,10 @@ internal sealed partial class EffectEmitter
         }
         if (e.Screen is { } screen) PlayScreen(screen, target, id, $"{path}.screen");
         var hits = e.Damage != null || e.Knockback != Knockback.None;
-        if (hits || e.Heal != null || e.Restores != null || e.Removes is { Count: > 0 } || e.Applies != null || e.Casts != null || e.TakesCharges != null)
+        if (hits || e.Heal != null || e.Restores != null || e.Removes is { Count: > 0 } || e.Cleanses is { Count: > 0 } || e.Applies != null || e.Casts != null || e.TakesCharges != null)
         {
             if (target is not { } t)
-                throw new BlockError(_ctx.Block, path, "this place has no target of its own: put damage, heal, restores, removes, applies and casts inside an Area, say On = EffectOn.Caster, or use a trigger that has a target");
+                throw new BlockError(_ctx.Block, path, "this place has no target of its own: put damage, heal, restores, removes, cleanses, applies and casts inside an Area, say On = EffectOn.Caster, or use a trigger that has a target");
             if (hits) Hit(e, t, id);
             if (e.Heal is { } heal) Change("Health", Health, heal, t, id);
             if (e.Restores is { } r)
@@ -159,6 +159,12 @@ internal sealed partial class EffectEmitter
                     var status = _ctx.StatusVar(_b, $"remove{id}.{i}", removes[i], $"{path}.removes[{i}]", out _);
                     _b.Call("removeBuff", null, null, status, t);
                     _b.Pop();
+                }
+            if (e.Cleanses is { Count: > 0 } cleanses)
+                for (var i = 0; i < cleanses.Count; i++)
+                {
+                    if (cleanses[i].IsNone) throw new BlockError(_ctx.Block, $"{path}.cleanses[{i}]", "a buff tag: \"poison\", \"fire\", \"frost\", \"slow\", \"bleed\", \"shroud\", \"stun\", \"wet\" or a mod's own");
+                    Signal(AbilityRuntime.CleanseTag(cleanses[i]), t, $"cleanse{id}.{i}");
                 }
             if (e.Applies is { } a) Apply(a, t, id, path);
             if (e.Casts is { } casts) Signal(AbilityRuntime.CastTag(_ctx, casts, e.CastsFrom, $"{path}.casts"), t, $"casts{id}");
@@ -622,6 +628,11 @@ internal sealed partial class EffectEmitter
             var path = $"modifies[{stat.Key}]";
             if (stat.Whole && value != Math.Floor(value)) throw new BlockError(ctx.Block, path, $"{value}: {stat.Key} takes whole numbers");
             if (value == 0) throw new BlockError(ctx.Block, path, "0 changes nothing");
+            if (stat.Virtual)
+            {
+                if (!double.IsFinite(value)) throw new BlockError(ctx.Block, path, $"{value} is not a number");
+                continue;  // Kiln's own (healing-received): StatusHooks applies it while the status is on, no game attribute
+            }
             var n = modifies.Count;
             var type = stat.Whole ? ImpactType.Sint32 : ImpactType.Float;
             var m = ($"modify{n}",

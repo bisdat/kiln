@@ -213,3 +213,36 @@ The anchors stay in sigdb as resolve-time proof of that: their rel32 must name t
   CastShape overlap from inside sequence_event_collider and the contacts reaching damage. CATT beta.6 runs the same
   sites in the real game (the owner played it with 2 players); Kiln's binding of them has not been seen in a game.
 - Which `AttachmentSlot` each weapon's impact names (`+0x91`): Kiln samples HandR and HandL impacts only.
+
+## Creatures and NPCs (not done yet)
+
+Asked for 32.37 by the More Spells author (an attack-speed debuff on enemies). Static evidence only (server 27235125
+reflection in `sigdb/types/server/`, the sites above, the attribute catalog), about 1 h of RE; nothing was run.
+
+- **No attribute.** None of the game's 307 attributes is an action, attack or animation speed (`GameAttributes`; the
+  arsenal attack's `speed` is its movement, `ServerActionSequenceData.rotationSpeedFactor` its turning). A status cannot
+  write one. **[data] [refl]**
+- **No rate field.** `keen::actor::ActionSequence` (3064 B: `triggerContext` +0, `playbackContext` +0x170) and its
+  `ActionSequencePlaybackContext` (`playedTime`, `currentTime`, `sequenceLength`, scope times, `followUps`) hold times, no
+  playback rate; `ServerActionSequenceData`, `ServerAnimationGraphComponent2` and `AnimationGraphComponent2` have none either.
+  A sequence runs at the step's elapsed time, nothing else. **[refl]**
+- **The clean hook is Kiln's own.** A creature's attack is an arsenal attack's `ActorSequenceResource`
+  ([creatures.md](creatures.md): the AI's `PlayActionSequence`), advanced by the same per-actor helper as a player's (site
+  01/02, `speed/SeqClock`, in actor_simulation_start's update, every actor), and its graph is evaluated by site 09
+  (`speed/GraphEval`, every graph in the world). So `kiln.combat.speed`'s two scaling points already see creatures; what
+  stops them is Kiln's, not the game's:
+  1. `speed_core.h` keys every rate by player id (`kPlayerMax` 1023, fixed arrays `t_[e]`, `c_[e]`): creatures need a small
+     hashed per-entity rate table (set, cleared when the entity goes).
+  2. Classification is by the used item (`triggerContext.usedItem`, the item's slot); a creature's attack has none. Which
+     trigger type the AI's PlayActionSequence gives is not checked (likely `ExternalTrigger`, the enum's 22); HitReaction 20
+     and Death 25 must stay at 1: a creature rate would scale every sequence but those, or tell attacks by the arsenal's
+     sequence list.
+  3. Clients: the server's hit windows follow the server's clock, but a game client plays the creature's sequence and graph
+     itself (actor_client_play, client_update_animation_graph_2). `ActionSpeedRelay` sends players' rates only; without a
+     relay of creature rates a sped-up creature hits before its swing shows (and a slowed one after). The relay and the
+     client sites exist for players; creatures need their own entries.
+  4. The melee sampler (above 2x) samples players' hand slots only; creatures would stay unsampled (fine up to 2x).
+- **Verdict:** a clean server-side hook exists (the sequence clock and graph evaluation Kiln already wraps), but no
+  attribute or data field, and the client side is needed for it to look right. Not built in 32.37. Estimate: 10-14
+  agent-hours (native per-entity table + classification + relay entries + managed `Creatures.SetActionSpeed(entity,
+  factor)` / a status stat + a lab with a creature attack timed on server and client).

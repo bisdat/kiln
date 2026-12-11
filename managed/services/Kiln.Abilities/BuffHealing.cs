@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+// healing-received while an entity has a buff (since 0.2.0-dev.32.37): a source of Combat's healing-received shares
+// (Kiln.Combat/HealingReceived.cs). A status block's "healing-received" modifier is one of these.
+namespace Kiln;
+
+public static partial class Abilities
+{
+    /// <summary>While an entity has <paramref name="buff"/>, the healing it receives changes by <paramref name="share"/>
+    /// (0.25 a quarter more, -0.5 half): one more share of <c>Combat.AddHealingReceived</c>'s sum, read from the entity's
+    /// buff slots at each heal (a player, a creature, an NPC). Several buffs and registrations add up. It holds until
+    /// disposed or its mod unloads. Tick thread, server. Since 0.2.0-dev.32.37.</summary>
+    /// <example><code>
+    /// Abilities.AddHealingReceivedWhile(GameBuffs.Ids.Hemotoxin_5ac4f364, -0.5);   // Hemotoxin also halves heals
+    /// </code></example>
+    /// <exception cref="ArgumentException"><paramref name="buff"/> is <see cref="BuffId.None"/>, or <paramref name="share"/>
+    /// is not a finite number.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
+    [ServerOnly]
+    [TickThreadOnly]
+    public static IDisposable AddHealingReceivedWhile(BuffId buff, double share)
+    {
+        Game.AssertTickThread();
+        if (buff.IsNone) throw new ArgumentException("buff id 0 names no buff", nameof(buff));
+        if (!double.IsFinite(share)) throw new ArgumentException($"{share} is not a number", nameof(share));
+        return BuffHealing.Add(buff, share, ModContext.CurrentMod);
+    }
+}
+
+/// <summary>The buffs that change healing received, as one provider of Combat's sum.</summary>
+internal static class BuffHealing
+{
+    private sealed class Entry(BuffId buff, double share, ModContext? owner) : IDisposable
+    {
+        public readonly BuffId Buff = buff;
+        public readonly double Share = share;
+        public readonly ModContext? Owner = owner;
+        public Action? OnRetire;
+        public void Dispose() => Remove(this);
+    }
+
+    private static readonly object Gate = new();
+    private static readonly List<Entry> Entries = new();
+    private static IDisposable? _provider;
+
+    /// <summary>Tests: the buffs of an entity (null: kiln.players' buff slots).</summary>
+    internal static Func<EntityId, IEnumerable<uint>>? BuffsOverride;
+
+    internal static IDisposable Add(BuffId buff, double share, ModContext? owner)
+    {
+        var e = new Entry(buff, share, owner);
+        if (owner is not null)
+        {
+            e.OnRetire = () => Remove(e);
+            owner.Retiring += e.OnRetire;
+        }
+        lock (Gate)
+        {
+            Entries.Add(e);
+            _provider ??= HealingReceivedRuntime.AddProvider(Sum);
+        }
+        return e;
+    }
+
+    private static void Remove(Entry e)
+    {
+        IDisposable? drop = null;
+        lock (Gate)
+        {
+            if (!Entries.Remove(e)) return;
+            if (Entries.Count == 0)
+            {
+                drop = _provider;
+                _provider = null;
+            }
+        }
+        if (e.Owner is { } owner && e.OnRetire is { } retire) owner.Retiring -= retire;
+        drop?.Dispose();
+    }
+
+    /// <summary>The sum of the shares of the buffs <paramref name="entity"/> has (each registration once per buff it has).</summary>
+    internal static double Sum(EntityId entity)
+    {
+        Entry[] list;
+        lock (Gate)
+        {
+            if (Entries.Count == 0) return 0;
+            list = Entries.ToArray();
+        }
+        var has = new HashSet<uint>(BuffsOverride is { } f ? f(entity) : PlayerStates.BuffsOf(entity).Select(b => b.Id));
+        var sum = 0.0;
+        foreach (var e in list)
+            if (has.Contains(e.Buff.Value)) sum += e.Share;
+        return sum;
+    }
+}

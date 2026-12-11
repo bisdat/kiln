@@ -7,3 +7,19 @@ Kiln.EntityDropsEvent.LootNode.set -> void
 Kiln.EntityDropsEvent.LootTier.get -> int
 Kiln.EntityDropsEvent.LootTier.set -> void
 Kiln.EntityDropsEvent.LootTiers.get -> int
+Kiln.AttackCategories
+Kiln.AttackCategories.Area = 32 -> Kiln.AttackCategories
+Kiln.AttackCategories.Magic = 4 -> Kiln.AttackCategories
+Kiln.AttackCategories.Melee = 1 -> Kiln.AttackCategories
+Kiln.AttackCategories.None = 0 -> Kiln.AttackCategories
+Kiln.AttackCategories.Other = 16 -> Kiln.AttackCategories
+Kiln.AttackCategories.Ranged = 2 -> Kiln.AttackCategories
+Kiln.AttackCategories.SkillShot = 64 -> Kiln.AttackCategories
+Kiln.AttackCategories.Tool = 8 -> Kiln.AttackCategories
+Kiln.EntityDamagedEvent.AttackCategory.get -> byte
+Kiln.EntityDamagedEvent.Attacks.get -> Kiln.AttackCategories
+Kiln.PendingHitEvent.Attacks.get -> Kiln.AttackCategories
+static Kiln.Combat.AddHealingReceived(Kiln.EntityId entity, double share) -> System.IDisposable!
+static Kiln.Combat.HealingReceivedOf(Kiln.EntityId entity) -> double
+Kiln.AttackCategoryNames
+static Kiln.AttackCategoryNames.DisplayName(this Kiln.AttackCategories attacks) -> string!

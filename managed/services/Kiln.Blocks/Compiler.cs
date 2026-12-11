@@ -231,6 +231,7 @@ internal static partial class Compiler
         var guid = BlockIds.Derive(ctx.Mod.Id, "buff", key);
         var (program, blob, listing) = EffectEmitter.StatusProgram(ctx, $"{key}.status", s);
         low.Program(program, $"{key}.status", blob, listing);
+        StatusHooks.Define(ctx, low, key, guid, s);
         var game = $"{ctx.Mod.Id}.{name}";
         if (s.Icon is { } png && png.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
             BlockIcons.Own(ctx, low, "buffs", game, Content.Buffs, StatusLook.Of(s).Starter, png, key, "icon");

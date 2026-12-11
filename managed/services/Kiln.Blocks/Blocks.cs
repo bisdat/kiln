@@ -359,6 +359,7 @@ internal sealed class ModBlocks(string id, ulong owner)
         OwnIcons.Clear();
         ReadyChecks.Clear();
         PlayerTriggers.Forget(Id);
+        StatusHooks.Forget(Id);
         LootRuntime.Forget(Id);
         AffixRuntime.Forget(Id);
         RoutineRegistry.Forget(Id);

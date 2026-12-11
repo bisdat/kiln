@@ -78,6 +78,53 @@ public enum HitReaction : ushort
     ThrowIntoAir = 9,
 }
 
+/// <summary>The kinds of attack a hit belongs to: the game's AttackCategoryMask, a bit per kind (most hits carry one). Read
+/// from the hit's own record, so the same on <see cref="PendingHitEvent.Attacks"/>, <see cref="EntityDamagedEvent.Attacks"/>
+/// and a hit-dealt trigger's filter. Since 0.2.0-dev.32.37.</summary>
+[Flags]
+public enum AttackCategories : byte
+{
+    /// <summary>No kind: a <see cref="Combat.Damage"/> hit, or a hit the game gave none.</summary>
+    None = 0,
+    /// <summary>A melee attack: swords, axes, hammers, daggers, fists, and creatures' bites and swipes.</summary>
+    Melee = 0x1,
+    /// <summary>A ranged attack: arrows and thrown weapons.</summary>
+    Ranged = 0x2,
+    /// <summary>A magic attack: staffs, wands and spells.</summary>
+    Magic = 0x4,
+    /// <summary>A tool's hit (an axe or pickaxe at work).</summary>
+    Tool = 0x8,
+    /// <summary>The game's Other kind. Kiln's building blocks mark their own effects' hits with it, so that a trigger on hits
+    /// does not run on the hits its own effects deal.</summary>
+    Other = 0x10,
+    /// <summary>An area attack (an explosion, a spell's blast); most also carry the kind that made them.</summary>
+    Area = 0x20,
+    /// <summary>A skill shot, as the game's mask names it.</summary>
+    SkillShot = 0x40,
+}
+
+/// <summary>Names of <see cref="AttackCategories"/> for players. Since 0.2.0-dev.32.37.</summary>
+public static class AttackCategoryNames
+{
+    /// <summary>The kinds as players read them, in English, never null or empty: "Melee", "Magic, Area", "None".</summary>
+    public static string DisplayName(this AttackCategories attacks)
+    {
+        if (attacks == AttackCategories.None) return "None";
+        var parts = new List<string>();
+        foreach (var (bit, name) in Names)
+            if ((attacks & bit) != 0) parts.Add(name);
+        var rest = (byte)attacks & ~0x7F;
+        if (rest != 0) parts.Add($"0x{rest:x2}");
+        return string.Join(", ", parts);
+    }
+
+    private static readonly (AttackCategories Bit, string Name)[] Names =
+    [
+        (AttackCategories.Melee, "Melee"), (AttackCategories.Ranged, "Ranged"), (AttackCategories.Magic, "Magic"), (AttackCategories.Tool, "Tool"),
+        (AttackCategories.Other, "Other"), (AttackCategories.Area, "Area"), (AttackCategories.SkillShot, "Skill Shot"),
+    ];
+}
+
 /// <summary>Common fields of a hit that is about to apply (<see cref="EntityHurtEvent"/>, <see cref="EntityHealEvent"/>).</summary>
 public abstract class PendingHitEvent : CancelableEvent, IEntityEvent
 {
@@ -155,8 +202,12 @@ public abstract class PendingHitEvent : CancelableEvent, IEntityEvent
     /// <summary>How hard the hit makes the target stagger, as the engine decided it. Hits that push or stagger also raise an
     /// <see cref="EntityKnockbackEvent"/>, where the reaction can be changed.</summary>
     public HitReaction Reaction { get; }
-    /// <summary>The engine's attack category of the hit, as the raw number the game uses.</summary>
+    /// <summary>The engine's attack category of the hit, as the raw number the game uses: its AttackCategoryMask (typed:
+    /// <see cref="Attacks"/>).</summary>
     public byte AttackCategory { get; }
+    /// <summary>The kinds of attack the hit belongs to (melee, ranged, magic, ...): <see cref="AttackCategory"/> typed.
+    /// <c>e.Attacks.HasFlag(AttackCategories.Melee)</c>. Since 0.2.0-dev.32.37.</summary>
+    public AttackCategories Attacks => (AttackCategories)AttackCategory;
     /// <summary>The engine's weapon category of the hit, as the raw number the game uses.</summary>
     public byte WeaponCategory { get; }
     /// <summary>Where the hit came from: the engine or a <see cref="Combat"/> call.</summary>
@@ -454,6 +505,7 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
         RawLethal = e.Lethal != 0;
         Reaction = (HitReaction)e.Reaction;
         PushBack = e.PushBack;
+        AttackCategory = e.AttackCategory;
     }
 
     /// <summary>The entity whose health changed (a creature, not its weakspot).</summary>
@@ -468,6 +520,14 @@ public sealed class EntityDamagedEvent : KilnEvent, IEntityEvent
     public HitReaction Reaction { get; }
     /// <summary>The push-back force the hit applied with (after <see cref="EntityKnockbackEvent"/> handlers).</summary>
     public int PushBack { get; }
+    /// <summary>The engine's attack category of the hit, as the raw number the game uses: its AttackCategoryMask, the same
+    /// byte as the hit's <see cref="PendingHitEvent.AttackCategory"/> (typed: <see cref="Attacks"/>). 0 for a
+    /// <see cref="Combat.Damage"/> hit. Since 0.2.0-dev.32.37.</summary>
+    public byte AttackCategory { get; }
+    /// <summary>The kinds of attack the hit belongs to: melee, ranged (a bow, a thrown weapon) or magic (a staff, a wand,
+    /// a spell), and the game's other bits (<see cref="AttackCategories"/>). The same classification as the hit's
+    /// <see cref="EntityHurtEvent"/>. <c>if (e.Attacks.HasFlag(AttackCategories.Magic)) ...</c>. Since 0.2.0-dev.32.37.</summary>
+    public AttackCategories Attacks => (AttackCategories)AttackCategory;
     /// <summary>Health lost (positive) or gained (negative).</summary>
     public int Amount { get; }
     /// <summary>The engine's impact instance id (one swing or projectile); 0 when none.</summary>

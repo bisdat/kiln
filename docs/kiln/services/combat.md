@@ -236,7 +236,22 @@ Fields of the hit events (`PendingHitEvent`): `Target` (the creature, not its we
 `Attacker` or resolved summon owner via internal hook; `EntityId.None` otherwise), `Flags` (`HitFlags`: Blocked, Crit,
 Weakspot, Backstab, KillingBlow, Healing, ...), `DamageTypes`, `Reaction`, `Origin`, `IsPlayer`, `ImpactId`,
 `ProgramId` (hit program hash when `kiln.combat.damage` is active; 0 for Kiln true damage or when unavailable),
-`Position`, `Step`, `HealthBefore`, `HealthMax`.
+`Position`, `Step`, `HealthBefore`, `HealthMax`, `AttackCategory` and (since 0.2.0-dev.32.37) `Attacks`.
+
+**Attack kinds (since 0.2.0-dev.32.37).** `Attacks` is the hit's `AttackCategory` byte typed as the `[Flags]` enum
+`AttackCategories`: the game's AttackCategoryMask, a bit per kind (`Melee` 1, `Ranged` 2, `Magic` 4, `Tool` 8, `Other`
+16, `Area` 32, `SkillShot` 64; most hits carry one bit, a spell's blast `Magic | Area`; `None` for a `Combat.Damage`
+hit). The same byte reaches `EntityHurtEvent`, `EntityHealEvent` and `EntityDamagedEvent` (`AttackCategory` /
+`Attacks` there too), read from the hit's own record (`HitEvent.attackCategory`, +0xDF). Kiln's building blocks mark
+their effects' hits `Other`, so a trigger on hits can tell them apart. `attacks.DisplayName()` names them for players
+("Melee", "Magic, Area", never null or empty).
+
+```csharp
+Events.On<EntityDamagedEvent>(e =>
+{
+    if (e.Attacks.HasFlag(AttackCategories.Magic) && e.OwnerPlayer == caster) spellDamage += e.Amount;
+});
+```
 
 `EntityHealEvent` also exposes `HealthAfter`, `EffectiveAmount` (actual health gained after the `HealthMax` cap), and
 `Overheal` (healing lost above `HealthMax`). All three properties recompute dynamically if a handler modifies `Amount`
@@ -249,6 +264,29 @@ engine's post-armour proportions to actual health lost `Amount`, including overk
 `HitFlags.Healing` is set; `DamageAmounts.Unattributed` and `ProgramId == 0` for `Combat.Damage` true damage or when
 `kiln.combat.damage` is unavailable). Subscribing only to `EntityDamagedEvent` still captures `ProgramId` and
 `DamageByType` without enabling Kiln's 1-step hit hold.
+
+### Healing received (since 0.2.0-dev.32.37)
+
+The game's `HealingMod` (`Stat.Healing`) is the healer's: applyDamage reads it from the attacker's components, so it
+scales the heals its holder casts. For the heals an entity **receives**, Kiln keeps shares of its own and applies them in
+the heal event path:
+
+```csharp
+using var blessed = Combat.AddHealingReceived(player.Entity, 0.5);        // heals on this player are 50% stronger
+Abilities.AddHealingReceivedWhile(GameBuffs.Ids.Hemotoxin_5ac4f364, -0.5); // whoever has Hemotoxin heals half
+double m = Combat.HealingReceivedOf(player.Entity);                        // 1 + every share, never below 0
+```
+
+- Every share of an entity adds up: `Combat.AddHealingReceived` (this entity), `Abilities.AddHealingReceivedWhile`
+  (while it has a buff, read from its buff slots at each heal), and status blocks with `Stat.HealingReceived` in
+  `modifies`. The heal becomes `round(Amount × max(0, 1 + sum))`.
+- Healing hits (`HealCause.Hit`), effects that add health (`Attribute`: potions, food, skills) and `Combat.Heal`
+  (`Kiln`) are scaled; natural regeneration (`Regeneration`) is not: it has its own stat (`Stat.HealthRegen`, the game's
+  `HealthRechargeMod`).
+- Kiln's own `EntityHealEvent` handler runs at `EventPriority.High`, so a mod's handler at `Normal` sees the scaled
+  amount and can still change it. It is subscribed only while a share exists; like any heal handler it holds every entity
+  hit for one step.
+- A share holds until it is disposed or its mod unloads. Tick thread, server.
 
 #### Server vs. Joined Client
 
@@ -781,7 +819,8 @@ ActionSequence trigger +0x18, used item +0x38 (reflection)`, `N of M items class
 wrap kiln.world refuses. `status` counts the scaled sequence steps, graph evaluations and bow blocks.
 
 ### Limits
-- Players only (1..1023); NPCs and creatures are left for later. At most 64 players with values of their own.
+- Players only (1..1023); NPCs and creatures are left for later (what it would take:
+  [../../re/action-speed.md](../../re/action-speed.md#creatures-and-npcs-not-done-yet)). At most 64 players with values of their own.
 - `Max` is 10, but values above about 3-5x on busy dedicated servers are untested. Above 2x Kiln samples melee
   contacts between ticks (HandR and HandL impacts of players only, at most 10 casts per impact and step); it has not
   been seen in a real game yet.

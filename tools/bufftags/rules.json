@@ -1,0 +1,33 @@
+{
+  "comment": "Buff tag rules (Kiln 0.2.0-dev.32.37). bufftags.py applies them to the game's buff data and writes managed/services/Kiln.Abilities/BuffTags/buff-tags.json. A buff record carries no damage type of its own (the item or attack that applies it carries the DamageSetup), so a tag comes from what the record says: the attributes its program changes ('attributes': lowers = a negative change, writes = any change; only for buffs in 'attributeSlots') and the game's name of the buff ('names': the English text every buff of one family shares, 16 'Burning' records, 15 'Poisoned' ones). Kiln reads the same name rules at run time for buffs the table does not list (a mod's clone named as the game's). Edit here, then run bufftags.py.",
+  "tags": {
+    "poison": "Poison",
+    "fire": "Fire",
+    "frost": "Frost",
+    "slow": "Slow",
+    "bleed": "Bleed",
+    "shroud": "Shroud",
+    "stun": "Stun",
+    "wet": "Wet"
+  },
+  "attributeSlots": ["Debuff", "TerrainDebuff"],
+  "attributes": {
+    "lowers": { "Movement_Mod": ["slow"] },
+    "writes": { "FogResistance_MaxSubstract": ["shroud"], "DamageSusceptibility_Fog": ["shroud"] }
+  },
+  "names": {
+    "Poisoned": ["poison"],
+    "Hemotoxin": ["poison"],
+    "Burning": ["fire"],
+    "Ablaze": ["fire"],
+    "Burning Bright": ["fire"],
+    "Shroud Fire": ["shroud", "fire"],
+    "Shroud Burn": ["shroud", "fire"],
+    "In Deadly Shroud": ["shroud"],
+    "Frost Slow": ["frost", "slow"],
+    "Bleeding": ["bleed"],
+    "Stunned": ["stun"],
+    "Wet": ["wet"],
+    "Soaked": ["wet"]
+  }
+}

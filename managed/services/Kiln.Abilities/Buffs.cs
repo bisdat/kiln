@@ -35,6 +35,13 @@ public sealed record EntityBuff(uint Id, string Slot, TimeSpan? Remaining = null
     /// <summary>True when the buff sits in one of <paramref name="slots"/> (<c>IsIn(BuffSlots.Debuff)</c>). Since
     /// 0.2.0-dev.32.37.</summary>
     public bool IsIn(BuffSlots slots) => (BuffSlotNames.Of(Slot) & slots) != 0;
+
+    /// <summary>What kind of buff it is (<see cref="BuffTags.Of"/>): poison, fire, frost, slow, bleed, shroud, stun, wet, or a
+    /// mod's own tag; empty when it has none. Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<BuffTag> Tags => BuffTags.Of(Id);
+
+    /// <summary>True when the buff has <paramref name="tag"/> (<c>b.Has(BuffTag.Poison)</c>). Since 0.2.0-dev.32.37.</summary>
+    public bool Has(BuffTag tag) => BuffTags.Has(Id, tag);
 }
 
 /// <summary>The answer to <see cref="Abilities.RemoveBuff(EntityId, Guid)"/>: whether the game's removeBuff took the
@@ -389,16 +396,44 @@ public static partial class Abilities
         return RemoveAll(target, BuffsOf(target), slots, static (t, id) => RemoveBuff(t, id));
     }
 
-    /// <summary>RemoveBuffs over its seams (tests): the ids of <paramref name="buffs"/> in <paramref name="slots"/>, each
-    /// once, removed by <paramref name="remove"/>. A removal that throws is a result that says why (the others go on).</summary>
+    /// <summary>Cleanses an entity of one kind of buff: takes off every buff it has in <paramref name="slots"/> (the debuffs
+    /// unless told otherwise) that has <paramref name="tag"/> (<see cref="BuffTags.Of"/>: <c>BuffTag.Poison</c> takes off
+    /// every Poisoned and Hemotoxin, <c>BuffTag.Fire</c> every burn), each through the game's own removeBuff as
+    /// <see cref="RemoveBuffs"/> does. The task gives one <see cref="BuffRemoveResult"/> per buff it tried, in the order of
+    /// <see cref="BuffsOf"/> (empty when it had none), about two steps later. Tick thread, server. Since 0.2.0-dev.32.37.</summary>
+    /// <example><code>
+    /// var cured = await Abilities.RemoveBuffsTagged(player.Entity, BuffTag.Poison);   // an antidote
+    /// </code></example>
+    /// <exception cref="ArgumentException"><paramref name="target"/> is none or not in the world, <paramref name="tag"/> is
+    /// <c>default</c>, or <paramref name="slots"/> names no slot.</exception>
+    /// <exception cref="KilnUnavailableException"><c>abilities.buffs</c> or <c>abilities.buff_list</c> is off.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
+    [ServerOnly]
+    [TickThreadOnly]
+    [RequiresCapability(AbilitiesCaps.Buffs)]
+    [RequiresCapability(AbilitiesCaps.BuffList)]
+    public static Task<IReadOnlyList<BuffRemoveResult>> RemoveBuffsTagged(EntityId target, BuffTag tag, BuffSlots slots = BuffSlots.Debuff | BuffSlots.TerrainDebuff)
+    {
+        Game.AssertTickThread();
+        if (tag.IsNone) throw new ArgumentException("no tag", nameof(tag));
+        if ((slots & BuffSlots.All) == BuffSlots.None) throw new ArgumentException("no buff slot named", nameof(slots));
+        if (target.IsNone) throw new ArgumentException("no target", nameof(target));
+        AbilitiesCaps.Require(AbilitiesCaps.Buffs);
+        if (World.Position(target) is null) throw new ArgumentException($"entity {target} is not in the world (no position)", nameof(target));
+        return RemoveAll(target, BuffsOf(target), slots, static (t, id) => RemoveBuff(t, id), b => b.Has(tag));
+    }
+
+    /// <summary>RemoveBuffs over its seams (tests): the ids of <paramref name="buffs"/> in <paramref name="slots"/> (and that
+    /// <paramref name="which"/> takes), each once, removed by <paramref name="remove"/>. A removal that throws is a result that
+    /// says why (the others go on).</summary>
     internal static Task<IReadOnlyList<BuffRemoveResult>> RemoveAll(EntityId target, IReadOnlyList<EntityBuff> buffs,
-        BuffSlots slots, Func<EntityId, uint, Task<BuffRemoveResult>> remove)
+        BuffSlots slots, Func<EntityId, uint, Task<BuffRemoveResult>> remove, Func<EntityBuff, bool>? which = null)
     {
         var tasks = new List<Task<BuffRemoveResult>>();
         var seen = new HashSet<uint>();
         foreach (var b in buffs)
         {
-            if (b.Id == 0 || !b.IsIn(slots) || !seen.Add(b.Id)) continue;
+            if (b.Id == 0 || !b.IsIn(slots) || (which != null && !which(b)) || !seen.Add(b.Id)) continue;
             Task<BuffRemoveResult> t;
             try { t = remove(target, b.Id); }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException or KilnUnavailableException)

@@ -337,8 +337,25 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     public static readonly Stat CritChance = Share("crit-chance", "df9b8dd0-f4e9-4751-ba27-52eb82e73db9");
     /// <summary>Critical hit damage, as a share: 0.1 is 10% more.</summary>
     public static readonly Stat CritDamage = Share("crit-damage", "1a6ad674-9023-4647-b6f4-f50534bbfe5b");
-    /// <summary>Healing, as a share: 0.1 is 10% more.</summary>
+    /// <summary>Healing, as a share: 0.1 is 10% more. The game's HealingMod, the healer's: it scales the heals its holder
+    /// casts. For the heals its holder receives see <see cref="HealingReceived"/>.</summary>
     public static readonly Stat Healing = Share("healing", "a45270b3-b791-4dd7-906c-d75ca03f3689");
+    /// <summary>Healing received, as a share: 0.25 is a quarter more, -0.5 half, -1 none, on the heals its holder receives
+    /// (healing spells, potions, food, skills, <c>Combat.Heal</c>; not natural regeneration, which <see cref="HealthRegen"/>
+    /// is). The game has no such attribute: Kiln applies it in the heal event path, so it works on statuses only
+    /// (<see cref="StatusBlock.Modifies"/>; in C# <c>Combat.AddHealingReceived</c>), and adds up with every other source
+    /// (other statuses, other mods). Since 0.2.0-dev.32.37.</summary>
+    public static readonly Stat HealingReceived = new("healing-received", BlockIds.Derive("kiln", "stat", "healing-received")) { Virtual = true };
+
+    /// <summary>True for a stat the game has no attribute for (<see cref="HealingReceived"/>): Kiln applies it itself, on
+    /// statuses only.</summary>
+    internal bool Virtual { get; init; }
+
+    /// <summary>A block error when <paramref name="stat"/> is a virtual stat, which only a status can carry.</summary>
+    internal static void OnlyOnStatuses(BlockContext ctx, Stat stat, string path)
+    {
+        if (stat.Virtual) throw new BlockError(ctx.Block, path, $"{stat.Key} is Kiln's, not one of the game's attributes: only a status's modifies takes it");
+    }
     /// <summary>Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7 to
     /// 1.2. Not a share, as this premade once said: use <see cref="ParryBase"/> (the same) or <see cref="ParryPower"/> (a share).</summary>
     [Obsolete("Stat.Parry adds a flat amount to the parry base (weapons give 0.7 to 1.2), not a share. Use Stat.ParryBase for the same, or Stat.ParryPower for a share (0.1 = 10% more parry power).")]
@@ -491,7 +508,7 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     [
         Strength, Constitution, Dexterity, Endurance, Intelligence, Spirit,
         MaxHealth, MaxMana, MaxStamina, HealthRegen, ManaRegen, StaminaRegen, MaxOxygen, ShroudTime,
-        MoveSpeed, SprintSpeed, MeleeDamage, RangedDamage, MagicDamage, CritChance, CritDamage, Healing, Parry,
+        MoveSpeed, SprintSpeed, MeleeDamage, RangedDamage, MagicDamage, CritChance, CritDamage, Healing, HealingReceived, Parry,
         StaminaUseClimb, StaminaUseGlide, StaminaUseSprint,
         PhysicalArmor, MagicalArmor, Block,
         ResistPhysical, ResistMagical, ResistCut, ResistPierce, ResistBlunt, ResistFire, ResistIce, ResistLightning, ResistShroud, ResistPoison,

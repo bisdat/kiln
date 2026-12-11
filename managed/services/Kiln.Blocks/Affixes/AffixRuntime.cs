@@ -282,6 +282,7 @@ internal static partial class AffixRuntime
         if (string.IsNullOrWhiteSpace(block.Name) || block.Name.Length > 64) throw new BlockError(what, "name", "the display name is 1 to 64 characters");
         if (block.Stat is null) throw new BlockError(what, "stat", "an affix changes a stat");
         if (block.Group is { } g && (g.Length == 0 || g.Length > 64)) throw new BlockError(what, "group", "a group is 1 to 64 characters");
+        if (block.Stat is { Virtual: true }) throw new BlockError(what, "stat", $"{block.Stat.Key} is Kiln's, not one of the game's attributes: only a status's modifies takes it");
         if (block.Tiers is not { Count: >= 1 and <= 16 }) throw new BlockError(what, "tiers", "an affix has 1 to 16 tiers");
         for (var i = 0; i < block.Tiers.Count; i++)
         {

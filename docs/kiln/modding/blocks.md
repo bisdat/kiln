@@ -70,6 +70,7 @@ An effect is what happens. It has no resource of its own: it becomes statements 
 | `Damage`, `Knockback`, `Flinch` | A hit. `Damage.Ice(40) + Damage.Fire(10)` |
 | `Heal`, `Restores` | `Restore.Mana(20) + Restore.Stamina(10)`. Less than 0 takes it away. A target without that attribute gets nothing: most creatures have no mana |
 | `Removes` | Statuses taken off: blocks by name, or `GameBuffs` constants |
+| `Cleanses` | Since 0.2.0-dev.32.37: every debuff of these kinds taken off, a step later on the server (`Abilities.RemoveBuffsTagged`): `Cleanses = [BuffTag.Poison]` is an antidote, JSON `"cleanses": ["poison"]`. Kinds: `poison`, `fire`, `frost`, `slow`, `bleed`, `shroud`, `stun`, `wet` (from the game's data, [abilities.md](../services/abilities.md)), or a mod's own tag. A status of that kind the same effect applies goes too |
 | `Applies` | A status put on: a block, or a `GameBuffs` constant. `new StatusApply { Status = chilled, Seconds = 4 }` to set the time |
 | `Then` | More effects, after this one, at the same target or place |
 | `Casts` | An ability the target casts, as from code: its costs and cooldown apply. `new EffectBlock { On = EffectOn.Caster, Casts = "flame-step" }` on a perk's hit casts it for the one who hit |
@@ -83,6 +84,7 @@ The parts run in that order. Where there is no target, such as the place a proje
 | `ProjectileBlock.OnHit` | What it struck |
 | `SpellBlock.OnCast` | The caster, the moment the spell leaves the staff |
 | `StatusBlock.OnApply`, `OnTick`, `OnExpire` | Who has the status |
+| `StatusBlock.OnHitDealt` | What whoever has the status hit (their caster: who has it) |
 | `WeaponBlock.OnHit`, `OnKill` | What was hit or killed |
 | `ArmorBlock.OnHitTaken` | Who dealt the hit |
 | `PerkBlock.OnHit`, `OnKill`, `OnHitTaken`; the same on a `TalentBlock` | As on a weapon |
@@ -104,6 +106,23 @@ A debuff also shows on the health bar over a creature that has it, in white like
 
 `Icon` is a game status's icon (a `GameBuffs` constant), or a PNG in the mod's folder (`"icons/chill.png"`, square, 256x256 as the game's; at most 1024x1024; then `clients: mod`). A PNG is served to each player's game under a GUID that follows from the block, and the status names that GUID. Until a player's game has the picture ready (a few frames after it loads the mod) its buff bar shows the look's icon, never a missing one.
 
+`OnHitDealt` (since 0.2.0-dev.32.37) runs effects on what whoever has the status hits: the next `Hits` hits they deal
+(every hit without it), only of the kinds `Attacks` names (`AttackCategories.Melee`, `Melee | Magic`; JSON `"melee, magic"`),
+and with `Consume` the status ends with the last one (the game's buffs have no stacks, so it goes whole). Each application
+counts on its own: applied again, or refreshed with more time, it starts over. A hit counts when it is the game's (a
+weapon, a spell, a creature's attack) and takes health from another entity; the hits of effects never count, so its own
+`Effects` cannot trigger it. Players, creatures and NPCs alike: the server reads the holder's buff slots at each hit.
+
+```json
+"empower": { "name": "Empower", "kind": "buff", "seconds": 20, "tags": ["arcane"],
+  "onHitDealt": { "hits": 3, "attacks": "melee", "consume": true, "effects": [ { "damage": { "fire": 15 } } ] } }
+```
+
+`Tags` (since 0.2.0-dev.32.37) say what kind of status it is: `Tags = [BuffTag.Frost, BuffTag.Slow]`, JSON
+`"tags": ["frost", "slow"]`. `BuffTags.Of` answers them, and `Cleanses` and `Abilities.RemoveBuffsTagged` take it off by them.
+A block file can also tag other buffs, the game's included: `"buffTags": { "0x741a5d15": ["poison"] }` beside its sections
+(a buff by `0x` id, `game:buff_<id>` or GUID).
+
 `Modifies` changes stats for as long as it runs, and takes them back after. `Modifies = { [Stat.MoveSpeed] = -0.5, [Stat.Strength] = 5, [Stat.ResistIce] = 0.25 }`.
 
 | Stats | Value |
@@ -117,6 +136,7 @@ A debuff also shows on the health bar over a creature that has it, in white like
 | `DamageVsMagical`, `DamageVsMelee`, `DamageVsRanged`, `DamageVsFlying`, `DamageVsHollow`, `DamageVsDrak`, `DamageVsFell`, `DamageVsVukah`, `DamageVsScavenger`, `DamageVsWildlife`, `DamageVsAncients` | Shares: 0.1 is 10% more against that enemy family |
 | `SprintSpeedMetersPerSecond`, `ParryBase` | Added as they are: metres per second (the player sprints at 8), parry power (weapons have 0.7 to 1.2) |
 | `ResistPhysical`, `ResistMagical`, `ResistCut`, `ResistPierce`, `ResistBlunt`, `ResistFire`, `ResistIce`, `ResistLightning`, `ResistShroud`, `ResistPoison` | Shares of that damage taken away |
+| `HealingReceived` (since 0.2.0-dev.32.37) | Shares of the heals its holder receives: 0.25 is a quarter more, -0.5 half (`Healing` is the heals it casts). Kiln's, not a game attribute: it works on statuses only, adds up with every other source ([combat.md](../services/combat.md#healing-received-since-020-dev3237)), and leaves natural regeneration to `HealthRegen` |
 
 Any of the game's 307 attributes is a stat too: `Stat.Of(GameAttributes.Movement_SwimRun)`, with the kind its value type
 asks for (`Stat.Of(id, StatKind.Points)` picks another). That includes the attributes no game data names by GUID: Kiln

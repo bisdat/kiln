@@ -1,0 +1,10 @@
+{
+  "id": "combat-status-test",
+  "name": "Combat and status primitives lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "CombatStatusTest.dll",
+  "side": "server",
+  "clients": "none",
+  "description": "Lab only (0.2.0-dev.32.37): once a lab bot is in the world, checks the attack kinds of melee, ranged and magic hits, a status's onHitDealt, RemoveBuffsTagged and healing received, printing 'combat-status-test: PASS|FAIL|INFO ...' and 'combat-status-test: done' to kiln.log."
+}

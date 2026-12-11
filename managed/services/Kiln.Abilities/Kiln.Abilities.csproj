@@ -58,5 +58,7 @@
     <EmbeddedResource Include="Harvest/programs/*.bin" LogicalName="Kiln.Harvest.%(Filename).bin" />
     <!-- Explosions.Explode's exact-radius program (since 0.2.0-dev.32.37), from Explosions/programs/explosion_area.kimp -->
     <EmbeddedResource Include="Explosions/programs/*.bin" LogicalName="Kiln.Explosions.%(Filename).bin" />
+    <!-- buff tags (0.2.0-dev.32.37): made by tools/bufftags/bufftags.py from the game's buff data -->
+    <EmbeddedResource Include="BuffTags/buff-tags.json" LogicalName="Kiln.Abilities.buff-tags.json" />
   </ItemGroup>
 </Project>

@@ -404,6 +404,7 @@ internal sealed partial class EffectEmitter
         {
             var n = list.Count;
             var at = $"modifies[{stat.Key}]";
+            Stat.OnlyOnStatuses(ctx, stat, at);
             if (stat.Whole && value != Math.Floor(value)) throw new BlockError(ctx.Block, at, $"{value}: {stat.Key} takes whole numbers");
             if (value == 0) throw new BlockError(ctx.Block, at, "0 changes nothing");
             list.Add(new StatVar(stat, value, $"modify{n}",

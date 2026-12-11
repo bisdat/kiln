@@ -67,3 +67,27 @@ static readonly Kiln.Stat.UnarmedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
 static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
 static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan
+Kiln.EffectBlock.Cleanses.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>?
+Kiln.EffectBlock.Cleanses.init -> void
+Kiln.HitsDealtBlock
+Kiln.HitsDealtBlock.<Clone>$() -> Kiln.HitsDealtBlock!
+Kiln.HitsDealtBlock.Attacks.get -> Kiln.AttackCategories
+Kiln.HitsDealtBlock.Attacks.init -> void
+Kiln.HitsDealtBlock.Consume.get -> bool
+Kiln.HitsDealtBlock.Consume.init -> void
+Kiln.HitsDealtBlock.Effects.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>!
+Kiln.HitsDealtBlock.Effects.init -> void
+Kiln.HitsDealtBlock.Equals(Kiln.HitsDealtBlock? other) -> bool
+Kiln.HitsDealtBlock.Hits.get -> int?
+Kiln.HitsDealtBlock.Hits.init -> void
+Kiln.HitsDealtBlock.HitsDealtBlock() -> void
+Kiln.StatusBlock.OnHitDealt.get -> Kiln.HitsDealtBlock?
+Kiln.StatusBlock.OnHitDealt.init -> void
+Kiln.StatusBlock.Tags.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>?
+Kiln.StatusBlock.Tags.init -> void
+override Kiln.HitsDealtBlock.Equals(object? obj) -> bool
+override Kiln.HitsDealtBlock.GetHashCode() -> int
+override Kiln.HitsDealtBlock.ToString() -> string!
+static Kiln.HitsDealtBlock.operator !=(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
+static Kiln.HitsDealtBlock.operator ==(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
+static readonly Kiln.Stat.HealingReceived -> Kiln.Stat!

@@ -362,3 +362,58 @@ static readonly Kiln.TerrainStrength.TntT3 -> Kiln.TerrainStrength
 static readonly Kiln.TerrainStrength.TntT4 -> Kiln.TerrainStrength
 ~override Kiln.TerrainStrength.Equals(object obj) -> bool
 ~override Kiln.TerrainStrength.ToString() -> string
+Kiln.BuffHitDealt
+Kiln.BuffHitDealt.Buff.get -> Kiln.BuffId
+Kiln.BuffHitDealt.Count.get -> int
+Kiln.BuffHitDealt.Hit.get -> Kiln.EntityDamagedEvent!
+Kiln.BuffHitDealt.Holder.get -> Kiln.EntityId
+Kiln.BuffHitDealt.Last.get -> bool
+Kiln.BuffHitDealt.Target.get -> Kiln.EntityId
+Kiln.BuffTag
+Kiln.BuffTag.BuffTag() -> void
+Kiln.BuffTag.BuffTag(string! name) -> void
+Kiln.BuffTag.DisplayName.get -> string!
+Kiln.BuffTag.Equals(Kiln.BuffTag other) -> bool
+Kiln.BuffTag.IsNone.get -> bool
+Kiln.BuffTag.Name.get -> string!
+Kiln.BuffTags
+Kiln.EntityBuff.Has(Kiln.BuffTag tag) -> bool
+Kiln.EntityBuff.Tags.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>!
+Kiln.HitDealtOptions
+Kiln.HitDealtOptions.<Clone>$() -> Kiln.HitDealtOptions!
+Kiln.HitDealtOptions.Attacks.get -> Kiln.AttackCategories
+Kiln.HitDealtOptions.Attacks.init -> void
+Kiln.HitDealtOptions.Consume.get -> bool
+Kiln.HitDealtOptions.Consume.init -> void
+Kiln.HitDealtOptions.Equals(Kiln.HitDealtOptions? other) -> bool
+Kiln.HitDealtOptions.HitDealtOptions() -> void
+Kiln.HitDealtOptions.Hits.get -> int?
+Kiln.HitDealtOptions.Hits.init -> void
+override Kiln.BuffTag.GetHashCode() -> int
+override Kiln.BuffTag.ToString() -> string!
+override Kiln.HitDealtOptions.Equals(object? obj) -> bool
+override Kiln.HitDealtOptions.GetHashCode() -> int
+override Kiln.HitDealtOptions.ToString() -> string!
+static Kiln.Abilities.AddHealingReceivedWhile(Kiln.BuffId buff, double share) -> System.IDisposable!
+static Kiln.Abilities.OnHitDealtWhile(Kiln.BuffId buff, System.Action<Kiln.BuffHitDealt!>! handler, Kiln.HitDealtOptions? options = null) -> System.IDisposable!
+static Kiln.Abilities.RemoveBuffsTagged(Kiln.EntityId target, Kiln.BuffTag tag, Kiln.BuffSlots slots = Kiln.BuffSlots.Debuff | Kiln.BuffSlots.TerrainDebuff) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
+static Kiln.BuffTag.TryParse(string? name, out Kiln.BuffTag tag) -> bool
+static Kiln.BuffTag.implicit operator Kiln.BuffTag(string! name) -> Kiln.BuffTag
+static Kiln.BuffTag.operator !=(Kiln.BuffTag left, Kiln.BuffTag right) -> bool
+static Kiln.BuffTag.operator ==(Kiln.BuffTag left, Kiln.BuffTag right) -> bool
+static Kiln.BuffTags.Add(Kiln.BuffId buff, Kiln.BuffTag tag) -> System.IDisposable!
+static Kiln.BuffTags.Has(Kiln.BuffId buff, Kiln.BuffTag tag) -> bool
+static Kiln.BuffTags.Known.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>!
+static Kiln.BuffTags.Of(Kiln.BuffId buff) -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>!
+static Kiln.BuffTags.Tagged(Kiln.BuffTag tag) -> System.Collections.Generic.IReadOnlyList<Kiln.BuffId>!
+static Kiln.HitDealtOptions.operator !=(Kiln.HitDealtOptions? left, Kiln.HitDealtOptions? right) -> bool
+static Kiln.HitDealtOptions.operator ==(Kiln.HitDealtOptions? left, Kiln.HitDealtOptions? right) -> bool
+static readonly Kiln.BuffTag.Bleed -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Fire -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Frost -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Poison -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Shroud -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Slow -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Stun -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Wet -> Kiln.BuffTag
+~override Kiln.BuffTag.Equals(object obj) -> bool

@@ -7,6 +7,12 @@
   "x-kiln-docs": "docs/kiln/modding/blocks.md",
   "required": ["format"],
   "properties": {
+    "buffTags": {
+      "type": "object",
+      "description": "What kind of buff a buff is, beside Kiln's table from the game's data (since 0.2.0-dev.32.37): a buff by id (0x<8 hex digits>, game:buff_<8 hex digits> or a GUID) -> its tags. A status of this mod says its own (tags).",
+      "propertyNames": { "pattern": "^(0x[0-9a-fA-F]{8}|(game:)?buff_[0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$" },
+      "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/buffTag" } }
+    },
     "statImports": {
       "type": "array",
       "items": {
@@ -503,6 +509,7 @@
     "ref": { "type": "string", "minLength": 1, "description": "A block of this mod by name, or \"other-mod:name\"." },
     "effectRef": { "oneOf": [ { "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/effect" } ] },
     "effects": { "type": "array", "items": { "$ref": "#/$defs/effectRef" } },
+    "buffTag": { "type": "string", "pattern": "^[a-z0-9-]*[a-z][a-z0-9-]*$", "maxLength": 64, "description": "A kind of buff: poison, fire, frost, slow, bleed, shroud, stun, wet, or a mod's own (lower-case letters, digits, -)." },
     "statusRef": { "oneOf": [ { "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/status" } ] },
     "screenRef": { "oneOf": [ { "$ref": "#/$defs/ref" }, { "$ref": "#/$defs/screenEffect" } ], "description": "A screen effect: its name, or one written here." },
     "screenColor": {
@@ -615,6 +622,7 @@
           "additionalProperties": false
         },
         "removes": { "type": "array", "items": { "$ref": "#/$defs/statusRef" }, "description": "Statuses taken off the target: blocks by name, or the game's by their 0x id." },
+        "cleanses": { "type": "array", "items": { "$ref": "#/$defs/buffTag" }, "description": "Every debuff of these kinds taken off the target, a step later on the server (since 0.2.0-dev.32.37): poison, fire, frost, slow, bleed, shroud, stun, wet, or a mod's own tag." },
         "spawns": { "type": "string", "minLength": 1, "description": "Spawned at the target or the place: a game template's name, or a template's GUID." },
         "sound": { "type": "string", "minLength": 1, "description": "A sound at the target or the place: a cue of this mod (needs clients: mod), \"other-mod:name\", or a cue's GUID." },
         "screen": { "$ref": "#/$defs/screenRef", "description": "A full-screen effect for the target, when it is a player, or for the players near the place. It needs seconds." },
@@ -651,7 +659,7 @@
           "type": "object",
           "description": "Stats changed for as long as it runs. Whole-number stats take whole numbers; the rest are shares, 0.1 being 10%. A premade's key, any of the game's attributes by its GameAttributes name (\"CritChance_Adder_Melee\"; \":points\", \":share\" or \":resist\" picks the kind) or id (\"0xaca624c1\"), or a GUID (as a share).",
           "propertyNames": {
-            "anyOf": [ { "enum": ["strength", "constitution", "dexterity", "endurance", "intelligence", "spirit", "max-health", "max-mana", "max-stamina", "health-regen", "mana-regen", "stamina-regen", "max-oxygen", "shroud-time", "move-speed", "sprint-speed", "melee-damage", "ranged-damage", "magic-damage", "crit-chance", "crit-damage", "healing", "parry", "stamina-use-climb", "stamina-use-glide", "stamina-use-sprint", "physical-armor", "magical-armor", "block", "resist-physical", "resist-magical", "resist-cut", "resist-pierce", "resist-blunt", "resist-fire", "resist-ice", "resist-lightning", "resist-shroud", "resist-poison",
+            "anyOf": [ { "enum": ["strength", "constitution", "dexterity", "endurance", "intelligence", "spirit", "max-health", "max-mana", "max-stamina", "health-regen", "mana-regen", "stamina-regen", "max-oxygen", "shroud-time", "move-speed", "sprint-speed", "melee-damage", "ranged-damage", "magic-damage", "crit-chance", "crit-damage", "healing", "healing-received", "parry", "stamina-use-climb", "stamina-use-glide", "stamina-use-sprint", "physical-armor", "magical-armor", "block", "resist-physical", "resist-magical", "resist-cut", "resist-pierce", "resist-blunt", "resist-fire", "resist-ice", "resist-lightning", "resist-shroud", "resist-poison",
                          "mana-cost", "mana-regen-delay", "health-regen-delay", "stamina-regen-delay", "spell-charge-time", "draw-time", "crit-chance-melee", "crit-chance-ranged", "crit-chance-magic", "crit-damage-bonus", "stagger", "stagger-melee", "stagger-ranged", "stagger-magic", "staff-damage", "wand-damage", "bow-damage", "dagger-damage", "one-handed-damage", "two-handed-damage", "greatsword-damage", "unarmed-damage", "throwing-damage", "skillshot-damage", "backstab-damage", "sneak-damage", "merciless-damage", "damage-vs-magical", "damage-vs-melee", "damage-vs-ranged", "damage-vs-flying", "damage-vs-hollow", "damage-vs-drak", "damage-vs-fell", "damage-vs-vukah", "damage-vs-scavenger", "damage-vs-wildlife", "damage-vs-ancients", "sprint-speed-mps", "parry-power", "parry-base"] },
                        { "type": "string", "pattern": "^([A-Z][A-Za-z0-9_]*|0x[0-9a-fA-F]{8})(:(points|share|resist))?$" },
                        { "type": "string", "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$" } ]
@@ -664,6 +672,17 @@
         "onTick": { "$ref": "#/$defs/effects" },
         "tickEvery": { "type": "number", "exclusiveMinimum": 0, "description": "Seconds between onTick (default 1)." },
         "onExpire": { "$ref": "#/$defs/effects" },
+        "onHitDealt": {
+          "type": "object", "required": ["effects"], "additionalProperties": false,
+          "description": "Runs on what whoever has it hits (since 0.2.0-dev.32.37): the next hits hits they deal (every hit without it), of the kinds attacks names; with consume the status ends with the last. The effects' caster is whoever has the status.",
+          "properties": {
+            "effects": { "$ref": "#/$defs/effects" },
+            "hits": { "type": "integer", "minimum": 1, "description": "How many hits each application gives. None: every hit while it lasts (with consume, the first)." },
+            "attacks": { "type": "string", "pattern": "^(none|melee|ranged|magic|tool|other|area|skillShot)(, *(melee|ranged|magic|tool|other|area|skillShot))*$", "description": "Only hits of these kinds count: \"melee\", \"melee, magic\". None: every kind." },
+            "consume": { "type": "boolean", "description": "The status ends with its last hit." }
+          }
+        },
+        "tags": { "type": "array", "items": { "$ref": "#/$defs/buffTag" }, "description": "What kind of status it is (since 0.2.0-dev.32.37): what cleanses and Abilities.RemoveBuffsTagged take off." },
         "was": { "$ref": "#/$defs/name", "description": "The name this block had before a rename. Ids come from the oldest name, so saves keep it." }
       },
       "additionalProperties": false, "allOf": [{"if": {"not": {"required": ["while"]}}, "then": {"properties": {"seconds": {"exclusiveMinimum": 0}}}}] },

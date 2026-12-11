@@ -7,11 +7,12 @@ internal static class AbilityRuntime
 {
     private sealed record Cast(string Ability, string? Item, int Took, int More);
 
-    private const uint CastBit = 0xB10F0000, TakeBit = 0xB10E8000;
+    private const uint CastBit = 0xB10F0000, TakeBit = 0xB10E8000, CleanseBit = 0xB10E0000;
     private static readonly object Gate = new();
     private static readonly Dictionary<string, AbilityHandle> Handles = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<uint, Cast> Casts = new();
     private static readonly Dictionary<uint, (string Item, int Count)> Takes = new();
+    private static readonly Dictionary<uint, BuffTag> Cleanses = new();
     private static readonly Dictionary<string, (uint Node, string Talent)> Gates = new(StringComparer.OrdinalIgnoreCase);
     private static IDisposable? _signals, _gates;
 
@@ -82,6 +83,21 @@ internal static class AbilityRuntime
             }
     }
 
+    /// <summary>The tag a program signals, with the entity to cleanse of every debuff with <paramref name="tag"/> as its value
+    /// (<see cref="EffectBlock.Cleanses"/>).</summary>
+    public static uint CleanseTag(BuffTag tag)
+    {
+        var low = BlockIds.Fnv($"cleanse|{tag.Name}") & 0x7FFF;
+        lock (Gate)
+            for (;; low = (low + 1) & 0x7FFF)
+            {
+                var t = CleanseBit | low;
+                if (Cleanses.TryGetValue(t, out var have) && have != tag) continue;
+                Cleanses[t] = tag;
+                return t;
+            }
+    }
+
     /// <summary>Only those with this node of the game's tree can cast it.</summary>
     public static void GateOn(string ability, uint node, string talent)
     {
@@ -93,7 +109,7 @@ internal static class AbilityRuntime
     {
         lock (Gate)
         {
-            if (Casts.Count > 0 || Takes.Count > 0) _signals ??= Events.On<ImpactSignalEvent>(OnSignal);
+            if (Casts.Count > 0 || Takes.Count > 0 || Cleanses.Count > 0) _signals ??= Events.On<ImpactSignalEvent>(OnSignal);
             if (Gates.Count > 0) _gates ??= Events.On<AbilityCastEvent>(OnCast);
         }
     }
@@ -102,15 +118,22 @@ internal static class AbilityRuntime
     {
         Cast? cast;
         (string Item, int Count) take;
+        BuffTag cleanse;
         lock (Gate)
         {
             if (!Casts.TryGetValue(e.Tag, out cast)) cast = null;
             if (!Takes.TryGetValue(e.Tag, out take)) take = default;
+            if (!Cleanses.TryGetValue(e.Tag, out cleanse)) cleanse = default;
         }
         var who = e.AsEntity;
         if (who.IsNone) return;
         try
         {
+            if (!cleanse.IsNone)
+            {
+                _ = Abilities.RemoveBuffsTagged(who, cleanse);
+                return;
+            }
             if (take.Item != null)
             {
                 _ = Kiln.Items.Take(who, new ItemId(Content.Items.Get(take.Item)!.Id), take.Count);
@@ -126,7 +149,7 @@ internal static class AbilityRuntime
             }
             else if (cast.More > 0) _ = Kiln.Items.Take(who, new ItemId(Content.Items.Get(cast.Item)!.Id), cast.More);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or NotSupportedException or NullReferenceException)
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or NotSupportedException or NullReferenceException or KilnUnavailableException)
         {
             BlocksBridge.Log(LogLevel.Warn, $"blocks: a signal of a program did not go through ({who}): {ex.Message}");
         }
