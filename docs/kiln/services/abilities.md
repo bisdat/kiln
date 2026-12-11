@@ -90,6 +90,9 @@ Abilities.OnDamage((ref DamageCall c) => { if (c.Attacker.IsPlayer && c.Target =
 
 // 7. Buffs through the game's applyBuff (a BuffType GUID), resources and programs
 await Abilities.ApplyBuff(target, new Guid("be0e7626-e95f-4a14-844a-2af52501698e"), TimeSpan.FromSeconds(6), caster);
+Abilities.GrantImmunity(player, GameBuffs.Ids.Hemotoxin_5ac4f364);          // never gets Hemotoxin (dev.32.37, "Buffs" below)
+await Abilities.RemoveBuffs(player, BuffSlots.Debuff);                      // cleanse every debuff
+[Subscribe] void OnBuff(BuffGainedEvent e) => Log.Info($"{e.Target} got {e.Buff.DisplayName}");
 int? mana = Abilities.Attributes.Get(player, AbilityResource.Mana);        // Health, Mana, Stamina, SpecialAbility
 Abilities.Attributes.Add(player, AbilityResource.Stamina, -10);
 uint id = Abilities.Programs.Register(File.ReadAllBytes("my.kimp.bin"));   // usually: kiln.assets resources (below)
@@ -405,8 +408,154 @@ local server simulation, so `Abilities.OwnerPlayerOf` returns `EntityId.None` an
 - `BuffsOf(entity)` (dev.27): every buff on a player, creature or NPC (`EntityBuff(Id, Slot, Remaining, Level)`), read
   from the entity's BuffContainer by kiln.players (the same read as `PlayerStates.BuffsOf`, which stays). Server only:
   a joined client has no BuffContainer and gets an empty list. Capability `abilities.buff_list`.
+- **Buff ids, events, cleanse and immunity** (since 0.2.0-dev.32.37): see [Buffs: ids, events, cleanse and
+  immunity](#buffs-ids-events-cleanse-and-immunity-since-020-dev3237) below.
 - `SequenceOf(actor)` (current sequence id/time/call), `SequenceStartedEvent` / `SequenceEndedEvent` (polled every
   step over the actors kiln.world finds, list refreshed every 50 steps; only while subscribed).
+
+### Buffs: ids, events, cleanse and immunity (since 0.2.0-dev.32.37)
+
+The owner's ask of 12-10 ("yea we need that api", with Hemotoxin and Shroud Fatigue as the examples). Code:
+`managed/Kiln.Api/BuffId.cs`, `managed/services/Kiln.Abilities/BuffWatch.cs`, `BuffImmunity.cs`, `BuffEvents.cs`; tests
+`managed/tests/Kiln.Blocks.Tests/BuffApiTests.cs`.
+
+**One handle for a buff: `BuffId`** (Kiln.Api, beside `ItemId`). The game names a buff by its BuffTypeId, FNV-1a-32 of the
+buff's 16 GUID bytes: the id its buff slots, saves and network carry, `GameBuffs.Ids.X`, `EntityBuff.Id`, and the
+registry's `game:buff_<8 hex digits>`. `BuffId` converts implicitly from a `uint` id and from a `Guid` (hashed as the game
+hashes it), and to a `uint`, so every buff API that takes a `uint` takes a `BuffId` and the new ones take all three:
+
+```csharp
+BuffId hemotoxin = GameBuffs.Ids.Hemotoxin_5ac4f364;                 // a generated id
+BuffId heal = new Guid("be0e7626-e95f-4a14-844a-2af52501698e");      // a GUID: 0x339519bd
+var fatigue = BuffId.Parse("game:buff_51098401");                     // or "0x51098401", "buff_51098401", a GUID text
+Log.Info($"{hemotoxin.DisplayName} {hemotoxin}");                     // "Hemotoxin 0x5ac4f364" (never null or empty)
+await Abilities.RemoveBuff(player, hemotoxin);                        // the shipped uint overload takes it
+await Abilities.ApplyBuffById(player, BuffId.Of(someGuid));           // a GUID where an id is asked for
+if (buff.Buff == GameBuffs.Ids.Hemotoxin_5ac4f364) { }                // EntityBuff.Buff / PlayerBuff.Buff; == with a uint
+```
+
+`DisplayName`, `DisplayNameSource` and `DisplayNameIn(language)` are the buff's (`EntityBuff.DisplayName`'s; "No buff" for
+`BuffId.None`). No shipped method got a `BuffId` overload (a shipped method group takes no new overload,
+[contract.md](../modding/contract.md) "Additive in source"): the conversions do the work, and the new methods below take a
+`BuffId`. A `Guid` does not reach a `uint` parameter by itself (C# chains no two conversions): `BuffId.Of(guid)` does.
+`BuffSlots` (flags: `Food`, `Buff`, `Debuff`, `Rested`, `TerrainDebuff`, `All`) names the game's slots;
+`EntityBuff.IsIn(slots)` and `PlayerBuff.IsIn(slots)` test one.
+
+**Cleanse by slot: `RemoveBuffs(target, slots)`** -> `Task<IReadOnlyList<BuffRemoveResult>>`: every buff the entity has in
+those slots, each through the game's own removeBuff exactly as `RemoveBuff(target, id)` (the HUD, the effect and the
+timers stay the game's; a `BuffRemovedEvent` each), one result per buff tried in `BuffsOf` order, empty when there was
+none. Throws `ArgumentException` for no target, a target not in the world, or `BuffSlots.None`. Capabilities
+`abilities.buffs` and `abilities.buff_list`; server, tick thread.
+
+**Buff gained and ended: `BuffGainedEvent` and `BuffEndedEvent`.** `BuffGainedEvent(Target, Buff, Slot, Remaining,
+Level, BuffEntity)` comes when an entity has a buff it did not have at the previous step, whatever put it there (an
+enemy, a food, a potion, the game's programs, a mod). `BuffEndedEvent(Target, Buff, Slot, Reason, Mod)` comes when one is
+gone: `BuffEndReason.Expired` (gone at its end, within 0.1 s), `Removed` (gone earlier: a cure or cleanse such as the
+Hemotoxin Antidote or a cleansing tonic, a death, the game's programs, another buff that took its slot, an immunity, or a
+mod's `RemoveBuff`/`RemoveBuffs`, and then `Mod` names that mod), or `TargetGone` (the entity left the world). Both are
+posted on the tick thread in Pre, the step after the game changed the slot, only while subscribed; `BuffRemovedEvent`
+(Kiln's own removals only) stays as it was.
+- *How.* The game has no buff callback Kiln can attach to on every path: the applyBuff native is one caller of the game's
+  applyBuffCore among several (a sequence's ApplyBuffEvent, the food and potion uses call it directly), and a buff ends
+  when its entity's lifetime runs out. So Kiln compares the buff slots of the entities it watches once a step: one
+  kiln.playerstate read per entity (`t_buffs`: the BuffContainer's 38 slots and each buff's BuffNetworkData, into a stack
+  buffer), against arrays it keeps per entity. A step where nothing changed allocates nothing (a test counts the bytes)
+  and posts nothing; nothing touches the disk. Expired and Removed are told apart by the buff's `endOfLife` against the
+  server's program time.
+- *Who.* Every player in game (the roster is read again at each join and leave and once a second) while anyone subscribes;
+  other entities only when a mod asks: `Abilities.WatchBuffs(entity)` -> `IDisposable` (ends with the mod, and when the
+  entity leaves: the id may come back as another entity), and the targets of immunities. With no subscriber, no immunity
+  and no `WatchBuffs`, nothing is read.
+- *Limits.* A buff the entity had when Kiln began to watch it (a player's saved buffs at the join; the buffs of the world
+  before the first subscriber) is no gain. A renewal or replacement of a buff it keeps (the game's refresh and replace,
+  `RenewBuff`) is no event. A buff on and off within one step is not seen. Server only: a joined client has no buff slots.
+
+**Immunity: `GrantImmunity(target, buff)`** -> `BuffImmunity` (a one-liner), and `GrantImmunityForAll(buff)` for every
+entity:
+
+```csharp
+Abilities.GrantImmunity(player.Entity, GameBuffs.Ids.Hemotoxin_5ac4f364);     // this player never gets Hemotoxin
+using var all = Abilities.GrantImmunityForAll(GameBuffs.Ids.Shroud_Fatigue_51098401);  // nobody gets Shroud Fatigue
+bool safe = Abilities.IsImmune(player.Entity, GameBuffs.Ids.Hemotoxin_5ac4f364);
+```
+
+- *The application.* While any immunity holds, Kiln attaches a Before handler to the game's applyBuff native
+  (`0x91f30b26`) through kiln.abilities' `native_attach` (every program and site, priority 1100; the path
+  [kiln.combat's shelter](combat.md) uses for enemies' buffs). For an immune target it answers "not applied" (error 0,
+  value 0, the native's own answer when applyBuffCore applies nothing): no buff entity, no icon, no tick, no effect. It
+  covers an enemy's attack, a debuff's own follow-up (the Poisoned debuff's program gives Hemotoxication with applyBuff:
+  docs/re/abilities.md, "A buff already running"), spells, traps, and Kiln's own `ApplyBuff`/`ApplyBuffById`/`GrantBuff`.
+  The handler runs on the game's program thread: it reads args[0] (the 16-byte BuffTypeReference, hashed) and args[1]
+  (the target) and looks them up in a frozen table that a grant or an end replaces; it costs nothing while no immunity
+  holds (the attachment is taken off when the last one ends).
+- *The rest.* A buff that comes by another path (a food's or potion's ApplyBuffEvent, which calls applyBuffCore without the
+  native) or that the target already had is taken off by the game's own removeBuff as soon as the buff watch sees it (one
+  or two steps; asked again only after 30 steps). `BuffImmunity.BlocksApplication` is false where the attachment is not
+  available (`abilities.natives.attach` off): then every buff is taken off this way, and the HUD may show it for a moment.
+- *Ends.* `Dispose()`, the granting mod's unload, the target leaving the world, or the world ending (an immunity of one
+  entity; one for every entity outlives a world change): `BuffImmunity.Active`, `EndedBy`. Several immunities to one buff
+  are fine. `ImmunitiesInForce()` lists them. `GrantImmunityForAll` refuses the buff to every entity at application; a
+  creature that gets it by another path keeps it unless a mod watches it.
+
+**What a buff's game data lets a mod change** (the `buffs` registry, [registries/buffs.md](../modding/registries/buffs.md),
+KILNX031): `duration` (the time of an application that gives none), `stacking` (keep, refresh, replace), `magnitude` (its
+one amount: a burn's or poison's damage per tick, a slow's share, a regeneration's points), `tick.interval` (a ticking
+buff's wait between ticks) and the raw `configs` map; `kind` and `saved` read only. A BuffType record also holds
+`factionExcludeMask` and `despawnOnDeath` (docs/re/abilities.md section 10), not registry fields yet. Immunity is the
+mechanism above, not a field: the game's own immunity buffs (Hemotoxin Protection `0xd43acc37`, Poison Protection
+`0x0dd40c8d`) are buffs whose programs the debuffs' programs check, not a flag Kiln can set on any buff.
+
+**Worked example: Hemotoxin and Shroud Fatigue.** Their `GameBuffs` names (the generated identifiers of a catalog of server
+build 26430253, whose `displayName` they come from) and their records (the registry's values on that build):
+
+| Buff | Id | `GameBuffs.Ids` | Slot | Record |
+|---|---|---|---|---|
+| Hemotoxin ("Health regeneration is halted ... until removed with a hemotoxin antidote") | `0x5ac4f364` | `Hemotoxin_5ac4f364` | Debuff | 356,400 s (99 h), saved, keep; no configs (`magnitude` null) |
+| Shroud Fatigue ("By using Shroud magic, your Time in the Shroud is reduced by 4 minutes") | `0x51098401` | `Shroud_Fatigue_51098401` | Debuff | 900 s, saved, keep; `magnitude` -240 (config `0xb80394a0`, sint32) |
+| Shroud Fatigue (the second buff of that name) | `0x513d7d7d` | `Shroud_Fatigue_513d7d7d` | Debuff | 900 s, saved, refresh; `magnitude` -240 |
+| Poisoned (one of several of that name; its program gives the follow-up Hemotoxication) | `0xc1c49a48` | `Poisoned_c1c49a48` | Debuff | 6 s, replace; `magnitude` null |
+| Hemotoxin Protection (the game's own immunity buff) | `0xd43acc37` | `Hemotoxin_Protection_d43acc37` | Buff | 3,600 s, saved |
+
+Hemotoxin does no damage over time: it stops health regeneration while it lasts, and its record carries no amount (its
+program's own literals act), so what a mod changes of it is its `duration` and `stacking`, or keeps it off (immunity) or
+takes it off (`RemoveBuff`). Shroud Fatigue's penalty is its one amount: `magnitude` -240, the seconds it takes off the
+Time in the Shroud (a whole number: a fraction is refused). The damage over time of the Poisoned debuffs is their
+program's; a poison whose record carries one amount has it as `magnitude`, this one does not (`magnitude` null).
+
+```csharp
+public sealed class Hardy : Mod
+{
+    public override void OnLoad()
+    {
+        // 1. Immunity, one line: nobody gets Hemotoxin (or, per player: GrantImmunity(player.Entity, ...))
+        Abilities.GrantImmunityForAll(GameBuffs.Ids.Hemotoxin_5ac4f364);
+
+        // 2. Watch them come and go (any source), e.g. to tell the player
+        Events.On<BuffGainedEvent>(e => { if (e.Slot == BuffSlots.Debuff) Log.Info($"{e.Target} got {e.Buff.DisplayName}"); });
+        Events.On<BuffEndedEvent>(e => Log.Info($"{e.Buff.DisplayName} ended on {e.Target}: {e.Reason}"));
+    }
+
+    // 3. A cleanse of your own (a command, an item use): every debuff off, through the game's removal
+    public Task<IReadOnlyList<BuffRemoveResult>> Cleanse(Player p) => Abilities.RemoveBuffs(p.Entity, BuffSlots.Debuff);
+
+    // 4. Change the debuffs instead of blocking them: the registry (KILNX031)
+    public override void OnRegistry(RegistryContext context)
+    {
+        if (!Kiln.Registry.Registries.Available) return;
+        Kiln.Registry.Registries.For(context).Alter(stage =>
+        {
+            stage.Buffs["game:buff_5ac4f364"].Duration = TimeSpan.FromMinutes(10);   // Hemotoxin: 10 min, not 99 h
+            stage.Buffs["game:buff_51098401"].Magnitude = -60;                       // Shroud Fatigue: 1 minute off, not 4
+            stage.Buffs["game:buff_513d7d7d"].Magnitude = -60;
+            stage.Buffs["game:buff_513d7d7d"].Stacking = BuffStacking.Keep;          // a second cast does not restart it
+        });
+    }
+}
+```
+
+The `GameBuffs` names come from the mod's local catalog (`kiln catalog build`, [catalogs.md](../modding/catalogs.md));
+without one, use the ids (`0x5ac4f364u`) or `BuffId.Parse("game:buff_5ac4f364")`. Not yet seen in a real game: the
+immunity's refusal and take-off on a joined player's HUD, and the events in play (unit-tested over a fake game).
 - `Attributes.Get/Max/Add(entity, Health|Mana|Stamina|SpecialAbility)`: the attribute slots through the game's
   attribute code (AttrFind/AttrAdd, formulas re-run; Mana `0x4d7229a8`/`0x6aa2574e`, max `0x17536777`; Stamina
   `0x92410664`/`0x04b6aa8b`, max `0xf443c410`; SpecialAbility `0x9aec7fc4`/`0x046f1fb4`, max `0x9573465b`).
@@ -1038,6 +1187,8 @@ runtime verdict of each rule, and the C++ verifier matches all of them).
 | `ImpactNativeEvent` (`ImpactDamageEvent`, `ImpactBuffEvent`, `ImpactSpawnEvent`) | the Pre after a wrapped vanilla native ran (copy of its args) | observe (rewrite: `Natives.Wrap` / `OnDamage`, job thread) |
 | `ImpactSignalEvent` | the Pre after `kiln.Signal` ran | observe |
 | `SequenceStartedEvent` / `SequenceEndedEvent` | an actor's `Actor.sequenceRuntimeId` changed | observe |
+| `BuffGainedEvent` / `BuffEndedEvent` (since 0.2.0-dev.32.37) | a watched entity's buff slots changed since the previous step (players in game, `WatchBuffs`, immune targets) | observe (keep a buff off: `GrantImmunity`) |
+| `BuffRemovedEvent` | Kiln's `RemoveBuff` took a buff off (the game's answer) | observe |
 | `AbilityCastEvent` | a scripted ability passed its checks, before anything is paid | `Cost`, `Reason`, `Cancel()` |
 | `AbilityCastedEvent` | the cost was paid, the cooldown started, OnCast is starting | observe |
 

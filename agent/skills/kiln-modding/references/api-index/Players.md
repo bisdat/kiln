@@ -154,12 +154,14 @@ enum: Server, Prediction
 
 ## PlayerBuff — A buff on a player, or one an item gives.
 - `PlayerBuff(uint Id, string Slot, TimeSpan? Remaining = null, int Level = 0)`
+- `Buff { get; } -> BuffId` `upcoming` — The buff as a typed handle (`BuffId`: its `BuffId.DisplayName`, the same id as `PlayerBuff.Id`).
 - `DisplayName { get; } -> string` `0.2.32` — The name players see for the buff, never null or empty (since 0.2.0-dev.31.35): the game's text of its name (in the...
 - `DisplayNameIn(string? language) -> string` `0.2.32` — The buff's name in `language` ("de-de"; null or "" for the game's text language), as `PlayerBuff.DisplayName`: a...
 - `DisplayNameSource { get; } -> DisplayNameSource` `0.2.32` — Where `PlayerBuff.DisplayName` comes from.
 - `Id { get; init; } -> uint` — The game's BuffTypeId (`GameBuffs.Ids.X`).
 - `Is(string idText) -> bool` — True for this id, given as a number or as a `GameBuffs.X` constant ("0x..").
 - `Is(uint id) -> bool` — True for this id.
+- `IsIn(BuffSlots slots) -> bool` `upcoming` — True when the buff sits in one of `slots` (`IsIn(BuffSlots.Debuff)`).
 - `Level { get; init; } -> int` — Its level, when known.
 - `Remaining { get; init; } -> TimeSpan?` — Time left, when known (only on a buff that is on a player).
 - `Slot { get; init; } -> string` — The game's BuffSlotType name: "Food", "Buff", "Debuff", "Rested", "TerrainDebuff".

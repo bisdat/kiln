@@ -51,6 +51,26 @@ enum: DedicatedServer, HostedServer, Client
 
 ## BootThreadOnlyAttribute `0.2.3` — Call this only inside `Mod.OnBoot`, on the boot thread, before the game's entry point (a boot-author frame); no tick, world or player exists there.
 
+## BuffId `upcoming` — A buff or debuff type: the game's BuffTypeId, FNV-1a-32 of the buff's 16 GUID bytes (the id the game's buff slots, saves and network carry, `GameBuffs.Ids.X`...
+- `BuffId()`
+- `BuffId(uint Value)`
+- `DisplayName { get; } -> string` — The name players see for the buff, never null or empty: the game's text of its name (in the game's text language on...
+- `DisplayNameIn(string? language) -> string` — The buff's name in `language` ("de-de"; null or "" for the game's text language), as `BuffId.DisplayName`.
+- `DisplayNameSource { get; } -> DisplayNameSource` — Where `BuffId.DisplayName` comes from (`DisplayNameSource.Derived` for `BuffId.None`).
+- `static FromGuidBytes(ReadOnlySpan<byte> guid) -> BuffId` — The id the game gives the buff with these 16 GUID bytes (as stored in the game's data).
+- `static implicit operator BuffId(Guid buff) -> BuffId` — A buff's GUID, hashed as the game hashes it (`BuffId.Of`).
+- `static implicit operator BuffId(uint id) -> BuffId` — A buff id (`GameBuffs.Ids.X`, `EntityBuff.Id`).
+- `static implicit operator uint(BuffId id) -> uint` — The id, for every buff API that takes a `uint`.
+- `IsNone { get; } -> bool` — True for `BuffId.None`.
+- `static readonly None -> BuffId` — No buff (0).
+- `static Of(Guid buff) -> BuffId` — The id the game gives the buff with this GUID: FNV-1a-32 of its 16 bytes (the game hashes a buff reference and reads...
+- `static Parse(string text) -> BuffId` — A buff named as text: `"0x5ac4f364"` (a `GameBuffs.X` constant), `"5ac4f364"`, `"buff_5ac4f364"` (kiln.gamedata's...
+- `static TryParse(string? text, out BuffId id) -> bool` — `BuffId.Parse` that answers false instead of throwing.
+- `Value { get; init; } -> uint` — The id; 0 is none.
+
+## BuffSlots `upcoming` — Where buffs sit on a character, as flags (the game's BuffSlotType: a food slot, the buffs, the debuffs, the rested slot, the terrain debuff slot).
+enum: None, Food, Buff, Debuff, Rested, TerrainDebuff, All
+
 ## CancelableEvent — An event whose default outcome a handler can stop by setting `CancelableEvent.Canceled`.
 - `Cancel() -> void` — Cancels the event: sets `CancelableEvent.Canceled`.
 - `Canceled { get; set; } -> bool` — Set by a handler to stop the default outcome.
@@ -529,14 +549,3 @@ enum: None, Bool, U8, S8, U16, S16, U32, S32, U64, S64, F32, F64, Enum, Bitmask8
 
 ## `IGameAttribute<TSelf, TValue>` `0.2.2` — A generated ECS component that is a game attribute (its base chain runs through `keen::ecs::AttributeComponent`: `Health`, `Stamina`, `Fuel`, ...).
 - `ValuesOf(ref TSelf self) -> Span<TValue>` — The value slots of `self`, over its own memory.
-
-## `IGameComponent<TSelf>` `0.2.2` — A generated struct that is an ECS component of the game (the dump's component list).
-
-## `IGameEvent<TSelf>` `0.2.2` — A generated struct that is an ECS event of the game (the dump's event list).
-
-## `IGameStruct<TSelf>` `0.2.2` — A struct generated from the game's reflection table (every nested type of `Kiln.Ecs` that is a struct).
-- `Hash { get; } -> uint` — The engine's type hash: FNV-1a-32 of `IGameStruct.QualifiedName`.
-- `Layout { get; } -> ulong` — The layout hash: FNV-1a-64 over the type's canonical layout text, which covers every type inside it...
-- `Name { get; } -> string` — The game's short name (for an ECS component, the name kiln.world uses).
-- `QualifiedName { get; } -> string` — The game's qualified name, such as `keen::ecs::Health`.
-- `Size { get; } -> int` — The size in bytes, the engine's and the C# struct's.

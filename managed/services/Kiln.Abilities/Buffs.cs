@@ -27,6 +27,14 @@ public sealed record EntityBuff(uint Id, string Slot, TimeSpan? Remaining = null
 
     /// <summary>True for this buff's GUID (its id is FNV-1a of the GUID).</summary>
     public bool Is(Guid buff) => Id == Abilities.IdOf(buff);
+
+    /// <summary>The buff as a typed handle (<see cref="BuffId"/>: its <see cref="BuffId.DisplayName"/>, the same id as
+    /// <see cref="Id"/>). Since 0.2.0-dev.32.37.</summary>
+    public BuffId Buff => new(Id);
+
+    /// <summary>True when the buff sits in one of <paramref name="slots"/> (<c>IsIn(BuffSlots.Debuff)</c>). Since
+    /// 0.2.0-dev.32.37.</summary>
+    public bool IsIn(BuffSlots slots) => (BuffSlotNames.Of(Slot) & slots) != 0;
 }
 
 /// <summary>The answer to <see cref="Abilities.RemoveBuff(EntityId, Guid)"/>: whether the game's removeBuff took the
@@ -350,6 +358,48 @@ public static partial class Abilities
         return Remove(target, BuffRefOf(buffId), buffId);
     }
 
+    /// <summary>Cleanses an entity: takes off every buff it has in <paramref name="slots"/> (<c>BuffSlots.Debuff</c>: every
+    /// debuff; <c>BuffSlots.Debuff | BuffSlots.TerrainDebuff</c>; <c>BuffSlots.All</c>), each through the game's own
+    /// removeBuff as <see cref="RemoveBuff(EntityId, uint)"/> does (the HUD, the effect and the timers stay the game's; a
+    /// <see cref="BuffRemovedEvent"/> for each). The task gives one <see cref="BuffRemoveResult"/> per buff it tried, in the
+    /// order of <see cref="BuffsOf"/> (empty when the entity had none there), about two steps later. To take off some of them,
+    /// read <see cref="BuffsOf"/> and call <see cref="RemoveBuff(EntityId, uint)"/> for those (<see cref="EntityBuff.IsIn"/>
+    /// tells the slot). Tick thread, server. Since 0.2.0-dev.32.37.</summary>
+    /// <example><code>
+    /// var cured = await Abilities.RemoveBuffs(player.Entity, BuffSlots.Debuff);   // a cleansing tonic of your own
+    /// Log.Info($"took off {cured.Count(r =&gt; r.Ok)} debuff(s)");
+    /// </code></example>
+    /// <exception cref="ArgumentException"><paramref name="target"/> is none or not in the world, or
+    /// <paramref name="slots"/> names no slot.</exception>
+    /// <exception cref="KilnUnavailableException"><c>abilities.buffs</c> or <c>abilities.buff_list</c> is off.</exception>
+    /// <exception cref="InvalidOperationException">Not on the tick thread, or the game's ImpactRegistry is not loaded yet.</exception>
+    [ServerOnly]
+    [TickThreadOnly]
+    [RequiresCapability(AbilitiesCaps.Buffs)]
+    [RequiresCapability(AbilitiesCaps.BuffList)]
+    public static Task<IReadOnlyList<BuffRemoveResult>> RemoveBuffs(EntityId target, BuffSlots slots)
+    {
+        Game.AssertTickThread();
+        if ((slots & BuffSlots.All) == BuffSlots.None) throw new ArgumentException("no buff slot named", nameof(slots));
+        if (target.IsNone) throw new ArgumentException("no target", nameof(target));
+        AbilitiesCaps.Require(AbilitiesCaps.Buffs);
+        if (World.Position(target) is null) throw new ArgumentException($"entity {target} is not in the world (no position)", nameof(target));
+        return RemoveAll(target, BuffsOf(target), slots, static (t, id) => RemoveBuff(t, id));
+    }
+
+    /// <summary>RemoveBuffs over its seams (tests): the ids of <paramref name="buffs"/> in <paramref name="slots"/>, each
+    /// once, removed by <paramref name="remove"/>.</summary>
+    internal static async Task<IReadOnlyList<BuffRemoveResult>> RemoveAll(EntityId target, IReadOnlyList<EntityBuff> buffs,
+        BuffSlots slots, Func<EntityId, uint, Task<BuffRemoveResult>> remove)
+    {
+        var tasks = new List<Task<BuffRemoveResult>>();
+        var seen = new HashSet<uint>();
+        foreach (var b in buffs)
+            if (b.Id != 0 && b.IsIn(slots) && seen.Add(b.Id)) tasks.Add(remove(target, b.Id));
+        if (tasks.Count == 0) return [];
+        return await Task.WhenAll(tasks).ConfigureAwait(false);
+    }
+
     /// <summary>Every buff on an entity (a player, a creature, an NPC), from the game's buff slots. The game keeps them
     /// on the server only: on a joined client the list is empty. Tick thread.</summary>
     /// <exception cref="KilnUnavailableException"><c>abilities.buff_list</c> is off.</exception>
@@ -530,6 +580,7 @@ public static partial class Abilities
                 ModLog.Error($"abilities: BuffRemovedEvent: {ex.Message}");
             }
         }
+        if (removed) BuffWatcher.NoteRemoved(r.Target, r.Buff, r.Mod?.Info.Id);
         r.Done.TrySetResult(new BuffRemoveResult(r.Target, r.Buff, removed, reason));
     }
 

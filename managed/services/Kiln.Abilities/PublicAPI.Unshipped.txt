@@ -1,1 +1,43 @@
 #nullable enable
+Kiln.BuffEndReason
+Kiln.BuffEndReason.Expired = 0 -> Kiln.BuffEndReason
+Kiln.BuffEndReason.Removed = 1 -> Kiln.BuffEndReason
+Kiln.BuffEndReason.TargetGone = 2 -> Kiln.BuffEndReason
+Kiln.BuffEndedEvent
+Kiln.BuffEndedEvent.Buff.get -> Kiln.BuffId
+Kiln.BuffEndedEvent.Mod.get -> string?
+Kiln.BuffEndedEvent.Reason.get -> Kiln.BuffEndReason
+Kiln.BuffEndedEvent.Slot.get -> Kiln.BuffSlots
+Kiln.BuffEndedEvent.Target.get -> Kiln.EntityId
+Kiln.BuffGainedEvent
+Kiln.BuffGainedEvent.Buff.get -> Kiln.BuffId
+Kiln.BuffGainedEvent.BuffEntity.get -> Kiln.EntityId
+Kiln.BuffGainedEvent.Level.get -> int
+Kiln.BuffGainedEvent.Remaining.get -> System.TimeSpan?
+Kiln.BuffGainedEvent.Slot.get -> Kiln.BuffSlots
+Kiln.BuffGainedEvent.Target.get -> Kiln.EntityId
+Kiln.BuffImmunity
+Kiln.BuffImmunity.Active.get -> bool
+Kiln.BuffImmunity.BlocksApplication.get -> bool
+Kiln.BuffImmunity.Buff.get -> Kiln.BuffId
+Kiln.BuffImmunity.Dispose() -> void
+Kiln.BuffImmunity.EndedBy.get -> Kiln.BuffImmunityEnd?
+Kiln.BuffImmunity.ForEveryEntity.get -> bool
+Kiln.BuffImmunity.Owner.get -> string?
+Kiln.BuffImmunity.Target.get -> Kiln.EntityId
+Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.Disposed = 0 -> Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.OwnerUnloaded = 1 -> Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.TargetGone = 2 -> Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.WorldEnded = 3 -> Kiln.BuffImmunityEnd
+Kiln.EntityBuff.Buff.get -> Kiln.BuffId
+Kiln.EntityBuff.IsIn(Kiln.BuffSlots slots) -> bool
+override Kiln.BuffEndedEvent.ToString() -> string!
+override Kiln.BuffGainedEvent.ToString() -> string!
+override Kiln.BuffImmunity.ToString() -> string!
+static Kiln.Abilities.GrantImmunity(Kiln.EntityId target, Kiln.BuffId buff) -> Kiln.BuffImmunity!
+static Kiln.Abilities.GrantImmunityForAll(Kiln.BuffId buff) -> Kiln.BuffImmunity!
+static Kiln.Abilities.ImmunitiesInForce() -> System.Collections.Generic.IReadOnlyList<Kiln.BuffImmunity!>!
+static Kiln.Abilities.IsImmune(Kiln.EntityId target, Kiln.BuffId buff) -> bool
+static Kiln.Abilities.RemoveBuffs(Kiln.EntityId target, Kiln.BuffSlots slots) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
+static Kiln.Abilities.WatchBuffs(Kiln.EntityId entity) -> System.IDisposable!

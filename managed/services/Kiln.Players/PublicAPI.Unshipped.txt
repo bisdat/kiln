@@ -1,1 +1,3 @@
 #nullable enable
+Kiln.PlayerBuff.Buff.get -> Kiln.BuffId
+Kiln.PlayerBuff.IsIn(Kiln.BuffSlots slots) -> bool
