@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -21939,6 +21939,57 @@
           "checked": true,
           "reads": [],
           "notes": "Checked mid-hook immediately after the BackpackGridDraw call inside GridContainerDraw: closes the scroll view wrapper opened at gridDrawCall."
+        }
+      ]
+    },
+    {
+      "id": "ui.backpackGridDraw",
+      "displayName": "Backpack Grid Draw",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "ui/BackpackGridDraw",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "ui.backpack_chest_viewport",
+      "doc": "BackpackGridDraw: draws one inventory slot grid cell by cell through ItemSlot (the Backpack tab's grid and, through GridContainerDraw, both panes of a transfer window). Scope anchor for its per-cell tap.",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "itemSlotCall",
+          "symbol": "ui/BackpackGridItemSlotCall",
+          "mode": "observe",
+          "checked": true,
+          "mutatesMemory": true,
+          "reads": [
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "cellIndex",
+              "reg": "r12",
+              "type": "u64"
+            },
+            {
+              "name": "descriptor",
+              "reg": "rdx",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "itemView",
+              "reg": "r14",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "context",
+              "reg": "r9",
+              "type": "constOpaquePtr"
+            }
+          ],
+          "notes": "Checked mid-hook on BackpackGridDraw's call of ItemSlot (kiln#258): inside Kiln's wrapped backpack pane of a transfer window, notes whether the cell is the pane context's selected slot and clears the descriptor's draw byte (rdx + ui/bp.viewport_item_draw) of a cell outside the viewport so ItemSlot draws its sized placeholder."
         }
       ]
     },

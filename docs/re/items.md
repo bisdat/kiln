@@ -506,6 +506,33 @@ kiln.items' three mid hooks: `items/SortTxReady` (`0x19f632`, after the init: re
 merged), a kept stack is never in the array, and the selection of a kept slot is never retracked, so it stays on that slot.
 Pinned by `native/services/items/tests/sort_keep_sigdb_test.py`. Not run in a game yet.
 
+**Expanded backpack sort workspaces (kiln#258; server 27235125 `0x1a25d0`, client 27234833 `0x4034f0`; also 27094742 and
+27093864) [dis].** Reported, traced and prototyped by sdfox945 (a backpack past 128 slots: G played its sound and sorted
+nothing; the dedicated server's trace showed the 17th page link's grow taking the OOM branch with a null allocator, with
+nine stacks taken). The handler builds three small vectors in its frame, each the game's `{data +0, count +8, capacity
++0x10, grow +0x18 (the vector's grow function), allocator +0x20}` header followed by inline room:
+- the input links (`rbp+0x150`, inline room 32 at `+0x178`, allocator 0, filled by `0x940b80`): every link of the target,
+  the page list of step 1; its count `[rbp+0x158]` is the first read at `items/SortTxReady`;
+- the page links (`rbp-0x48`, the "array" of step 1; inline room 16 at `rbp-0x20`, allocator `[rbp-0x28]` = 0);
+- the taken stacks (`rbp+0x280`, 24-byte records, inline room 128 at `+0x2a8`, allocator `[rbp+0x2a0]` = 0).
+A push past the capacity calls the grow word with `rcx` = the vector and `r8b` = 1 (fallible); a null grow word or a
+failed grow jumps to the sort's OOM report (`0x1a2b83` on the server; the "validTargetLinks OOM branch"). The grow word is
+a thunk (doubling from the capacity) into the vector's resize (`0x1a6190` links, `0x1a68d0` stacks): past the inline room
+it masks the allocator word's tag bit 0, and with the tag set allocates through `0x54a000` (`[table+8](allocator, bytes,
+16, 4, flag)`); with no allocator a fallible grow returns 0. A buffer past the inline room is freed through `0x55fda0`
+(`[table+0x10](allocator, pointer)`). Every way out of the handler after the vectors are built resizes both work vectors
+to 0 (`0x1a2f7b`: links, then stacks; a grown buffer goes back through its allocator) and clears their allocator and grow
+words. So a 17-page inventory (136 slots: 16 pages of 8 are all the links' inline room holds) fails, and so would a 129th
+stack. kiln.items puts its bounded allocator (`native/services/items/sort_workspace.{h,cpp}`, the core of kiln#206's backpack
+vectors in `native/services/ui/bounded_allocator.h`) into both allocator words at `items/SortTxReady` when the input holds
+more links than the page links' inline room and every vector is as the handler builds it; the game's own grow and cleanup
+do the rest (16 → 32 links, 128 → 256 stacks for 152 slots). Every offset, inline room, tag, alignment and slot above is a
+sigdb capture of feature `items.sort_workspace_growth` (`sigdb/symbols/server.d/items.json`, shared with the client).
+Pinned by `native/services/items/tests/sort_workspace_sigdb_test.py` (all four exes) and `sort_workspace_test.cpp` (a model
+of the resize with Kiln's allocator: 136, 152 and 256 slots grow and free, the 17th page fails without it). The joined
+152-slot run of sdfox945's prototype (same allocator words, same site) sorted all 19 rows and freed its buffer; Kiln's
+own build not run in a game yet. A dense sort of more than 128 occupied stacks is untested in a game.
+
 Not known: what the client shows after a server-side move while the player's window is open (the game's own drag is predicted by the
 client, a server move is not); the meaning of move all's `mode` (kiln.items passes 1 as the game's own caller does for a client
 action); how quick stack's `feedback` reaches the client; whether anything in a real player's tx (operator, events) changes

@@ -236,12 +236,15 @@ void* g_fake_app_ptr = g_fake_app;
 std::string g_build_sha = "build-1";
 std::string g_kiln_ver = "0.2.0-dev.32.29";
 bool g_feature_on = true;
+bool g_viewport_feature_on = false;  // kiln#258: ui.backpack_chest_viewport (off unless a case turns it on)
 bool g_chest_buttons_on = true;  // ui.chest.buttons: the capability of ui.chestWindow's entry (ui_native_chest)
 std::map<std::string, uintptr_t> g_syms;
 std::map<std::string, int64_t> g_consts;
 
 bool KILN_CALL fake_feature(KilnStr name) {
-    return g_feature_on && std::string_view(name.ptr, name.len) == "ui.backpack_scroll";
+    const std::string_view n(name.ptr, name.len);
+    if (n == "ui.backpack_chest_viewport") return g_feature_on && g_viewport_feature_on;
+    return g_feature_on && n == "ui.backpack_scroll";
 }
 KilnResult KILN_CALL fake_symbol(KilnStr name, uintptr_t* out) {
     auto it = g_syms.find(std::string(name.ptr, name.len));
@@ -424,6 +427,8 @@ void init_symbols_and_constants() {
         {"ui/ScrollInputEval", 0xb000},
         {"ui/ScrollGamepadActive", 0xb100},
         {"ui/ChestStorageScrollSize", 0xa000},
+        {"ui/BackpackGridDraw", 0xc000},
+        {"ui/BackpackGridItemSlotCall", 0xc56f},
         {"ui/BackpackNodeFixedHeight", reinterpret_cast<uintptr_t>(&fake_fixed_height)},
         {"ui/ScrollLayoutBegin", reinterpret_cast<uintptr_t>(&fake_begin)},
         {"ui/ScrollLayoutEnd", reinterpret_cast<uintptr_t>(&fake_end)},
@@ -513,6 +518,13 @@ void init_symbols_and_constants() {
         {"ui/bp.layout_content_drag", 0x88},
         {"ui/bp.eval_global_focus", 0x32},
         {"ui/bp.eval_hot_key_mask", 0x40},
+        // kiln#258 viewport captures (client 27234833)
+        {"ui/bp.viewport_descriptor", 0xb0},
+        {"ui/bp.viewport_draw_init", 0xc8},
+        {"ui/bp.viewport_item_draw", 0x18},
+        {"ui/bp.viewport_focus_link", 0xc94},
+        {"ui/bp.viewport_focus_slot", 0xc98},
+        {"ui/bp.viewport_item_slot", 0x4},
     };
 }
 
@@ -521,6 +533,7 @@ void reset_all() {
     g_test_env_switch = -1;
     g_test_json_opt = true;
     g_feature_on = true;
+    g_viewport_feature_on = false;
     g_chest_buttons_on = true;
     g_build_sha = "build-1";
     g_kiln_ver = "0.2.0-dev.32.29";
@@ -1623,6 +1636,251 @@ int main() {
         g_cursor_y = 350.0f;
         CHECK(hk_scroll_input_eval(&storage_outer, std_params, 1) == 1.0f);
         backpack_scroll_after_frame();
+    }
+
+    // 17. kiln#258 (based on sdfox945's prototype): ui.backpack_chest_viewport. BackpackGridDraw's per-cell ItemSlot
+    // call in the wrapped chest backpack pane past 128 slots: the cells outside the viewport (and its one-row margins)
+    // get the placeholder (draw byte cleared), the selected cell stays a full slot, nothing else is touched; and in
+    // gamepad mode the right stick goes only to the pane with the selector.
+    {
+        namespace gf = kiln::gate::functions;
+        // A BackpackGridDraw frame as its cell loop builds it: the descriptor at rbp-0x50 (draw byte +0x18, set to 1
+        // for every cell), the item views {link u32, slot u8 at +4} and the shared pane context (selected slot at
+        // +0xc94 / +0xc98).
+        struct Cells {
+            alignas(16) uint8_t frame[0x200]{};
+            alignas(16) uint8_t views[256 * 0x48]{};
+            alignas(16) uint8_t context[0xd00]{};
+            uint8_t* rbp() { return frame + 0x100; }
+            void select(uint32_t link, uint8_t slot) {
+                std::memcpy(context + 0xc94, &link, sizeof link);
+                context[0xc98] = slot;
+            }
+            void select_cell(uint64_t i) { select(1000 + static_cast<uint32_t>(i / 8), static_cast<uint8_t>(i % 8)); }
+            uint8_t draw(uint64_t i, bool wrong_descriptor = false) {
+                uint8_t* view = views + i * 0x48;
+                const uint32_t link = 1000 + static_cast<uint32_t>(i / 8);
+                std::memcpy(view, &link, sizeof link);
+                view[4] = static_cast<uint8_t>(i % 8);
+                uint8_t* desc = rbp() - 0x50;
+                std::memset(desc, 0, 0x80);
+                desc[0x18] = 1;
+                if (wrong_descriptor) desc[8 + 0x18] = 1;
+                KilnRegisters r{};
+                r.rbp = reinterpret_cast<uintptr_t>(rbp());
+                r.r12 = i;
+                r.rdx = reinterpret_cast<uintptr_t>(wrong_descriptor ? desc + 8 : desc);
+                r.r14 = reinterpret_cast<uintptr_t>(view);
+                r.r9 = reinterpret_cast<uintptr_t>(context);
+                gf::ui::backpackGridDraw::tap_itemSlotCall::trigger_for_test(g_gf_core->table(), r);
+                return wrong_descriptor ? desc[8 + 0x18] : desc[0x18];
+            }
+        };
+        FakeNode storage_outer{};
+        // One transfer-window frame: the backpack pane (its cells drawn between the grid taps), then the storage pane
+        // (its scroll size, its own ScrollInputEval, its cells drawn outside Kiln's pair), then the frame's end.
+        auto chest_frame = [&](FakeFrameAndGroup& fg, Cells& cells, uint64_t slots, std::vector<uint8_t>* draws,
+                               std::vector<uint8_t>* right_draws, float* storage_axis) {
+            fg.init(slots, 1, 8, 128, 64.0f);
+            void* sn = &storage_outer;
+            std::memcpy(fg.storage_frame + 0x820 + 0x08, &sn, sizeof sn);
+            KilnRegisters rc{}, rg{};
+            rc.rbp = reinterpret_cast<uintptr_t>(fg.chest_bp_frame);
+            trigger_chest_container_call(rc);
+            rg.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+            rg.rdi = reinterpret_cast<uintptr_t>(fg.group);
+            trigger_chest_grid_begin(rg);
+            if (draws) draws->clear();
+            for (uint64_t i = 0; i < slots; ++i) {
+                const uint8_t d = cells.draw(i);
+                if (draws) draws->push_back(d);
+            }
+            trigger_chest_grid_after(rg);
+            trigger_chest_container_return(rc);
+            KilnRegisters rs{};
+            rs.rbp = reinterpret_cast<uintptr_t>(fg.storage_frame);
+            trigger_storage_scroll_size(rs);
+            alignas(16) uint8_t storage_params[0x200]{};
+            storage_params[0x32] = 1;
+            storage_params[0x40] = 0x19;
+            const float axis = hk_scroll_input_eval(&storage_outer, storage_params, 1);
+            CHECK(storage_params[0x40] == 0x19);  // the game's block is never changed
+            if (storage_axis) *storage_axis = axis;
+            KilnRegisters rright{};
+            rright.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+            rright.rdi = reinterpret_cast<uintptr_t>(fg.chest_right_group);
+            trigger_chest_grid_begin(rright);
+            if (right_draws) right_draws->clear();
+            for (uint64_t i = 0; i < 128; ++i) {
+                const uint8_t d = cells.draw(i);
+                if (right_draws) right_draws->push_back(d);
+            }
+            trigger_chest_grid_after(rright);
+            backpack_scroll_after_frame();
+        };
+        auto count_full = [](const std::vector<uint8_t>& d, uint64_t lo, uint64_t hi) {
+            uint64_t n = 0;
+            for (uint64_t i = lo; i < hi && i < d.size(); ++i) n += d[i] == 1;
+            return n;
+        };
+
+        // 17a. Feature off: the tap is not installed and every cell of a 152-slot pane stays a full slot (the bug's
+        // frame: 152 + 128 slot widgets).
+        reset_all();
+        g_test_screen.hud_screen = 22;
+        CHECK(backpack_scroll_install());
+        CHECK(g_gf_installs == 15);
+        CHECK(tap_sub_count(gf::ui::backpackGridDraw::kStableId, gf::ui::backpackGridDraw::tap_itemSlotCall::kTapIndex) == 0);
+        {
+            FakeFrameAndGroup fg;
+            Cells cells;
+            std::vector<uint8_t> d;
+            chest_frame(fg, cells, 152, &d, nullptr, nullptr);
+            CHECK(d.size() == 152 && count_full(d, 0, 152) == 152);
+        }
+
+        // 17b. Feature on: one more checked tap.
+        reset_all();
+        g_viewport_feature_on = true;
+        g_test_screen.hud_screen = 22;
+        CHECK(backpack_scroll_install());
+        CHECK(g_gf_installs == 16 && g_gf_all_checked);
+        CHECK(g_bp.viewport_on);
+        CHECK(tap_sub_count(gf::ui::backpackGridDraw::kStableId, gf::ui::backpackGridDraw::tap_itemSlotCall::kTapIndex) == 1);
+        {
+            FakeFrameAndGroup fg;
+            Cells cells;
+            std::vector<uint8_t> d, right;
+            // at the top: rows 0..9 shown + row 10 the margin = cells 0..87 full, 88..151 placeholders
+            g_scroll_offset = 0.0f;
+            chest_frame(fg, cells, 152, &d, &right, nullptr);
+            CHECK(d.size() == 152 && count_full(d, 0, 88) == 88 && count_full(d, 88, 152) == 0);
+            CHECK(count_full(right, 0, 128) == 128);  // the storage pane's own cells: never Kiln's to touch
+            CHECK(g_last_params[0x32] == 0);         // mouse mode: the pane's view uses local focus
+            // the selected cell (slot 152, offscreen) stays a full slot
+            cells.select_cell(151);
+            chest_frame(fg, cells, 152, &d, nullptr, nullptr);
+            CHECK(d[151] == 1 && count_full(d, 88, 151) == 0 && count_full(d, 0, 88) == 88);
+            // the frame after: the selection is gone, its neighbours from the last frame stay full slots (cell 151 is in
+            // the last column: rows 17..18, columns 6..7), then nothing
+            cells.select(0, 0);
+            chest_frame(fg, cells, 152, &d, nullptr, nullptr);
+            CHECK(count_full(d, 0, 88) == 88 && count_full(d, 88, 152) == 4 && d[142] == 1 && d[143] == 1 && d[150] == 1 &&
+                  d[151] == 1 && d[141] == 0 && d[149] == 0);
+            chest_frame(fg, cells, 152, &d, nullptr, nullptr);
+            CHECK(count_full(d, 88, 152) == 0);
+            // scrolled to the end: rows 9..18 shown + row 8 the margin = cells 64..151 full (the split of slot 152)
+            g_state_is_new = false;  // the view's state block from the frames before (a new one starts at 0)
+            g_scroll_offset = -576.0f;
+            chest_frame(fg, cells, 152, &d, nullptr, nullptr);
+            CHECK(count_full(d, 0, 64) == 0 && count_full(d, 64, 152) == 88);
+            // a 128-slot backpack (the inline vectors) draws every cell as before
+            g_scroll_offset = 0.0f;
+            chest_frame(fg, cells, 128, &d, nullptr, nullptr);
+            CHECK(d.size() == 128 && count_full(d, 0, 128) == 128);
+            CHECK(g_last_params[0x32] == 1);  // and keeps global focus
+            // a call whose descriptor is not BackpackGridDraw's own frame slot is left alone
+            fg.init(152, 1, 8, 128, 64.0f);
+            KilnRegisters rc{}, rg{};
+            rc.rbp = reinterpret_cast<uintptr_t>(fg.chest_bp_frame);
+            trigger_chest_container_call(rc);
+            rg.rsp = reinterpret_cast<uintptr_t>(fg.chest_grid_frame);
+            rg.rdi = reinterpret_cast<uintptr_t>(fg.group);
+            trigger_chest_grid_begin(rg);
+            CHECK(cells.draw(150, true) == 1 && cells.draw(150) == 0);
+            trigger_chest_grid_after(rg);
+            trigger_chest_container_return(rc);
+            CHECK(cells.draw(150) == 1);  // after the pane: nothing
+            backpack_scroll_after_frame();
+            // gamepad mode: the same placeholders, global focus kept for focus-follow
+            g_gamepad_active = true;
+            chest_frame(fg, cells, 152, &d, nullptr, nullptr);
+            CHECK(count_full(d, 0, 88) == 88 && count_full(d, 88, 152) == 0 && g_last_params[0x32] == 1);
+            g_gamepad_active = false;
+        }
+        // the standalone Backpack tab is not a transfer window: every cell stays
+        {
+            g_test_screen.hud_screen = 9;
+            FakeFrameAndGroup fg;
+            Cells cells;
+            fg.init(152, 0, 8);
+            KilnRegisters r{};
+            r.rbp = reinterpret_cast<uintptr_t>(fg.frame);
+            r.r14 = reinterpret_cast<uintptr_t>(fg.group);
+            r.r15 = reinterpret_cast<uintptr_t>(fg.model);
+            trigger_grid_begin(r);
+            CHECK(g_bp.pair.open);
+            uint64_t full = 0;
+            for (uint64_t i = 0; i < 152; ++i) full += cells.draw(i) == 1;
+            CHECK(full == 152);
+            trigger_grid_after(r);
+            backpack_scroll_after_frame();
+            g_test_screen.hud_screen = 22;
+        }
+
+        // 17c. The right stick (gamepad): the pane with the selector takes it, the other none.
+        {
+            g_gamepad_active = true;
+            g_use_eval_in_speed = true;
+            g_gamepad_stick_axis = 1.0f;
+            FakeFrameAndGroup fg;
+            Cells cells;
+            float storage_axis = -1.0f;
+            auto backpack_axis = [&]() {
+                for (const EvalCall& c : g_eval_calls)
+                    if (c.outer_node == &g_view_node) return c.returned;
+                return -1.0f;
+            };
+            // the selector in the chest (a chest slot): only the storage pane scrolls
+            cells.select(5000, 2);
+            g_eval_calls.clear();
+            chest_frame(fg, cells, 152, nullptr, nullptr, &storage_axis);
+            CHECK(backpack_axis() == 0.0f && storage_axis == 1.0f);
+            for (const EvalCall& c : g_eval_calls)
+                if (c.outer_node == &g_view_node) CHECK((c.hot_key_mask & 0x18) == 0);
+            // the selector moves to backpack cell 10: this frame still the chest's (the backpack view evaluates before
+            // its cells), from the next frame only the backpack scrolls
+            cells.select_cell(10);
+            g_eval_calls.clear();
+            chest_frame(fg, cells, 152, nullptr, nullptr, &storage_axis);
+            CHECK(g_bp.selector_in_backpack);
+            g_eval_calls.clear();
+            chest_frame(fg, cells, 152, nullptr, nullptr, &storage_axis);
+            CHECK(backpack_axis() == 1.0f && storage_axis == 0.0f);
+            // back to the chest: the storage pane gets the stick again
+            cells.select(5000, 3);
+            chest_frame(fg, cells, 152, nullptr, nullptr, &storage_axis);
+            g_eval_calls.clear();
+            chest_frame(fg, cells, 152, nullptr, nullptr, &storage_axis);
+            CHECK(backpack_axis() == 0.0f && storage_axis == 1.0f);
+            // a backpack that fits the window has no Kiln view: the storage pane keeps the stick as in vanilla
+            g_eval_calls.clear();
+            cells.select_cell(3);
+            chest_frame(fg, cells, 56, nullptr, nullptr, &storage_axis);
+            chest_frame(fg, cells, 56, nullptr, nullptr, &storage_axis);
+            CHECK(!g_bp.selector_in_backpack && storage_axis == 1.0f);
+            // mouse mode: the stick routing stays out of the way (the wheel isolation of 16a decides)
+            g_gamepad_active = false;
+            cells.select(5000, 2);
+            chest_frame(fg, cells, 152, nullptr, nullptr, &storage_axis);
+            g_gamepad_stick_axis = 0.0f;
+            g_use_eval_in_speed = false;
+        }
+
+        // 17d. A captured layout that is not the analysed one leaves the viewport off (the scrolling stays on).
+        reset_all();
+        g_viewport_feature_on = true;
+        g_consts["ui/bp.viewport_draw_init"] = 0xc0;
+        CHECK(backpack_scroll_install());
+        CHECK(g_gf_installs == 15 && !g_bp.viewport_on);
+        CHECK(g_last_cap_state == KILN_CAP_AVAILABLE);
+        // and so does a tap symbol that does not resolve
+        reset_all();
+        g_viewport_feature_on = true;
+        g_syms.erase("ui/BackpackGridItemSlotCall");
+        rebuild_gf();
+        CHECK(backpack_scroll_install());
+        CHECK(g_gf_installs == 15 && !g_bp.viewport_on);
     }
 
     // 1B review test 6: after the first bind no *_gf_api() helper looked kiln.gate.functions up again (bp_gf_api)

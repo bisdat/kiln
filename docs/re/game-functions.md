@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.9, experimental (KILNX035)
+- Version: 0.1.10, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -583,6 +583,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.drawDamageLabels` | Draw Damage Hit Labels | client | clientMain | internal | before, after | `ui.damage_numbers` | `ui/DrawDamageLabels` | textCall, drawCall |
 | `ui.chestBackpackPane` | Chest Backpack Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestCollectSlots` | collectSlots, containerCall, containerReturn |
 | `ui.gridContainerDraw` | Grid Container Draw | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/BackpackChestGridDrawCall` | gridDrawCall, gridAfterDraw |
+| `ui.backpackGridDraw` | Backpack Grid Draw | client | clientMain | internal | taps only | `ui.backpack_chest_viewport` | `ui/BackpackGridDraw` | itemSlotCall |
 | `ui.chestRightPane` | Chest Right Pane Builder | client | clientMain | internal | taps only | `ui.backpack_scroll` | `ui/ChestStorageScrollSize` | storageScrollSize |
 | `players.attrRecompute` | Players: Attribute Recompute | both | any | service | call | `-` | `players/AttrRecompute` | - |
 | `players.skillUiRebuild` | Players: Skill Tree UI Rebuild | both | any | service | call | `players.skills` | `players/SkillUiRebuild` | - |
@@ -6841,6 +6842,20 @@ GridContainerDraw UI helper called by ChestBackpackPane to render its backpack s
 |---|---|---|---|---|---|---|
 | `gridDrawCall` | `ui/BackpackChestGridDrawCall` | observe | yes | `ui.backpack_scroll` | stackPtr:opaquePtr (rsp), groupDesc:constOpaquePtr (rdi) | - |
 | `gridAfterDraw` | `ui/BackpackChestGridAfterDraw` | observe | yes | `ui.backpack_scroll` | - | - |
+
+### `ui.backpackGridDraw`
+
+BackpackGridDraw: draws one inventory slot grid cell by cell through ItemSlot (the Backpack tab's grid and, through GridContainerDraw, both panes of a transfer window). Scope anchor for its per-cell tap.
+
+- Stable id: `0x00360240`
+- Symbol: `ui/BackpackGridDraw` (client, clientMain, win64)
+- Stability: internal; capability: `ui.backpack_chest_viewport`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `itemSlotCall` | `ui/BackpackGridItemSlotCall` | observe (mutates memory) | yes | `ui.backpack_chest_viewport` | frameBase:opaquePtr (rbp), cellIndex:u64 (r12), descriptor:opaquePtr (rdx), itemView:constOpaquePtr (r14), context:constOpaquePtr (r9) | - |
 
 ### `ui.chestRightPane`
 

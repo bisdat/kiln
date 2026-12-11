@@ -345,6 +345,62 @@
           "pattern": "48 8B 0D ?? ?? ?? ?? 41 0F B6 5E {ui/bp.eval_hot_key_mask:d8} E8 {ui/ScrollGamepadActive:rel32} 33 FF 84 C0 0F 85 ?? ?? 00 00 F6 C3 01 0F 84 ?? ?? 00 00 66 81 CE 80 03"
         }
       ]
+    },
+    "ui/BackpackGridItemSlotCall": {
+      "comment": "kiln#258 (based on sdfox945's prototype): BackpackGridDraw's call of ItemSlot for one grid cell: r12 the cell's index, rdx its stack-local slot descriptor (rbp + ui/bp.viewport_descriptor), r14 the cell's item view, r9 = rsi the pane context (the same object for both panes of a transfer window: GridContainerDraw passes its first word). Client 27234833 0xc04bbf, 27093864 0xc0493f",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackGridDraw",
+            "size": 1800
+          },
+          "offset": 21,
+          "pattern": "4C 8B CE 4C 8D 85 C8 00 00 00 48 8D 55 {ui/bp.viewport_descriptor:d8} 48 8D 8D A8 00 00 00 E8 {ui/ItemSlot:rel32} 0F 10 70 10 66 0F 7E F0 84"
+        }
+      ]
+    },
+    "@ui/BackpackGridItemSlotCall.focus": {
+      "comment": "kiln#258: the cell loop's head: r14 = the item view of cell r12, and the pane context's selected slot ({link u32 at ui/bp.viewport_focus_link, slot u8 at ui/bp.viewport_focus_slot}; ItemSlot writes the focused cell's {link, slot} there) compared with the view's {link at +0, slot at ui/bp.viewport_item_slot}",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackGridDraw",
+            "size": 1800
+          },
+          "pattern": "48 8B 47 10 4B 8D 0C E4 48 8D 96 {ui/bp.viewport_focus_slot:d32} 4C 8D 34 C8 8B 86 {ui/bp.viewport_focus_link:d32} 85 C0 75 10 38 02 75 0C 41 8B 0E 49 8D 5E {ui/bp.viewport_item_slot:d8}"
+        }
+      ]
+    },
+    "@ui/BackpackGridItemSlotCall.draw": {
+      "comment": "kiln#258: every cell builds its descriptor afresh (the first 16 bytes zeroed, then the draw byte at rbp + ui/bp.viewport_draw_init set to 1), so a draw byte Kiln clears for one cell never carries to the next",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/BackpackGridDraw",
+            "size": 1800
+          },
+          "pattern": "48 89 55 ?? 66 0F 7F 45 {ui/bp.viewport_descriptor:d8} 48 B8 25 23 22 84 E4 9C F2 CB 0F 10 05 ?? ?? ?? ?? 48 89 85 ?? ?? ?? ?? C6 45 {ui/bp.viewport_draw_init:d8} 01"
+        }
+      ]
+    },
+    "@ui/ItemSlot.placeholder": {
+      "comment": "kiln#258: ItemSlot keeps its descriptor in r15; with the descriptor's draw byte (+ui/bp.viewport_item_draw) clear it only sizes its frame to the descriptor's cell size and ends it (UiFrameEnd): the game's sized placeholder, no item, no input",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ItemSlot",
+            "size": 64
+          },
+          "pattern": "48 8D A8 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 4C 8B FA"
+        },
+        {
+          "scope": {
+            "symbol": "ui/ItemSlot",
+            "size": 640
+          },
+          "pattern": "41 80 7F {ui/bp.viewport_item_draw:d8} 00 75 35 F3 41 0F 10 4F ?? 48 8B 4D ?? 0F 28 C1 0F 14 C1 66 48 0F 7E C2 E8 ?? ?? ?? ?? 0F 10 44 24 ?? 48 8D 4D ?? 44 0F 11 03 0F 11 43 10 E8 {ui/UiFrameEnd:rel32}"
+        }
+      ]
     }
   },
   "constants": {
@@ -388,7 +444,13 @@
     "ui/bp.storage_layout": { "min_votes": 3 },
     "ui/bp.storage_group": { "min_votes": 1 },
     "ui/bp.eval_global_focus": { "min_votes": 1 },
-    "ui/bp.eval_hot_key_mask": { "min_votes": 1 }
+    "ui/bp.eval_hot_key_mask": { "min_votes": 1 },
+    "ui/bp.viewport_descriptor": { "min_votes": 2 },
+    "ui/bp.viewport_draw_init": { "min_votes": 1 },
+    "ui/bp.viewport_item_draw": { "min_votes": 1 },
+    "ui/bp.viewport_focus_link": { "min_votes": 1 },
+    "ui/bp.viewport_focus_slot": { "min_votes": 1 },
+    "ui/bp.viewport_item_slot": { "min_votes": 1 }
   },
   "features": {
     "ui.backpack_scroll": {
@@ -490,6 +552,27 @@
         "ui/bp.storage_group",
         "ui/bp.eval_global_focus",
         "ui/bp.eval_hot_key_mask"
+      ]
+    },
+    "ui.backpack_chest_viewport": {
+      "comment": "kiln#258 (based on sdfox945's prototype): in a transfer window's wrapped backpack pane past 128 slots, the cells outside the scroll viewport (and its one-row margins) take ItemSlot's sized placeholder path, so the window registers as many slot widgets as it shows and the split dialog and the lower cells keep their clicks; the focused cell stays a full slot. With the pane context's selected slot, the right stick also goes only to the pane that has the selector",
+      "requires": ["ui.backpack_scroll"],
+      "symbols": [
+        "ui/BackpackGridDraw",
+        "ui/BackpackGridItemSlotCall",
+        "@ui/BackpackGridItemSlotCall.focus",
+        "@ui/BackpackGridItemSlotCall.draw",
+        "ui/ItemSlot",
+        "@ui/ItemSlot.placeholder",
+        "ui/UiFrameEnd"
+      ],
+      "constants": [
+        "ui/bp.viewport_descriptor",
+        "ui/bp.viewport_draw_init",
+        "ui/bp.viewport_item_draw",
+        "ui/bp.viewport_focus_link",
+        "ui/bp.viewport_focus_slot",
+        "ui/bp.viewport_item_slot"
       ]
     }
   }

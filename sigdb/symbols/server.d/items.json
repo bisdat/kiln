@@ -660,6 +660,125 @@
         }
       ]
     },
+    "@items/SortTxReady.workspaces": {
+      "comment": "kiln#258 (based on sdfox945's prototype): the sort's two inline work vectors, as the handler builds them right before its transaction: the page links it sorts (the array at rbp + items/sort.pages: {data, count, capacity, grow, allocator} and inline room for items/sort_ws.links_inline_cap pages) and the stacks it takes off them (rbp + items/sort_ws.stacks, inline room for items/sort_ws.stacks_inline_cap). Both start with no allocator, so a 17th backpack page (a backpack past 128 slots) or a 129th stack fails the grow and the sort does nothing. Server 27235125 0x1a2753, client 27234833 0x403673",
+      "find": [
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 2600
+          },
+          "pattern": "48 8D 85 {items/sort_ws.stacks_inline:d32} 48 89 9D {items/sort_ws.stacks_alloc:d32} 48 89 85 {items/sort_ws.stacks:d32} 48 8D 8D {items/sort.tx:d32} 48 8D 05 ?? ?? ?? ?? 48 89 9D {items/sort_ws.stacks_count:d32} 48 89 85 {items/sort_ws.stacks_grow:d32} 48 8D 45 {items/sort_ws.links_inline:d8} 48 89 45 {items/sort.pages:d8} 48 8D 05 ?? ?? ?? ?? 48 89 45 {items/sort_ws.links_grow:d8} 48 C7 85 {items/sort_ws.stacks_cap:d32} {items/sort_ws.stacks_inline_cap:d32} 48 89 5D {items/sort_ws.links_alloc:d8} 48 89 5D {items/sort_ws.links_count:d8} 48 C7 45 {items/sort_ws.links_cap:d8} {items/sort_ws.links_inline_cap:d32} E8"
+        }
+      ]
+    },
+    "@items/SortTxReady.links_in": {
+      "comment": "kiln#258: the inventory links the sort reads its pages from (rbp + items/sort_ws.links_in: a small vector with inline room for items/sort_ws.links_in_inline_cap links and no allocator, so it never holds more), filled before the work vectors; items/SortTxReady's first read is its count. Server 27235125 0x1a2628",
+      "find": [
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 2600
+          },
+          "pattern": "48 8D 85 {items/sort_ws.links_in_inline:d32} 33 C9 48 89 85 {items/sort_ws.links_in:d32} 48 8D 05 ?? ?? ?? ?? 48 89 8D {items/sort_ws.links_in_alloc:d32} 48 89 85 ?? ?? ?? ?? 4C 8B CF 8B 05 ?? ?? ?? ?? 48 89 8D {items/sort_ws.links_in_count:d32} 48 8D 8D {items/sort_ws.links_in:d32} 89 44 24 20 4C 89 AC 24 ?? ?? ?? ?? 48 C7 85 {items/sort_ws.links_in_cap:d32} {items/sort_ws.links_in_inline_cap:d32} E8"
+        },
+        {
+          "scope": {
+            "symbol": "items/SortTxReady",
+            "size": 16
+          },
+          "pattern": "48 8B 8D {items/sort_ws.links_in_count:d32} 0F 57 C0"
+        }
+      ]
+    },
+    "@items/SortTxReady.cleanup": {
+      "comment": "kiln#258: every way out of the sort after the work vectors were built resizes both to 0 with their own resize (items/SortLinksResize, items/SortStacksResize: a buffer past the inline room goes back through its allocator's free slot) and then clears their allocator and grow words. Server 27235125 0x1a2f7b",
+      "find": [
+        {
+          "scope": {
+            "symbol": "gameplay/InventorySort",
+            "size": 2600
+          },
+          "pattern": "48 8D 4D {items/sort.pages:d8} E8 {items/SortLinksResize:rel32} 45 33 C0 48 89 5D {items/sort_ws.links_alloc:d8} 33 D2 48 89 5D {items/sort_ws.links_grow:d8} 48 8D 8D {items/sort_ws.stacks:d32} E8 {items/SortStacksResize:rel32}"
+        }
+      ]
+    },
+    "@items/SortLinksResize.allocator": {
+      "comment": "kiln#258: the links' resize, as the sort's grow and cleanup run it: past the inline room it allocates through the allocator word (tagged items/sort_ws.alloc_tag: may allocate) with items/SortWorkspaceAlloc (alignment items/sort_ws.alloc_align) and frees the old buffer through items/SortWorkspaceFree; an untagged empty word fails a fallible grow (the sort's own OOM branch). Server 27235125 0x1a6190",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/SortLinksResize",
+            "size": 420
+          },
+          "pattern": "4D 85 F6 74 09 F6 41 {items/sort_ws.vec_alloc:d8} {items/sort_ws.alloc_tag:d8} 49 8B D6 74 05 BA {items/sort_ws.links_inline_cap:d32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/SortLinksResize",
+            "size": 420
+          },
+          "pattern": "48 8B 41 {items/sort_ws.vec_alloc:d8} 48 8B C8 48 83 E1 FE 75 ?? 45 84 C0 0F 84 ?? ?? ?? ?? EB ?? A8 {items/sort_ws.alloc_tag:d8} 75 ?? 45 84 C0 0F 84 ?? ?? ?? ?? EB ?? 45 84 C0 48 8D 14 ED 00 00 00 00 41 B8 {items/sort_ws.alloc_align:d32} 74 ?? 4C 8D 4C 24 ?? C6 44 24 ?? 00 E8 {items/SortWorkspaceAlloc:rel32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/SortLinksResize",
+            "size": 420
+          },
+          "pattern": "48 85 F6 74 ?? 49 83 FE ?? 76 ?? 48 8B 4F {items/sort_ws.vec_alloc:d8} 48 8B D6 48 83 E1 FE E8 {items/SortWorkspaceFree:rel32} 48 89 1F 4C 89 7F {items/sort_ws.vec_count:d8} 48 89 6F {items/sort_ws.vec_cap:d8}"
+        }
+      ]
+    },
+    "@items/SortStacksResize.allocator": {
+      "comment": "kiln#258: the stacks' resize, the same allocator words and calls as the links' (items/SortLinksResize). Server 27235125 0x1a68d0",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/SortStacksResize",
+            "size": 420
+          },
+          "pattern": "4D 85 FF 74 09 F6 41 {items/sort_ws.vec_alloc:d8} {items/sort_ws.alloc_tag:d8} 49 8B D7 74 05 BA {items/sort_ws.stacks_inline_cap:d32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/SortStacksResize",
+            "size": 420
+          },
+          "pattern": "48 8B 41 {items/sort_ws.vec_alloc:d8} 48 8B C8 48 83 E1 FE 75 ?? 45 84 C0 0F 84 ?? ?? ?? ?? EB ?? A8 {items/sort_ws.alloc_tag:d8} 75 ?? 45 84 C0 0F 84 ?? ?? ?? ?? EB ?? 48 8D 14 76 48 C1 E2 03 45 84 C0 41 B8 {items/sort_ws.alloc_align:d32} 74 ?? 4C 8D 4C 24 ?? C6 44 24 ?? 00 E8 {items/SortWorkspaceAlloc:rel32}"
+        },
+        {
+          "scope": {
+            "symbol": "items/SortStacksResize",
+            "size": 420
+          },
+          "pattern": "48 85 ED 74 ?? 49 81 FF {items/sort_ws.stacks_inline_cap:d32} 76 ?? 48 8B 4F {items/sort_ws.vec_alloc:d8} 48 8B D5 48 83 E1 FE E8 {items/SortWorkspaceFree:rel32} 48 89 1F 4C 89 77 {items/sort_ws.vec_count:d8}"
+        }
+      ]
+    },
+    "@items/SortWorkspaceAlloc.slot": {
+      "comment": "kiln#258: the allocator call the two resizes make: (allocator, bytes, alignment, flags) through the allocator's table at items/sort_ws.alloc_slot",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/SortWorkspaceAlloc",
+            "size": 32
+          },
+          "pattern": "48 83 EC ?? 41 0F B6 01 4C 8B 09 88 44 24 ?? 4D 8B 51 {items/sort_ws.alloc_slot:d8} 41 B1 04 41 FF D2"
+        }
+      ]
+    },
+    "@items/SortWorkspaceFree.slot": {
+      "comment": "kiln#258: the free call of the two resizes: (allocator, pointer) through the table at items/sort_ws.free_slot",
+      "find": [
+        {
+          "scope": {
+            "symbol": "items/SortWorkspaceFree",
+            "size": 16
+          },
+          "pattern": "48 8B 01 45 33 C0 48 FF 60 {items/sort_ws.free_slot:d8}"
+        }
+      ]
+    },
     "items/SortTake": {
       "comment": "the sort's take of one slot: ebx the page entity, dil the slot index (0..7), then takeFromSlot on the sort's transaction; items/SortTakeNext is the next slot (the branch a failed take takes). Kiln skips the take of a kept slot there. Server 26430253 0x19f760, client 26430625 0x3fe480",
       "find": [
@@ -914,6 +1033,84 @@
       "min_votes": 1
     },
     "items/sort.input": {
+      "min_votes": 1
+    },
+    "items/sort_ws.links_inline": {
+      "min_votes": 1
+    },
+    "items/sort_ws.links_grow": {
+      "min_votes": 2
+    },
+    "items/sort_ws.links_alloc": {
+      "min_votes": 2
+    },
+    "items/sort_ws.links_count": {
+      "min_votes": 1
+    },
+    "items/sort_ws.links_cap": {
+      "min_votes": 1
+    },
+    "items/sort_ws.links_inline_cap": {
+      "min_votes": 2
+    },
+    "items/sort_ws.stacks": {
+      "min_votes": 2
+    },
+    "items/sort_ws.stacks_count": {
+      "min_votes": 1
+    },
+    "items/sort_ws.stacks_cap": {
+      "min_votes": 1
+    },
+    "items/sort_ws.stacks_grow": {
+      "min_votes": 1
+    },
+    "items/sort_ws.stacks_alloc": {
+      "min_votes": 1
+    },
+    "items/sort_ws.stacks_inline": {
+      "min_votes": 1
+    },
+    "items/sort_ws.stacks_inline_cap": {
+      "min_votes": 3
+    },
+    "items/sort_ws.links_in": {
+      "min_votes": 2
+    },
+    "items/sort_ws.links_in_count": {
+      "min_votes": 2
+    },
+    "items/sort_ws.links_in_cap": {
+      "min_votes": 1
+    },
+    "items/sort_ws.links_in_alloc": {
+      "min_votes": 1
+    },
+    "items/sort_ws.links_in_inline": {
+      "min_votes": 1
+    },
+    "items/sort_ws.links_in_inline_cap": {
+      "min_votes": 1
+    },
+    "items/sort_ws.vec_alloc": {
+      "min_votes": 6
+    },
+    "items/sort_ws.vec_count": {
+      "min_votes": 2
+    },
+    "items/sort_ws.vec_cap": {
+      "min_votes": 1
+    },
+    "items/sort_ws.alloc_tag": {
+      "min_votes": 4
+    },
+    "items/sort_ws.alloc_align": {
+      "min_votes": 2
+    },
+    "items/sort_ws.alloc_slot": {
+      "min_votes": 1
+    },
+    "items/sort_ws.free_slot": {
       "min_votes": 1
     },
     "items/pide.list": {
@@ -1331,6 +1528,54 @@
         "items/sort.pages",
         "items/sort.input",
         "gameplay/pi.sort.target"
+      ]
+    },
+    "items.sort_workspace_growth": {
+      "comment": "kiln#258 (based on sdfox945's prototype): the game's sort grows its two work vectors through Kiln's bounded allocator when the sorted inventory has more pages than fit inline (a backpack past 128 slots), so it sorts instead of failing; vanilla inventories never allocate. Installed by kiln.items at load, on the sort's existing items/SortTxReady tap",
+      "symbols": [
+        "gameplay/InventorySort",
+        "items/SortTxReady",
+        "@items/SortTxReady.workspaces",
+        "@items/SortTxReady.links_in",
+        "@items/SortTxReady.cleanup",
+        "items/SortLinksResize",
+        "items/SortStacksResize",
+        "@items/SortLinksResize.allocator",
+        "@items/SortStacksResize.allocator",
+        "items/SortWorkspaceAlloc",
+        "items/SortWorkspaceFree",
+        "@items/SortWorkspaceAlloc.slot",
+        "@items/SortWorkspaceFree.slot"
+      ],
+      "constants": [
+        "items/sort.tx",
+        "items/sort.pages",
+        "items/sort_ws.links_inline",
+        "items/sort_ws.links_grow",
+        "items/sort_ws.links_alloc",
+        "items/sort_ws.links_count",
+        "items/sort_ws.links_cap",
+        "items/sort_ws.links_inline_cap",
+        "items/sort_ws.stacks",
+        "items/sort_ws.stacks_count",
+        "items/sort_ws.stacks_cap",
+        "items/sort_ws.stacks_grow",
+        "items/sort_ws.stacks_alloc",
+        "items/sort_ws.stacks_inline",
+        "items/sort_ws.stacks_inline_cap",
+        "items/sort_ws.links_in",
+        "items/sort_ws.links_in_count",
+        "items/sort_ws.links_in_cap",
+        "items/sort_ws.links_in_alloc",
+        "items/sort_ws.links_in_inline",
+        "items/sort_ws.links_in_inline_cap",
+        "items/sort_ws.vec_alloc",
+        "items/sort_ws.vec_count",
+        "items/sort_ws.vec_cap",
+        "items/sort_ws.alloc_tag",
+        "items/sort_ws.alloc_align",
+        "items/sort_ws.alloc_slot",
+        "items/sort_ws.free_slot"
       ]
     },
     "items.names": {

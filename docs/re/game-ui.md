@@ -1286,3 +1286,45 @@ Definitions live in `sigdb/symbols/client.d/backpack-scroll.json` (feature `ui.b
   were run by sdfox945 on the prototype patch (+128 Large Backpack = 152 grid cells / 19 rows, 168 generic indices, 192
   views; mouse/controller scrolling and hotbar round-trip); the refactored upstream Kiln module (`backpack_scroll.cpp`)
   has not yet been run inside a live game client.
+
+### Expanded transfer windows: slot widgets and the right stick (kiln#258; client 27234833, also 27093864)
+
+Reported and bisected by sdfox945: with a 152-slot backpack and a 128-slot storage chest the split dialog's buttons and the
+backpack's lower cells ignored clicks (hover and the slider still worked; 136 and 144 slots worked); taking the growth off
+`ui/BackpackChestCollectSlots` alone (the pane then holds 128 cells) brought the clicks back, `ui/EntityChestStorageCollectSlots`
+alone did not, and neither did the scroll wrapper or the input hooks. The game copes with so many slot widgets in one
+window up to a limit between 272 and 280 of them (both panes and the dialog); which of its tables runs out is not known.
+sdfox945's prototype (revision 7) drew the backpack cells outside the viewport as ItemSlot's sized placeholders, and a
+joined run then split from slot 152 and moved stacks in both panes. **[dis] [rt: prototype]**
+- **The cell loop.** `BackpackGridDraw` (`0xc04650`; `0xc043d0` on 27093864) draws a grid through `ItemSlot`
+  (`0xc0faf0`) once per cell: the loop head (`0xc04880`) takes `r14` = the item view of cell `r12` (`[rdi+0x10] +
+  r12*0x48`, `{link u32, slot u8 at +4}`) and `rsi` = the pane context; each cell zeroes its stack-local descriptor at
+  `rbp-0x50`, sets its draw byte `[rbp-0x38]` (`+0x18`) to 1 (`0xc049c0`), its cell size at `+0x74`, and calls
+  `ItemSlot(rcx rbp+0xa8, rdx descriptor, r8 rbp+0xc8, r9 = rsi)` at `0xc04bbf` (`ui/BackpackGridItemSlotCall`; `0xc0493f`
+  on 27093864). Only two callers: the Backpack tab (`0xb58eac`) and `GridContainerDraw` (`0xc053f0`, which passes its
+  first argument's first word as the context), and `GridContainerDraw` serves both panes of a transfer window:
+  `ChestBackpackPane` (`0xb59cd0`, called with `rcx = rsi` of `EntityChestWindow`, kept in r12, `0xb5a0ee`) and the storage
+  pane (`0xce7f60`, same `rcx`, `0xce8711`). So both panes share one context.
+- **The selected slot.** `ItemSlot` writes the focused cell's `{link, slot}` (8 bytes) into the context at `+0xc94`
+  (`0xc10754`; `EntityChestWindow` sets it per mode at `0xba8a54`, `0xba954b`), and the cell loop compares every cell
+  with it (`+0xc94` link, `+0xc98` slot): it is the selection of whichever pane has it.
+- **The placeholder.** `ItemSlot` keeps the descriptor in `r15` (`0xc0fb12`); with the draw byte clear (`0xc0fc2d`) it
+  only gives its frame the descriptor's cell size (`0x11fdf90`), ends it (`UiFrameEnd` `0xa46e00`) and returns a result
+  that is neither hovered nor focused, skipping the item, its input and its tooltip. The cell keeps its place in the grid.
+- **Kiln (`ui.backpack_chest_viewport`, `backpack_scroll.cpp`).** A checked tap on the ItemSlot call, only inside Kiln's
+  wrapped chest backpack grid past 128 slots, clears the draw byte of a cell whose row is outside the scroll viewport and
+  its one-row margins (the view's offset as the frame begins; the margins cover a row the view may show on the next
+  frame), unless it is the selected cell. In mouse mode that pane's scroll view uses local focus (sdfox945: with global
+  focus its offset went back when the pointer came back from the chest). The descriptor, draw byte, per-cell reset and
+  focus fields are sigdb captures checked against each other (`resolve_viewport_layout`).
+- **The right stick.** In `ScrollInputEval` (`0xd66e10`) the hot-key bits `0x18` (the scroll keys Kiln's view adds, as
+  the game's lists do: `ui/list.hot_keys`) push the view into the screen's multi-scroller record at `UiContext+0x33228`
+  when there is one, and only the record's target (`+0x10`, first registered by default, switched with actions 0x10 and
+  0x11, `0xda8450`) takes the stick; without a record every view with the bits takes it. `GameUiFrame` clears the record
+  each frame (`0xbdc94c`) and the chest screen's path (`0xc71b83` → `EntityChestWindow`) pushes none, so both the backpack
+  view and the storage pane scrolled with the stick wherever the selector was. Kiln (gamepad mode, while its backpack view
+  is on the window) gives the stick bits only to the pane with the selector: a backpack cell was the selected slot in the
+  last frame (the backpack view evaluates before its cells are drawn) → the storage pane's evaluation (`ui/ChestStorageScrollSize`
+  names its outer node) gets a copy without them; otherwise the backpack view's does. The game's own blocks are never
+  changed. Pinned by `backpack_scroll_sigdb_test.py` on both clients and `backpack_scroll_host_test.cpp`; Kiln's build not
+  run in a game yet.

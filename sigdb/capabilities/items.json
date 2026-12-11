@@ -2661,7 +2661,7 @@
         "Kiln.Items.GiveRecipeResult"
       ],
       "evidence": [
-        "sigdb/symbols/server.d/items.json:1188",
+        "sigdb/symbols/server.d/items.json:1385",
         "native/services/items/items.cpp:2353",
         "native/services/items/engine.cpp:631-671",
         "managed/services/Kiln.Items/Items.cs:319"
@@ -3150,6 +3150,63 @@
       ],
       "confidence": "checked"
     },
+    "items.sort_workspace_growth": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.items",
+      "class": 3,
+      "inputs": {
+        "features": [
+          "items.sort_workspace_growth"
+        ],
+        "symbols": [
+          "gameplay/InventorySort",
+          "items/SortTxReady"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "items/SortTxReady",
+          "mode": "steer",
+          "at": "native/services/items/sort_workspace.cpp:132"
+        }
+      ],
+      "writes": [
+        {
+          "what": "kiln#258: the game's sort of an inventory past the inline room of its work vectors (a backpack past 128 slots): Kiln's bounded allocator in the page-link and stack vectors' allocator words, so the game's own grow allocates and every way out of the sort frees",
+          "via": [
+            "items/SortTxReady",
+            "items/SortLinksResize",
+            "items/SortStacksResize",
+            "items/SortWorkspaceAlloc",
+            "items/SortWorkspaceFree"
+          ],
+          "constants": [
+            "items/sort.pages",
+            "items/sort_ws.links_alloc",
+            "items/sort_ws.stacks_alloc",
+            "items/sort_ws.links_in_count",
+            "items/sort_ws.links_inline_cap",
+            "items/sort_ws.links_in_inline_cap",
+            "items/sort_ws.alloc_tag",
+            "items/sort_ws.alloc_slot",
+            "items/sort_ws.free_slot"
+          ],
+          "literals": [
+            "native/services/items/sort_workspace.h:29 Kiln's own ceiling of 16 KiB for one sort buffer"
+          ],
+          "at": "native/services/items/sort_workspace.h:130-139"
+        }
+      ],
+      "evidence": [
+        "native/services/items/sort_workspace.cpp:102-123",
+        "native/services/items/sort_workspace.h:130-139"
+      ],
+      "confidence": "checked"
+    },
     "kiln.gemcraft": {
       "kind": "service",
       "sides": [
@@ -3483,7 +3540,7 @@
       ],
       "evidence": [
         "native/services/items/items.cpp:1989",
-        "native/services/items/items.cpp:2679",
+        "native/services/items/items.cpp:2680",
         "native/services/items/equip.cpp:1729-1822"
       ],
       "confidence": "checked"
@@ -3655,7 +3712,7 @@
       "evidence": [
         "native/services/items/toolwear_table.cpp:351-361",
         "native/core/abi/services/kiln_toolwear.h:28",
-        "native/services/items/items.cpp:2666"
+        "native/services/items/items.cpp:2667"
       ],
       "confidence": "checked"
     },
@@ -4709,7 +4766,7 @@
       ],
       "evidence": [
         "native/services/items/received.cpp:1",
-        "docs/re/items.md:1174"
+        "docs/re/items.md:1201"
       ],
       "confidence": "checked",
       "note": "reads each committed server-world transaction's op list inside the game's commit; nothing written, the commit runs unchanged"

@@ -1182,82 +1182,82 @@
         {
           "symbol": "ui/BackpackGridAfterDraw",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1000"
+          "at": "native/services/ui/backpack_scroll.cpp:1149"
         },
         {
           "symbol": "ui/BackpackGridDrawCall",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1005"
+          "at": "native/services/ui/backpack_scroll.cpp:1154"
         },
         {
           "symbol": "ui/BackpackChestGridAfterDraw",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1010"
+          "at": "native/services/ui/backpack_scroll.cpp:1159"
         },
         {
           "symbol": "ui/BackpackChestGridDrawCall",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1017"
+          "at": "native/services/ui/backpack_scroll.cpp:1166"
         },
         {
           "symbol": "ui/BackpackChestContainerReturn",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1022"
+          "at": "native/services/ui/backpack_scroll.cpp:1171"
         },
         {
           "symbol": "ui/BackpackChestContainerCall",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1027"
+          "at": "native/services/ui/backpack_scroll.cpp:1176"
         },
         {
           "symbol": "ui/ScrollLayoutWheelTarget",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1032"
+          "at": "native/services/ui/backpack_scroll.cpp:1181"
         },
         {
           "symbol": "ui/ScrollLayoutInputTarget",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1037"
+          "at": "native/services/ui/backpack_scroll.cpp:1186"
         },
         {
           "symbol": "ui/BackpackCollectSlots",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1042"
+          "at": "native/services/ui/backpack_scroll.cpp:1191"
         },
         {
           "symbol": "ui/BackpackChestCollectSlots",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1051"
+          "at": "native/services/ui/backpack_scroll.cpp:1200"
         },
         {
           "symbol": "ui/EntityChestFactoryCollectSlots",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1060"
+          "at": "native/services/ui/backpack_scroll.cpp:1209"
         },
         {
           "symbol": "ui/EntityChestStorageCollectSlots",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1069"
+          "at": "native/services/ui/backpack_scroll.cpp:1218"
         },
         {
           "symbol": "ui/ChestStorageScrollSize",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1078"
+          "at": "native/services/ui/backpack_scroll.cpp:1227"
         },
         {
           "symbol": "ui/BackpackLocalModelFill",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1088"
+          "at": "native/services/ui/backpack_scroll.cpp:1237"
         },
         {
           "symbol": "ui/BackpackCollectSlots",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1060"
+          "at": "native/services/ui/backpack_scroll.cpp:1209"
         },
         {
           "symbol": "ui/ScrollInputEval",
           "mode": "steer",
-          "at": "native/services/ui/backpack_scroll.cpp:1069"
+          "at": "native/services/ui/backpack_scroll.cpp:1218"
         }
       ],
       "writes": [
@@ -1270,7 +1270,7 @@
             "ui/EntityChestFactoryCollectSlots",
             "ui/EntityChestStorageCollectSlots"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:322-336"
+          "at": "native/services/ui/backpack_scroll.cpp:345-359"
         },
         {
           "what": "native scroll view wrapped around BackpackGridDraw in BackpackTab and ChestBackpackPane with fixed viewport height when the grid exceeds available space above action bars and hints, preserving ChestRightPane",
@@ -1285,7 +1285,7 @@
             "ui/ScrollLayoutBegin",
             "ui/ScrollLayoutEnd"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:630"
+          "at": "native/services/ui/backpack_scroll.cpp:676"
         },
         {
           "what": "overflowing StorageChest right pane viewport capped to whole visible rows without altering normal <=11-row chests",
@@ -1293,7 +1293,7 @@
             "ui/ChestStorageScrollSize",
             "ui/BackpackNodeFixedHeight"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:777-798"
+          "at": "native/services/ui/backpack_scroll.cpp:887-908"
         },
         {
           "what": "dual-pane mouse-wheel evaluation isolated to each pane's outer ScrollLayout node via a stack copy of ScrollParams in ScrollInputEval (and fallback wheel/Right-Stick targets in ScrollLayoutEnd), keeping gamepad, keyboard, focus-follow, and scrollbar drag intact",
@@ -1303,26 +1303,87 @@
             "ui/ScrollLayoutInputTarget",
             "ui/ScrollLayoutWheelTarget"
           ],
-          "at": "native/services/ui/backpack_scroll.cpp:725-744"
+          "at": "native/services/ui/backpack_scroll.cpp:820-839"
         }
       ],
       "evidence": [
-        "native/services/ui/backpack_scroll.cpp:225-230",
-        "native/services/ui/backpack_scroll.cpp:322-336",
-        "native/services/ui/backpack_scroll.cpp:630",
-        "native/services/ui/backpack_scroll.cpp:695-712",
-        "native/services/ui/backpack_scroll.cpp:725-744",
-        "native/services/ui/backpack_scroll.cpp:777-798",
-        "native/services/ui/backpack_scroll.cpp:1001-1085",
+        "native/services/ui/backpack_scroll.cpp:248-253",
+        "native/services/ui/backpack_scroll.cpp:345-359",
+        "native/services/ui/backpack_scroll.cpp:676",
+        "native/services/ui/backpack_scroll.cpp:748-765",
+        "native/services/ui/backpack_scroll.cpp:820-839",
+        "native/services/ui/backpack_scroll.cpp:887-908",
+        "native/services/ui/backpack_scroll.cpp:1150-1234",
         "sigdb/symbols/client.d/backpack-scroll.json:1",
-        "native/services/ui/backpack_scroll.cpp:225-230",
-        "native/services/ui/backpack_scroll.cpp:322-336",
-        "native/services/ui/backpack_scroll.cpp:695-712",
-        "native/services/ui/backpack_scroll.cpp:725-767",
-        "native/services/ui/backpack_scroll.cpp:777-800"
+        "native/services/ui/backpack_scroll.cpp:248-253",
+        "native/services/ui/backpack_scroll.cpp:345-359",
+        "native/services/ui/backpack_scroll.cpp:748-765",
+        "native/services/ui/backpack_scroll.cpp:820-862",
+        "native/services/ui/backpack_scroll.cpp:887-910"
       ],
       "confidence": "checked",
       "note": "native Backpack grid scrolling and >128 slot vector growth across BackpackTab and EntityChestWindow transfer screens (kiln#206, contributed by sdfox945): vanilla backpacks (<=128, fitting in viewport) stay inline and unwrapped; crash-guarded via kiln/state/backpack-scroll.trying/.off; off via kiln.json ui.backpackScroll=false or KILN_BACKPACK_SCROLL=0"
+    },
+    "ui.backpack_chest_viewport": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "kiln.ui",
+      "class": 3,
+      "inputs": {
+        "features": [
+          "ui.backpack_chest_viewport"
+        ],
+        "capabilities": [
+          "ui.backpack_scroll"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "ui/BackpackGridItemSlotCall",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:957"
+        },
+        {
+          "symbol": "ui/ScrollInputEval",
+          "mode": "steer",
+          "at": "native/services/ui/backpack_scroll.cpp:873"
+        }
+      ],
+      "writes": [
+        {
+          "what": "kiln#258: in a transfer window's wrapped backpack pane past 128 slots, ItemSlot's descriptor draw byte cleared for a cell outside the viewport and its one-row margins (the game's sized placeholder; the selected cell stays a full slot)",
+          "via": [
+            "ui/BackpackGridItemSlotCall",
+            "ui/ItemSlot"
+          ],
+          "constants": [
+            "ui/bp.viewport_descriptor",
+            "ui/bp.viewport_item_draw",
+            "ui/bp.viewport_focus_link",
+            "ui/bp.viewport_focus_slot",
+            "ui/bp.viewport_item_slot"
+          ],
+          "at": "native/services/ui/backpack_scroll.cpp:795-797"
+        },
+        {
+          "what": "kiln#258: in gamepad mode, a stack copy of ScrollInputEval's parameters without the right-stick keys for the transfer window pane without the selector",
+          "via": [
+            "ui/ScrollInputEval"
+          ],
+          "constants": [
+            "ui/list.hot_key_mask",
+            "ui/list.hot_keys"
+          ],
+          "at": "native/services/ui/backpack_scroll.cpp:873"
+        }
+      ],
+      "evidence": [
+        "native/services/ui/backpack_scroll.cpp:944-957",
+        "native/services/ui/backpack_scroll.cpp:807"
+      ],
+      "confidence": "checked"
     },
     "ui.character_preview": {
       "kind": "managed-row",

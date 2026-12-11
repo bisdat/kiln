@@ -2654,6 +2654,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     info->version = KilnStr{"6", 1};
     info->on_ready = &on_ready;
     resolve();
+    sort_workspace_init();  // kiln#258: the game's sort of a backpack past 128 slots
     storage_init();
     selftest_init();
     sets_lab_init();  // v6: the equipment sets' lab switches (kiln/data/kiln.items/sets-*), read once
