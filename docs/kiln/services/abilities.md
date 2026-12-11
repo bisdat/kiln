@@ -1343,9 +1343,20 @@ What it answers:
 |---|---|
 | a native taken off (its mod unloaded) | 0x1F, the instance stops with Error, as before; the route stays: the native registered again answers again |
 | a native only declared (natives.json) and not registered yet | 0x1F until it registers; its routes take it then |
-| a native registered again with another argument count | 0x2C for programs checked against the old count (register them again); new programs get the new count |
+| a native registered again with another argument count | 0x2C for programs routed against the old count: Kiln's copy keeps the count it was checked against (the same bytes registered again change nothing; the program's new bytes go in in the next world, or under a GUID of their own); new programs get the new count |
 | a program that calls `kiln.Route<n>` itself | refused at registration (`it calls kiln.Route1, Kiln's router`) |
 | a program needing a router the registry has no room for | refused at registration, with the registry's count (22 argument counts in use) |
+| a native registered before the first world whose name's FNV-1a-32 is one of the game's natives (a collision: a mod's names have a dot, the game's do not) | the world's setup refuses it (kiln.log; `StateOf` `Refused`; a sync native's mod gets `NativeRegistrationRefusedEvent`); the game's native keeps its key and its calls, and Kiln can wrap it (observe, attachments). Registered once the world is there, it is refused at once (`RefusedVanilla`) |
+
+The routers' own 0x1F (a native only declared) and 0x2C say in kiln.log which program, native and site (the first five):
+`kiln.abilities: program 0x… calls native pool1.Fn7 (0x…) at its site 0x… with 1 argument(s), but the native is
+registered with 3 now: answered 0x2C, …`. `NativeCall.Site`, events and these lines always name the program's own site
+and the native, never the router or the numbered site.
+
+**What a routed call costs**: 4.3 ns more than a native's own thunk did, 6.0 ns with 4 threads calling at once
+(`route_bench` in `native/services/abilities/tests/run.sh`: the production thunk and dispatch built with -O2, the same
+sync native through its own thunk and through `kiln.Route2`). The router reads the route (no lock), the native's slot and
+argument count, and counts the call on its thread's own counter.
 
 Limits that remain: 3936 Kiln natives in all (slots, every mod together; no limit per mod), 1,048,576 routes (distinct
 native and call site; the same call site in another program shares one), 21 router keys (argument counts in use).
@@ -1365,11 +1376,16 @@ program's line says how many of its calls were routed (`... max stack depth 6, 1
 each router once when it goes into a registry.
 
 Code: `native/services/abilities/natives_core.h` (router_hash, RouteTable, ecall_pcs), `abilities.cpp` (router_slot,
-ensure_routers, route_program, dispatch_routed; the thunk puts the numbered site back after the call). Tests:
-`native/services/abilities/tests/registration_test.cpp` (174 natives of 6 mods and Kiln through 7 router keys, unload
-and load again, another argc, declared before registered, a full registry, routers called on three threads while the
-tick thread registers, routes and unloads: also under TSan), `route_tsan_test.cpp`, `natives_test.cpp`,
-`programs_test.cpp` (a routed program across worlds), `managed/tests/Kiln.Blocks.Tests/NativeRoutingTests.cs`. Lab
+ensure_routers, route_program, dispatch_routed, refuse_vanilla_shadows; the thunk puts the numbered site back after the
+call). Tests: `native/services/abilities/tests/registration_test.cpp` (174 natives of 6 mods and Kiln through 7 router
+keys, unload and load again, another argc, declared before registered, a full registry, a game native's hash found at
+the setup, the routers' kiln.log lines, routers called on four threads while the tick thread registers, routes, unloads
+and registers one native again and again with another argc: also under TSan; built once more as `route_bench`),
+`route_tsan_test.cpp`, `natives_test.cpp`, `programs_test.cpp` (a routed program across worlds, the verifier on Kiln's
+routed copy, no router for a program that waits), `managed/tests/Kiln.Blocks.Tests/NativeRoutingTests.cs`,
+`NativesStateTests.cs`. With `kiln/data/kiln.abilities/selftest` (labs) the selftest runs once Kiln's programs are in
+and counts Kiln's routed copies; each program routed later says `kiln.abilities selftest: program …'s routed copy passes
+the verifier (max stack depth N, N as given)`. Lab
 (server 27235125, player-free; `mods/tests/native-pool-test` with `native-pool-helper`, 50 `[ImpactNative]` natives of 1 to 6
 arguments): 16 PASS, 0 FAIL, among them `PASS the game's native registry holds 107 of the 128 keys it takes: the game's 107
 and 0 router(s), nothing per native (21 left)`, `program 6e617469-… registered …: 965 code words, max stack depth 6, 103

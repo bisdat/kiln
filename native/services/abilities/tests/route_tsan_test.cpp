@@ -43,8 +43,9 @@ int main() {
                     bad.fetch_add(1);
                 seen.fetch_add(1, std::memory_order_relaxed);
                 if (slot >= 0) bound.fetch_add(1, std::memory_order_relaxed);
-                // a site no route names yet answers null, never a half-made route
-                if (table.at(RouteTable::site_of(n + 5000)) != nullptr) bad.fetch_add(1);
+                // a site no route names answers null, never a half-made route: one past every route the writer makes (review:
+                // n + 5000 was racy, a reader that stalled while the writer added 5000 routes saw one there)
+                if (table.at(RouteTable::site_of(kRoutes + i % 5000)) != nullptr) bad.fetch_add(1);
             }
         });
     for (uint32_t i = 0; i < kRoutes; ++i) {

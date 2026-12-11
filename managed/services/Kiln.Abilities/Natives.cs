@@ -301,10 +301,11 @@ public sealed record AttachResult(bool Ok, string? Reason, NativeAttachment? Han
 /// <param name="GameKeys">The game's own natives among them (107).</param>
 /// <param name="PerMod">Kiln natives per mod id ("kiln" for Kiln's own), from their "&lt;modid&gt;.&lt;Name&gt;" names.</param>
 /// <param name="RoutedCalls">Calls the routers handed to a Kiln native so far.</param>
-/// <param name="RouteMisses">Router calls with no native to hand them to (a native only declared, or taken off before its
-/// slot was made): answered 0x1F.</param>
+/// <param name="RouteMisses">Router calls with no native to hand them to (a native only declared and not registered yet):
+/// answered 0x1F. A native taken off answers 0x1F too, counted as a dead call, not here.</param>
 /// <param name="RouteArgcRefused">Router calls of a native registered again with another argument count than the calling
-/// program was checked against: answered 0x2C (register the program again).</param>
+/// program was checked against: answered 0x2C. Kiln's copy of the program keeps the count it was checked against; the
+/// program's new bytes go in in the next world (or under a GUID of their own).</param>
 public sealed record NativeUsage(int KilnNatives, int KilnNativeLimit, int Routers, int Routes, int RegistryKeys,
     int RegistryKeyLimit, int GameKeys, IReadOnlyDictionary<string, int> PerMod, long RoutedCalls, long RouteMisses,
     long RouteArgcRefused)
@@ -322,9 +323,11 @@ public enum NativeState
     Waiting = 1,
     /// <summary>In the server world's native registry: programs can call it.</summary>
     Live = 2,
-    /// <summary>The world's registry had no room for it: programs that call it stop with Error. Its mod also gets a
-    /// <see cref="NativeRegistrationRefusedEvent"/>. Never since 0.2.0-dev.32.37: Kiln's natives take no key of the
-    /// game's registry (Kiln's routers carry their calls), so no world's setup refuses one.</summary>
+    /// <summary>The world's setup refused it (registered before the world): its mod also gets a
+    /// <see cref="NativeRegistrationRefusedEvent"/>. Until 0.2.0-dev.32.36 when the world's registry had no room for it
+    /// (programs that call it stop with Error). Since 0.2.0-dev.32.37 Kiln's natives take no key of the game's registry
+    /// (Kiln's routers carry their calls), so the setup refuses one only when its hash is one of the game's natives,
+    /// which the setup is the first to know: the game's native keeps its calls.</summary>
     Refused = 3,
     /// <summary>Taken off (its mod unloaded): its hash answers 0x1F.</summary>
     Dead = 4,
@@ -371,8 +374,10 @@ public sealed unsafe class NativeAttachment : IDisposable
 }
 
 /// <summary>A synchronous native that <see cref="Abilities.Natives.RegisterSync"/> accepted before the server world existed,
-/// and that the world's native registry then had no room for (posted in the next tick; tick thread). Programs that call
-/// it stop with Error. Not posted since 0.2.0-dev.32.37: Kiln's natives take no key of the game's registry.</summary>
+/// and that the world's setup then refused (posted in the next tick; tick thread). Until 0.2.0-dev.32.36: the world's
+/// native registry had no room for it, and programs that call it stop with Error. Since 0.2.0-dev.32.37 Kiln's natives
+/// take no key of the game's registry, so only for a name whose hash is one of the game's natives (an FNV-1a-32
+/// collision the setup is the first to see): the game's native keeps its calls.</summary>
 public sealed class NativeRegistrationRefusedEvent : KilnEvent
 {
     internal NativeRegistrationRefusedEvent(string name, uint hash, string reason)
@@ -630,8 +635,9 @@ public static unsafe partial class Abilities
         }
 
         /// <summary>Where the Kiln native <paramref name="hash"/> stands (any thread): one registered before the server
-        /// world existed waits for it (<see cref="NativeState.Waiting"/>), then is <see cref="NativeState.Live"/>. Before
-        /// 0.2.0-dev.32.37 the world's setup could still refuse it for room (<see cref="NativeState.Refused"/>).</summary>
+        /// world existed waits for it (<see cref="NativeState.Waiting"/>), then is <see cref="NativeState.Live"/>, or
+        /// <see cref="NativeState.Refused"/> when the world's setup refuses it: before 0.2.0-dev.32.37 for room, since then
+        /// only when its hash is one of the game's natives.</summary>
         [AnyThread]
         public static NativeState StateOf(uint hash)
         {

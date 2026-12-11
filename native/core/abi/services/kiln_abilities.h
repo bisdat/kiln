@@ -246,8 +246,10 @@ enum {
     KILN_NATIVE_STATE_WAITING = 1, /* registered with Kiln; no server world registry yet */
     KILN_NATIVE_STATE_LIVE = 2,    /* programs of the server world can call it (since 0.2.0-dev.32.37 through Kiln's
                                       routers: a Kiln native has no key of its own) */
-    KILN_NATIVE_STATE_REFUSED = 3, /* the server world's registry had no room for it (the world's setup refused it);
-                                      since 0.2.0-dev.32.37 never: no Kiln native takes a key */
+    KILN_NATIVE_STATE_REFUSED = 3, /* the world's setup refused it: until 0.2.0-dev.32.36 the server world's registry had
+                                      no room for it; since 0.2.0-dev.32.37 (no Kiln native takes a key) only a native
+                                      registered before the world whose hash is one of the game's natives (the game's
+                                      native keeps its calls) */
     KILN_NATIVE_STATE_DEAD = 4,    /* taken off (its hash answers 0x1F) */
 };
 /* native_attach_state() */
@@ -596,7 +598,8 @@ typedef struct KilnAbilitiesApi {
 
     /* ---- since 0.2.0-dev.29: states (check header.size before use) ----
      * any thread. Where a Kiln native stands (KILN_NATIVE_STATE_*): one registered before the world exists waits for its
-     * registry (WAITING), then is LIVE (before 0.2.0-dev.32.37 the world's setup could refuse it for room: REFUSED).
+     * registry (WAITING), then is LIVE, or REFUSED by the world's setup (before 0.2.0-dev.32.37 for room; since then
+     * only for a hash that turns out to be one of the game's natives).
      * An attachment (KILN_NATIVE_ATTACH_*):
      * PENDING until its program and site were checked against the world's programs (also for a program registered
      * later: checked in the Pre after it goes in), then ACTIVE or OFF. */

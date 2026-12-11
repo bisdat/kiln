@@ -40,16 +40,22 @@ static int g_failed = 0, g_passed = 0;
 
 // ---- the log: refusals are what the report saw ----
 std::mutex g_log_mu;
-std::vector<std::string> g_warnings;
+std::vector<std::string> g_warnings, g_infos;
 static void logv(bool warn, const char* fmt, va_list ap) {
     char b[512];
     std::vsnprintf(b, sizeof b, fmt, ap);
     std::lock_guard l(g_log_mu);
-    if (warn) g_warnings.emplace_back(b);
+    (warn ? g_warnings : g_infos).emplace_back(b);
     if (std::getenv("PROGRAMS_TEST_LOG")) std::printf("%s %s\n", warn ? "[W]" : "[I]", b);
 }
 void logw(const char* fmt, ...) { va_list ap; va_start(ap, fmt); logv(true, fmt, ap); va_end(ap); }
 void logi(const char* fmt, ...) { va_list ap; va_start(ap, fmt); logv(false, fmt, ap); va_end(ap); }
+static size_t infos_with(const char* s) {
+    std::lock_guard l(g_log_mu);
+    size_t n = 0;
+    for (auto& i : g_infos) n += i.find(s) != std::string::npos;
+    return n;
+}
 static size_t warnings_with(const char* s) {
     std::lock_guard l(g_log_mu);
     size_t n = 0;
@@ -502,12 +508,38 @@ int main() {
     // since 0.2.0-dev.32.37 (native-pool): a program that calls a Kiln native goes in routed (its ECALL to kiln.Route1 at
     // a site Kiln numbered); the same bytes again change nothing (Kiln compares the bytes as given, not its routed
     // copy); a new world gets the routed copy back; a program that calls a router itself is refused
+    // (review) a program that waits for a native it calls makes no router yet: no key of the game's registry for a
+    // program that may never go in; it is routed when it goes in
+    {
+        auto waits = calling("mod.Waits");
+        const uint32_t unknown = 0x0badf00du;
+        std::memcpy(waits.data() + waits.size() - 3 * 4, &unknown, 4);  // the ECALL's hash: a native nobody registered
+        bool w = false;
+        CHECK(mod_register(waits, &w) == KILN_OK && w);
+        CHECK(g_router_slot[1] == -1 && g_routes.size() == 0);
+        std::lock_guard lock(g_mu);
+        g_waiting.clear();
+    }
     {
         const auto routed = calling("mod.Routed");
         const VerifyResult r = verify_program(routed.data(), routed.size(), [](uint32_t h) { return argc_of(h); });
         CHECK(r.ok && r.unknown_natives.empty());
         bool w = true;
+        g_selftest_on = true;  // a lab with kiln/data/kiln.abilities/selftest: the routed copy is checked as it goes in
         CHECK(mod_register(routed, &w) == KILN_OK && !w && live_routed(routed) && !live(routed));
+        g_selftest_on = false;
+        CHECK(infos_with("routed copy passes the verifier (max stack depth 1, 1 as given)") == 1 &&
+              warnings_with("routed copy FAILS") == 0);
+        // (review) the verifier accepts Kiln's routed copy as it accepted the program, with the same stack depth (the lab
+        // selftest's argc: a router's from its hash)
+        {
+            const uint8_t* copy = get_program(g_prog_registry.load(), id_of(routed));
+            const VerifyResult rv = verify_program(copy, routed.size(), [](uint32_t h) {
+                const int ra = router_argc(h);
+                return ra >= 0 ? ra : argc_of(h);
+            });
+            CHECK(rv.ok && rv.unknown_natives.empty() && rv.max_depth == r.max_depth && rv.error.empty());
+        }
         const uint8_t* copy = get_program(g_prog_registry.load(), id_of(routed));
         const uint32_t routes = g_routes.size();
         CHECK(routes == 1 && g_router_slot[1] >= 0 && g_slots[g_router_slot[1]].kind.load() == SLOT_ROUTER);

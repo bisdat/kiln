@@ -217,7 +217,8 @@ kiln.abilities states the same contract from the runtime side in docs/kiln/servi
   `kiln` is reserved for Kiln's built-ins and routers.
 - **Hash:** FNV-1a-32 over the full UTF-8 name. This is the value in the bytecode (vanilla natives hash their node
   name the same way: FNV("ApplyDamage") = `0xb04d0e7a`). A hash that collides with one of the 107 vanilla natives,
-  another Kiln native or a Kiln router is refused by lint and by kiln.abilities.
+  another Kiln native or a Kiln router is refused by lint and by kiln.abilities (registered before the first world,
+  by the world's setup: the game's native keeps its calls).
 - **How many:** since 0.2.0-dev.32.37 there is no limit per mod and no shared pool of 21: a Kiln native takes no key of
   the game's native registry (128 keys, 107 the game's, and the game cannot grow it). When kiln.abilities registers
   your program it points each call of a Kiln native at Kiln's router for that argument count (`kiln.Route<argc>`), and
@@ -230,7 +231,7 @@ kiln.abilities states the same contract from the runtime side in docs/kiln/servi
 - **Argument order:** args[0] is the value pushed last. `ecall m.N(a, b)` passes a as args[0].
 - **Values:** u32s. A variable handle `0xFFFF0000 | index`: resolve it through the program's dataLayout and the
   instance data. 0 means unconnected. A raw integer is allowed only where the declaration says `"raw": true`.
-- **Site id:** the ECALL's first operand. Kiln natives get it as `NativeCall.Site`: the program's own, also though
+- **Site id:** the ECALL's first operand. Kiln natives get it as `NativeCall.Site`: the program's own, even though
   Kiln's copy of the program calls through a router at a site Kiln numbered.
 - **Result:** error byte 0 = ok, and the value byte is pushed. 1–3 = suspend: the same ECALL runs again next step with
   the same arguments. ≥ 4 = error, and the instance stops. Managed natives run on the tick thread: their ECALL

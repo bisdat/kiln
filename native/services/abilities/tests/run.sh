@@ -113,13 +113,21 @@ routing += "\n" + source[start:source.index("// Verify + insert.", start)]
 start = source.index("// ---- the natives' numbers")
 routing += "\n" + source[start:source.index("// Lab self-test", start)]
 Path(sys.argv[2]).with_name("routing_under_test.h").write_text(routing)
+# the review's route_bench: the slot's dispatch (a wrap, a router, a Kiln native) as the thunk calls it
+start = source.index("void dispatch_inner(")
+Path(sys.argv[2]).with_name("dispatch_inner_under_test.h").write_text(source[start:source.index("\nint seh_dispatch(", start)])
 PYCODE
 g++ "${flags[@]}" -I"$out" "$here/registration_test.cpp" -o "$out/registration_test"
 "$out/registration_test"
-# the same with TSan: routers' calls on job threads while the tick thread registers natives, routes programs and takes
-# an owner's natives off
+# the same with TSan: routers' calls on job threads while the tick thread registers natives, routes programs, takes an
+# owner's natives off and registers one again with another argument count
 g++ "${tsan[@]}" -I"$out" "$here/registration_test.cpp" -o "$out/registration_test_tsan"
 TSAN_OPTIONS=halt_on_error=1 "$out/registration_test_tsan"
+# what a router adds per call against a native's own thunk (the production thunk and dispatch, -O2, no sanitizer): a
+# measurement printed for the notes; it fails only on a wrong answer
+g++ -std=c++20 -O2 -pthread -DROUTE_BENCH -D__fastcall= -I"$here/.." -I"$here/../../../core/abi" -I"$here/../../../third_party" \
+    -I"$out" "$here/registration_test.cpp" -o "$out/route_bench"
+"$out/route_bench"
 
 python3 - "$here/../abilities.cpp" "$out/watchdog_under_test.h" <<'PYCODE'
 from pathlib import Path

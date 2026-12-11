@@ -77,4 +77,49 @@ public sealed unsafe class NativesStateTests
             NativeMemory.Free(table);
         }
     }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    static int FakeCounters(AbilitiesNative.NativeCounters* c)
+    {
+        c->KilnNativeLimit = 3936;  // a core of 0.2.0-dev.32.37 or later: Kiln's natives take no key
+        return AbilitiesNative.Ok;
+    }
+
+    /// <summary>Since 0.2.0-dev.32.37 (native-pool review): no world's setup refuses a Kiln native for room; it refuses one
+    /// registered before the world whose hash is one of the game's natives (the core learns them at the setup), and the
+    /// mod is told that reason.</summary>
+    [Fact]
+    public void A_newer_core_refuses_at_setup_only_a_game_natives_hash()
+    {
+        var table = (AbilitiesNative.TableV2*)NativeMemory.AllocZeroed((nuint)sizeof(AbilitiesNative.TableV2));
+        table->V1.Header.Size = (uint)sizeof(AbilitiesNative.TableV2);
+        table->NativeStateFn = &FakeState;
+        table->NativeCountersFn = &FakeCounters;
+        var field = typeof(AbilitiesNative).GetField("_t", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previous = field.GetValue(null);
+        var check = typeof(AbilitiesDispatch).GetMethod("CheckSetupRefusals", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var mod = NewMod("state-mod-2");
+        var shadow = AbilitiesDispatch.AddSync("state-mod-2.Shadow", (ref NativeCall c) => 1, mod);
+        shadow.Hash = 0x5717e003;
+        shadow.Watched = true;
+        var events = new List<NativeRegistrationRefusedEvent>();
+        using var sub = Events.On<NativeRegistrationRefusedEvent>(events.Add);
+        try
+        {
+            field.SetValue(null, Pointer.Box(table, typeof(AbilitiesNative.Table*)));
+            lock (States) States[shadow.Hash] = 3;  // KILN_NATIVE_STATE_REFUSED by the world's setup
+            check.Invoke(null, null);
+            var e = Assert.Single(events);
+            Assert.Equal(("state-mod-2.Shadow", 0x5717e003u), (e.Name, e.Hash));
+            Assert.Contains("one of the game's natives", e.Reason);
+            Assert.DoesNotContain("registry full", e.Reason);
+            Assert.Equal(NativeState.Refused, Abilities.Natives.StateOf(shadow.Hash));
+        }
+        finally
+        {
+            field.SetValue(null, previous);
+            AbilitiesDispatch.RemoveSync(shadow);
+            NativeMemory.Free(table);
+        }
+    }
 }
