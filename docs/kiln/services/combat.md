@@ -1235,8 +1235,8 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   logged three times; the chain goes on.
 - **Threads.** The handler runs synchronously on the thread that runs the game's hit conclusion (a worker of the server
   world's step), before the game applies the step's hits: keep it short, no blocking, no tick-thread API (queue with
-  `Context.Scheduler.Post`). `OnDamageCalculated` itself is called on the tick thread; dispose its handle to stop, or it
-  ends when the mod unloads.
+  `Context.Scheduler.Post`). `OnDamageCalculated` itself is called on the tick thread (since 0.2.0-dev.32.37 also
+  [a game client's `OnLoad` too](../modding/lifecycle.md#which-thread-runs-onload): the link goes in at a hosted world's first step); dispose its handle to stop, or it ends when the mod unloads.
 - **Not seen:** `Combat.Damage` / `Kill` (Kiln's own true damage), falls, drowning, regeneration (no hit), and calls the
   game stops before computing (player against player off). An `EntityHurtEvent` handler that cancels the hit afterwards
   has the last word. Server worlds: a dedicated server, or a client that hosts its own game (single player and a hosted
@@ -1348,8 +1348,8 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   changes undone) and logged three times; the chain goes on.
 - **Threads.** The handler runs synchronously on the worker thread that runs the server world's action sequences, inside
   the simulation step: keep it short, no blocking, no tick-thread API (queue with `Context.Scheduler.Post`). Reading
-  `Attributes` and your own data is fine. `OnRelease` itself is called on the tick thread; dispose its handle to stop, or
-  it ends when the mod unloads.
+  `Attributes` and your own data is fine. `OnRelease` itself is called on the tick thread (since 0.2.0-dev.32.37 also
+  [a game client's `OnLoad` too](../modding/lifecycle.md#which-thread-runs-onload): the link goes in at a hosted world's first step); dispose its handle to stop, or it ends when the mod unloads.
 - **Side.** Server worlds only: a dedicated server, or the host of a local game. The extra projectiles are entities the
   server spawns, so they replicate to every client, vanilla clients included, and hit, damage and drop like the game's own.
   A client's own prediction is the game's: a joined client keeps the handler but never calls it, and a host's client
@@ -1526,7 +1526,8 @@ Combat.OnRegen((ref RegenEvent e) =>
 - **Threads.** Handlers run synchronously on the game's job worker that runs the program, inside the world's step,
   possibly on several workers at once: keep them short, no blocking, no tick-thread API (queue with
   `Context.Scheduler.Post`). A call over 0.2 ms is counted and the first few are logged. `OnCost` and `OnRegen` are
-  called on the tick thread; dispose the handle to stop, or it ends when the mod unloads. No handler: Kiln installs
+  called on the tick thread (since 0.2.0-dev.32.37 also [a game client's `OnLoad` too](../modding/lifecycle.md#which-thread-runs-onload): the links go in at a hosted
+  world's first step); dispose the handle to stop, or it ends when the mod unloads. No handler: Kiln installs
   nothing; after the last handler leaves, each link costs one atomic load.
 - **Capabilities** `combat.cost` and `combat.regen_rate` (kiln-combat.dll at its load): off with the reason when the
   build's code does not match (sigdb), or with a kiln-combat.dll older than 0.2.0-dev.32.37. kiln.log:

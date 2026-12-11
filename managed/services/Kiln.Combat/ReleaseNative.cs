@@ -85,8 +85,14 @@ internal static unsafe class ReleaseNative
         if (T == null) return "kiln.combat.release is not loaded (a kiln-combat.dll older than 0.2.0-dev.32.37, or none)";
         if (Read() is not { } s) return "kiln.combat.release gave no status";
         var d = Detail(s);
-        return d.Length > 0 ? d : "items/ActorSpawnUpdate's spawn sites did not resolve on this build";
+        if (d.Length > 0) return d;
+        // resolved here: the link itself was refused (a thread, a hook), not the build
+        return s.Available == 1 ? "items/ActorSpawnUpdate's spawn sites resolved, but the link was refused (kiln.log says why)"
+            : "items/ActorSpawnUpdate's spawn sites did not resolve on this build";
     }
+
+    /// <summary>The sites resolved on this build (any thread): a subscription off the server world's thread may wait.</summary>
+    public static bool Available => Read() is { Available: 1 };
 }
 
 /// <summary>Combat.OnRelease's handlers and the one native dispatcher that runs them.</summary>
@@ -109,9 +115,12 @@ internal static unsafe class ReleaseDispatch
     private static readonly HashSet<ModContext> Watched = new(ReferenceEqualityComparer.Instance);
     private static Entry[] _handlers = [];  // sorted: priority high first, then order; replaced whole (read without a lock)
     private static long _order;
-    private static bool _nativeSet;
+    private static bool _nativeSet, _linkWaiting;
 
     internal static int Count => Volatile.Read(ref _handlers).Length;
+
+    /// <summary>The native dispatcher is set (false while it waits for the server world's thread).</summary>
+    internal static bool LinkInstalled => _nativeSet;
 
     // the contract tests: every handler and the native dispatcher forgotten (the fake table is a new one per test)
     internal static void Reset()
@@ -121,13 +130,28 @@ internal static unsafe class ReleaseDispatch
             foreach (var h in _handlers) h.Active = false;
             Volatile.Write(ref _handlers, []);
             Watched.Clear();
-            _nativeSet = false;
+            _nativeSet = _linkWaiting = false;
         }
     }
 
     internal static delegate* unmanaged[Cdecl]<ReleaseNative.Event*, void*, void> Dispatcher => &Dispatch;
 
-    // tick thread
+    // ServerWorldLinks, on the server world's thread: the dispatcher a subscription off that thread left waiting, while a
+    // handler still wants it
+    private static void InstallWaiting()
+    {
+        lock (Gate)
+        {
+            _linkWaiting = false;
+            if (_nativeSet || _handlers.Length == 0) return;
+            var t = ReleaseNative.T;
+            var rc = t == null || t->SetDispatcher == null ? ReleaseNative.ErrUnavailable : t->SetDispatcher(Dispatcher, null);
+            if (rc != ReleaseNative.Ok) throw new InvalidOperationException(ReleaseNative.Why());
+            _nativeSet = true;
+        }
+    }
+
+    // tick thread (Kiln's: a game client's main menu and client world too, ServerWorldLinks)
     internal static Entry Add(ReleaseHandler handler, int priority, ModContext? mod, bool last = false)
     {
         var t = ReleaseNative.T;
@@ -135,13 +159,24 @@ internal static unsafe class ReleaseDispatch
         var e = new Entry { Handler = handler, Priority = priority, Order = Interlocked.Increment(ref _order), Mod = mod, Last = last };
         lock (Gate)
         {
-            // a joined client runs no server world: the handler is kept, the links are not installed there
-            if (!_nativeSet && !ActionSpeedState.IsJoinedClient())
+            if (!_nativeSet && !_linkWaiting)
             {
-                var rc = t->SetDispatcher(Dispatcher, null);
-                if (rc == ReleaseNative.ErrWrongThread) throw new InvalidOperationException("Combat.OnRelease must be called on the tick thread");
-                if (rc != ReleaseNative.Ok) throw CombatCaps.Off(ReleaseNative.Row, "Combat.OnRelease: " + ReleaseNative.Why());
-                _nativeSet = true;
+                // a joined client steps no server world, and a client's menu (OnLoad) and client world are not its thread:
+                // the handler is kept and the link goes in at a hosted server world's first step
+                var joined = ActionSpeedState.IsJoinedClient();
+                if (joined || ServerWorldLinks.MustWait)
+                {
+                    if (!joined && !ReleaseNative.Available) throw CombatCaps.Off(ReleaseNative.Row, "Combat.OnRelease: " + ReleaseNative.Why());
+                    _linkWaiting = true;
+                    ServerWorldLinks.Wait("Combat.OnRelease", InstallWaiting);
+                }
+                else
+                {
+                    var rc = t->SetDispatcher(Dispatcher, null);
+                    if (rc == ReleaseNative.ErrWrongThread) throw new InvalidOperationException("Combat.OnRelease must be called on the tick thread");
+                    if (rc != ReleaseNative.Ok) throw CombatCaps.Off(ReleaseNative.Row, "Combat.OnRelease: " + ReleaseNative.Why());
+                    _nativeSet = true;
+                }
             }
             var list = new List<Entry>(_handlers) { e };
             list.Sort((a, b) => a.Last != b.Last ? a.Last.CompareTo(b.Last)
@@ -153,7 +188,7 @@ internal static unsafe class ReleaseDispatch
     }
 
     // any thread: off at once (an event that comes now does not run it); the native dispatcher goes when the last handler
-    // leaves on the tick thread (elsewhere it stays and finds no handler)
+    // leaves on the server world's thread (elsewhere it stays and finds no handler)
     internal static void Remove(Entry e)
     {
         e.Active = false;
@@ -178,7 +213,7 @@ internal static unsafe class ReleaseDispatch
 
     private static void ClearNativeIfIdle()
     {
-        if (_handlers.Length != 0 || !_nativeSet || !Game.IsTickThread) return;
+        if (_handlers.Length != 0 || !_nativeSet || !ServerWorldLinks.Here) return;
         var t = ReleaseNative.T;
         if (t != null && t->SetDispatcher != null && t->SetDispatcher(null, null) == ReleaseNative.Ok) _nativeSet = false;
     }

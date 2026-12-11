@@ -418,6 +418,9 @@ internal sealed unsafe class HostRuntime : IHostServices, IKilnBackend
     // ---- IKilnBackend / IHostServices ----
     public string Version => _version;
     public bool IsTickThread => _client ? Volatile.Read(ref _driver) == Environment.CurrentManagedThreadId : _api->OnTickThread() != 0;
+    // the core's tick thread (the server world's): a client's driver thread is it only while the client hosts and the
+    // server world steps the mods; in the menu (OnLoad) and on the client world it is not (ServerWorldLinks)
+    public bool OnServerWorldThread => _api->OnTickThread() != 0;
     public bool HasFeature(string name) => NativeCalls.WithUtf8(name, s => _api->Feature(s) != 0);
 
     public void Log(ulong owner, LogLevel level, string text) =>

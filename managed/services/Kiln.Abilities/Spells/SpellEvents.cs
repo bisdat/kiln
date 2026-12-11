@@ -164,36 +164,84 @@ public static unsafe class SpellEvents
 
     // ------------------------------------------------------------------------------------------- the links -----
 
-    private static bool _phasesSet, _impactReleaseSet;
+    private static bool _phasesSet, _impactReleaseSet, _phasesWaiting, _impactReleaseWaiting;
     private static IDisposable? _onRelease;
     private static IDisposable[]? _attachments;
-    private static string _releaseDetail = "", _impactDetail = "";
+    private static string _phaseDetail = "", _releaseDetail = "", _impactDetail = "";
 
+    // A joined client steps no server world, and a game client's main menu (a mod's OnLoad) and client world are not the
+    // server world's thread, where kiln.combat.cast takes its links: there a subscription keeps its handler and the link
+    // waits for a hosted server world's first step (ServerWorldLinks). What is off on this build still throws at once.
     private static bool JoinedClient => Client.Available && Client.IsRemote;
+    private static bool LinksWait => JoinedClient || ServerWorldLinks.MustWait;
 
-    // a joined client runs no server world: its handlers are kept, nothing is installed there
     private static void EnsurePhases()
     {
-        if (_phasesSet || JoinedClient) return;
+        if (_phasesSet || _phasesWaiting) return;
         var t = SpellsNative.T;
         if (t == null || t->SetPhaseDispatcher == null) throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: " + SpellsNative.Why());
+        if (LinksWait)
+        {
+            if (!JoinedClient && SpellsNative.Read() is not { PhasesAvailable: 1 })
+                throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: " + SpellsNative.Why());
+            _phasesWaiting = true;
+            ServerWorldLinks.Wait("SpellEvents.OnCastStart/OnCastReady", InstallPhasesWaiting);
+            return;
+        }
+        SetPhases(t);
+    }
+
+    // the staff mask (by name from this build's reflection) and the dispatcher; on the server world's thread
+    private static void SetPhases(SpellsNative.Table* t)
+    {
         if (StaffMaskOf() is not { } mask) throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: keen::ranged_weapon::WeaponType has no Staff in this build's reflection");
         var rc = t->SetPhaseDispatcher(&PhaseDispatch, null, mask);
         if (rc == SpellsNative.ErrWrongThread) throw new InvalidOperationException("SpellEvents must be called on the tick thread");
         if (rc != SpellsNative.Ok) throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: " + SpellsNative.Why());
         _phasesSet = true;
+        _phaseDetail = "";
+    }
+
+    private static void InstallPhasesWaiting()
+    {
+        lock (Gate)
+        {
+            _phasesWaiting = false;
+            if (_phasesSet || (Starts.Items.Length == 0 && Readies.Items.Length == 0)) return;
+            var t = SpellsNative.T;
+            try
+            {
+                if (t == null || t->SetPhaseDispatcher == null) throw new KilnUnavailableException(SpellsNative.RowPhases, SpellsNative.Why());
+                SetPhases(t);
+            }
+            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+            {
+                _phaseDetail = "start and ready: " + e.Message;
+                throw;
+            }
+        }
     }
 
     private static void EnsureReleases()
     {
-        if ((_impactReleaseSet || _onRelease != null) || JoinedClient) return;
+        if (_impactReleaseSet || _impactReleaseWaiting || _onRelease != null) return;
         var t = SpellsNative.T;
-        if (t != null && t->SetReleaseDispatcher != null && t->SetReleaseDispatcher(&ReleaseDispatch, null) == SpellsNative.Ok)
+        if (LinksWait)
+        {
+            if (t != null && t->SetReleaseDispatcher != null && (JoinedClient || SpellsNative.Read() is { ReleaseAvailable: 1 }))
+            {
+                _impactReleaseWaiting = true;
+                ServerWorldLinks.Wait("SpellEvents.OnCast", InstallReleaseWaiting);
+            }
+        }
+        else if (t != null && t->SetReleaseDispatcher != null && t->SetReleaseDispatcher(&ReleaseDispatch, null) == SpellsNative.Ok)
+        {
             _impactReleaseSet = true;
+        }
         try
         {
             // Kiln's own handler (no mod owns it), after every mod's OnRelease handler whatever its priority: a spell's
-            // decision is the last word
+            // decision is the last word. Off the server world's thread its link waits there too.
             _onRelease = Combat.OnReleaseLast(OnReleaseBridge);
             _releaseDetail = "";
         }
@@ -201,13 +249,29 @@ public static unsafe class SpellEvents
         {
             _releaseDetail = "projectile releases: " + e.Message;
         }
-        if (!_impactReleaseSet && _onRelease == null)
+        if (!_impactReleaseSet && !_impactReleaseWaiting && _onRelease == null)
             throw new KilnUnavailableException(SpellsNative.RowRelease, "SpellEvents.OnCast: " + SpellsNative.Why() + "; " + _releaseDetail);
+    }
+
+    private static void InstallReleaseWaiting()
+    {
+        lock (Gate)
+        {
+            _impactReleaseWaiting = false;
+            if (_impactReleaseSet || Casts.Items.Length == 0) return;
+            var t = SpellsNative.T;
+            if (t != null && t->SetReleaseDispatcher != null && t->SetReleaseDispatcher(&ReleaseDispatch, null) == SpellsNative.Ok)
+            {
+                _impactReleaseSet = true;
+                return;
+            }
+            throw new InvalidOperationException("SpawnImpact releases: " + SpellsNative.Why());
+        }
     }
 
     private static void EnsureImpacts()
     {
-        if (_attachments != null || JoinedClient) return;
+        if (_attachments != null) return;
         var list = new System.Collections.Generic.List<IDisposable>();
         try
         {
@@ -232,24 +296,26 @@ public static unsafe class SpellEvents
         _impactDetail = "";
     }
 
-    // the links go when the last handler of their kind leaves (on the tick thread; elsewhere they stay and find none)
+    // the links go when the last handler of their kind leaves (on the server world's thread; elsewhere they stay and find
+    // none; one still waiting there finds no handler and stays out)
     private static void ReleaseIdle()
     {
-        if (!Game.IsTickThread) return;
-        var t = SpellsNative.T;
-        if (_phasesSet && Starts.Items.Length == 0 && Readies.Items.Length == 0 && t != null && t->SetPhaseDispatcher(null, null, 0) == SpellsNative.Ok)
-            _phasesSet = false;
-        if (Casts.Items.Length == 0)
+        if (Casts.Items.Length == 0 && _onRelease != null)
         {
-            if (_impactReleaseSet && t != null && t->SetReleaseDispatcher(null, null) == SpellsNative.Ok) _impactReleaseSet = false;
-            _onRelease?.Dispose();
+            _onRelease.Dispose();  // Combat.OnRelease's own handle: any thread
             _onRelease = null;
         }
         if (Impacts.Items.Length == 0 && _attachments != null)
         {
-            foreach (var d in _attachments) d.Dispose();
+            foreach (var d in _attachments) d.Dispose();  // Kiln.Abilities' handles: any thread (detached there in the next Pre)
             _attachments = null;
         }
+        if (!ServerWorldLinks.Here) return;
+        var t = SpellsNative.T;
+        if (_phasesSet && Starts.Items.Length == 0 && Readies.Items.Length == 0 && t != null && t->SetPhaseDispatcher(null, null, 0) == SpellsNative.Ok)
+            _phasesSet = false;
+        if (Casts.Items.Length == 0 && _impactReleaseSet && t != null && t->SetReleaseDispatcher(null, null) == SpellsNative.Ok)
+            _impactReleaseSet = false;
     }
 
     /// <summary>What SpellEvents can do here and what it has done. Any thread.</summary>
@@ -261,7 +327,7 @@ public static unsafe class SpellEvents
             var detail = new StringBuilder();
             if (s is { } st && SpellsNative.Detail(st) is { Length: > 0 } d) detail.Append(d);
             else if (s == null) detail.Append(SpellsNative.Why());
-            foreach (var x in new[] { _releaseDetail, _impactDetail })
+            foreach (var x in new[] { _phaseDetail, _releaseDetail, _impactDetail })
                 if (x.Length > 0) detail.Append(detail.Length > 0 ? "; " : "").Append(x);
             return new SpellEventsStatus(s?.PhasesAvailable == 1, _releaseDetail.Length == 0 && Capabilities.Is("combat.release"),
                 s?.ReleaseAvailable == 1, AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeDetach)) != null, s?.RefundsAvailable == 1,
@@ -676,9 +742,10 @@ public static unsafe class SpellEvents
             Readies.Items = [];
             Casts.Items = [];
             Impacts.Items = [];
-            _phasesSet = _impactReleaseSet = false;
+            _phasesSet = _impactReleaseSet = _phasesWaiting = _impactReleaseWaiting = false;
             _onRelease = null;
             _attachments = null;
+            _phaseDetail = _releaseDetail = _impactDetail = "";
             _aims = [];
             _catalog = new(FrozenSet<uint>.Empty, FrozenDictionary<uint, string>.Empty, 0);
         }

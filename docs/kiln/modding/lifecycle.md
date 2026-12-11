@@ -39,9 +39,10 @@ shutdown save event right after it).
 the game's UI frame, which runs in every menu) makes Kiln.Host load the mods once the game's UI is up, before any world
 exists, so a mod can put entries into the main menu (`Ui.Menus`, docs/kiln/ui.md). On a client, **`OnLoad` can run
 before any world exists**: register things there (content definitions, menu entries, key bindings, windows, configs,
-network channels, event handlers), but do world work in the world/server lifecycle events (`ServerStarted` for a
-hosted world, `Client.Tick` / `Client.State` for the client world). Calls that need a world thread (e.g. Content.Set
-or other world services) answer "wrong thread" / "unavailable" in the menu. In the menu there are no mod ticks
+network channels, event handlers and game hooks, natives), but do world work in the world/server lifecycle events
+(`ServerStarted` for a hosted world, `Client.Tick` / `Client.State` for the client world). Calls that read or write a
+world (e.g. Content.Set or other world services) answer "wrong thread" / "unavailable" in the menu. Subscriptions and
+native registrations do not: see [Which thread runs OnLoad](#which-thread-runs-onload). In the menu there are no mod ticks
 (`Context.Tick`), `Scheduler.Post` / `await NextTick()` work waits for the first world step, and the control folder
 is polled from world steps only; Kiln's service tick (queued events, config watchers) runs about 30 times a second.
 Without kiln.ui (or with `KILN_NO_MENU_LOAD=1`) mods load at the first world step as before. Dedicated servers are
@@ -66,6 +67,36 @@ fires ServerStarting + ServerStarted (`Source` = `world-started`); its destructi
 (`Reason` = `world-stopping`, on the destroying thread, world intact). Side "server" mods load at each hosted world's
 first step and unload after its ServerStopping; client and both mods stay loaded (`Lifecycle.Phase` = `Idle` between
 sessions). See docs/kiln/client.md, "Mods and sides".
+
+### Which thread runs OnLoad
+| Where | `OnLoad` runs on | The server world steps there? |
+|---|---|---|
+| dedicated server | the server world's thread, at its first step | yes |
+| game client, mods loaded in the main menu (the default) | the game's UI (main) thread, before any world | no |
+| game client without the menu load (`KILN_NO_MENU_LOAD=1`, no kiln.ui) | the first world step's thread: the hosted server world's, or the client world's (the main thread) | only when that is the hosted world |
+| side `"server"` mod on a client | the hosted server world's thread, at its first step | yes |
+| hot reload | the thread that drives the mods at that step (a hosting client: the server world's) | as above |
+
+`Game.IsTickThread` is true in all of them: Kiln.Host runs the mods there, so tick-thread APIs are allowed. But the game's
+hooks (Kiln's links into the server world's code) go in only on the server world's own thread. **Since 0.2.0-dev.32.37,
+every event subscription and native registration is accepted on all of these threads.** Off the server world's thread,
+the handler or native is in at once, and its link into the game waits. It goes in at the first step of a world the client
+hosts, on that world's thread, before any mod's `Pre` of that step. This covers `SpellEvents.On*`, `Combat.OnRelease`,
+`OnCost`, `OnRegen` and `OnDamageCalculated`, `Abilities.OnDamage`, `Abilities.Natives.Wrap`, `Attach`, `Register` and
+`RegisterSync`, and a mod's `[ImpactNative]` methods.
+
+- What is off on the game build still throws at once (`KilnUnavailableException`), on both sides.
+- `NativeAttachment.State` says `Pending` while an attachment waits, and `Abilities.Natives.StateOf` says
+  `NativeState.Waiting` for a waiting native.
+- A link the game refuses when it goes in is logged with the API's name, and an attachment's or native's refusal goes to
+  the mod's log.
+- A joined game runs no server world, so its links wait there, harmlessly, until the player hosts one.
+- kiln.log: `subscriptions: N link(s) made off the server world's thread went in at its step (...)`.
+
+Before 0.2.0-dev.32.37 these calls threw "... must be called on the tick thread" or "not on the tick thread" in a client's
+`OnLoad`, and the mod failed to load. A dedicated server's `OnLoad` always worked, so labs could not catch it.
+(`[ImpactNative]` methods failed with "registering its [ImpactNative] natives threw".) The fix is in Kiln: a mod
+written for 0.2.0-dev.32.36 does not need to post its subscriptions with `Scheduler.Post`.
 
 ## OnBoot, before the game starts (since 0.2.0-dev.28)
 A mod whose `kiln.mod.json` says `"boot": true` (or `"required"`) gets `Mod.OnBoot(BootContext)` first, on a dedicated

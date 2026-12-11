@@ -206,7 +206,9 @@ internal static class AimCache
 
     private static void Tick(ulong step)
     {
-        if (Volatile.Read(ref _registered) == 0 && Capabilities.Is(AbilitiesCaps.NativesSync))
+        // on the server world's thread, where the core registers natives (a game client's service tick also runs in its
+        // main menu and on its client world: there it waits for a hosted world's first step)
+        if (Volatile.Read(ref _registered) == 0 && ServerWorldLinks.Here && Capabilities.Is(AbilitiesCaps.NativesSync))
         {
             _registered = 1;
             try

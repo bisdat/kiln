@@ -431,6 +431,12 @@ internal static unsafe class AbilitiesDispatch
         public ulong Native;        // the core's handle
         public int Faults;
         public volatile bool Active = true;
+        // made off the server world's thread (a game client's menu or client world): the core attaches it at the server
+        // world's next step (ServerWorldLinks); Refusal: why the core refused it then
+        public volatile bool Waiting;
+        public string? Refusal;
+        public uint Program, Site;
+        public int Priority;
     }
 
 
@@ -449,6 +455,20 @@ internal static unsafe class AbilitiesDispatch
         if (t == null) throw new KilnUnavailableException(AbilitiesCaps.NativesAttach, "kiln.abilities is older than 0.2.0-dev.29");
         Ensure();
         var e = InsertAttach(hash, stage, handler, mod, wrap);
+        (e.Program, e.Site, e.Priority) = (program, site, priority);
+        if ((Client.Available && Client.IsRemote) || ServerWorldLinks.MustWait)
+        {
+            // a game client's main menu (a mod's OnLoad), its client world or a joined game: not the server world's thread,
+            // where the core takes attachments. Kept; the core attaches it at a hosted server world's first step (a refusal
+            // then is logged to the mod's log and State says Off).
+            e.Waiting = true;
+            ServerWorldLinks.Wait(wrap ? "Abilities.Natives.Wrap" : "Abilities.Natives.Attach", () => AttachWaiting(e));
+            if (mod is not null) Watch(mod);
+            if (!wrap)
+                mod?.Log.Info($"abilities: {stage} attachment to native {Abilities.Natives.NameOf(hash)} (program 0x{program:x8}, site 0x{site:x8}, " +
+                              $"priority {priority}) waits for the server world's thread (a hosted world's first step)");
+            return new AttachResult(true, null, new NativeAttachment(e));
+        }
         var filter = new AbilitiesNative.NativeFilter { Size = (uint)sizeof(AbilitiesNative.NativeFilter), ProgramId = program, Site = site };
         ulong handle = 0;
         uint refusal = 0;
@@ -468,6 +488,34 @@ internal static unsafe class AbilitiesDispatch
         if (!wrap)
             mod?.Log.Info($"abilities: {stage} attached to native {Abilities.Natives.NameOf(hash)} (program 0x{program:x8}, site 0x{site:x8}, priority {priority})");
         return new AttachResult(true, null, new NativeAttachment(e));
+    }
+
+    // ServerWorldLinks, on the server world's thread: the core attaches an attachment made off it, unless it was detached
+    // (or its mod retired) meanwhile
+    private static void AttachWaiting(AttachEntry e)
+    {
+        e.Waiting = false;
+        if (!e.Active || e.Mod is { Alive: false }) return;
+        var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeDetach));
+        if (t == null) return;
+        var filter = new AbilitiesNative.NativeFilter { Size = (uint)sizeof(AbilitiesNative.NativeFilter), ProgramId = e.Program, Site = e.Site };
+        ulong handle = 0;
+        uint refusal = 0;
+        var rc = t->NativeAttach(e.Mod?.Owner ?? 0, e.Hash, &filter, (int)e.Stage, e.Priority, AttachDispatcher, (void*)e.Id, &handle, &refusal);
+        if (rc != AbilitiesNative.Ok)
+        {
+            e.Refusal = rc == AbilitiesNative.InvalidArgument && refusal != AbilitiesNative.RefusedNone
+                ? AbilitiesNative.Refusal(refusal) : AbilitiesNative.Describe(rc);
+            e.Active = false;
+            Attaches.TryRemove(e.Id, out _);
+            var text = $"abilities: the attachment to native {Abilities.Natives.NameOf(e.Hash)} (made before the server world) was refused: {e.Refusal}";
+            if (e.Mod != null) e.Mod.Log.Warn(text);
+            else Backend.Current.Log(0, LogLevel.Warn, text);
+            return;
+        }
+        e.Native = handle;
+        // detached while the core attached it (another thread): take it off again here
+        if (!e.Active && t->NativeDetach(handle) == AbilitiesNative.WrongThread) PendingDetach.Enqueue(handle);
     }
 
     // Puts the handler in the table the dispatcher reads (the core is asked by Attach; tests call this directly). The

@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Kiln.Contract.Tests" />
+    <InternalsVisibleTo Include="Kiln.Host.Tests" />
     <!-- Abilities.Attributes.Add posts CombatChangedEvent through Combat.Changed (one event for one kind of value) -->
     <InternalsVisibleTo Include="Kiln.Abilities" />
     <!-- villager combat (since 0.2.0-dev.31.33): the villager death guard's table (VillagerGuard) is Kiln.Creatures' to drive -->

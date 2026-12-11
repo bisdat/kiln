@@ -13,8 +13,12 @@ internal sealed class OfflineBackend : IKilnBackend
     public readonly List<string> Lines = [];
     public readonly Dictionary<string, nint> Tables = new(StringComparer.Ordinal);
     public bool TickThread = true;
+    /// <summary>False: a game client's main menu or client world, where Kiln runs the mods (<see cref="TickThread"/>) but the
+    /// server world does not step (ServerWorldLinks).</summary>
+    public bool ServerWorldThread = true;
     public string Version => "test";
     public bool IsTickThread => TickThread;
+    public bool OnServerWorldThread => TickThread && ServerWorldThread;
     public readonly HashSet<string> Features = new(StringComparer.Ordinal);  // what this backend claims (no kiln.caps)
     public bool HasFeature(string name) => Features.Contains(name);
     public nint Service(string name, uint minVersion) => Tables.GetValueOrDefault(name);
