@@ -161,7 +161,8 @@ internal sealed class ExplosionCore(IExplosionWorld world)
     // How long the look of an exact blast waits before its own hits: far past any carrier's life (1 to 3 s), so the
     // template only shows itself. Kiln's own number.
     internal static readonly TimeSpan LookOnlyWait = TimeSpan.FromSeconds(60);
-    // A Kiln zone exemption lasts this many steps: the blast's impact calls the game's terraforming in its first step.
+    // A Kiln zone exemption lasts at most this many steps: the blast's impact calls the game's terraforming in its first
+    // step, and the exemption ends as soon as the game's answer is seen (an entity id may be reused after the impact).
     internal const int ExemptSteps = 300;
     internal static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(5);
 
@@ -289,7 +290,11 @@ internal sealed class ExplosionCore(IExplosionWorld world)
         if (!Enum.IsDefined(s.Look)) throw new ArgumentException($"Look {(int)s.Look} is not an ExplosionLook", nameof(s));
         if (!Enum.IsDefined(s.Targets)) throw new ArgumentException($"Targets {(int)s.Targets} is not an ExplosionTargets", nameof(s));
         if (!Enum.IsDefined(s.PushBack)) throw new ArgumentException($"PushBack {(int)s.PushBack} is not a PushBack", nameof(s));
-        if (s.Terrain is { } t) ValidateTerrain(t.Radius, t.Strength, s.AllowLargeRadius);
+        if (s.Terrain is { } t)
+        {
+            ValidateTerrain(t.Radius, t.Strength, s.AllowLargeRadius);
+            ValidateEdit(TerrainEdit.Remove, t.Strength);
+        }
     }
 
     internal static void ValidateTerrain(float radius, TerrainStrength strength, bool large)
@@ -299,6 +304,14 @@ internal sealed class ExplosionCore(IExplosionWorld world)
             throw new ArgumentException($"terrain radius {radius} is outside {Explosions.MinTerrainRadius}..{limit} m" +
                 (large ? "" : $" (AllowLargeRadius lifts it to {Explosions.LargeRadiusLimit})"), nameof(radius));
         if (!strength.IsValid) throw new ArgumentException("a terrain strength has no negative damage", nameof(strength));
+    }
+
+    /// <summary>A Remove blast whose every damage is 0 can never dig (a <c>default</c> strength, most likely by
+    /// mistake): <see cref="ArgumentException"/>. The paint and flatten kinds may carry no damage.</summary>
+    internal static void ValidateEdit(TerrainEdit edit, TerrainStrength strength)
+    {
+        if (edit == TerrainEdit.Remove && strength == default)
+            throw new ArgumentException("a Remove blast with every damage 0 digs nothing: give it a strength (TerrainStrength.Tnt ...)", nameof(strength));
     }
 
     // ------------------------------------------------------------------------------------------ admission ------------
@@ -396,15 +409,26 @@ internal sealed class ExplosionCore(IExplosionWorld world)
         var (impact, err) = world.RunImpact(template, center, o.Owner, TerrainConfigs(radius, strength, edit));
         if (err is not null) return new(false, TerrainRefusal.Failed) { Reason = $"the terrain blast did not start: {err}" };
         var notes = "";
-        if (!o.RespectKilnZones && world.ZonesHere && world.Exempt(impact, ExemptSteps) is { } exemptWhy)
-            notes += $" (Kiln's zones could not be told to let it through: {exemptWhy})";
+        var exempted = false;
+        if (!o.RespectKilnZones && world.ZonesHere)
+        {
+            if (world.Exempt(impact, ExemptSteps) is { } exemptWhy) notes += $" (Kiln's zones could not be told to let it through: {exemptWhy})";
+            else exempted = true;
+        }
         if (o.Keep && world.Keep(center, radius) is { } keepWhy) notes += $" (not kept: {keepWhy})";
         var answer = await world.Answer(impact, AnswerTimeout);
+        if (exempted && answer is not null) world.Exempt(impact, 0);  // its one call is done: the id may be reused
         if (answer is not { } a)
             return new(true, TerrainRefusal.None) { Impact = impact, Reason = $"started at {center}, {radius} m; the game's answer was not seen" + notes };
         return a.Error switch
         {
-            0 => new(true, TerrainRefusal.None) { Impact = impact, Confirmed = true, Reason = $"dug at {center}, {radius} m" + notes },
+            // the value byte is the kernel's "something changed" (lab 12-11: 1 for every crater that dug, 0 for a Flatten
+            // that left the ground as it was)
+            0 => new(true, TerrainRefusal.None)
+            {
+                Impact = impact, Confirmed = true,
+                Reason = (a.Value != 0 ? $"{o.Edit} done at {center}, {radius} m" : $"{o.Edit} ran at {center}, {radius} m, but the game changed nothing there") + notes,
+            },
             6 => new(false, TerrainRefusal.GamePermission)
             {
                 Impact = impact, Confirmed = true, Reason = $"the game refused it: {o.Owner} may not terraform there (a base, or no permission)" + notes,

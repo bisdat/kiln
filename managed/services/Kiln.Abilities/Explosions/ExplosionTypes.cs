@@ -156,7 +156,9 @@ public readonly record struct TerrainStrength(int Soft, int SlightlyHard, int Mo
     }
 }
 
-/// <summary>What a terrain blast does to the ground (the game's terraforming kinds).</summary>
+/// <summary>What a terrain blast does to the ground (the game's terraforming kinds). Lab 12-11: Remove digs and DecayAdd
+/// is answered done; Flatten, FlattenHorizontal and OvergrowthAdd ran and changed nothing through a terrain blast (the
+/// result's <see cref="TerrainDamageResult.Reason"/> says so).</summary>
 public enum TerrainEdit
 {
     /// <summary>Removes material (a crater). The default.</summary>
@@ -221,13 +223,16 @@ public sealed record TerrainDamageResult(bool Ran, TerrainRefusal Refusal)
     /// was busy); <see cref="Ran"/> is then true when it was started.</summary>
     public bool Confirmed { get; init; }
 
-    /// <summary>What happened, in plain words, never null.</summary>
+    /// <summary>What happened, in plain words, never null. A confirmed blast that ran says whether the game changed
+    /// anything ("Remove done at ...") or not ("... but the game changed nothing there": nothing in reach its kind
+    /// could change).</summary>
     public string Reason { get; init; } = "";
 }
 
 /// <summary>A crater for <see cref="ExplosionSpec.Terrain"/>: a terrain blast at the explosion's centre.</summary>
 /// <param name="Radius">The crater's radius in metres (0.25 to <see cref="Explosions.MaxRadius"/>).</param>
-/// <param name="Strength">How hard it hits each hardness of material (<see cref="TerrainStrength.Tnt"/> ...).</param>
+/// <param name="Strength">How hard it hits each hardness of material (<see cref="TerrainStrength.Tnt"/> ...); not all 0
+/// (a crater with no damage digs nothing: <see cref="ArgumentException"/>).</param>
 public sealed record TerrainBlast(float Radius, TerrainStrength Strength)
 {
     /// <summary>As <see cref="TerrainDamageOptions.RespectKilnZones"/>. Default true.</summary>
@@ -248,8 +253,11 @@ public sealed record ExplosionSpec
     /// <see cref="ExplosionPath.Carrier"/> blast hits within the radius of the game's explosion closest to it.</summary>
     public float Radius { get; init; } = 2.5f;
 
-    /// <summary>The damage of each hit (<see cref="DefaultDamage"/> by default). Always written: an explosion Kiln makes
-    /// has no item, and the game's own templates deal no damage without one. Set <c>default</c> for a harmless blast.</summary>
+    /// <summary>The damage of each hit (<see cref="DefaultDamage"/> by default), in points, not factors: with no item
+    /// behind the blast, <c>Explosion = 150</c> deals 150 explosion damage (times the target's explosion susceptibility).
+    /// Always written: an explosion Kiln makes has no item, and the game's own templates deal no damage without one. Set
+    /// <c>default</c> for a harmless blast. <see cref="DamageSetup.Wood"/>, <c>Stone</c>, <c>Metal</c> and
+    /// <c>Explosion</c> are whole numbers in the game (rounded).</summary>
     public DamageSetup Damage { get; init; } = DefaultDamage;
 
     /// <summary>Who caused it: kill credit, the friends it spares, and (for the crater) the base permissions it obeys.

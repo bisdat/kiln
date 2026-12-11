@@ -261,7 +261,10 @@ kiln.abilities states the same contract from the runtime side in docs/kiln/servi
   Parameters, `args[0]` first: `int` (sint32), `uint` (uint32), `float` (float32), `bool`, `TimeSpan` (Time),
   `EntityId` (ecs.EntityId), `Vector3` (float3), `DamageSetup` (impact.DamageSetup, 52 bytes); `ref` = in and out (a
   live view of the variable; a `TimeSpan` is copied in and, when changed, copied back after the method, also when it
-  throws, and two `ref TimeSpan` arguments naming one variable share one copy), `out` = out; `Optional<T>` for one the
+  throws, and two `ref TimeSpan` arguments naming one variable share one copy; a `DamageSetup` the same way since
+  0.2.0-dev.32.37, because the game holds its `Wood`, `Stone`, `Metal` and `Explosion` as whole numbers (sint32): the
+  method reads them as numbers and they are rounded on the way back. A mod built with an older MDK saw those four as
+  the raw bits, read as tiny floats; rebuild it), `out` = out; `Optional<T>` for one the
   program may leave not connected; `[Raw] uint` for one it may pass as a literal. An optional first `NativeContext`
   (`in` or by value) gives the call's `Self`, `Program`, `Site`, `ImpactId`. The return type is `bool`, `byte` or
   `void` (pushes 1). A shape the generator cannot make is a build error: KILN170 (not static, generic, a bad name),

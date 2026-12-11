@@ -477,8 +477,10 @@ client):
   holds nine float32 (cut to poison) and then `woodDamage`, `stoneDamage`, `metalDamage` and `explosionDamage` as
   sint32. Kiln used to write all thirteen as floats, so `Explosion = 20` reached the game as 1,101,004,800 and killed
   in one hit (found by this lab); now `Wood`, `Stone`, `Metal` and `Explosion` are rounded to whole numbers on the way in
-  (`RunImpact` configs, `ImpactStartingEvent.Set`, `DamageCall.Damage`) and read back as such
-  (`ImpactDamageEvent.Damage`, `ImpactInstance.GetDamage`).
+  (`RunImpact` configs, `ImpactStartingEvent.Set`, `DamageCall.Damage`, a `ref DamageSetup` of an `[ImpactNative]`
+  method or a block's `Run` native built with this MDK) and read back as such (`ImpactDamageEvent.Damage`,
+  `ImpactInstance.GetDamage`, a `DamageSetup` argument of an `[ImpactNative]` method). `Damage1` is in points, not
+  factors: with no item behind the blast, `Explosion = 150` deals 150.
 - `PushBackStrength` (`PushBack`, default `Small`), `hitReactionType` (`HitReaction`, default `Medium`), both by the
   game's enum names through kiln.types; `NoiseRange` (default 35, as the game's bombs).
 - `DebuffType` / `DebuffDuration` when `Debuff` is set (a buff GUID; zero duration = the program's 12 s).
@@ -503,7 +505,7 @@ sequence, not the explosion.
 [`Terrain.Damage`](terrain.md#terrain-damage-since-020-dev3237) with the explosion's owner: Kiln's protection zones over its sphere
 (`RespectKilnZones`, default true), `Build.Load` of the ground first, the game's `Base_Terraform_Explosion` impact with
 the radius, the strength (`TerrainStrength`: `Tnt`, `TntT3`, `TntT4`, `Barrel`, `Meteor`, `Mine`, `SoftOnly`, or your own
-five numbers) and the kind written in, and `Build.Keep` when `Keep`. `ExplosionResult.Terrain` is its result. A player
+five numbers, not all 0) and the kind written in, and `Build.Keep` when `Keep`. `ExplosionResult.Terrain` is its result. A player
 owner's crater obeys that player's base rights (the game's own check); an unowned crater digs through bases, as a
 barrel's does, but no Kiln zone lets it in.
 
@@ -512,7 +514,7 @@ Per mod and server step, `ExplosionsPerTick` (16) explosions and `TerrainBlastsP
 their turn in order, `QueueLimit` (256) each, then `TerrainRefusal.Budget`. A crater costs about r³ cells at 0.5 m
 (2.5 m: about 520 cells, 8 m: about 17,000). Each blast is one impact entity (never saved, gone after 1 to 3 s).
 
-**Lab** (`mods/tests/explosions-test`, `run.sh`: a lab bot as the anchor, server 27235125, 23 PASS): a 3 m `Tnt` blast
+**Lab** (`mods/tests/explosions-test`, `run.sh`: a lab bot as the anchor, server 27235125, 30 PASS): a 3 m `Tnt` blast
 used `Explosion_Player_Tool_TNT_T3` (the game's program `80a2448f` ran), hit two Vukahs 0.3 m and 2.0 m from its centre
 for 20 each (`Damage = { Explosion = 20 }`; owned by the bot, the hits were credited to it), and its crater dug;
 a 2.5 m carrier missed a Vukah 4 m away that an exact 5.5 m blast hit; `Terrain.Damage` dug with the game's answer seen;

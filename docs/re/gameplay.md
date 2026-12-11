@@ -118,7 +118,9 @@ descriptor, **[dis]** disassembly, **[dec]** decompile, **[cap]** typed-hole cap
   `gameplay.terraform_owner` captures the getters and `ctx_iter` (0x30), `iter_hier` (0x20, both getters agree),
   `hier_root` (4), `hier_perm` (0xc); `terra_owner.h` reads them as the game does. Before 32.37 kiln.gameplay's hook
   returned on an unbound root (`if (!a0 || !a1) return;`), so explosions and creatures passed every Kiln zone, and it
-  judged a call by its point; it now asks the zones about position ± the largest bound range (args 5, 6, 7).
+  judged a call by its point; it now asks the zones about position ± the range the call's kind works with (arg 5; also
+  6 for Add, 7 for Flatten / FlattenHorizontal, the kinds by name through kiln.types; all bound ones where they do not
+  resolve).
 - A zone refusal returns `false` without running the core: the caller passes it to BuildFinish (rollback, nothing
   consumed, `UiBuildingEvent.isSuccessful = 0`). Terraforming returns the 0x18 result before any voxel/inventory work.
 - PlaceProp's inside (since 0.2.0-dev.32.12, Kiln hooks it there, not at its entry; **[dis]** on client 26430625 /

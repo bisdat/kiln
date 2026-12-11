@@ -44,6 +44,17 @@ namespace Kiln.Blocks.Tests.GeneratedNatives
             throw new InvalidOperationException("generated native fault");
         }
 
+        // 0.2.0-dev.32.37: a DamageSetup's wood, stone, metal and explosion are the game's sint32
+        public static DamageSetup SeenDamage;
+        [ImpactNative("GenDamage")]
+        public static void Damage(DamageSetup seen, ref DamageSetup hit)
+        {
+            SeenDamage = seen;
+            hit.Explosion += 5;
+            hit.Fire = 2.5f;
+            hit.Stone = 7.6f;
+        }
+
         [ImpactNative("GenMaybe")]
         public static byte Maybe(Optional<float> scale, [Raw] uint tag) => (byte)((scale.HasValue ? 100 : 0) + tag);
     }
@@ -123,6 +134,26 @@ namespace Kiln.Blocks.Tests
         {
             var c = new NativeCall(call.C, Plain, raw: false, sync: true);
             return Thunk(name)(ref c);
+        }
+
+        [Fact]
+        public void ADamageSetupIsReadAndWrittenAsTheGamesWholeNumbers()
+        {
+            const uint DamageType = 0x4af58ef7;  // impact.DamageSetup
+            var game = new byte[52];
+            BitConverter.TryWriteBytes(game.AsSpan(0), 1.5f);   // cut, float32
+            BitConverter.TryWriteBytes(game.AsSpan(36), 3);     // wood, sint32
+            BitConverter.TryWriteBytes(game.AsSpan(48), 20);    // explosion, sint32
+            using var call = new Call((DamageType, 52, game, 0), (DamageType, 52, game, 0));
+            Assert.Equal(1, Invoke("GenDamage", call));
+            Assert.Equal(new DamageSetup { Cut = 1.5f, Wood = 3, Explosion = 20 }, GeneratedNatives.Methods.SeenDamage);
+            var b = call.Bytes(1, 52).ToArray();
+            Assert.Equal(25, BitConverter.ToInt32(b, 48));      // 20 + 5, still the game's whole number
+            Assert.Equal(8, BitConverter.ToInt32(b, 40));       // 7.6 rounded
+            Assert.Equal(3, BitConverter.ToInt32(b, 36));
+            Assert.Equal(2.5f, BitConverter.ToSingle(b, 12));
+            Assert.Equal(1.5f, BitConverter.ToSingle(b, 0));
+            Assert.Equal(game, call.Bytes(0, 52).ToArray());    // the by-value one is left as it was
         }
 
         [Fact]
@@ -229,8 +260,9 @@ namespace Kiln.Blocks.Tests
         public void TheEntryAttributesCarryTheNativesJsonArgs()
         {
             var entries = typeof(NativesGeneratedTests).Assembly.GetCustomAttributes<ImpactNativeEntryAttribute>().ToDictionary(a => a.Name);
-            Assert.Equal(["GenMaybe", "GenOnHit", "GenThrows", "GenTimeAlias", "GenTimeThrow", "GenWrites"], entries.Keys.Order());
+            Assert.Equal(["GenDamage", "GenMaybe", "GenOnHit", "GenThrows", "GenTimeAlias", "GenTimeThrow", "GenWrites"], entries.Keys.Order());
             Assert.Contains("\"type\":\"Time\",\"dir\":\"inout\",\"size\":8", entries["GenWrites"].Args);
+            Assert.Contains("\"type\":\"impact.DamageSetup\",\"dir\":\"inout\",\"size\":52", entries["GenDamage"].Args);
         }
     }
 }

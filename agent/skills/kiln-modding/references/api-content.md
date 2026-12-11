@@ -110,8 +110,8 @@ HitsOwner, PushBack, Reaction, NoiseRange, Debuff, DebuffDuration, Look, ExactRa
 game's own `Explosion_*` of the `ExplosionLook` (Tnt, Barrel, BombCrate, Fireball, IceBolt, Meteor, Mine, None) closest in
 size does the hits within its own radius (`Explosions.CarrierFor(look, r)`); `ExactRadius` (or `HitsOwner`, `Look = None`)
 hits exactly `Radius` with Kiln's program and the look only shows. `Damage` is always written (default 150 explosion + 40
-fire); no falloff, no line of sight. `Terrain = new TerrainBlast(r, TerrainStrength.Tnt)` digs a crater (zones over the
-sphere, `Build.Load` first, `Keep`). Radius ≤ `Explosions.MaxRadius` (8; 16 with `AllowLargeRadius`); per mod and step 16
+fire), in points, not factors; no falloff, no line of sight. `Terrain = new TerrainBlast(r, TerrainStrength.Tnt)` digs a crater (zones over the
+sphere, `Build.Load` first, `Keep`; an all-0 strength is an `ArgumentException`). Radius ≤ `Explosions.MaxRadius` (8; 16 with `AllowLargeRadius`); per mod and step 16
 explosions and 8 craters start, the rest wait (256, then `TerrainRefusal.Budget`). Vanilla clients see it. Server, tick
 thread. Page `docs/kiln/services/abilities.md` "Explosions"; the ground alone: `Terrain.Damage` ([gameplay.md](gameplay.md#terrain-overlays-kilnterrain-dev28)).
 

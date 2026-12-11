@@ -282,6 +282,7 @@ terra::Layout terra_layout() {
     l.owner = F.terraform_owner;
     l.ctx_iter = L.terra_ctx_iter, l.iter_hier = L.terra_iter_hier, l.hier_root = L.terra_hier_root,
     l.hier_perm = L.terra_hier_perm;
+    l.kind_add = L.terra_kind_add, l.kind_flatten = L.terra_kind_flatten, l.kind_flatten_h = L.terra_kind_flatten_h;
     return l;
 }
 
@@ -305,9 +306,12 @@ uint32_t impact_entity_game(uintptr_t accessor) {
 }
 uint32_t (*g_impact_entity)(uintptr_t accessor) = &impact_entity_game;  // the host test replaces it
 
+// The impact entity of a call can be told (the game's CurrentEntityId, or the host test's stand-in).
+bool impact_entity_known() { return g_impact_entity != &impact_entity_game || gf::world::currentEntityId::is_resolved(); }
+
 bool exempt(uintptr_t accessor) {
     if (!g_exempt_count.load(std::memory_order_acquire) || !accessor) return false;
-    if (!gf::world::currentEntityId::is_resolved() && g_impact_entity == &impact_entity_game) return false;
+    if (!impact_entity_known()) return false;
     const uint32_t e = g_impact_entity(accessor);
     if (!e) return false;
     std::lock_guard lock(g_exempt_mu);
@@ -323,7 +327,7 @@ struct TerraPending {
     uint32_t player;
     uint32_t type;
     KilnVec3 pos;
-    bool report;  // a player's: reported as a BuildEvent
+    bool report;  // a player's own tool: its result is reported as a BuildEvent (as before 0.2.0-dev.32.37)
 };
 thread_local CallStack<TerraPending> t_terra;
 
@@ -337,6 +341,9 @@ void on_terraform_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
     // Unknown: the owner could not be read on this build (gameplay.terraform_owner off): such a call is let through as
     // before 0.2.0-dev.32.37. A tool's root that is no player (a creature's own tool program) stays unchecked, as before.
     if (who.kind == terra::Owner::Unknown) return;
+    // BuildEvents: a zone's refusal is reported for the player it refused (a tool's, or a player's explosion: their thrown
+    // TNT's crater); a call that ran only for a player's own tool, as before 0.2.0-dev.32.37 (no zone, no change: a thrown
+    // bomb's crater is no BuildEvent, so Kiln.Quests' terraform objectives count what they counted)
     const bool reportable = who.kind == terra::Owner::Tool || who.kind == terra::Owner::Player;
     const KilnEntity actor = who.kind == terra::Owner::Unowned ? KILN_GAMEPLAY_UNOWNED : who.entity;
     const double x = fixed_to_m(t.call.pos[0]), y = fixed_to_m(t.call.pos[1]), z = fixed_to_m(t.call.pos[2]);
@@ -367,7 +374,8 @@ void on_terraform_before(gf::gameplay::terraformImpact::BeforeEvent& ev) {
         return;
     }
     if (TerraPending* p = t_terra.push()) {
-        *p = TerraPending{ev.resultOut, ev.args, ev.ctx, who.entity, t.call.type, KilnVec3{x, y, z}, reportable};
+        *p = TerraPending{ev.resultOut, ev.args, ev.ctx, who.entity, t.call.type, KilnVec3{x, y, z},
+                          who.kind == terra::Owner::Tool};
     }
 }
 
@@ -697,7 +705,8 @@ uint32_t hooks_spawn_replace_clear(KilnOwner owner) {
 
 KilnResult hooks_terraform_exempt(KilnOwner owner, KilnEntity entity, uint32_t steps) {
     if (!entity) return KILN_ERR_INVALID_ARGUMENT;
-    if (!F.terraform || !F.terraform_owner) return KILN_ERR_UNAVAILABLE;
+    // without the owner, unowned calls pass the zones anyway; without the impact's entity, no exemption could match
+    if (!F.terraform || !F.terraform_owner || !impact_entity_known()) return KILN_ERR_UNAVAILABLE;
     std::lock_guard lock(g_exempt_mu);
     std::erase_if(g_exempt, [&](const Exempt& x) { return x.entity == entity || x.until < g_step; });
     if (steps) {
@@ -716,6 +725,12 @@ uint32_t hooks_terraform_exempt_clear(KilnOwner owner) {
     const size_t n = std::erase_if(g_exempt, [&](const Exempt& x) { return x.owner == owner || x.until < g_step; });
     g_exempt_count.store(static_cast<uint32_t>(g_exempt.size()), std::memory_order_release);
     return static_cast<uint32_t>(n);
+}
+
+void hooks_terraform_exempt_reset() {
+    std::lock_guard lock(g_exempt_mu);
+    g_exempt.clear();
+    g_exempt_count.store(0, std::memory_order_release);
 }
 
 void hooks_set_impact_entity_for_test(uint32_t (*fn)(uintptr_t)) { g_impact_entity = fn ? fn : &impact_entity_game; }

@@ -40,6 +40,28 @@ namespace Kiln.ImpactNatives.Generated
             global::FrostMark.Natives.Writes.Register(Thunk_Writes);
         }
 
+        private static global::Kiln.DamageSetup DamageIn(global::Kiln.DamageSetup raw)
+        {
+            var d = raw;
+            d.Wood = global::System.BitConverter.SingleToInt32Bits(raw.Wood);
+            d.Stone = global::System.BitConverter.SingleToInt32Bits(raw.Stone);
+            d.Metal = global::System.BitConverter.SingleToInt32Bits(raw.Metal);
+            d.Explosion = global::System.BitConverter.SingleToInt32Bits(raw.Explosion);
+            return d;
+        }
+
+        private static void DamageOut(ref global::Kiln.DamageSetup raw, global::Kiln.DamageSetup value)
+        {
+            var d = value;
+            d.Wood = global::System.BitConverter.Int32BitsToSingle(DamageWhole(value.Wood));
+            d.Stone = global::System.BitConverter.Int32BitsToSingle(DamageWhole(value.Stone));
+            d.Metal = global::System.BitConverter.Int32BitsToSingle(DamageWhole(value.Metal));
+            d.Explosion = global::System.BitConverter.Int32BitsToSingle(DamageWhole(value.Explosion));
+            raw = d;
+        }
+
+        private static int DamageWhole(float v) => float.IsNaN(v) ? 0 : (int)global::System.Math.Clamp(global::System.Math.Round((double)v, global::System.MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);
+
         private static byte Thunk_Kinds(ref global::Kiln.NativeCall call)
         {
             var a0 = global::Kiln.ImpactNativeAccess.Ref<int>(ref call, 0, 0x9859f31eu);
@@ -49,7 +71,7 @@ namespace Kiln.ImpactNatives.Generated
             var a4 = global::Kiln.ImpactNativeAccess.Time(ref call, 4);
             var a5 = global::Kiln.ImpactNativeAccess.Ref<global::Kiln.EntityId>(ref call, 5, 0x737c8f86u);
             var a6 = global::Kiln.ImpactNativeAccess.Ref<global::System.Numerics.Vector3>(ref call, 6, 0x3d1f8582u);
-            var a7 = global::Kiln.ImpactNativeAccess.Ref<global::Kiln.DamageSetup>(ref call, 7, 0x4af58ef7u);
+            var a7 = DamageIn(global::Kiln.ImpactNativeAccess.Ref<global::Kiln.DamageSetup>(ref call, 7, 0x4af58ef7u));
             var r = global::FrostMark.Hits.Kinds(a0, a1, a2, a3, a4, a5, a6, a7);
             return r;
         }
@@ -85,7 +107,9 @@ namespace Kiln.ImpactNatives.Generated
             var a3Storage = a3Initial;
             ref global::System.TimeSpan a3 = ref (call.Raw(3) == call.Raw(2) ? ref a2 : ref a3Storage);
             ref global::System.Numerics.Vector3 a4 = ref global::Kiln.ImpactNativeAccess.Ref<global::System.Numerics.Vector3>(ref call, 4, 0x3d1f8582u);
-            ref global::Kiln.DamageSetup a5 = ref global::Kiln.ImpactNativeAccess.Ref<global::Kiln.DamageSetup>(ref call, 5, 0x4af58ef7u);
+            var a5Initial = DamageIn(global::Kiln.ImpactNativeAccess.Ref<global::Kiln.DamageSetup>(ref call, 5, 0x4af58ef7u));
+            var a5Storage = a5Initial;
+            ref global::Kiln.DamageSetup a5 = ref a5Storage;
             bool completed = false;
             try
             {
@@ -97,6 +121,7 @@ namespace Kiln.ImpactNatives.Generated
             {
             if (completed || a2 != a2Initial) global::Kiln.ImpactNativeAccess.SetTime(ref call, 2, a2);
             if (completed || a3 != a3Initial) global::Kiln.ImpactNativeAccess.SetTime(ref call, 3, a3);
+            if (completed || a5 != a5Initial) DamageOut(ref global::Kiln.ImpactNativeAccess.Ref<global::Kiln.DamageSetup>(ref call, 5, 0x4af58ef7u), a5);
             }
         }
     }

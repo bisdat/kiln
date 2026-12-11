@@ -429,7 +429,10 @@ void KILN_CALL on_build_world(const KilnWorldEvent* e, void*) {
     if (e->event == KILN_WORLD_STARTED) hooks_world_started(true);
     // the server world goes (a hosted game ends): its entity ids mean nothing in the next one. No Pre runs without a
     // server world, so on_pre's own "no world" branch cannot see this.
-    if (e->event == KILN_WORLD_STOPPING && e->kind == KILN_WORLD_SERVER) protect_world_reset();
+    if (e->event == KILN_WORLD_STOPPING && e->kind == KILN_WORLD_SERVER) {
+        protect_world_reset();
+        hooks_terraform_exempt_reset();  // terraform exemptions name this world's impact entities
+    }
 }
 
 void KILN_CALL on_client_hooks_pre(const KilnTickInfo*,void*) { hooks_poll(); }
@@ -646,6 +649,16 @@ void KILN_CALL on_ready(void*) {
             {"declined interactions", &events::current.declined}};
         for (const auto& [name, body] : bodies)
             if (!body->ok()) KG_W("%s are unavailable: %s (other event kinds stay as they were)", name, body->why);
+    }
+    if (F.terraform) {
+        // which range argument a terraforming call's zone check uses (terra_owner.h); unresolved: the largest bound one
+        const auto* types = kiln::game_enum::types(g_api);
+        L.terra_kind_add = kiln::game_enum::value(types, "keen::TerraformingType", "Add");
+        L.terra_kind_flatten = kiln::game_enum::value(types, "keen::TerraformingType", "Flatten");
+        L.terra_kind_flatten_h = kiln::game_enum::value(types, "keen::TerraformingType", "FlattenHorizontal");
+        if (L.terra_kind_add < 0 || L.terra_kind_flatten < 0 || L.terra_kind_flatten_h < 0)
+            KG_W("keen::TerraformingType's Add/Flatten/FlattenHorizontal are not named here: the terraforming zone check "
+                 "uses a call's largest range");
     }
     program_register(w);
     const auto* gi = static_cast<const KilnGateInternalApi*>(

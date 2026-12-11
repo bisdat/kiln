@@ -483,9 +483,10 @@ typedef struct KilnGameplayApi {
      * terraforming native) for the next `steps` server steps; 0 ends an exemption now. For a mod's own terraform impact
      * that asked to ignore Kiln's zones (Kiln.Terrain's Damage, Kiln.Abilities' Explosions with RespectKilnZones false).
      * The game's own permission check still runs. One exemption per entity (a new call replaces it); they end by
-     * themselves, and with their owner. Tick thread. INVALID_ARGUMENT: entity 0. UNAVAILABLE: this build's terraforming
-     * owner is not resolved (sigdb gameplay.terraform_owner), so unowned calls pass the zones anyway. BUFFER_TOO_SMALL:
-     * 256 exemptions at once. */
+     * themselves, with their owner, and when the server world goes. Tick thread. INVALID_ARGUMENT: entity 0.
+     * UNAVAILABLE: this build's terraforming owner is not resolved (sigdb gameplay.terraform_owner), so unowned calls
+     * pass the zones anyway, or the impact's entity cannot be told (world/CurrentEntityId). BUFFER_TOO_SMALL: 256
+     * exemptions at once. */
     KilnResult(KILN_CALL* terraform_exempt)(KilnOwner owner, KilnEntity entity, uint32_t steps);
 } KilnGameplayApi;
 #ifdef __cplusplus

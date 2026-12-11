@@ -1224,4 +1224,8 @@ notes, `dev32/out/rea-explosions/REPORT.md`) and this lane's own disassembly of 
   no Faction) with its friend filter on hit nothing; owned by a player it hit both Vukahs, with the hits credited to the
   player; with the filter off (config `0x5bc6cb10` false) the unowned one hit both. `DamageSetup`'s wood, stone, metal and
   explosion are sint32: an `Explosion` written as the float 20.0 hit for 1,101,004,800 (killed at once); as the integer
-  20 it hit for 20. Two Vukahs 0.3 m and 2.0 m from a 3 m blast's centre took the same 20: no falloff.
+  20 it hit for 20. Two Vukahs 0.3 m and 2.0 m from a 3 m blast's centre took the same 20: no falloff. The terraforming
+  call's value byte (+8 of its result) is the kernel's "something changed": 1 for every crater that dug, 0 for
+  `Flatten`, `FlattenHorizontal` and `OvergrowthAdd` run through `Base_Terraform_Explosion` (no root, no `rangeFlatten`)
+  at the surface over a crater and 1 m under untouched open ground, whose cells stayed as they were; `DecayAdd` there
+  answered 1 (paint: not in the cells' fill or material). `Terrain.Damage`'s `Reason` reports it.

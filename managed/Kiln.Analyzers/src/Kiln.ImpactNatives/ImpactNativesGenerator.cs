@@ -89,7 +89,7 @@ public sealed class ImpactNativesGenerator : IIncrementalGenerator
 }
 
 /// <summary>How the thunk reads one argument.</summary>
-internal enum ArgKind { Value, Time, Raw }
+internal enum ArgKind { Value, Time, Raw, Damage }
 
 /// <summary>One argument of an [ImpactNative] method.</summary>
 internal sealed class ParamModel
@@ -213,7 +213,7 @@ internal sealed class NativeModel
         {
             Name = p.Name, CSharpType = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), ImpactType = known.Impact,
             Size = known.Size, RefKind = p.RefKind, Optional = optional, Raw = raw,
-            Kind = known.Type == "System.TimeSpan" ? ArgKind.Time : ArgKind.Value,
+            Kind = known.Type == "System.TimeSpan" ? ArgKind.Time : known.Type == "Kiln.DamageSetup" ? ArgKind.Damage : ArgKind.Value,
         };
         if (raw)
         {
@@ -296,11 +296,39 @@ internal static class Emitter
         foreach (var n in natives)
             sb.Append("            ").Append(Qualified(n, fields)).Append(".Register(").Append(Thunk(n)).AppendLine(");");
         sb.AppendLine("        }");
+        if (natives.Any(n => n.Params.Any(p => p.Kind == ArgKind.Damage))) EmitDamageHelpers(sb);
         foreach (var n in natives) EmitThunk(sb, n);
         sb.AppendLine("    }");
         sb.AppendLine("}");
         return sb.ToString();
     }
+
+    // keen::impact::DamageSetup holds nine float32 and then wood, stone, metal and explosion as sint32 (since
+    // 0.2.0-dev.32.37; before, the view was the raw bytes and those four read as tiny floats). The method gets and gives
+    // whole numbers there; the program's variable keeps the game's encoding.
+    private static void EmitDamageHelpers(StringBuilder sb)
+    {
+        const string D = "global::Kiln.DamageSetup", BC = "global::System.BitConverter";
+        sb.AppendLine();
+        sb.AppendLine($"        private static {D} DamageIn({D} raw)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var d = raw;");
+        foreach (var f in DamageWholeFields) sb.AppendLine($"            d.{f} = {BC}.SingleToInt32Bits(raw.{f});");
+        sb.AppendLine("            return d;");
+        sb.AppendLine("        }");
+        sb.AppendLine();
+        sb.AppendLine($"        private static void DamageOut(ref {D} raw, {D} value)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var d = value;");
+        foreach (var f in DamageWholeFields) sb.AppendLine($"            d.{f} = {BC}.Int32BitsToSingle(DamageWhole(value.{f}));");
+        sb.AppendLine("            raw = d;");
+        sb.AppendLine("        }");
+        sb.AppendLine();
+        sb.AppendLine("        private static int DamageWhole(float v) => float.IsNaN(v) ? 0 : (int)global::System.Math.Clamp(" +
+                      "global::System.Math.Round((double)v, global::System.MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);");
+    }
+
+    private static readonly string[] DamageWholeFields = { "Wood", "Stone", "Metal", "Explosion" };
 
     private static void EmitThunk(StringBuilder sb, NativeModel n)
     {
@@ -317,26 +345,30 @@ internal static class Emitter
             var p = n.Params[i];
             var v = "a" + i.ToString(CultureInfo.InvariantCulture);
             var hash = "0x" + p.Hash.ToString("x8", CultureInfo.InvariantCulture) + "u";
+            var view = $"{A}.Ref<{p.CSharpType}>(ref call, {i}, {hash})";
             string read = p.Kind switch
             {
                 ArgKind.Raw => $"{A}.RawValue(ref call, {i})",
                 ArgKind.Time => $"{A}.Time(ref call, {i})",
-                _ => $"{A}.Ref<{p.CSharpType}>(ref call, {i}, {hash})",
+                ArgKind.Damage => $"DamageIn({view})",
+                _ => view,
             };
             if (p.Optional)
                 sb.Append("            var ").Append(v).Append(" = ").Append(A).Append(".Connected(ref call, ").Append(i)
                   .Append(") ? new global::Kiln.Optional<").Append(p.CSharpType).Append(">(").Append(read).Append(") : default;").AppendLine();
-            else if (p.Kind == ArgKind.Time && p.RefKind is RefKind.Ref or RefKind.Out)
+            else if (p.Kind is ArgKind.Time or ArgKind.Damage && (p.RefKind is RefKind.Ref or RefKind.Out))
             {
-                // Time needs conversion, but writable parameters naming the same VM variable must still alias.
+                // Time and DamageSetup need conversion, but writable parameters naming the same VM variable must still alias.
                 sb.AppendLine($"            var {v}Initial = {read};");
                 sb.AppendLine($"            var {v}Storage = {v}Initial;");
                 var alias = $"ref {v}Storage";
                 for (var j = i - 1; j >= 0; j--)
-                    if (n.Params[j].Kind == ArgKind.Time && n.Params[j].RefKind is RefKind.Ref or RefKind.Out)
+                    if (n.Params[j].Kind == p.Kind && n.Params[j].RefKind is RefKind.Ref or RefKind.Out)
                         alias = $"ref (call.Raw({i}) == call.Raw({j}) ? ref a{j} : {alias})";
-                sb.AppendLine($"            ref global::System.TimeSpan {v} = {alias};");
-                after.Add($"            if (completed || {v} != {v}Initial) {A}.SetTime(ref call, {i}, {v});");
+                sb.AppendLine($"            ref {(p.Kind == ArgKind.Time ? "global::System.TimeSpan" : p.CSharpType)} {v} = {alias};");
+                after.Add(p.Kind == ArgKind.Time
+                    ? $"            if (completed || {v} != {v}Initial) {A}.SetTime(ref call, {i}, {v});"
+                    : $"            if (completed || {v} != {v}Initial) DamageOut(ref {view}, {v});");
             }
             else if (p.RefKind is RefKind.Ref or RefKind.Out)
                 sb.Append("            ref ").Append(p.CSharpType).Append(' ').Append(v).Append(" = ref ").Append(read).AppendLine(";");

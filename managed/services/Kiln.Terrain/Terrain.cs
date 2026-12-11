@@ -170,8 +170,8 @@ public static class Terrain
     /// Server side, tick thread, from mod code.</para>
     /// </remarks>
     /// <returns>Whether it ran, or why not.</returns>
-    /// <exception cref="ArgumentException">The radius is out of range, a damage is negative, the position or an option is
-    /// not valid.</exception>
+    /// <exception cref="ArgumentException">The radius is out of range, a damage is negative, a <see cref="TerrainEdit.Remove"/>
+    /// blast has every damage 0 (it could dig nothing), the position or an option is not valid.</exception>
     /// <exception cref="KilnUnavailableException"><c>kiln.abilities</c> is off.</exception>
     /// <exception cref="InvalidOperationException">Not called from mod code on the tick thread.</exception>
     /// <example><code>

@@ -22,6 +22,7 @@ public sealed class ExplosionTests
         public readonly List<(EntityId Impact, int Steps)> Exempts = [];
         public readonly List<(WorldPosition Center, double Radius)> Kept = [];
         public readonly List<(WorldPosition Center, double Radius)> Loads = [];
+        public readonly List<string> Log = [];  // the order of the world's steps
         public uint DenyingZone;
         public bool ZonesOn = true;
         public bool? Loaded = true;
@@ -61,6 +62,7 @@ public sealed class ExplosionTests
         public (EntityId Entity, string? Error) RunImpact(Guid template, WorldPosition at, EntityId root, ImpactConfigs configs)
         {
             Impacts.Add((template, at, root, configs));
+            Log.Add("impact");
             return (new EntityId(_next++), null);
         }
 
@@ -80,24 +82,28 @@ public sealed class ExplosionTests
         public uint ZoneDenies(EntityId actor, WorldPosition center, double radius)
         {
             ZoneAsks.Add((actor, center, radius));
+            Log.Add("zones");
             return DenyingZone;
         }
 
         public string? Exempt(EntityId impact, int steps)
         {
             Exempts.Add((impact, steps));
+            Log.Add(steps > 0 ? "exempt" : "exempt end");
             return null;
         }
 
         public Task<bool?> Load(WorldPosition center, double radius, TimeSpan timeout)
         {
             Loads.Add((center, radius));
+            Log.Add("load");
             return Task.FromResult(Loaded);
         }
 
         public string? Keep(WorldPosition center, double radius)
         {
             Kept.Add((center, radius));
+            Log.Add("keep");
             return null;
         }
 
@@ -109,7 +115,11 @@ public sealed class ExplosionTests
             return was;
         }
 
-        Task<TerrainAnswer?> IExplosionWorld.Answer(EntityId impact, TimeSpan timeout) => Task.FromResult(Answer);
+        Task<TerrainAnswer?> IExplosionWorld.Answer(EntityId impact, TimeSpan timeout)
+        {
+            Log.Add("answer");
+            return Task.FromResult(Answer);
+        }
     }
 
     private static readonly WorldPosition At = new(100, 50, -20);
@@ -272,6 +282,15 @@ public sealed class ExplosionTests
         Assert.Equal(20, BitConverter.ToInt32(b, 48));
         Assert.Equal(d with { Stone = 8 }, DamageSetup.From(b));
         Assert.Equal(150, BitConverter.ToInt32(ExplosionSpec.DefaultDamage.ToBytes(), 48));
+        // no number, or past the game's range: 0, or held to the sint32's range (never a wrapped negative)
+        Assert.Equal(0, BitConverter.ToInt32(new DamageSetup { Explosion = float.NaN }.ToBytes(), 48));
+        Assert.Equal(int.MaxValue, BitConverter.ToInt32(new DamageSetup { Explosion = 1e12f }.ToBytes(), 48));
+        Assert.Equal(3, BitConverter.ToInt32(new DamageSetup { Wood = 2.5f }.ToBytes(), 36));  // half away from zero
+        // what the game wrote reads back as its numbers (ImpactDamageEvent.Damage, DamageCall.Damage, GetDamage)
+        var game = new byte[52];
+        BitConverter.TryWriteBytes(game.AsSpan(48), 1500);
+        BitConverter.TryWriteBytes(game.AsSpan(0), 12.5f);
+        Assert.Equal(new DamageSetup { Cut = 12.5f, Explosion = 1500 }, DamageSetup.From(game));
     }
 
     // ------------------------------------------------------------------------------------ validation ----------------
@@ -289,6 +308,59 @@ public sealed class ExplosionTests
         Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { NoiseRange = -1 }));
         Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Look = (ExplosionLook)99 }));
         Assert.Throws<ArgumentNullException>(() => ExplosionCore.Validate(null!));
+        // a crater with no damage at all can never dig: a default strength is a mistake, said at the call
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Terrain = new TerrainBlast(2f, default) }));
+        ExplosionCore.Validate(new ExplosionSpec { Terrain = new TerrainBlast(2f, TerrainStrength.SoftOnly) });
+    }
+
+    [Fact]
+    public void TerrainDamageWithNoDamageIsRefusedForRemoveOnly()
+    {
+        Explosions.WorldOverride = _w;
+        try
+        {
+            Assert.Throws<ArgumentException>(() => { _ = Explosions.Damage(At, 2f, default, null); });
+            Assert.Throws<ArgumentException>(() => { _ = Explosions.Damage(At, 2f, default, new TerrainDamageOptions { Edit = TerrainEdit.Remove }); });
+            // paint and flatten may carry no damage
+            Assert.True(Explosions.Damage(At, 2f, default, new TerrainDamageOptions { Edit = TerrainEdit.Flatten }).IsCompleted);
+            Assert.True(Explosions.Damage(At, 2f, default, new TerrainDamageOptions { Edit = TerrainEdit.DecayAdd }).IsCompleted);
+        }
+        finally
+        {
+            Explosions.WorldOverride = null;
+        }
+    }
+
+    [Fact]
+    public async Task ACraterAsksTheZonesThenLoadsTheGroundBeforeItsImpact()
+    {
+        // never a blast into ground that is not there yet, never a load for a blast a zone refuses
+        var r = await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions { Keep = true });
+        Assert.True(r.Ran);
+        Assert.Equal(["zones", "load", "impact", "keep", "answer"], _w.Log);
+        _w.Log.Clear();
+        await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions { RespectKilnZones = false });
+        Assert.Equal(["load", "impact", "exempt", "answer", "exempt end"], _w.Log);
+        // an unseen answer: the exemption is left to run out by itself (the impact may still call)
+        _w.Log.Clear();
+        _w.Answer = null;
+        await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions { RespectKilnZones = false });
+        Assert.Equal(["load", "impact", "exempt", "answer"], _w.Log);
+    }
+
+    [Fact]
+    public async Task OneModsFullQueueNeverHoldsUpAnothersCraters()
+    {
+        _w.Answer = null;
+        var core = Core();
+        var flood = new List<Task<TerrainDamageResult>>();
+        for (var i = 0; i < Explosions.TerrainBlastsPerTick + Explosions.QueueLimit + 1; i++)
+            flood.Add(core.Damage("greedy", At, 1f, TerrainStrength.Tnt, new TerrainDamageOptions()));
+        Assert.Equal(TerrainRefusal.Budget, Assert.Single(flood, t => t.IsCompleted && !t.Result.Ran).Result.Refusal);
+        // the other mod's blast starts in this very step
+        var other = core.Damage("polite", At, 1f, TerrainStrength.Tnt, new TerrainDamageOptions());
+        Assert.True(other.IsCompleted);
+        Assert.True((await other).Ran);
     }
 
     [Fact]
@@ -471,7 +543,8 @@ public sealed class ExplosionTests
         var through = await Core().Damage("mod", At, 3f, TerrainStrength.Tnt, new TerrainDamageOptions { RespectKilnZones = false });
         Assert.True(through.Ran);
         Assert.Single(_w.ZoneAsks);
-        Assert.Equal((through.Impact, ExplosionCore.ExemptSteps), Assert.Single(_w.Exempts));
+        // the exemption ends with the game's answer (the impact's one call is done; its entity id may be reused)
+        Assert.Equal([(through.Impact, ExplosionCore.ExemptSteps), (through.Impact, 0)], _w.Exempts);
         // no kiln.gameplay: no zones to ask
         _w.ZonesOn = false;
         Assert.True((await Core().Damage("mod", At, 3f, TerrainStrength.Tnt, new TerrainDamageOptions())).Ran);
@@ -491,6 +564,21 @@ public sealed class ExplosionTests
         Assert.Equal(refusal, r.Refusal);
         Assert.True(r.Confirmed);
         Assert.False(string.IsNullOrEmpty(r.Reason));
+    }
+
+    [Fact]
+    public async Task TheReasonSaysWhetherTheGameChangedAnything()
+    {
+        // the answer's value byte: 1 when the kernel changed cells (every crater that dug in the lab), 0 when it did not
+        // (a Flatten that found nothing to level)
+        _w.Answer = new TerrainAnswer(0, 1);
+        var done = await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions());
+        Assert.StartsWith("Remove done at", done.Reason);
+        _w.Answer = new TerrainAnswer(0, 0);
+        var nothing = await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions { Edit = TerrainEdit.Flatten });
+        Assert.True(nothing.Ran);
+        Assert.True(nothing.Confirmed);
+        Assert.Contains("changed nothing", nothing.Reason);
     }
 
     [Fact]

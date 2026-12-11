@@ -68,6 +68,9 @@ struct Layout {
     int64_t arg_offset = -1, arg_base = -1, arg_stride = 24;
     // the terraforming call's owner (sigdb gameplay.terraform_owner, since 0.2.0-dev.32.37; terra_owner.h)
     int64_t terra_ctx_iter = -1, terra_iter_hier = -1, terra_hier_root = -1, terra_hier_perm = -1;
+    // keen::TerraformingType's Add / Flatten / FlattenHorizontal (kiln.types, at on_ready; -1 not resolved): which range
+    // argument a terraforming call's zone check uses (terra_owner.h)
+    int64_t terra_kind_add = -1, terra_kind_flatten = -1, terra_kind_flatten_h = -1;
     int64_t tp_applied = 72, tp_find_ground = 73, tp_target_entity = 56;
     // discard actions (PlayerInput / ServerConsumedPlayerInput, captured in inventory_actions)
     int64_t pi_item_version = -1, pi_item_type = -1, pi_item_slot = -1, scpi_item = -1;
@@ -220,6 +223,7 @@ uint32_t hooks_spawn_replace_clear(KilnOwner owner);
 // it). Tick thread. UNAVAILABLE without gameplay.terraform_owner, BUFFER_TOO_SMALL past 256 at once.
 KilnResult hooks_terraform_exempt(KilnOwner owner, KilnEntity entity, uint32_t steps);
 uint32_t hooks_terraform_exempt_clear(KilnOwner owner);
+void hooks_terraform_exempt_reset();  // the server world goes: its entity ids mean nothing in the next one
 void hooks_set_impact_entity_for_test(uint32_t (*fn)(uintptr_t accessor));
 
 // ---- every entity created / destroyed (entities.cpp) ----

@@ -109,7 +109,7 @@ public sealed class ImpactNativesTaskTests
     public void TheReaderFindsTheAttributesWithoutLoadingTheAssembly()
     {
         var entries = KilnImpactNatives.Read(Assembly);
-        Assert.Equal(["GenMaybe", "GenOnHit", "GenThrows", "GenTimeAlias", "GenTimeThrow", "GenWrites"], entries.Select(e => e.Name).Order());
+        Assert.Equal(["GenDamage", "GenMaybe", "GenOnHit", "GenThrows", "GenTimeAlias", "GenTimeThrow", "GenWrites"], entries.Select(e => e.Name).Order());
         Assert.StartsWith("[{\"name\":\"scale\"", entries.Single(e => e.Name == "GenMaybe").Args);
     }
 }

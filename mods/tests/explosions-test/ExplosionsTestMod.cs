@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Lab only (0.2.0-dev.32.37). Once a lab bot is in the world (mods/tests/explosions-test/run.sh sends one), this mod
 // works on open ground 30 to 60 m from it and prints "explosions-test: PASS|FAIL|INFO ..." and "explosions-test: done":
-//  - Terrain.Damage digs (the ground's matter in the sphere drops, the game's answer seen);
+//  - Terrain.Damage digs (the ground's matter in the sphere drops, the game's answer seen); its Flatten,
+//    FlattenHorizontal, OvergrowthAdd and DecayAdd kinds run and are answered, and the result says whether the game
+//    changed the ground;
 //  - Explosions.Explode at a point plays the vanilla carrier, damages two Vukahs (the dummies), digs its crater, and the
 //    Vukah at the centre and the one near the edge take the same damage (no falloff);
 //  - an exact blast hits a Vukah outside the nearest carrier's radius, which that carrier misses;
@@ -9,7 +11,8 @@
 //    Gameplay.Protect zone that denies terraforming are refused (the bug fixed in 32.37), the same blast outside digs, a
 //    crater whose sphere only reaches into the zone is refused (the sphere check), Terrain.Damage is refused before it
 //    spawns (KilnZone) and digs with RespectKilnZones false, a player-owned crater impact is refused for that player
-//    (BuildEvent DeniedByZone) and allowed by a zone that allows admins, where an unowned one is still refused.
+//    (BuildEvent DeniedByZone) and allowed by a zone that allows admins, where an unowned one is still refused; a crater
+//    made for the bot that dug is no BuildEvent (only a player's own tools are, as before 32.37).
 using System.Diagnostics;
 using Kiln;
 
@@ -86,6 +89,7 @@ public sealed class ExplosionsTestMod : Mod
             Info($"sites: {string.Join(", ", sites)}");
             if (sites.Count < 5) { Check(false, $"open ground for the tests: {sites.Count} of 5 sites found"); return; }
             await TestTerrainDamage(sites[0]);
+            await TestFlatten(sites[0]);
             await TestExplode(sites[1], bot);
             await TestExact(sites[2]);
             await TestZones(sites[3], sites[4], bot);
@@ -176,6 +180,39 @@ public sealed class ExplosionsTestMod : Mod
         Info($"Terrain.Damage at {s}: {r}; matter {before} -> {after}");
         Check(r.Ran && r.Confirmed && r.Refusal == TerrainRefusal.None, $"Terrain.Damage ran and the game answered ok ({r.Reason})");
         Check(before > 0 && after >= 0 && before - after > 255 * 20, $"Terrain.Damage dug: the sphere's matter dropped {before} -> {after}");
+    }
+
+    // Kinds other than Remove (0.2.0-dev.32.37 review), on untouched open ground next to the crater, the centre 1 m under
+    // the surface. Lab 12-11: Flatten and FlattenHorizontal through Base_Terraform_Explosion ran, were answered ok and
+    // changed nothing (the answer's value 0), at the surface's height over a crater too; the paint kinds are reported as
+    // the game answered. Checked: each runs and is answered, and the result says honestly whether the game changed the
+    // ground (its value byte) where the cells show it.
+    private async Task TestFlatten(WorldPosition s)
+    {
+        var dx = 7.0;
+        foreach (var edit in new[] { TerrainEdit.Flatten, TerrainEdit.FlattenHorizontal, TerrainEdit.OvergrowthAdd, TerrainEdit.DecayAdd })
+        {
+            var g = await Ground(s.X + dx, s.Z, s.Y);
+            dx += 6;
+            var at = g with { Y = g.Y - 1.0 };
+            var before = Cells(at, 2.5);
+            var r = await Terrain.Damage(at, 2.5f, TerrainStrength.Tnt, new TerrainDamageOptions { Edit = edit });
+            await Steps(15);
+            var after = Cells(at, 2.5);
+            var changed = before.Length == after.Length ? before.Zip(after).Count(c => c.First != c.Second) : -1;
+            Info($"Terrain.Damage {edit} at {at}: {r}; {changed} of {before.Length} cells changed");
+            Check(r.Ran && r.Confirmed && r.Refusal == TerrainRefusal.None, $"Terrain.Damage {edit} ran and the game answered ok ({r.Reason})");
+            if (edit is TerrainEdit.Flatten or TerrainEdit.FlattenHorizontal)
+                Check(changed > 0 == r.Reason.Contains(" done at "),
+                    $"Terrain.Damage {edit}'s result matches the ground: {changed} cells changed, '{r.Reason}'");
+        }
+    }
+
+    // The (fill, material) of the cells in the box around c, in order; empty when they cannot be read.
+    private static (byte Fill, int Material)[] Cells(WorldPosition c, double r)
+    {
+        var box = Build.BoxAround(c, r, r, r);
+        return Build.TryRead(box, out var cells) ? cells.Select(x => ((byte)x.Fill, (int)x.Material)).ToArray() : [];
     }
 
     private async Task<EntityId> Vukah(WorldPosition at)
@@ -370,6 +407,8 @@ public sealed class ExplosionsTestMod : Mod
         Check(owned.Ran && owned.Confirmed && b5 - a5 > 255 * 5, $"the admin bot's Terrain.Damage in that zone dug: matter {b5} -> {a5}");
         BuildEvent[] done;
         lock (_builds) done = _builds.Where(e => e.Player == bot && e.Outcome == BuildOutcome.Done).ToArray();
-        Info($"BuildEvent Terraform Done for the bot: {done.Length}");
+        // no zone, no change: a crater made for a player (no root argument) that dug is no BuildEvent, as before 32.37;
+        // only the player's own tools are (the bot used none)
+        Check(done.Length == 0, $"the bot's craters that dug are no BuildEvent Terraform Done ({done.Length} event(s))");
     }
 }

@@ -51,7 +51,7 @@ public static class Explosions
     /// result.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="spec"/> is null.</exception>
     /// <exception cref="ArgumentException">A value of the spec is out of range (the radius past
-    /// <see cref="MaxRadius"/>, a negative noise range or debuff time, a crater strength below 0).</exception>
+    /// <see cref="MaxRadius"/>, a negative noise range or debuff time, a crater strength below 0 or all 0).</exception>
     /// <exception cref="KilnUnavailableException"><c>kiln.abilities</c> is off.</exception>
     /// <exception cref="InvalidOperationException">Not called from mod code on the tick thread.</exception>
     /// <example><code>
@@ -99,6 +99,7 @@ public static class Explosions
             throw new ArgumentException($"the position {center} is not a number", nameof(center));
         if (!Enum.IsDefined(o.Edit)) throw new ArgumentException($"Edit {(int)o.Edit} is not a TerrainEdit", nameof(options));
         if (o.LoadTimeout <= TimeSpan.Zero) throw new ArgumentException("LoadTimeout must be positive", nameof(options));
+        ExplosionCore.ValidateEdit(o.Edit, strength);
         if (WorldOverride is null) RequireService("Terrain.Damage");
         return Core.Damage(ExplosionWorld.Lane(), center, radius, strength, o);
     }
