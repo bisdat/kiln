@@ -7,6 +7,25 @@ enum: Melee, Bow, Tool, Staff `upcoming`, Wand `upcoming`
 
 ## AnyThreadAttribute — Safe to call from any thread.
 
+## AttributeFormat `upcoming` — What an attribute's number means, and so how it shows (`AttributeFormats.Display`, the way the game's Attributes screen shows it).
+enum: Number, Points, Share, Multiplier, Percent, Susceptibility, Milliseconds, Seconds, MetersPerSecond
+
+## AttributeFormats `upcoming` — Values as the game's Attributes screen shows them.
+- `static Display(AttributeFormat format, double value) -> string` — `value` in `format`: "120", "+10%", "+25%", "5%", "20%", "0.5 s", "4:00 min", "8 m/s".
+
+## AttributeId `upcoming` — One of the game's attributes, or a mod's own (`Attributes.Define`): its id, FNV-1a-32 of the attribute's 16 GUID bytes (the number the game's attribute natives work...
+- `AttributeId()`
+- `AttributeId(uint Value)`
+- `DisplayName { get; } -> string` — The name players see, never null or empty: a mod attribute's display name, else "Attribute 1a2b3c4d"; "No attribute"...
+- `DisplayNameSource { get; } -> DisplayNameSource` — Where `AttributeId.DisplayName` comes from.
+- `static implicit operator AttributeId(Guid attribute) -> AttributeId` — An attribute's GUID, hashed as the game hashes it (`AttributeId.Of`).
+- `static implicit operator AttributeId(uint id) -> AttributeId` — An attribute id.
+- `static implicit operator uint(AttributeId id) -> uint` — The id, for every API that takes a `uint` attribute id.
+- `IsNone { get; } -> bool` — True for `AttributeId.None`.
+- `static readonly None -> AttributeId` — No attribute (0).
+- `static Of(Guid attribute) -> AttributeId` — The id the game gives the attribute with this GUID: FNV-1a-32 of its 16 bytes.
+- `Value { get; init; } -> uint` — The id; 0 is none.
+
 ## BootContext `0.2.3` — What `Mod.OnBoot` gets: the mod's boot-author frame.
 - `GameData { get; } -> IReadOnlyGameData` — The offline view of the game's data.
 - `Generation { get; } -> ulong` — The process's boot generation.
@@ -531,12 +550,3 @@ enum: None, Bool, U8, S8, U16, S16, U32, S32, U64, S64, F32, F64, Enum, Bitmask8
 - `ValuesOf(ref TSelf self) -> Span<TValue>` — The value slots of `self`, over its own memory.
 
 ## `IGameComponent<TSelf>` `0.2.2` — A generated struct that is an ECS component of the game (the dump's component list).
-
-## `IGameEvent<TSelf>` `0.2.2` — A generated struct that is an ECS event of the game (the dump's event list).
-
-## `IGameStruct<TSelf>` `0.2.2` — A struct generated from the game's reflection table (every nested type of `Kiln.Ecs` that is a struct).
-- `Hash { get; } -> uint` — The engine's type hash: FNV-1a-32 of `IGameStruct.QualifiedName`.
-- `Layout { get; } -> ulong` — The layout hash: FNV-1a-64 over the type's canonical layout text, which covers every type inside it...
-- `Name { get; } -> string` — The game's short name (for an ECS component, the name kiln.world uses).
-- `QualifiedName { get; } -> string` — The game's qualified name, such as `keen::ecs::Health`.
-- `Size { get; } -> int` — The size in bytes, the engine's and the C# struct's.

@@ -442,6 +442,7 @@ enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 - `static readonly MaxStamina -> Stat` — Maximum stamina, in whole points.
 - `static readonly MeleeDamage -> Stat` — Melee damage, as a share: 0.1 is 10% more.
 - `static readonly MoveSpeed -> Stat` — Movement speed, as a share: 0.1 is 10% more, -0.5 is half.
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> Stat` `upcoming` — A mod's own attribute as a stat (`Attributes.Define`): a perk, a status, a talent, an affix or a skill node that...
 - `static readonly Parry -> Stat` — Parry, as a share: 0.1 is 10% more.
 - `static readonly PhysicalArmor -> Stat` — Physical armour, in whole points.
 - `static readonly RangedDamage -> Stat` — Ranged damage, as a share: 0.1 is 10% more.

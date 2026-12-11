@@ -76,7 +76,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_abilities.h `KilnAbilitiesApi.buff_apply_item` @320 `0.2.47` — Appended item-aware buff request.
 
 ## services/kiln_action_speed.h — service `kiln.combat.speed`
-### KilnActionSpeedApi — 72 bytes
+### KilnActionSpeedApi — 80 bytes
 - kiln_action_speed.h `KilnActionSpeedApi.set_rates` @8 `0.2.28` — Replaces the whole table: defaults (KILN_ACTION_KINDS rates for every player) and 'count' per-player sets...
 - kiln_action_speed.h `KilnActionSpeedApi.status` @16 `0.2.28`
 - kiln_action_speed.h `KilnActionSpeedApi.item_kinds` @24 `0.2.28` — The classified items of this process (kiln.items' catalog; KILN_ERR_UNAVAILABLE until it is read, as on a...
@@ -85,6 +85,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_action_speed.h `KilnActionSpeedApi.weapon_classes` @48 `0.2.37` — The game's weapon classes known here (read from the game's data, or a guest's from the server): *count =...
 - kiln_action_speed.h `KilnActionSpeedApi.set_weapon_classes` @56 `0.2.37` — A guest: the server's classes (count \<= KILN_ACTION_CLASSES; ids 1..32, each once).
 - kiln_action_speed.h `KilnActionSpeedApi.combo_speed` @64 `0.2.37` — How much skill nodes shorten an item's light-attack combo in the game's own data (kiln#172: the game's...
+- kiln_action_speed.h `KilnActionSpeedApi.set_rates_n` @72 `upcoming` — set_rates for 'kinds' kinds (KILN_ACTION_KINDS \<= kinds \<= the status' 'kinds'; more is...
 
 ## services/kiln_assets.h — service `kiln.assets`
 ### KilnAssetsApi — 296 bytes
@@ -325,11 +326,28 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat_hostility.h `KilnCombatHostilityApi.census` @56 `0.2.30` — Census of the wrapped natives' callers (labs, docs/re/admin-protect.md 1.2): on = 1 starts it (clears the...
 - kiln_combat_hostility.h `KilnCombatHostilityApi.census_rows` @64 `0.2.30` — Copies up to 'capacity' rows; *out_count = how many there are (BUFFER_TOO_SMALL when more than capacity).
 
+## services/kiln_combat_modattr.h — service `kiln.combat.modattr`
+### KilnCombatModAttrApi — 80 bytes
+- kiln_combat_modattr.h `KilnCombatModAttrApi.define` @8 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.get` @16 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.slots` @24 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.change` @32 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.set_effective` @40 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.changes` @48 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.entities` @56 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.clear` @64 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.status` @72 `upcoming` — any thread.
+
+## services/kiln_combat_release.h — service `kiln.combat.release`
+### KilnCombatReleaseApi — 24 bytes
+- kiln_combat_release.h `KilnCombatReleaseApi.set_dispatcher` @8 `upcoming` — Sets the one dispatcher (fn NULL: none; events keep the game's count from the next one on).
+- kiln_combat_release.h `KilnCombatReleaseApi.status` @16 `upcoming` — What the service is doing now: whether it is available and installed, its counters and why not.
+
 ## services/kiln_combat_resources.h — service `kiln.combat.resources`
-### KilnCombatResourcesApi
-- kiln_combat_resources.h `KilnCombatResourcesApi.set_cost_dispatcher` `upcoming` — Sets the one cost dispatcher (fn NULL: none).
-- kiln_combat_resources.h `KilnCombatResourcesApi.set_regen_dispatcher` `upcoming` — The same for regeneration (combat.regen_rate).
-- kiln_combat_resources.h `KilnCombatResourcesApi.status` `upcoming` — Any thread.
+### KilnCombatResourcesApi — 32 bytes
+- kiln_combat_resources.h `KilnCombatResourcesApi.set_cost_dispatcher` @8 `upcoming` — Sets the one cost dispatcher (fn NULL: none).
+- kiln_combat_resources.h `KilnCombatResourcesApi.set_regen_dispatcher` @16 `upcoming` — The same for regeneration (combat.regen_rate).
+- kiln_combat_resources.h `KilnCombatResourcesApi.status` @24 `upcoming` — Any thread.
 
 ## services/kiln_combat_shelter.h — service `kiln.combat.shelter`
 ### KilnCombatShelterApi — 56 bytes
@@ -521,12 +539,3 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.attribute_evaluate` @128 `0.2.12`
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.error_copy` @136 `0.2.12` — since sfi -- pure immutable error transport, never IO/codec replay.
 - kiln_eml_archive.h `KilnEmlArchiveApiV1.error_release` @144 `0.2.12`
-
-## services/kiln_eml_startup.h
-### KilnEmlStartupApiV1 — 56 bytes
-- kiln_eml_startup.h `KilnEmlStartupApiV1.attach` @8 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_wait` @16 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.witness_recheck` @24 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.native_terminal` @32 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.outcome` @40 `0.2.12`
-- kiln_eml_startup.h `KilnEmlStartupApiV1.published_identity` @48 `0.2.12`
