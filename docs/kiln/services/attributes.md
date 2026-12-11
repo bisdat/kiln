@@ -581,4 +581,7 @@ reach mod attributes; code reads and writes work either way.
   hand, a gear block's sword 4, 60 swaps leave exactly 5 or 0; the game's shield adds 1 with the sword and is left out with a
   two-handed greataxe in hand (the game's own rule); the game's chest Echo 10% and Focus Base 2 only while worn; 100 rounds of
   wearing, holding and taking off end bit for bit where they began; the mods' unloads take their bonuses back with the gear
-  still worn. Not seen: the tooltip line and the panel on a client (no client in a lab).
+  still worn. The review's run (`mods/tests/modattr-equip-pack`, a data pack naming the bonuses `configs.<mod>:<name>`, composed
+  before the attribute's mod defined it): the game's bow with its flint arrows gives 1 + 20, the staff with its fire bolt spell
+  2 + 30 (and Echo 0.3), the sword or an empty hand none of the ammunition, the bow without arrows 1; bonuses read back as
+  written (0.1, 0.3); 41 checks. Not seen: the tooltip line and the panel on a client (no client in a lab).
