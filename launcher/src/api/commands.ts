@@ -2892,8 +2892,8 @@ export const configClearOrphans = (target: ConfigTarget, files: string[]) => cal
 /** "Use my settings" (server-locked settings, 0.2.0-dev.32.37): one config's values file and its schema snapshot from one
  *  config folder to another (a profile's to a local server's), each written atomically; answers with the copy as
  *  `config_read` gives it. `conflict` when the destination already has the values file and `overwrite` is false (nothing is
- *  written); `not_found` when `from` has neither the file nor its snapshot; `invalid_argument` for a bad name or the same
- *  folder twice. */
+ *  written); `not_found` when `from` has neither the file nor its snapshot; `invalid_argument` for anything but a profile's
+ *  config to a server, or a name that is not one `<config id>.json` of the folder. */
 export const configCopy = (from: ConfigTarget, to: ConfigTarget, file: string, overwrite = false) =>
   call<ConfigDocument>("config_copy", { from, to, file, overwrite });
 /** Kiln's own `<game>/kiln/kiln.json` (policy, log level, plugins, native policy, mods fault settings); the schema is

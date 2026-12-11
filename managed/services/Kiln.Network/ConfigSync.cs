@@ -118,6 +118,11 @@ public static class ConfigSync
     internal const int MaxConfigs = 512;
     /// <summary>What a LOCKS part keeps free of the channel's message limit (header, framing).</summary>
     internal const int PartMargin = 1024;
+    /// <summary>The most parts one lock state has (a server leaves out what does not fit; a client refuses more).</summary>
+    internal const int MaxParts = 64;
+    /// <summary>The most characters of values one lock state holds, all parts together (16 Mi: 64 parts of the default
+    /// 256 KiB message limit). A server leaves out what does not fit; a client refuses more and keeps the player's values.</summary>
+    internal const long MaxStateChars = 16L << 20;
 
     internal sealed record Item(string Id, string ModId, ConfigKind Kind, string Values);
 
@@ -177,18 +182,22 @@ public static class ConfigSync
     }
 
     /// <summary>The parts of a lock state: each under <paramref name="budget"/> bytes and <see cref="MaxConfigs"/> configs,
-    /// in the items' order. A config that alone is over the budget (or over the 1 MiB a client reads of one config) is left
-    /// out and named in <paramref name="skipped"/>. No items: one empty part (a state with nothing locked).</summary>
+    /// in the items' order, at most <see cref="MaxParts"/> parts and <see cref="MaxStateChars"/> characters of values in all
+    /// (what a client takes). A config that alone is over the budget (or over the 1 MiB a client reads of one config), or
+    /// that no longer fits in the state, is left out and named in <paramref name="skipped"/>. No items: one empty part (a
+    /// state with nothing locked).</summary>
     internal static List<Locks> Split(uint stateId, IReadOnlyList<Item> items, int budget, out List<string> skipped)
     {
         const int header = 2 + 4 + 2 + 2 + 3;
         skipped = [];
         var groups = new List<List<Item>> { new() };
         var size = header;
+        long chars = 0;
         foreach (var i in items)
         {
             var n = Locks.Size(i);
-            if (n + header > budget || System.Text.Encoding.UTF8.GetByteCount(i.Values) > 1 << 20 || i.Id.Length > 256 || i.ModId.Length > 256)
+            if (n + header > budget || System.Text.Encoding.UTF8.GetByteCount(i.Values) > 1 << 20 || i.Id.Length > 256 || i.ModId.Length > 256 ||
+                chars + i.Values.Length > MaxStateChars)
             {
                 skipped.Add(i.Id);
                 continue;
@@ -196,14 +205,20 @@ public static class ConfigSync
             var cur = groups[^1];
             if (cur.Count > 0 && (size + n > budget || cur.Count >= MaxConfigs))
             {
+                if (groups.Count >= MaxParts)
+                {
+                    skipped.Add(i.Id);
+                    continue;
+                }
                 groups.Add(cur = new List<Item>());
                 size = header;
             }
             cur.Add(i);
             size += n;
+            chars += i.Values.Length;
         }
-        var parts = (ushort)Math.Min(groups.Count, ushort.MaxValue);
-        return [.. groups.Take(parts).Select((g, k) => new Locks(Format, stateId, (ushort)k, parts, g))];
+        var parts = (ushort)groups.Count;
+        return [.. groups.Select((g, k) => new Locks(Format, stateId, (ushort)k, parts, g))];
     }
 
     internal sealed record Ack(uint StateId, int Applied, int Errors, string Detail)
@@ -232,6 +247,7 @@ public static class ConfigSync
     private static Dictionary<string, JsonElement>? _lockedValues;
     private static uint _lockedId;
     private static readonly Dictionary<ushort, Locks> LockParts = new();
+    private static bool _refusedWarned;  // one warning per session for a server's lock state that does not fit
     private static readonly ConditionalWeakTable<ConfigFile, StrongBox<uint>> AppliedTo = new();
     private static volatile bool _clientDirty, _leavePending;
 
@@ -506,24 +522,17 @@ public static class ConfigSync
             }
             else
             {
-                if (LockParts.Count > 0 && LockParts.Values.First().StateId != m.StateId) LockParts.Clear();
-                LockParts[m.Part] = m;
-                if (LockParts.Count < m.Parts) return;
-                done = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-                foreach (var part in LockParts.Values.OrderBy(x => x.Part))
-                    foreach (var i in part.Items)
+                done = Assemble(LockParts, m, out var refused);
+                if (refused is not null)
+                {
+                    if (!_refusedWarned)
                     {
-                        try
-                        {
-                            using var doc = JsonDocument.Parse(i.Values);
-                            done[i.Id] = doc.RootElement.Clone();
-                        }
-                        catch (JsonException e)
-                        {
-                            Log(LogLevel.Warn, $"locked settings: config {i.Id} from the server is not JSON: {e.Message}");
-                        }
+                        _refusedWarned = true;
+                        Log(LogLevel.Warn, $"locked settings from the server refused: {refused} (the parts received are dropped; the last whole state, if any, stays)");
                     }
-                LockParts.Clear();
+                    return;
+                }
+                if (done is null) return;  // more parts to come
                 _lockedValues = done;
                 _lockedId = m.StateId;
             }
@@ -533,6 +542,54 @@ public static class ConfigSync
             : $"locked settings {m.StateId:x8} from the server: {done.Count} config(s) ({string.Join(", ", done.Keys)})");
         _clientDirty = true;
         if (Game.IsTickThread) ApplyClient();
+    }
+
+    /// <summary>Client: takes one LOCKS part into <paramref name="parts"/> (the parts of the state being received) and answers
+    /// the whole state once its last part is in (null while parts are missing). A part that does not fit (its number not
+    /// below its count, more than <see cref="MaxParts"/> parts, or the parts together over <see cref="MaxStateChars"/>
+    /// characters of values) clears what was received and is named in <paramref name="refused"/>: a server, however broken
+    /// or hostile, holds at most one state's worth of memory on a client. A part of another state (or the same state id
+    /// with another count) starts over. A config whose values are not JSON is left out (logged).</summary>
+    internal static Dictionary<string, JsonElement>? Assemble(Dictionary<ushort, Locks> parts, Locks m, out string? refused)
+    {
+        refused = null;
+        if (m.Parts > MaxParts || m.Part >= m.Parts)
+        {
+            parts.Clear();
+            refused = $"part {m.Part} of {m.Parts} (at most {MaxParts} parts)";
+            return null;
+        }
+        if (parts.Count > 0 && parts.Values.First() is { } first && (first.StateId != m.StateId || first.Parts != m.Parts)) parts.Clear();
+        parts[m.Part] = m;
+        long chars = 0;
+        foreach (var p in parts.Values)
+            foreach (var i in p.Items)
+                chars += i.Values.Length;
+        if (chars > MaxStateChars)
+        {
+            parts.Clear();
+            refused = $"over {MaxStateChars} characters of values";
+            return null;
+        }
+        if (parts.Count < m.Parts) return null;
+        var done = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in parts.Values.OrderBy(x => x.Part))
+            foreach (var i in part.Items)
+            {
+                if (ConfigLocks.IsNever(i.Id)) continue;  // Kiln's sync switches and the lock file are never the server's
+                try
+                {
+                    using var doc = JsonDocument.Parse(i.Values);
+                    if (doc.RootElement.ValueKind != JsonValueKind.Object) continue;
+                    done[i.Id] = doc.RootElement.Clone();
+                }
+                catch (JsonException e)
+                {
+                    Log(LogLevel.Warn, $"locked settings: config {i.Id} from the server is not JSON: {e.Message}");
+                }
+            }
+        parts.Clear();
+        return done;
     }
 
     /// <summary>The server's values for <paramref name="file"/> now: its locked settings when the server sent them (all
@@ -623,6 +680,7 @@ public static class ConfigSync
             _lockedValues = null;
             _lockedId = 0;
             LockParts.Clear();
+            _refusedWarned = false;
         }
         _clientDirty = false;
         if (Game.IsTickThread) Leave();

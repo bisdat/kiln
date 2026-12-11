@@ -2291,7 +2291,8 @@ const handlers: Record<string, Handler> = {
   // kiln_manage::config::copy: the values file and its schema snapshot into another target's folder ("Use my settings")
   config_copy: (a) => {
     const from = a.from as ConfigTarget, to = a.to as ConfigTarget, file = S(a.file);
-    if (targetKey(from) === targetKey(to)) reject("invalid_argument", "A config is copied to another place, not onto itself.");
+    if (!("profile" in from) || !("server" in to)) reject("invalid_argument", "A config is copied from a profile to a server only.");
+    if (!/^[a-z0-9_-][a-z0-9_.-]{0,63}\.json$/.test(file)) reject("invalid_argument", `'${file}' is not a Kiln config file of the config folder.`);
     const src = configFolder(from).get(file) ?? reject("not_found", `No config ${file}.`);
     const dest = configFolder(to);
     if (dest.get(file)?.modified && !a.overwrite) reject("conflict", `${file} is already there: it stays as it is.`);

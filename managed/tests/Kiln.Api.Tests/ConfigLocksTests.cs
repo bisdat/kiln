@@ -261,6 +261,32 @@ public sealed class ConfigLocksTests : KilnTest
     }
 
     [Fact]
+    public void A_file_edited_or_deleted_while_connected_keeps_the_players_own_values()
+    {
+        var cfg = As(NewMod("m"), () => Config.Register<LockClientConfig>(ConfigKind.Client));
+        Assert.True(cfg.TrySet("radius", 22, out _));
+        using (var locked = JsonDocument.Parse("""{"radius": 44}"""))
+            cfg.ApplyServerValues(locked.RootElement, all: true);
+
+        // the player edits their own file while connected: the server's value keeps running, theirs is kept for later
+        File.WriteAllText(cfg.FilePath, File.ReadAllText(cfg.FilePath).Replace("22", "25"));
+        cfg.Reload();
+        Assert.Equal(44f, cfg.Value.Radius);
+        Assert.Equal(25f, cfg.Entries.First(e => e.Path == "radius").FileValue);
+
+        // the file disappears while connected: written again with the player's own value, never the server's
+        File.Delete(cfg.FilePath);
+        cfg.Reload();
+        Assert.True(File.Exists(cfg.FilePath));
+        Assert.DoesNotContain("44", File.ReadAllText(cfg.FilePath));
+        Assert.Contains("25", File.ReadAllText(cfg.FilePath));
+        Assert.Equal(44f, cfg.Value.Radius);
+
+        cfg.ClearServerValues();
+        Assert.Equal(25f, cfg.Value.Radius);
+    }
+
+    [Fact]
     public void Values_another_mod_version_refuses_keep_the_players_own_and_unknown_entries_are_ignored()
     {
         var cfg = As(NewMod("m"), () => Config.Register<LockClientConfig>(ConfigKind.Client));

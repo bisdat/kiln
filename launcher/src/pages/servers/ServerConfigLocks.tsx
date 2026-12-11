@@ -15,6 +15,8 @@ import { useOwnSettings } from "./ownSettings";
 
 interface Model {
   rules: LockRules;
+  /** The server's mods (lower-case id -> name). */
+  names: Map<string, string>;
   snapshots: OfflineSnapshot[];
   /** Why the rules could not be read (a lock file with a syntax error); the rules are then none. */
   error: string | null;
@@ -27,13 +29,13 @@ async function readModel(target: ConfigTarget, id: string): Promise<Model> {
     api.serverMods(id).catch(() => []),
     api.configRead(target, LOCK_FILE).catch((e: unknown) => ((e as { code?: string })?.code === "not_found" ? null : Promise.reject(e))),
   ]);
-  const names = new Map(mods.filter((m) => m.name).map((m) => [m.id.toLowerCase(), m.name as string] as const));
+  const names = new Map(mods.map((m) => [m.id.toLowerCase(), m.name || m.id] as const));
   const read = await Promise.all(list.filter((f) => f.kind === "kiln" && f.hasSchema).map(async (f): Promise<OfflineSnapshot | null> => {
     const doc = await api.configRead(target, f.file).catch(() => null);
     return doc?.schema ? { schema: doc.schema, hasFile: f.modified !== null, modName: names.get(doc.schema.mod.toLowerCase()) ?? null } : null;
   }));
   const syntax = lock && lock.values == null ? lock.errors[0]?.message ?? null : null;
-  return { rules: parseRules(lock?.values), snapshots: read.filter((x): x is OfflineSnapshot => x !== null), error: syntax };
+  return { rules: parseRules(lock?.values), names, snapshots: read.filter((x): x is OfflineSnapshot => x !== null), error: syntax };
 }
 
 export function ServerConfigLocks({ id }: { id: string }) {
@@ -69,6 +71,6 @@ export function ServerConfigLocks({ id }: { id: string }) {
   if (!model.data || !rules) return null;
   return (
     <ConfigLocksPanel rules={rules} configs={configs} stopped busy={change.isPending || useMine.isPending} error={model.data.error}
-      own={own?.configs} onUseMine={own ? (c) => useMine.mutate(c) : undefined} onChange={(next, says) => change.mutate({ next, says })} />
+      modNames={model.data.names} own={own?.configs} onUseMine={own ? (c) => useMine.mutate(c) : undefined} onChange={(next, says) => change.mutate({ next, says })} />
   );
 }

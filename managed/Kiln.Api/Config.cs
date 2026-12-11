@@ -673,7 +673,15 @@ public abstract class ConfigFile
     private void LoadMissing(bool initial, bool write)
     {
         foreach (var (node, chain) in _values)
+        {
+            // an entry running the server's value (config sync, locked settings) keeps this game's own value in the file
+            if (_server.ContainsKey(node.Path))
+            {
+                if (!_file.ContainsKey(node.Path)) _file[node.Path] = ConfigSchema.Copy(node, node.Default);
+                continue;
+            }
             _file[node.Path] = ConfigSchema.Copy(node, node.Get(Holder(chain)));
+        }
         if (!initial) Log(LogLevel.Warn, $"config {Id}: {FilePath} disappeared; written again with the running values");
         if (write) Write();
         LoadedAt = DateTime.UtcNow;

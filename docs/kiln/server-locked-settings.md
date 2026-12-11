@@ -37,8 +37,11 @@ The most specific item wins: a setting's item over its section's, a section's ov
 any item over `lockAll`. An item in both lists is unlocked. With no item and `lockAll` off, a setting is locked only when
 its author marked it `[Synced]` (that is what Kiln always did); `unlock` can take a `[Synced]` setting off too.
 
-`lockAll` and `mod:` items cover mods. Kiln's own settings files are locked only by
-a file or setting item, and `sync.json` and `locked-settings.json` never.
+`lockAll` and `mod:` items cover mods. Kiln's own settings files (`menus`, `game-look`, `backdrop`: how each player's own
+screen looks; `rules`, `knowledge`) are locked only by an item that names the file or the setting, so "lock all" never
+changes a player's menus or window looks, and a server that wants one of them the same for everyone still can. `sync.json`
+and `locked-settings.json` are never locked: `sync.json` holds the player's own protection (`acceptConfigs`, below), and
+the lock file is the server's.
 
 ## What players see
 - In Kiln's Settings and in the mod's Config page, a locked setting is shown with the server's value, disabled, with
@@ -74,6 +77,9 @@ a file or setting item, and `sync.json` and `locked-settings.json` never.
   `kiln/config/network.json`, 256 KiB by default). A single config file larger than that is not sent; the server's
   `kiln.log` says which (`locked settings ...: not sent, over kiln:config's message limit`) and the Locked for players page
   shows it. Raise `maxMessageBytes` on the server and the players if that happens.
+- One lock state is at most 64 parts and 16 Mi characters of values in all; configs past that are left out and named the
+  same way. A player's game refuses a state over those limits (and keeps what it had), so a broken or hostile server
+  cannot fill a player's memory.
 - A setting marked `[RequiresRestart]` takes the server's value at the mod's next load while connected (as `[Synced]`
   ones do).
 - EMF mods' own settings (`emf/*.ini`) are not covered yet.

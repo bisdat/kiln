@@ -372,10 +372,12 @@ export interface OwnConfig {
   entries: number;
 }
 
-/** The player's client configs the page offers: those of a mod that has a config on the server, and that the server lacks
+/** The player's client configs the page offers: those of a mod the server has (one with a config there, or one of
+ *  `serverMods`: the server's mod ids, for a mod whose only config is a client one), and that the server lacks
  *  (`missing`) or has only as defaults (a snapshot without its values file: `fill`). */
-export function ownOffers(own: OwnConfig[], server: LockableConfig[]): { missing: OwnConfig[]; fill: OwnConfig[] } {
+export function ownOffers(own: OwnConfig[], server: LockableConfig[], serverMods?: Iterable<string>): { missing: OwnConfig[]; fill: OwnConfig[] } {
   const mods = new Set(server.filter((c) => !isNeverLocked(c.id)).map((c) => lc(c.mod)));
+  for (const m of serverMods ?? []) if (!isKilnMod(m)) mods.add(lc(m));
   const missing: OwnConfig[] = [];
   const fill: OwnConfig[] = [];
   for (const o of own) {

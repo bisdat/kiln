@@ -104,14 +104,12 @@ pub async fn config_reset(target: ConfigTarget, file: String, path: Option<Strin
 /// "Use my settings" (the server's locked-settings page): one config's values file and its schema snapshot go from one
 /// config folder to another (a profile's to a server's), each written atomically ([`config::copy`]). `conflict` when the
 /// destination already has the values file and `overwrite` is not set; `not_found` when the source has neither the file
-/// nor its snapshot; `invalid_argument` for a name outside the config folder or the same folder twice. Answers with the
+/// nor its snapshot; `invalid_argument` for anything but a profile's config to a server ([`check_copy`]). Answers with the
 /// copy as `config_read` gives it.
 #[tauri::command]
 pub async fn config_copy(from: ConfigTarget, to: ConfigTarget, file: String, overwrite: bool) -> Result<ConfigDocument, Error> {
     blocking(move || {
-        if from == to {
-            return Err(Error::invalid("A config is copied to another config folder, not onto itself."));
-        }
+        check_copy(&from, &to, &file)?;
         let doc = config::copy(&config_dir(&from)?, &config_dir(&to)?, &file, overwrite)?;
         log_setting(&copy_line(&from, &to, &file));
         Ok(doc)
@@ -186,6 +184,22 @@ pub fn config_line(target: &ConfigTarget, file: &str, key: Option<&str>, what: &
         Some(k) => format!("{}: {}: {} {what}", target_name(target), one_line(file), one_line(k)),
         None => format!("{}: {}: every setting {what}", target_name(target), one_line(file)),
     }
+}
+
+/// What `config_copy` takes: a profile's config to a server's on this PC (the only copy "Use my settings" makes), and one
+/// Kiln config file of the folder itself (`<id>.json`, no sub-folder): a window can never point it at a game folder, the
+/// launcher's own files or a file that is no config.
+pub fn check_copy(from: &ConfigTarget, to: &ConfigTarget, file: &str) -> Result<(), Error> {
+    if !matches!(from, ConfigTarget::Profile(_)) || !matches!(to, ConfigTarget::Server(_)) {
+        return Err(Error::invalid("A config is copied from a profile to a server only."));
+    }
+    let stem = file.strip_suffix(".json").unwrap_or("");
+    let ok = !stem.is_empty() && stem.len() <= 64 && !stem.starts_with('.')
+        && stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-'));
+    if !ok {
+        return Err(Error::invalid(format!("'{}' is not a Kiln config file of the config folder.", one_line(file))));
+    }
+    Ok(())
 }
 
 /// `server lab: auto-loot-client.json: every setting copied from profile main` (never a value).
@@ -350,6 +364,15 @@ mod setting_line_tests {
         assert_eq!(config_line(&ConfigTarget::Game("g".into()), "a.json", None, "back to its default"), "game g: a.json: every setting back to its default");
         assert_eq!(copy_line(&ConfigTarget::Profile("main".into()), &ConfigTarget::Server("lab".into()), "auto-loot-client.json"),
             "server lab: auto-loot-client.json: every setting copied from profile main");
+        // config_copy: profile -> server only, one `<id>.json` of the folder (review of server-locked-settings)
+        let (p, sv, g) = (ConfigTarget::Profile("main".into()), ConfigTarget::Server("lab".into()), ConfigTarget::Game("g".into()));
+        assert!(check_copy(&p, &sv, "kiln-auto-loot-client.json").is_ok());
+        for (from, to) in [(&sv, &p), (&p, &g), (&g, &sv), (&p, &p), (&sv, &sv)] {
+            assert!(check_copy(from, to, "a.json").is_err(), "{from:?} -> {to:?}");
+        }
+        for bad in ["../a.json", "emf/a.ini", "sub/a.json", ".schema/a.json", ".json", "a.txt", "A.json", "/etc/passwd", "a\\b.json", "a.json/"] {
+            assert!(check_copy(&p, &sv, bad).is_err(), "{bad}");
+        }
         // a key, a file name or an id with a line break stays on its line (review of 6a78171d)
         let forged = "x\n2026-11-13T00:00:00Z settings: forged";
         for line in [config_line(&ConfigTarget::Profile(forged.into()), forged, Some(forged), "changed"),

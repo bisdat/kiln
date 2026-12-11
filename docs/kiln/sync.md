@@ -216,11 +216,15 @@ Now:
   values, and configs only clients register (a client config on a dedicated server) from their schema snapshot in
   `kiln/config/.schema/` with the server's `<id>.json` (or the snapshot's defaults). It goes out before STATE, in parts:
   each under the channel's message limit (`maxMessageBytes` in `kiln/config/network.json`, default 256 KiB) minus 1 KiB
-  and at most 512 configs. A config that alone is over the limit is not sent; the server log names it (`not sent, over
-  kiln:config's message limit`) and so does the admin view (`serving.skipped`). Without rules no LOCKS is sent; rules
+  and at most 512 configs, at most 64 parts and 16 Mi characters of values in all. A config that alone is over the limit,
+  or that no longer fits in the state, is not sent; the server log names it (`not sent, over kiln:config's message
+  limit`) and so does the admin view (`serving.skipped`). Without rules no LOCKS is sent; rules
   that go away send one empty state (`parts` 0) to clients that had one.
 - **Client**: once a LOCKS state arrived (all its parts), it replaces STATE: each of its configs takes the server's value
-  for every entry it holds, in configs of every kind; STATE is used again after an empty LOCKS state. An older Kiln
+  for every entry it holds, in configs of every kind; STATE is used again after an empty LOCKS state. A part numbered
+  past its count, more than 64 parts, or parts over 16 Mi characters of values in all are refused (what was received of
+  it is dropped, one warning per connection; the last whole state stays in use, else the player's own values); a part of another state starts the state over.
+  `sync` and `locked-settings` in a state, and values that are not one JSON object, are ignored. An older Kiln
   client ignores LOCKS (an unknown message id) and keeps using STATE. Each received config is applied to the local
   config with the same id (`ConfigFile.ApplyServerValues`):
   - Values are validated by the local schema. Out of range or of another type: refused, the local value stays, and

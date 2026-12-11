@@ -364,4 +364,7 @@ test("what Use my settings offers: the player's client configs of a mod the serv
   const o = ownOffers(own, server);
   expect(o.missing.map((x) => x.id)).toEqual(["sky-hud-client"]);
   expect(o.fill.map((x) => x.id)).toEqual(["busy-hands-client"]);
+  // a mod the server has with no config there at all (a client-only mod): offered too; Kiln's own never
+  const withMods = ownOffers(own, server, ["Other", "kiln"]);
+  expect(withMods.missing.map((x) => x.id)).toEqual(["sky-hud-client", "other-client"]);
 });

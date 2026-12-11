@@ -26,7 +26,8 @@ export interface ConfigLocksPanelProps {
   file?: string;
   error?: string | null;
   serving?: ConfigLocksView["serving"];
-  /** Mod names by id (lower case), for mods whose configs carry none. */
+  /** The server's mods: names by id (lower case), for mods whose configs carry none; a mod here with no config on the
+   *  server still gets "Use my settings" for the player's client configs of it. */
   modNames?: ReadonlyMap<string, string>;
   /** The player's own client configs (a launcher that has them), offered as "Use my settings" where the server lacks them. */
   own?: OwnConfig[];
@@ -67,8 +68,15 @@ export function ConfigLocksPanel({ rules, configs, busy, stopped, file, error, s
   const [filter, setFilter] = useState("");
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const decided = useMemo(() => decideAll(rules, configs), [rules, configs]);
-  const groups = useMemo(() => groupByMod(decided, modNames), [decided, modNames]);
-  const offers = useMemo(() => ownOffers(own ?? [], decided), [own, decided]);
+  const offers = useMemo(() => ownOffers(own ?? [], decided, modNames?.keys()), [own, decided, modNames]);
+  // a mod the server has whose only config is a client one the server lacks: listed for its "Use my settings"
+  const groups = useMemo(() => {
+    const gs = groupByMod(decided, modNames);
+    for (const o of offers.missing)
+      if (!gs.some((g) => g.mod.toLowerCase() === o.mod.toLowerCase()))
+        gs.push({ mod: o.mod, name: o.modName || modNames?.get(o.mod.toLowerCase()) || o.mod, configs: [] });
+    return gs;
+  }, [decided, modNames, offers]);
   const total = useMemo(() => lockCounts(rules, decided), [rules, decided]);
   const q = filter.trim().toLowerCase();
   const has = (s: string | null | undefined) => !!q && (s ?? "").toLowerCase().includes(q);
