@@ -44,7 +44,7 @@ AttributeId cost = AttributeId.Parse("ManaCostMod");           // a debug name, 
 AttributeId heal = new Guid("a45270b3-b791-4dd7-906c-d75ca03f3689");  // hashed as the game hashes it
 
 Log.Info($"{crit.DisplayName}: {crit.Info!.Format}, group {crit.Info.Group}");   // "Melee Critical Strike Chance: Percent, group CritChance"
-foreach (var a in GameAttributes.All.Where(a => a.OnClient)) Log.Info(a.ToString());
+foreach (var a in GameAttributes.All.Where(x => x.OnClient)) Log.Info(a.ToString());
 ```
 
 - `AttributeId` converts from a `uint` and from a `Guid`, and to a `uint`, like `BuffId`. `default` is `None`.
@@ -75,7 +75,7 @@ A status, perk, talent or affix changes stats through the game's own apply and r
 exactly like gear and buffs. Since 0.2.0-dev.32.37 every attribute can be one:
 
 ```csharp
-Blocks.Define("swift", new StatusBlock
+var swift = Blocks.Define("swift", new StatusBlock
 {
     Name = "Swift", Seconds = 30,
     Modifies =

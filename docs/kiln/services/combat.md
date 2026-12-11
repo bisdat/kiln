@@ -121,7 +121,7 @@ Combat.SetInvulnerable(player, false);
 
 `Attributes` reads and writes the five attribute pairs of any entity that carries them: creatures and players alike.
 To read any other of the game's attributes (crit chance, damage against the Hollow, a regeneration delay...), use
-`Player.Attribute(GameAttributes.X)` or `AttributeValues.Read(entity, id)` ([attributes.md](attributes.md)).
+`Player.Attribute(GameAttributes.CritChance)` or `AttributeValues.Read(entity, id)` ([attributes.md](attributes.md)).
 The game's attribute ids are not built in: Kiln reads them from the game's attribute resource when the first server
 world starts (`Attributes.Ids(...)`).
 
