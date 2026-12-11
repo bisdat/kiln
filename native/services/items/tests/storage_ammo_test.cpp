@@ -175,6 +175,7 @@ static void table_threads() {
     CHECK(t.read(got, &n) && n == 1 && got[0].item == 222 && got[1].item == 0);  // the tail is cleared
     t.write(nullptr, 0);
     CHECK(t.read(got, &n) && n == 0 && got[0].item == 0);
+    t.write(a, 2);  // the readers below start from a whole write
     // a writer and three readers: every consistent read is one whole write (all 111 with 2 cells, or all 222 with 1)
     std::atomic<bool> stop{false};
     std::atomic<int> torn{0}, reads{0};
