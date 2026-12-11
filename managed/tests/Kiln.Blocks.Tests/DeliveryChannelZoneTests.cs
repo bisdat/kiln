@@ -52,6 +52,21 @@ public sealed class DeliveryChannelZoneTests
         for (var k = 0; k < Compiler.ChannelPayments; k++) Assert.False((bool)seq["fields"]![$"events[PayUsageCost#{k}].consume"]!);
     }
 
+    [Fact]
+    public void The_games_beam_vfx_given_as_the_beams_vfx_still_runs_to_its_range()
+    {
+        static JsonNode? Length(string vfx, int range)
+        {
+            var low = Spell($$"""{ "name": "Lance", "cast": { "channel": { "manaPerSecond": 10 } }, "delivery": { "type": "beam", "range": {{range}}, "vfx": {{vfx}}, "effects": [ { "heal": 2 } ] } }""");
+            var beam = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".delivery"))!;
+            return beam["fields"]!["VfxParametersTemplateComponent.parameters.data[4]"];
+        }
+        Assert.Equal(BitConverter.SingleToUInt32Bits(25), (uint)Length($"\"{Compiler.ChannelBeamVfx}\"", 25)!);
+        Assert.Null(Length($"\"{Compiler.ChannelBeamVfx}\"", 20));
+        // another VFX's fifth word is not a length
+        Assert.Null(Length("\"0b2a3c4d-1111-4222-8333-444455556666\"", 25));
+    }
+
     [Theory]
     [InlineData("""{ "name": "L", "cast": { "channel": { "manaPerSecond": 4 } }, "delivery": { "type": "cone", "effects": [ { "heal": 1 } ] } }""", "delivery")]
     [InlineData("""{ "name": "L", "cast": { "manaCost": 5, "channel": { "manaPerSecond": 4 } }, "delivery": { "type": "beam", "effects": [ { "heal": 1 } ] } }""", "cast.manaCost")]

@@ -200,7 +200,8 @@ Since 0.2.0-dev.32.37 a spell can be held, as the game's Shroud Beam is: `Cast.C
   it. Who the beam touches is hit, each one once every `TickEvery` (at most 8 different ones a hit). `Range` is the longest
   the beam gets (20 is the game's), `Width` how wide what it touches is. Without a `Vfx` it shows the game's Shroud Beam,
   its length following `Range`; a `Vfx`'s `parameters`, `tint` and `size` (a game VFX's too) go into the beam's parameter
-  block.
+  block. The game's beam VFX given as the `Vfx` (by name or GUID, to tint it) still follows `Range`; another VFX keeps its
+  own length.
 - **Mana per second.** The game's channel pays twice a second while it is held, half of `ManaPerSecond` each time (an odd
   number's larger half first), and the cast stops when the player can't pay. The tooltip's Mana Cost is that half, as on the
   game's channel spells. `Charges`: one charge at each payment, or 0 for none.

@@ -54,6 +54,11 @@ internal static partial class Compiler
     /// <summary>Where the game's beam VFX keeps the beam's longest length: the fifth 32-bit word of its 64-byte parameter block (bytes 16..19, a float,
     /// 20.0 in the game's beam; VfxResource f1e95f07 parameters, dataRange 16..19).</summary>
     internal const int ChannelBeamLengthWord = 4;
+    /// <summary>The game's beam VFX (VfxResource f1e95f07, the one Attack_Player_ShroudBeam_Follow carries): word <see cref="ChannelBeamLengthWord"/> of its
+    /// parameter block is the beam's length, by its parameter hash <see cref="ChannelBeamLengthParameter"/>.</summary>
+    internal static readonly Guid ChannelBeamVfx = new("f1e95f07-8e76-48b4-9d5c-a380da64b2ff"); // kiln-game-value: kept: game data (tools/kfc decode of Attack_Player_ShroudBeam_Follow's VfxComponentResource); lane C review 12-11
+    /// <summary>The beam VFX's length parameter by its hash (unnamed in the game's data): a <c>parameters</c> key that sets the length itself.</summary>
+    internal const string ChannelBeamLengthParameter = "#1676278d"; // kiln-game-value: kept: game data (VfxResource f1e95f07 parameter hash 376842125); lane C review 12-11
 
     // A held cast's beam: the game's own follow-beam template, its program ours. The game does what makes a beam: the ray from the crosshair (the
     // camera's aim, or an NPC's combat target) cut at the first wall (MoveColliderWithRay, one ray a step), the collider that touches what is on it,
@@ -78,10 +83,28 @@ internal static partial class Compiler
         {
             // the beam's VFX stays where the game's is, on the staff's head; its parameters (tint, size, named ones) go into the parameter block, which this
             // template has already (the entity's own block is added)
-            var v = VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx", parameters: true), game, add);
+            var target = VfxData.Lower(ctx, vfx, $"{path}.vfx", parameters: true);
+            var v = VfxData.Component(ctx, target, game, add);
             foreach (var field in v.Select(x => x.Key).Where(k => k.StartsWith("VfxComponent.", StringComparison.Ordinal)).ToList()) v.Remove(field);
+            var entityBlock = add.Contains(Kiln.Vfx.EntityParametersComponent);
             add.Remove(Kiln.Vfx.TemplateParametersComponent);
             Merge(fields, v);
+            // the game's beam VFX given by name or GUID (to tint it, say) still runs to the beam's end: its length follows Range, unless its parameters set it
+            if (b.Range != ChannelBeamLength && vfx.Parameters?.ContainsKey(ChannelBeamLengthParameter) != true)
+            {
+                void Length(JsonObject into)
+                {
+                    into[$"{Kiln.Vfx.TemplateParametersComponent}.parameters.data[{ChannelBeamLengthWord}]"] = BitConverter.SingleToUInt32Bits(b.Range);
+                    if (entityBlock) into[$"{Kiln.Vfx.EntityParametersComponent}.parameters.data[{ChannelBeamLengthWord}]"] = BitConverter.SingleToUInt32Bits(b.Range);
+                }
+                if (target.Known == ChannelBeamVfx) Length(fields);
+                // a name: known once content is ready (its block's words are written first, this rule after them)
+                else if (target.Known == null && target.GameName != null)
+                    low.Late(target, "templates", game, (rules, r) =>
+                    {
+                        if (r.Vfx == ChannelBeamVfx) Length(rules);
+                    });
+            }
         }
         // the game's own beam VFX: its length follows the beam's Range
         else if (b.Range != ChannelBeamLength) fields[$"{Kiln.Vfx.TemplateParametersComponent}.parameters.data[{ChannelBeamLengthWord}]"] = BitConverter.SingleToUInt32Bits(b.Range);
