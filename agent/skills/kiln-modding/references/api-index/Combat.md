@@ -85,7 +85,7 @@
 - `static Get(EntityId entity, GameAttribute attribute) -> AttributeReading?` — The current value of a pair with its bounds, or null when the entity has no such attribute (a creature without mana...
 - `static Get(EntityId entity, uint attributeId) -> AttributeReading?` — Any attribute of the five components by its id (current, minimum, maximum, recharge...), with its pair's current...
 - `static Ids(GameAttribute attribute) -> AttributeIds?` — The game's ids of a pair, or null before the first server world runs or when this build has no attribute resource...
-- `static Mods { get; } -> IReadOnlyList<ModAttribute>` `upcoming` — Every mod attribute, every mod's, in the order they were defined.
+- `static Mods { get; } -> IReadOnlyList<ModAttribute>` `upcoming` — Every mod attribute of the mods loaded now, in the order they were defined (a mod that unloads takes its own out).
 - `static ModValue(EntityId entity, AttributeId id) -> double?` `upcoming` — The value of a mod attribute's id for `entity`, as `ModAttribute.Get` reads it (the effective value for its...
 - `static Set(EntityId entity, GameAttribute attribute, int value) -> int` — Sets the current value, clamped to the pair's [min, max].
 - `static Set(EntityId entity, uint attributeId, int value) -> int` — Set by the game's attribute id of a pair's current value (see `Attributes.Ids`).
@@ -167,8 +167,8 @@ enum: Game, Kiln, Other
 - `Entity { get; } -> EntityId` — Who pays: the payer's entity on a payment; on a check, the player whose pools the game checks (among the world's...
 - `GameAmount { get; } -> int` — What the game read, in its own unit (whole points; ManaCost already times ManaCostMod).
 - `HasItem { get; } -> bool` — True when `CostEvent.Item` names the cost item.
-- `IsPayment { get; } -> bool` — True on the payment: the pool is lowered by `CostEvent.Amount` right after.
-- `Item { get; } -> ItemId` — The cost item on a payment (the spell a staff casts, the wand, an ability's cost item); default when the sequence...
+- `IsPayment { get; } -> bool` — True on a payment the handlers decide: the pool is lowered by `CostEvent.Amount` right after.
+- `Item { get; } -> ItemId` — The cost item on a payment the handlers decide (`CostEvent.IsPayment`: the spell a staff casts, the wand, an...
 - `Resource { get; } -> CostResource` — The pool the cost takes from.
 
 ## CostHandler `upcoming` — A handler of `Combat.OnCost`: reads one usage cost the game is about to pay or check and may change its `CostEvent.Amount`.
@@ -569,7 +569,7 @@ Extension members (C# 14): call them on the receiver (`RegenPool.X`), not on `Re
 - `IsProjectile { get; } -> bool` — The event is a projectile (the game wears the weapon once after it fires).
 - `IsSequence(Guid sequence) -> bool` — True when the playing sequence is the one with this ActorSequenceResource GUID.
 - `IsSkillGated { get; } -> bool` — The event needs a skill: an extra a skill adds (the Multi Shot events), not the shot's own projectile.
-- `const MaxCount = 255 -> int` — The most projectiles one event can fire (the game's own count fields are 8-bit): 255.
+- `const MaxCount = 255 -> int` — The most projectiles one event can fire: 255.
 - `RequiredSkill { get; } -> uint` — The skill node the event needs (the game's node id: FNV-1a-32 of the node's GUID), 0 for none.
 - `SequenceId { get; } -> uint` — The playing action sequence: FNV-1a-32 of its ActorSequenceResource GUID (the id `Abilities.PlaySequence`'s...
 - `static SequenceIdOf(Guid sequence) -> uint` — The game's id of an action sequence: FNV-1a-32 of its GUID's 16 bytes (the GUID's own byte order).
