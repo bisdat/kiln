@@ -28,6 +28,7 @@ pub mod status;
 pub use coordinator::{check, CheckItem, CheckOptions, CheckReport, Target, UpdateProvider};
 pub use receipt::{SourceIdentity, SourceReceipt};
 pub use status::{CandidateIdentity, Compatibility, Coverage, CrucibleSource, ModUpdateStatus, Provider, SourceInfo, SourceOrigin, UnknownReason, UpdateState};
+#[cfg(all(feature = "zip", feature = "http"))] // the crucible module's own gate (lib.rs): default builds have no Crucible
 pub use crate::crucible::mod_updates::CrucibleProvider;
 
 use crate::paths::DataDirs;
