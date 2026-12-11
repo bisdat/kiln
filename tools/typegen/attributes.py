@@ -70,14 +70,11 @@ def formula(calc, names, vtype):
             elif op == "Load0":
                 stack.append("0")
             elif op == "Push":
+                # the next word is an integer constant, converted to the group's type by the engine (a float group's
+                # Clamp(Movement_Mod, 0, 100) pushes 0x64, not the bits of 100.0)
                 k += 1
                 v = calc[k]
-                if vtype == "float32":
-                    stack.append(f"{struct.unpack('<f', struct.pack('<I', v))[0]:g}")
-                elif vtype == "sint32":
-                    stack.append(str(struct.unpack("<i", struct.pack("<I", v))[0]))
-                else:
-                    stack.append(str(v))
+                stack.append(str(v) if vtype == "uint32" else str(struct.unpack("<i", struct.pack("<I", v))[0]))
             elif op in BINARY:
                 b, a = stack.pop(), stack.pop()
                 stack.append(f"({a} {BINARY[op]} {b})")
@@ -216,6 +213,8 @@ SCREEN = {
 }
 
 # The attributes whose name is the screen row's label (the row's main value). Others on the same row get DISPLAY names.
+# Not ArmorPoints_Physical / _Magical: their rows' labels ("Physical Protection") head armour and resistance together, and the
+# game's own tooltip calls the points "Physical Armor"; nor the "+ Cutting" rows, whose label names no attribute alone.
 SCREEN_LABEL_OWNERS = {
     "Health", "Stamina", "Mana", "BodyHeat", "Oxygen", "FogResistance", "Strength", "Dexterity", "Intelligence",
     "Constitution", "Endurance", "Spirit", "Health_Recharge", "Health_RechargeTimeout", "Stamina_Recharge",
@@ -232,7 +231,7 @@ SCREEN_LABEL_OWNERS = {
     "DamageModAgainst_Flying", "DamageModAgainst_Faction_Skeleton", "DamageModAgainst_Faction_Drak",
     "DamageModAgainst_Faction_Fogger", "DamageModAgainst_Faction_Vukah", "DamageModAgainst_Faction_Scavenger",
     "DamageModAgainst_Faction_Wildlife_Wildbeast", "HealingMod", "ParryProficiency", "Block", "FreezingResistance",
-    "WetDurationReduction", "ArmorPoints_Physical", "ArmorPoints_Magical", "DamageSusceptibility_Physical",
+    "WetDurationReduction", "DamageSusceptibility_Physical",
     "DamageSusceptibility_Magical_Base", "DamageSusceptibility_Poison", "DamageSusceptibility_Fog",
 }
 
@@ -293,14 +292,8 @@ DISPLAY = {
     "ArmorPoints_Magical_Base": "Magical Armor (Base)", "ArmorPoints_Magical_Adder": "Magical Armor Bonus",
     "Armor_Physical_Mod": "Physical Armor Multiplier", "Armor_Magical_Mod": "Magical Armor Multiplier",
     "Armor_Physical_Blowthrough": "Physical Armor Blowthrough", "Armor_Magical_Blowthrough": "Magical Armor Blowthrough",
-    "DamageSusceptibility_Cut": "Cutting Damage Taken", "DamageSusceptibility_Pierce": "Piercing Damage Taken",
-    "DamageSusceptibility_Blunt": "Blunt Damage Taken", "DamageSusceptibility_Fire": "Fire Damage Taken",
-    "DamageSusceptibility_Ice": "Ice Damage Taken", "DamageSusceptibility_Lightning": "Shock Damage Taken",
-    "DamageSusceptibility_Magical": "Magical Damage Taken", "DamageSusceptibility_Magical_Adder": "Magical Damage Taken Bonus",
-    "DamageSusceptibility_Magical_Multiplier": "Magical Damage Taken Multiplier",
-    "DamageSusceptibility_Explosion": "Explosion Damage Taken", "DamageSusceptibility_SkillShot": "Skillshot Damage Taken",
-    "DamageSusceptibility_Wood": "Wood Damage Taken", "DamageSusceptibility_Stone": "Stone Damage Taken",
-    "DamageSusceptibility_Metal": "Metal Damage Taken", "DamageSusceptibility": "Damage Taken",
+    "DamageSusceptibility_Magical_Adder": "Magical Damage Taken Bonus",
+    "DamageSusceptibility_Magical_Multiplier": "Magical Damage Taken Multiplier", "DamageSusceptibility": "Damage Taken",
     "RangedCombat_Arrow_ChargeDurationMod": "Bow Draw Time", "RangedCombat_Arrow_FireDurationMod": "Bow Fire Time",
     "RangedCombat_Spell_ChargeDurationMod": "Spell Charge Time", "RangedCombat_Spell_FireDurationMod": "Spell Fire Time",
     "StaminaDamageMod": "Stagger", "StaminaDamageMod_Melee": "Melee Stagger", "StaminaDamageMod_Range": "Ranged Stagger",
@@ -315,19 +308,50 @@ DISPLAY = {
     "MaxTotemCount": "Maximum Totems", "MaxSkeletonSpellCount": "Maximum Summoned Skeletons",
     "ToolDamageMod_Wood": "Tool Damage to Wood", "ToolDamageMod_Metal": "Tool Damage to Metal",
     "ToolDamageMod_Stone": "Tool Damage to Stone",
+    "ArmorPoints_Physical": "Physical Armor", "ArmorPoints_Magical": "Magical Armor",
+    "DamageSusceptibility_Magical": "Magical Resistance (Effective)",
+    "DamageMod_Base": "Damage (Base)", "DamageMod_Multiplier": "Damage Multiplier", "DamageMod_Adder": "Damage Bonus",
+    "DamageModAgainst": "Damage Against",
+    "Movement_Custom": "Custom Movement Speed", "Movement_Patrol": "Patrol Speed", "Movement_Flee": "Flee Speed",
 }
 
+# Players' words for the game's element and damage-type names (the screen's "+ Cutting", "Shock", "Shroud").
+ELEMENTS = {"Cut": "Cutting", "Pierce": "Piercing", "Blunt": "Blunt", "Fire": "Fire", "Ice": "Ice", "Fog": "Shroud",
+            "Lightning": "Shock"}
+for _k, _w in ELEMENTS.items():
+    # armour points by type: the screen's "+ Cutting" under "Armor"
+    DISPLAY.setdefault(f"ArmorPoints_{_k}", f"{_w} Armor")
+    DISPLAY.setdefault(f"ArmorPoints_{_k}_Base", f"{_w} Armor (Base)")
+    DISPLAY.setdefault(f"ArmorPoints_{_k}_Adder", f"{_w} Armor Bonus")
+    # resistances: a DamageSusceptibility shows as the resistance (AttributeFormat.Susceptibility), named as the game's item
+    # rows name it ("Cutting Resistance"), like the screen-labelled Physical, Poison and Shroud ones
+    DISPLAY[f"DamageSusceptibility_{_k}"] = f"{_w} Resistance"
+    # damage of one type with one attack kind: the screen labels Melee's physical and Magic's elemental slots only
+    for _kind in ("Melee", "Ranged", "Magic"):
+        _side = "Physical" if _k in ("Cut", "Pierce", "Blunt") else "Magical"
+        DISPLAY.setdefault(f"{_kind}DamageMod_{_side}_{_k}", f"{_kind} {_w} Damage")
+for _k in ("Wood", "Stone", "Metal", "Explosion"):
+    DISPLAY[f"DamageSusceptibility_{_k}"] = f"{_k} Resistance"
+DISPLAY["DamageSusceptibility_SkillShot"] = "Skillshot Resistance"
+
 WORDS = {"Max": "Maximum", "Min": "Minimum", "Adder": "Bonus", "Substract": "Reduction", "Mod": "Modifier",
-         "Rampup": "Ramp-Up", "Fog": "Shroud", "Vs": "against", "Recharge": "Regeneration"}
+         "Rampup": "Ramp-Up", "Fog": "Shroud", "Lightning": "Shock", "Vs": "against", "Recharge": "Regeneration"}
 
 
 def humanize(name):
-    """A readable name from a debug name: "Threat_Pool0_Decline" is "Threat Pool 0 Decline"."""
+    """A readable name from a debug name, in the curated names' shape: "Threat_Pool0_Decline" is "Threat Pool 0 Decline",
+    "Durability_Max" "Maximum Durability", "FishingEndurance_Base" "Fishing Endurance (Base)"."""
+    parts = name.split("_")
+    head, tail = "", ""
+    if len(parts) > 1 and parts[-1] == "Base":
+        parts, tail = parts[:-1], " (Base)"
+    elif len(parts) > 1 and parts[-1] in ("Max", "Min"):
+        parts, head = parts[:-1], WORDS[parts[-1]] + " "
     out = []
-    for part in name.split("_"):
+    for part in parts:
         for w in re.findall(r"[A-Z]{2,}(?=[A-Z][a-z]|\d|$)|[A-Z]?[a-z]+|[A-Z]+|\d+", part):
             out.append(WORDS.get(w, w))
-    return " ".join(out) or name
+    return (head + " ".join(out) + tail) if out else name
 
 
 # The format: what a value means, which decides how it shows (C# AttributeFormat). See fmt().

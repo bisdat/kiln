@@ -42,11 +42,15 @@ class Formulas(unittest.TestCase):
         self.assertEqual(A.formula([cmd("Load", 1), cmd("Load", 2), cmd("Multiply"), cmd("Load", 3), cmd("Add")], names, "float32"),
                          "(X_Base * X_Multiplier) + X_Adder")
 
-    def test_push_constants_follow_the_groups_type(self):
-        f = A.formula([cmd("Load", 0), cmd("Push"), 0x3F400000, cmd("Max")], ["A"], "float32")
-        self.assertEqual(f, "Max(A, 0.75)")
+    def test_push_constants_are_integers_in_every_group(self):
+        # the engine converts the pushed integer to the group's type: Movement_Mod's clamp pushes 0x64 (100), never the bits of
+        # a float (read as float bits it was "1.4013e-43")
+        f = A.formula([cmd("Load", 0), cmd("Load0"), cmd("Push"), 100, cmd("Clamp")], ["Movement_Mod"], "float32")
+        self.assertEqual(f, "Clamp(Movement_Mod, 0, 100)")
         f = A.formula([cmd("Load", 0), cmd("Push"), 0xFFFFFFFF, cmd("Max")], ["A"], "sint32")
         self.assertEqual(f, "Max(A, -1)")
+        f = A.formula([cmd("Load", 0), cmd("Push"), 0xFFFFFFFF, cmd("Max")], ["A"], "uint32")
+        self.assertEqual(f, "Max(A, 4294967295)")
 
     def test_no_formula_and_broken_ones(self):
         self.assertIsNone(A.formula([], ["A"], "float32"))
@@ -58,6 +62,20 @@ class Names(unittest.TestCase):
         self.assertEqual(A.humanize("Threat_Pool0_Decline"), "Threat Pool 0 Decline")
         self.assertEqual(A.humanize("Fog_Max_Adder"), "Shroud Maximum Bonus")
         self.assertEqual(A.humanize("DamageModAgainst_Mage"), "Damage Modifier Against Mage")
+        # the curated names' shape: "(Base)" last, "Maximum" and "Minimum" first, the players' words for elements
+        self.assertEqual(A.humanize("FishingEndurance_Base"), "Fishing Endurance (Base)")
+        self.assertEqual(A.humanize("Durability_Max"), "Maximum Durability")
+        self.assertEqual(A.humanize("Fuel_Min"), "Minimum Fuel")
+        self.assertEqual(A.humanize("Base"), "Base")
+        self.assertEqual(A.humanize("Thing_Lightning"), "Thing Shock")
+
+    def test_curated_names_of_the_element_families(self):
+        self.assertEqual(A.DISPLAY["ArmorPoints_Cut"], "Cutting Armor")
+        self.assertEqual(A.DISPLAY["ArmorPoints_Lightning_Base"], "Shock Armor (Base)")
+        self.assertEqual(A.DISPLAY["DamageSusceptibility_Fog"], "Shroud Resistance")
+        self.assertEqual(A.DISPLAY["RangedDamageMod_Magical_Fog"], "Ranged Shroud Damage")
+        self.assertEqual(A.DISPLAY["MagicDamageMod_Physical_Pierce"], "Magic Piercing Damage")
+        self.assertNotIn("ArmorPoints_Physical", A.SCREEN_LABEL_OWNERS)  # "Physical Protection" heads armour and resistance
 
     def test_formats(self):
         self.assertEqual(A.fmt("Health_Max_Adder", "sint32", "Health", 0), "Points")
@@ -79,7 +97,22 @@ class StandIns(unittest.TestCase):
             b = uuid.UUID(g).bytes_le
             self.assertEqual(A.fnv1a(b), i)
             self.assertNotEqual(uuid.UUID(g).version, 4)
+            self.assertNotEqual(uuid.UUID(g).variant, uuid.RFC_4122)
             self.assertEqual(g, A.stand_in_guid(i))  # deterministic
+
+    def test_a_real_guid_found_later_replaces_the_stand_in_and_both_name_the_attribute(self):
+        # a newer build whose data names an attribute that had a stand-in: extract keeps known GUIDs by id and --scan-guids adds
+        # the new one; build() then flags it real. The stand-in mods compiled against still hashes to the same id.
+        real = "8c6b4b0e-2a41-4e57-9d3a-0b9e2a9d1c55"
+        aid = A.fnv1a(uuid.UUID(real).bytes_le)
+        g = {"index": 0, "root": "X", "type": "float32", "names": ["X"], "ids": [aid], "formulas": [None]}
+        before = A.build([g], {}, {}, {}, {})["attributes"][0]
+        after = A.build([g], {}, {}, {aid: real}, {})["attributes"][0]
+        self.assertTrue(before["guidStandIn"])
+        self.assertFalse(after["guidStandIn"])
+        self.assertEqual(after["guid"], real)
+        self.assertNotEqual(before["guid"], real)
+        self.assertEqual(A.fnv1a(uuid.UUID(before["guid"]).bytes_le), A.fnv1a(uuid.UUID(after["guid"]).bytes_le))
 
 
 class Build(unittest.TestCase):
@@ -150,6 +183,31 @@ class Snapshot(unittest.TestCase):
             self.assertTrue(x["displayName"].strip(), x["name"])
             self.assertIn(x["type"], ("sint32", "uint32", "float32"))
         self.assertEqual(sum(1 for x in self.attrs if not x["guidStandIn"]), 165)
+
+    def test_stand_ins_are_the_generators_and_never_a_real_guid(self):
+        real = {x["guid"] for x in self.attrs if not x["guidStandIn"]}
+        for x in self.attrs:
+            u = uuid.UUID(x["guid"])
+            if x["guidStandIn"]:
+                self.assertEqual(x["guid"], A.stand_in_guid(int(x["id"], 16)), x["name"])  # stable: from the id alone
+                self.assertNotIn(x["guid"], real)
+                self.assertEqual(u.version, None, x["name"])  # version nibble 0, NCS variant: no game (v4) GUID has that
+            else:
+                self.assertEqual((u.version, u.variant), (4, uuid.RFC_4122), x["name"])
+
+    def test_display_names_are_unique_and_formulas_readable(self):
+        names = [x["displayName"] for x in self.attrs]
+        self.assertEqual(len(names), len(set(names)))
+        for x in self.attrs:
+            self.assertNotIn("e-", x["formula"] or "", x["name"])  # a float-bits misread of a pushed integer
+            self.assertNotIn("<", x["formula"] or "", x["name"])
+        a = {x["name"]: x for x in self.attrs}
+        self.assertEqual(a["Movement_Mod"]["formula"], "Clamp(Movement_Mod, 0, 100)")
+        self.assertEqual(a["ArmorPoints_Physical"]["displayName"], "Physical Armor")
+        self.assertEqual(a["DamageSusceptibility_Cut"]["displayName"], "Cutting Resistance")
+
+    def test_emit_is_deterministic(self):
+        self.assertEqual(A.emit(self.doc), A.emit(json.loads(SNAPSHOT.read_text())))
 
     def test_the_generated_csharp_is_the_snapshots(self):
         self.assertEqual(GENERATED.read_text(), A.emit(self.doc), "GameAttributes.g.cs was edited by hand or not regenerated: run attributes.py emit")

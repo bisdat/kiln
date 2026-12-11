@@ -77,13 +77,13 @@ public static partial class GameAttributes
     public static readonly AttributeId Threat_Range1_Decline = new(0xa9b953e1u);
     /// <summary>Threat Bonus: ThreatBonus slot 0, float32, Number; = Clamp(ThreatBonus, 0, ThreatBonus_Max); not on players; 0x4fefd360 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ThreatBonus = new(0x4fefd360u);
-    /// <summary>Threat Bonus Maximum: ThreatBonus slot 1, float32, Number; not on players; 0x8233a0e0.</summary>
+    /// <summary>Maximum Threat Bonus: ThreatBonus slot 1, float32, Number; not on players; 0x8233a0e0.</summary>
     public static readonly AttributeId ThreatBonus_Max = new(0x8233a0e0u);
     /// <summary>Threat Bonus Regeneration: ThreatBonus slot 2, float32, Number; not on players; 0xc6097db5.</summary>
     public static readonly AttributeId ThreatBonus_Recharge = new(0xc6097db5u);
     /// <summary>Movement: Movement slot 0, float32, Number; player default 0; 0x96071f78 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Movement = new(0x96071f78u);
-    /// <summary>Movement Speed: Movement slot 1, float32, Multiplier; = Clamp(Movement_Mod, 0, 1.4013e-43); player default 1; 0x03789e0e.</summary>
+    /// <summary>Movement Speed: Movement slot 1, float32, Multiplier; = Clamp(Movement_Mod, 0, 100); player default 1; 0x03789e0e.</summary>
     public static readonly AttributeId Movement_Mod = new(0x03789e0eu);
     /// <summary>Sneak Speed: Movement slot 2, float32, MetersPerSecond; player default 2; Attributes screen: NetworkPlayerAttributes.movementSneak; 0x43086319.</summary>
     public static readonly AttributeId Movement_Sneak = new(0x43086319u);
@@ -95,11 +95,11 @@ public static partial class GameAttributes
     public static readonly AttributeId Movement_Sprint = new(0x0b1bb9b1u);
     /// <summary>Combat Movement Speed: Movement slot 6, float32, MetersPerSecond; player default 2.3; 0x523c7db1 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Movement_Combat = new(0x523c7db1u);
-    /// <summary>Movement Custom: Movement slot 7, float32, MetersPerSecond; player default 0; 0xfcf334c2 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Custom Movement Speed: Movement slot 7, float32, MetersPerSecond; player default 0; 0xfcf334c2 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Movement_Custom = new(0xfcf334c2u);
-    /// <summary>Movement Patrol: Movement slot 8, float32, MetersPerSecond; player default 0; 0xd01097f6 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Patrol Speed: Movement slot 8, float32, MetersPerSecond; player default 0; 0xd01097f6 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Movement_Patrol = new(0xd01097f6u);
-    /// <summary>Movement Flee: Movement slot 9, float32, MetersPerSecond; player default 0; 0x21588870 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Flee Speed: Movement slot 9, float32, MetersPerSecond; player default 0; 0x21588870 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Movement_Flee = new(0x21588870u);
     /// <summary>Pushback Modifier: Movement slot 10, float32, Multiplier; player default 1; 0xb379196c.</summary>
     public static readonly AttributeId Movement_PushbackMod = new(0xb379196cu);
@@ -119,11 +119,11 @@ public static partial class GameAttributes
     public static readonly AttributeId Movement_SwimDive_Sprint_Mod = new(0x5afdced7u);
     /// <summary>Damage: DamageMod slot 0, float32, Multiplier; = (DamageMod_Base * DamageMod_Multiplier) + DamageMod_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.damageMod; 0xb86636b9 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageMod = new(0xb86636b9u);
-    /// <summary>Damage Modifier Base: DamageMod slot 1, float32, Multiplier; player default 1; 0xade17dc7 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Damage (Base): DamageMod slot 1, float32, Multiplier; player default 1; 0xade17dc7 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageMod_Base = new(0xade17dc7u);
-    /// <summary>Damage Modifier Multiplier: DamageMod slot 2, float32, Multiplier; player default 1; 0x91e2fbbf.</summary>
+    /// <summary>Damage Multiplier: DamageMod slot 2, float32, Multiplier; player default 1; 0x91e2fbbf.</summary>
     public static readonly AttributeId DamageMod_Multiplier = new(0x91e2fbbfu);
-    /// <summary>Damage Modifier Bonus: DamageMod slot 3, float32, Share; player default 0; 0x9440dc21 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Damage Bonus: DamageMod slot 3, float32, Share; player default 0; 0x9440dc21 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageMod_Adder = new(0x9440dc21u);
     /// <summary>Time in the Shroud: FogResistance slot 0, sint32, Seconds; = Clamp(FogResistance, FogResistance_Min, FogResistance_Max); player default 100; Attributes screen: NetworkPlayerAttributes.fogResistance; 0x6951df16.</summary>
     public static readonly AttributeId FogResistance = new(0x6951df16u);
@@ -235,7 +235,7 @@ public static partial class GameAttributes
     public static readonly AttributeId DamageModBackstab_Adder = new(0xefb905bfu);
     /// <summary>Durability: Durability slot 0, sint32, Points; = Clamp(Durability, 0, Durability_Max); not on players; 0xed71dc01.</summary>
     public static readonly AttributeId Durability = new(0xed71dc01u);
-    /// <summary>Durability Maximum: Durability slot 1, sint32, Points; not on players; 0x3c8a292f (stand-in GUID: no game data names it).</summary>
+    /// <summary>Maximum Durability: Durability slot 1, sint32, Points; not on players; 0x3c8a292f (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Durability_Max = new(0x3c8a292fu);
     /// <summary>Comfort: Comfort slot 0, sint32, Points; = Clamp(Comfort, 0, 255); player default 0; Attributes screen: NetworkPlayerAttributes.comfortLevel; 0xab4956f3 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Comfort = new(0xab4956f3u);
@@ -257,7 +257,7 @@ public static partial class GameAttributes
     public static readonly AttributeId ToolDamageMod_Stone = new(0x8a3257cau);
     /// <summary>Revive: Revive slot 0, float32, Number; player default 0; 0x798018b3 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Revive = new(0x798018b3u);
-    /// <summary>Revive Duration: Revive slot 1, float32, Seconds; = Clamp((Revive_Delay_Base * Revive_Delay_Mod), Revive_Delay_Min, 1.4013e-44); player default 0; Attributes screen: NetworkPlayerAttributes.reviveDuration; 0x47915909.</summary>
+    /// <summary>Revive Duration: Revive slot 1, float32, Seconds; = Clamp((Revive_Delay_Base * Revive_Delay_Mod), Revive_Delay_Min, 10); player default 0; Attributes screen: NetworkPlayerAttributes.reviveDuration; 0x47915909.</summary>
     public static readonly AttributeId Revive_Delay = new(0x47915909u);
     /// <summary>Revive Healing: Revive slot 2, float32, Percent; player default 0.1; Attributes screen: NetworkPlayerAttributes.reviveHealth; 0x5c506d65.</summary>
     public static readonly AttributeId Revive_Healing_Percentage = new(0x5c506d65u);
@@ -269,27 +269,27 @@ public static partial class GameAttributes
     public static readonly AttributeId Revive_Delay_Min = new(0xcc2c4811u);
     /// <summary>Damage Taken: DamageSusceptibility slot 0, float32, Number; player default 0; 0x9001280e (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageSusceptibility = new(0x9001280eu);
-    /// <summary>Physical Resistance: DamageSusceptibility slot 1, float32, Susceptibility; = Clamp(DamageSusceptibility_Physical, 0, 1.4013e-43); player default 1; Attributes screen: NetworkPlayerAttributes.physicalBaseSusceptibility; 0xf1d4c5bb.</summary>
+    /// <summary>Physical Resistance: DamageSusceptibility slot 1, float32, Susceptibility; = Clamp(DamageSusceptibility_Physical, 0, 100); player default 1; Attributes screen: NetworkPlayerAttributes.physicalBaseSusceptibility; 0xf1d4c5bb.</summary>
     public static readonly AttributeId DamageSusceptibility_Physical = new(0xf1d4c5bbu);
-    /// <summary>Cutting Damage Taken: DamageSusceptibility slot 2, float32, Susceptibility; = Clamp(DamageSusceptibility_Cut, 0, 1.4013e-43); player default 1; Attributes screen: NetworkPlayerAttributes.cutSusceptibility; 0x105cae7d.</summary>
+    /// <summary>Cutting Resistance: DamageSusceptibility slot 2, float32, Susceptibility; = Clamp(DamageSusceptibility_Cut, 0, 100); player default 1; Attributes screen: NetworkPlayerAttributes.cutSusceptibility; 0x105cae7d.</summary>
     public static readonly AttributeId DamageSusceptibility_Cut = new(0x105cae7du);
-    /// <summary>Piercing Damage Taken: DamageSusceptibility slot 3, float32, Susceptibility; = Clamp(DamageSusceptibility_Pierce, 0, 1.4013e-43); player default 1; Attributes screen: NetworkPlayerAttributes.pierceSusceptibility; 0x2f2322aa.</summary>
+    /// <summary>Piercing Resistance: DamageSusceptibility slot 3, float32, Susceptibility; = Clamp(DamageSusceptibility_Pierce, 0, 100); player default 1; Attributes screen: NetworkPlayerAttributes.pierceSusceptibility; 0x2f2322aa.</summary>
     public static readonly AttributeId DamageSusceptibility_Pierce = new(0x2f2322aau);
-    /// <summary>Blunt Damage Taken: DamageSusceptibility slot 4, float32, Susceptibility; = Clamp(DamageSusceptibility_Blunt, 0, 1.4013e-43); player default 1; Attributes screen: NetworkPlayerAttributes.bluntSusceptibility; 0xb6da04c5.</summary>
+    /// <summary>Blunt Resistance: DamageSusceptibility slot 4, float32, Susceptibility; = Clamp(DamageSusceptibility_Blunt, 0, 100); player default 1; Attributes screen: NetworkPlayerAttributes.bluntSusceptibility; 0xb6da04c5.</summary>
     public static readonly AttributeId DamageSusceptibility_Blunt = new(0xb6da04c5u);
-    /// <summary>Wood Damage Taken: DamageSusceptibility slot 5, float32, Susceptibility; player default 0; 0x9807d29d (stand-in GUID: no game data names it).</summary>
+    /// <summary>Wood Resistance: DamageSusceptibility slot 5, float32, Susceptibility; player default 0; 0x9807d29d (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageSusceptibility_Wood = new(0x9807d29du);
-    /// <summary>Stone Damage Taken: DamageSusceptibility slot 6, float32, Susceptibility; player default 0; 0x3db36abf (stand-in GUID: no game data names it).</summary>
+    /// <summary>Stone Resistance: DamageSusceptibility slot 6, float32, Susceptibility; player default 0; 0x3db36abf (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageSusceptibility_Stone = new(0x3db36abfu);
-    /// <summary>Metal Damage Taken: DamageSusceptibility slot 7, float32, Susceptibility; player default 0; 0x7e682bac (stand-in GUID: no game data names it).</summary>
+    /// <summary>Metal Resistance: DamageSusceptibility slot 7, float32, Susceptibility; player default 0; 0x7e682bac (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageSusceptibility_Metal = new(0x7e682bacu);
     /// <summary>Poison Resistance: DamageSusceptibility slot 8, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.poisonSusceptibility; 0x3654e43e.</summary>
     public static readonly AttributeId DamageSusceptibility_Poison = new(0x3654e43eu);
-    /// <summary>Explosion Damage Taken: DamageSusceptibility slot 9, float32, Susceptibility; player default 1; 0xff8ff394.</summary>
+    /// <summary>Explosion Resistance: DamageSusceptibility slot 9, float32, Susceptibility; player default 1; 0xff8ff394.</summary>
     public static readonly AttributeId DamageSusceptibility_Explosion = new(0xff8ff394u);
-    /// <summary>Skillshot Damage Taken: DamageSusceptibility slot 10, float32, Susceptibility; player default 1; 0x29096433 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Skillshot Resistance: DamageSusceptibility slot 10, float32, Susceptibility; player default 1; 0x29096433 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageSusceptibility_SkillShot = new(0x29096433u);
-    /// <summary>Magical Damage Taken: DamageSusceptibility slot 11, float32, Susceptibility; = (DamageSusceptibility_Magical_Base * DamageSusceptibility_Magical_Multiplier) + DamageSusceptibility_Magical_Adder; player default 0; 0xbeed7d29 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Magical Resistance (Effective): DamageSusceptibility slot 11, float32, Susceptibility; = (DamageSusceptibility_Magical_Base * DamageSusceptibility_Magical_Multiplier) + DamageSusceptibility_Magical_Adder; player default 0; 0xbeed7d29 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageSusceptibility_Magical = new(0xbeed7d29u);
     /// <summary>Magical Resistance: DamageSusceptibility slot 12, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.magicalBaseSusceptibility; 0x92124735.</summary>
     public static readonly AttributeId DamageSusceptibility_Magical_Base = new(0x92124735u);
@@ -297,13 +297,13 @@ public static partial class GameAttributes
     public static readonly AttributeId DamageSusceptibility_Magical_Adder = new(0xb9c5b4b2u);
     /// <summary>Magical Damage Taken Multiplier: DamageSusceptibility slot 14, float32, Multiplier; player default 1; 0x383ac636.</summary>
     public static readonly AttributeId DamageSusceptibility_Magical_Multiplier = new(0x383ac636u);
-    /// <summary>Fire Damage Taken: DamageSusceptibility slot 15, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.fireSusceptibility; 0x99ad774a.</summary>
+    /// <summary>Fire Resistance: DamageSusceptibility slot 15, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.fireSusceptibility; 0x99ad774a.</summary>
     public static readonly AttributeId DamageSusceptibility_Fire = new(0x99ad774au);
     /// <summary>Shroud Resistance: DamageSusceptibility slot 16, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.shroudSusceptibility; 0x343730ad.</summary>
     public static readonly AttributeId DamageSusceptibility_Fog = new(0x343730adu);
-    /// <summary>Ice Damage Taken: DamageSusceptibility slot 17, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.iceSusceptibility; 0xe2ed3b0c.</summary>
+    /// <summary>Ice Resistance: DamageSusceptibility slot 17, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.iceSusceptibility; 0xe2ed3b0c.</summary>
     public static readonly AttributeId DamageSusceptibility_Ice = new(0xe2ed3b0cu);
-    /// <summary>Shock Damage Taken: DamageSusceptibility slot 18, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.lightningSusceptibility; 0xcb1629fc.</summary>
+    /// <summary>Shock Resistance: DamageSusceptibility slot 18, float32, Susceptibility; player default 1; Attributes screen: NetworkPlayerAttributes.lightningSusceptibility; 0xcb1629fc.</summary>
     public static readonly AttributeId DamageSusceptibility_Lightning = new(0xcb1629fcu);
     /// <summary>Endurance: Endurance slot 0, sint32, Points; = Endurance_Flame_Base + Endurance_Base; player default 0; Attributes screen: NetworkPlayerAttributes.baseAttributes.endurance; 0x0cb0cdea (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Endurance = new(0x0cb0cdeau);
@@ -331,55 +331,55 @@ public static partial class GameAttributes
     public static readonly AttributeId Experience_Required = new(0x04723f62u);
     /// <summary>Armor Points: ArmorPoints slot 0, uint32, Points; player default 0; 0xeb5cf2a6 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints = new(0xeb5cf2a6u);
-    /// <summary>Physical Protection: ArmorPoints slot 1, uint32, Points; = ArmorPoints_Physical_Base + ArmorPoints_Physical_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.physicalArmor; 0x94e58fb6 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Physical Armor: ArmorPoints slot 1, uint32, Points; = ArmorPoints_Physical_Base + ArmorPoints_Physical_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.physicalArmor; 0x94e58fb6 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Physical = new(0x94e58fb6u);
-    /// <summary>Armor Points Blunt: ArmorPoints slot 2, uint32, Points; = ArmorPoints_Blunt_Base + ArmorPoints_Blunt_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.bluntArmor; 0x3b0caac9 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Blunt Armor: ArmorPoints slot 2, uint32, Points; = ArmorPoints_Blunt_Base + ArmorPoints_Blunt_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.bluntArmor; 0x3b0caac9 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Blunt = new(0x3b0caac9u);
-    /// <summary>Armor Points Blunt Bonus: ArmorPoints slot 3, uint32, Points; player default 0; 0x66f5d1ed (stand-in GUID: no game data names it).</summary>
+    /// <summary>Blunt Armor Bonus: ArmorPoints slot 3, uint32, Points; player default 0; 0x66f5d1ed (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Blunt_Adder = new(0x66f5d1edu);
-    /// <summary>Armor Points Blunt Base: ArmorPoints slot 4, uint32, Points; player default 0; 0x3a1eff75 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Blunt Armor (Base): ArmorPoints slot 4, uint32, Points; player default 0; 0x3a1eff75 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Blunt_Base = new(0x3a1eff75u);
-    /// <summary>Armor Points Pierce: ArmorPoints slot 5, uint32, Points; = ArmorPoints_Pierce_Base + ArmorPoints_Pierce_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.pierceArmor; 0x9ce25b8b (stand-in GUID: no game data names it).</summary>
+    /// <summary>Piercing Armor: ArmorPoints slot 5, uint32, Points; = ArmorPoints_Pierce_Base + ArmorPoints_Pierce_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.pierceArmor; 0x9ce25b8b (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Pierce = new(0x9ce25b8bu);
-    /// <summary>Armor Points Pierce Bonus: ArmorPoints slot 6, uint32, Points; player default 0; 0xb54185a6 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Piercing Armor Bonus: ArmorPoints slot 6, uint32, Points; player default 0; 0xb54185a6 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Pierce_Adder = new(0xb54185a6u);
-    /// <summary>Armor Points Pierce Base: ArmorPoints slot 7, uint32, Points; player default 0; 0x10207b1e (stand-in GUID: no game data names it).</summary>
+    /// <summary>Piercing Armor (Base): ArmorPoints slot 7, uint32, Points; player default 0; 0x10207b1e (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Pierce_Base = new(0x10207b1eu);
-    /// <summary>Armor Points Cut: ArmorPoints slot 8, uint32, Points; = ArmorPoints_Cut_Base + ArmorPoints_Cut_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.cutArmor; 0xa4f76e0a (stand-in GUID: no game data names it).</summary>
+    /// <summary>Cutting Armor: ArmorPoints slot 8, uint32, Points; = ArmorPoints_Cut_Base + ArmorPoints_Cut_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.cutArmor; 0xa4f76e0a (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Cut = new(0xa4f76e0au);
-    /// <summary>Armor Points Cut Bonus: ArmorPoints slot 9, uint32, Points; player default 0; 0xcc3aa3b9 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Cutting Armor Bonus: ArmorPoints slot 9, uint32, Points; player default 0; 0xcc3aa3b9 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Cut_Adder = new(0xcc3aa3b9u);
-    /// <summary>Armor Points Cut Base: ArmorPoints slot 10, uint32, Points; player default 0; 0x74bfd9c2 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Cutting Armor (Base): ArmorPoints slot 10, uint32, Points; player default 0; 0x74bfd9c2 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Cut_Base = new(0x74bfd9c2u);
     /// <summary>Physical Armor Bonus: ArmorPoints slot 11, uint32, Points; player default 0; 0xa85d5218.</summary>
     public static readonly AttributeId ArmorPoints_Physical_Adder = new(0xa85d5218u);
     /// <summary>Physical Armor (Base): ArmorPoints slot 12, uint32, Points; player default 0; 0xe2f4a5b4 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Physical_Base = new(0xe2f4a5b4u);
-    /// <summary>Magical Protection: ArmorPoints slot 13, uint32, Points; = ArmorPoints_Magical_Base + ArmorPoints_Magical_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.magicalArmor; 0xd4b57d0c (stand-in GUID: no game data names it).</summary>
+    /// <summary>Magical Armor: ArmorPoints slot 13, uint32, Points; = ArmorPoints_Magical_Base + ArmorPoints_Magical_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.magicalArmor; 0xd4b57d0c (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Magical = new(0xd4b57d0cu);
-    /// <summary>Armor Points Fire: ArmorPoints slot 14, uint32, Points; = ArmorPoints_Fire_Base + ArmorPoints_Fire_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.fireArmor; 0xe2078da9 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Fire Armor: ArmorPoints slot 14, uint32, Points; = ArmorPoints_Fire_Base + ArmorPoints_Fire_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.fireArmor; 0xe2078da9 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Fire = new(0xe2078da9u);
-    /// <summary>Armor Points Fire Bonus: ArmorPoints slot 15, uint32, Points; player default 0; 0x13bd2773 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Fire Armor Bonus: ArmorPoints slot 15, uint32, Points; player default 0; 0x13bd2773 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Fire_Adder = new(0x13bd2773u);
-    /// <summary>Armor Points Fire Base: ArmorPoints slot 16, uint32, Points; player default 0; 0x9aee3113 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Fire Armor (Base): ArmorPoints slot 16, uint32, Points; player default 0; 0x9aee3113 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Fire_Base = new(0x9aee3113u);
-    /// <summary>Armor Points Shroud: ArmorPoints slot 17, uint32, Points; = ArmorPoints_Fog_Base + ArmorPoints_Fog_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.fogArmor; 0x6be8b435 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Shroud Armor: ArmorPoints slot 17, uint32, Points; = ArmorPoints_Fog_Base + ArmorPoints_Fog_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.fogArmor; 0x6be8b435 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Fog = new(0x6be8b435u);
-    /// <summary>Armor Points Shroud Base: ArmorPoints slot 18, uint32, Points; player default 0; 0x4ae33aff (stand-in GUID: no game data names it).</summary>
+    /// <summary>Shroud Armor (Base): ArmorPoints slot 18, uint32, Points; player default 0; 0x4ae33aff (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Fog_Base = new(0x4ae33affu);
-    /// <summary>Armor Points Shroud Bonus: ArmorPoints slot 19, uint32, Points; player default 0; 0x27e5c302 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Shroud Armor Bonus: ArmorPoints slot 19, uint32, Points; player default 0; 0x27e5c302 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Fog_Adder = new(0x27e5c302u);
-    /// <summary>Armor Points Ice: ArmorPoints slot 20, uint32, Points; = ArmorPoints_Ice_Base + ArmorPoints_Ice_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.iceArmor; 0xfd79be67 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Ice Armor: ArmorPoints slot 20, uint32, Points; = ArmorPoints_Ice_Base + ArmorPoints_Ice_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.iceArmor; 0xfd79be67 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Ice = new(0xfd79be67u);
-    /// <summary>Armor Points Ice Base: ArmorPoints slot 21, uint32, Points; player default 0; 0x4791e051 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Ice Armor (Base): ArmorPoints slot 21, uint32, Points; player default 0; 0x4791e051 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Ice_Base = new(0x4791e051u);
-    /// <summary>Armor Points Ice Bonus: ArmorPoints slot 22, uint32, Points; player default 0; 0xece9f0c3.</summary>
+    /// <summary>Ice Armor Bonus: ArmorPoints slot 22, uint32, Points; player default 0; 0xece9f0c3.</summary>
     public static readonly AttributeId ArmorPoints_Ice_Adder = new(0xece9f0c3u);
-    /// <summary>Armor Points Lightning: ArmorPoints slot 23, uint32, Points; = ArmorPoints_Lightning_Base + ArmorPoints_Lightning_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.lightningArmor; 0xfc768cbd (stand-in GUID: no game data names it).</summary>
+    /// <summary>Shock Armor: ArmorPoints slot 23, uint32, Points; = ArmorPoints_Lightning_Base + ArmorPoints_Lightning_Adder; player default 0; Attributes screen: NetworkPlayerAttributes.armorAttributes.lightningArmor; 0xfc768cbd (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Lightning = new(0xfc768cbdu);
-    /// <summary>Armor Points Lightning Base: ArmorPoints slot 24, uint32, Points; player default 0; 0x7ba57ad0 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Shock Armor (Base): ArmorPoints slot 24, uint32, Points; player default 0; 0x7ba57ad0 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Lightning_Base = new(0x7ba57ad0u);
-    /// <summary>Armor Points Lightning Bonus: ArmorPoints slot 25, uint32, Points; player default 0; 0x18068aae (stand-in GUID: no game data names it).</summary>
+    /// <summary>Shock Armor Bonus: ArmorPoints slot 25, uint32, Points; player default 0; 0x18068aae (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId ArmorPoints_Lightning_Adder = new(0x18068aaeu);
     /// <summary>Magical Armor Bonus: ArmorPoints slot 26, uint32, Points; player default 0; 0x16b03a6f.</summary>
     public static readonly AttributeId ArmorPoints_Magical_Adder = new(0x16b03a6fu);
@@ -387,11 +387,11 @@ public static partial class GameAttributes
     public static readonly AttributeId ArmorPoints_Magical_Base = new(0x1f0106e7u);
     /// <summary>Magic Damage: MagicDamageMod slot 0, float32, Multiplier; player default 1; Attributes screen: NetworkPlayerAttributes.magicDamageMod; 0x222b02e3.</summary>
     public static readonly AttributeId MagicDamageMod = new(0x222b02e3u);
-    /// <summary>Magic Damage Modifier Physical Cut: MagicDamageMod slot 1, float32, Multiplier; player default 1; 0xff58fb8a.</summary>
+    /// <summary>Magic Cutting Damage: MagicDamageMod slot 1, float32, Multiplier; player default 1; 0xff58fb8a.</summary>
     public static readonly AttributeId MagicDamageMod_Physical_Cut = new(0xff58fb8au);
-    /// <summary>Magic Damage Modifier Physical Blunt: MagicDamageMod slot 2, float32, Multiplier; player default 1; 0x84dbc34d.</summary>
+    /// <summary>Magic Blunt Damage: MagicDamageMod slot 2, float32, Multiplier; player default 1; 0x84dbc34d.</summary>
     public static readonly AttributeId MagicDamageMod_Physical_Blunt = new(0x84dbc34du);
-    /// <summary>Magic Damage Modifier Physical Pierce: MagicDamageMod slot 3, float32, Multiplier; player default 1; 0x5af32410.</summary>
+    /// <summary>Magic Piercing Damage: MagicDamageMod slot 3, float32, Multiplier; player default 1; 0x5af32410.</summary>
     public static readonly AttributeId MagicDamageMod_Physical_Pierce = new(0x5af32410u);
     /// <summary>Ice Damage: MagicDamageMod slot 4, float32, Multiplier; player default 1; Attributes screen: NetworkPlayerAttributes.magicDamageIce; 0x58522414.</summary>
     public static readonly AttributeId MagicDamageMod_Magical_Ice = new(0x58522414u);
@@ -403,19 +403,19 @@ public static partial class GameAttributes
     public static readonly AttributeId MagicDamageMod_Magical_Lightning = new(0x1103d389u);
     /// <summary>Ranged &amp; Dagger Damage: RangedDamageMod slot 0, float32, Multiplier; player default 1; Attributes screen: NetworkPlayerAttributes.rangedDamageMod; 0x2170d42f.</summary>
     public static readonly AttributeId RangedDamageMod = new(0x2170d42fu);
-    /// <summary>Ranged Damage Modifier Physical Cut: RangedDamageMod slot 1, float32, Multiplier; player default 1; 0x8b84a6ae.</summary>
+    /// <summary>Ranged Cutting Damage: RangedDamageMod slot 1, float32, Multiplier; player default 1; 0x8b84a6ae.</summary>
     public static readonly AttributeId RangedDamageMod_Physical_Cut = new(0x8b84a6aeu);
-    /// <summary>Ranged Damage Modifier Physical Blunt: RangedDamageMod slot 2, float32, Multiplier; player default 1; 0x28843526.</summary>
+    /// <summary>Ranged Blunt Damage: RangedDamageMod slot 2, float32, Multiplier; player default 1; 0x28843526.</summary>
     public static readonly AttributeId RangedDamageMod_Physical_Blunt = new(0x28843526u);
-    /// <summary>Ranged Damage Modifier Physical Pierce: RangedDamageMod slot 3, float32, Multiplier; player default 1; 0x52e1feec.</summary>
+    /// <summary>Ranged Piercing Damage: RangedDamageMod slot 3, float32, Multiplier; player default 1; 0x52e1feec.</summary>
     public static readonly AttributeId RangedDamageMod_Physical_Pierce = new(0x52e1feecu);
-    /// <summary>Ranged Damage Modifier Magical Ice: RangedDamageMod slot 4, float32, Multiplier; player default 1; 0x5462c832.</summary>
+    /// <summary>Ranged Ice Damage: RangedDamageMod slot 4, float32, Multiplier; player default 1; 0x5462c832.</summary>
     public static readonly AttributeId RangedDamageMod_Magical_Ice = new(0x5462c832u);
-    /// <summary>Ranged Damage Modifier Magical Shroud: RangedDamageMod slot 5, float32, Multiplier; player default 1; 0xa947a2f9.</summary>
+    /// <summary>Ranged Shroud Damage: RangedDamageMod slot 5, float32, Multiplier; player default 1; 0xa947a2f9.</summary>
     public static readonly AttributeId RangedDamageMod_Magical_Fog = new(0xa947a2f9u);
-    /// <summary>Ranged Damage Modifier Magical Fire: RangedDamageMod slot 6, float32, Multiplier; player default 1; 0x2d0544d4.</summary>
+    /// <summary>Ranged Fire Damage: RangedDamageMod slot 6, float32, Multiplier; player default 1; 0x2d0544d4.</summary>
     public static readonly AttributeId RangedDamageMod_Magical_Fire = new(0x2d0544d4u);
-    /// <summary>Ranged Damage Modifier Magical Lightning: RangedDamageMod slot 7, float32, Multiplier; player default 1; 0xcee6fb21.</summary>
+    /// <summary>Ranged Shock Damage: RangedDamageMod slot 7, float32, Multiplier; player default 1; 0xcee6fb21.</summary>
     public static readonly AttributeId RangedDamageMod_Magical_Lightning = new(0xcee6fb21u);
     /// <summary>Melee Damage: MeleeDamageMod slot 0, float32, Multiplier; player default 1; Attributes screen: NetworkPlayerAttributes.meleeDamageMod; 0x6910f358.</summary>
     public static readonly AttributeId MeleeDamageMod = new(0x6910f358u);
@@ -425,13 +425,13 @@ public static partial class GameAttributes
     public static readonly AttributeId MeleeDamageMod_Physical_Blunt = new(0x6e54a812u);
     /// <summary>Piercing Damage: MeleeDamageMod slot 3, float32, Multiplier; player default 1; Attributes screen: NetworkPlayerAttributes.meleeDamagePierce; 0x82e6800f.</summary>
     public static readonly AttributeId MeleeDamageMod_Physical_Pierce = new(0x82e6800fu);
-    /// <summary>Melee Damage Modifier Magical Ice: MeleeDamageMod slot 4, float32, Multiplier; player default 1; 0x49feb860.</summary>
+    /// <summary>Melee Ice Damage: MeleeDamageMod slot 4, float32, Multiplier; player default 1; 0x49feb860.</summary>
     public static readonly AttributeId MeleeDamageMod_Magical_Ice = new(0x49feb860u);
-    /// <summary>Melee Damage Modifier Magical Shroud: MeleeDamageMod slot 5, float32, Multiplier; player default 1; 0x480a08fa.</summary>
+    /// <summary>Melee Shroud Damage: MeleeDamageMod slot 5, float32, Multiplier; player default 1; 0x480a08fa.</summary>
     public static readonly AttributeId MeleeDamageMod_Magical_Fog = new(0x480a08fau);
-    /// <summary>Melee Damage Modifier Magical Fire: MeleeDamageMod slot 6, float32, Multiplier; player default 1; 0x4bf9591f.</summary>
+    /// <summary>Melee Fire Damage: MeleeDamageMod slot 6, float32, Multiplier; player default 1; 0x4bf9591f.</summary>
     public static readonly AttributeId MeleeDamageMod_Magical_Fire = new(0x4bf9591fu);
-    /// <summary>Melee Damage Modifier Magical Lightning: MeleeDamageMod slot 7, float32, Multiplier; player default 1; 0xf7374201.</summary>
+    /// <summary>Melee Shock Damage: MeleeDamageMod slot 7, float32, Multiplier; player default 1; 0xf7374201.</summary>
     public static readonly AttributeId MeleeDamageMod_Magical_Lightning = new(0xf7374201u);
     /// <summary>Rested: Rested slot 0, float32, Number; player default 0; 0x4a533833 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Rested = new(0x4a533833u);
@@ -457,7 +457,7 @@ public static partial class GameAttributes
     public static readonly AttributeId HealingMod_Base = new(0xbd2555cbu);
     /// <summary>Healing Multiplier: HealingMod slot 3, float32, Multiplier; player default 1; 0xe47c9b12 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId HealingMod_Multiplier = new(0xe47c9b12u);
-    /// <summary>Damage Modifier Against: DamageModAgainst slot 0, float32, Number; player default 0; 0xea6cec18 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Damage Against: DamageModAgainst slot 0, float32, Number; player default 0; 0xea6cec18 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId DamageModAgainst = new(0xea6cec18u);
     /// <summary>Damage against Ranged enemies: DamageModAgainst slot 1, float32, Multiplier; player default 1; Attributes screen: NetworkPlayerAttributes.rangedFoeDamage; 0x649de6a7.</summary>
     public static readonly AttributeId DamageModAgainst_Ranged = new(0x649de6a7u);
@@ -543,7 +543,7 @@ public static partial class GameAttributes
     public static readonly AttributeId DamageModSneak_Multiplier = new(0xd989fdacu);
     /// <summary>Body Heat Maximum Modifier: BodyHeatMaxMod slot 0, float32, Multiplier; = (BodyHeatMaxMod_Base * BodyHeatMaxMod_Multiplier) + BodyHeatMaxMod_Adder; player default 1; 0x2925b757 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId BodyHeatMaxMod = new(0x2925b757u);
-    /// <summary>Body Heat Maximum Modifier Base: BodyHeatMaxMod slot 1, float32, Multiplier; player default 1; 0x484dc1fe (stand-in GUID: no game data names it).</summary>
+    /// <summary>Body Heat Maximum Modifier (Base): BodyHeatMaxMod slot 1, float32, Multiplier; player default 1; 0x484dc1fe (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId BodyHeatMaxMod_Base = new(0x484dc1feu);
     /// <summary>Body Heat Maximum Modifier Multiplier: BodyHeatMaxMod slot 2, float32, Multiplier; player default 1; 0x5d0df0af (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId BodyHeatMaxMod_Multiplier = new(0x5d0df0afu);
@@ -585,13 +585,13 @@ public static partial class GameAttributes
     public static readonly AttributeId Oxygen_MaxBase = new(0x572fec41u);
     /// <summary>Fuel: Fuel slot 0, sint32, Points; = Clamp(Fuel, 0, Fuel_Max); not on players; 0x05b0bf75.</summary>
     public static readonly AttributeId Fuel = new(0x05b0bf75u);
-    /// <summary>Fuel Maximum: Fuel slot 1, sint32, Points; not on players; 0xa00e2601 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Maximum Fuel: Fuel slot 1, sint32, Points; not on players; 0xa00e2601 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId Fuel_Max = new(0xa00e2601u);
     /// <summary>Fishing Endurance: FishingEndurance slot 0, float32, Number; = (FishingEndurance_Base * FishingEndurance_Multiplier) + FishingEndurance_Adder; player default 1; 0x60bfd11a (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId FishingEndurance = new(0x60bfd11au);
     /// <summary>Fishing Endurance Bonus: FishingEndurance slot 1, float32, Share; player default 0; 0xd03b509f.</summary>
     public static readonly AttributeId FishingEndurance_Adder = new(0xd03b509fu);
-    /// <summary>Fishing Endurance Base: FishingEndurance slot 2, float32, Number; player default 0; 0x7ffb429b (stand-in GUID: no game data names it).</summary>
+    /// <summary>Fishing Endurance (Base): FishingEndurance slot 2, float32, Number; player default 0; 0x7ffb429b (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId FishingEndurance_Base = new(0x7ffb429bu);
     /// <summary>Fishing Endurance Multiplier: FishingEndurance slot 3, float32, Multiplier; player default 0; 0x700c9ddc (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId FishingEndurance_Multiplier = new(0x700c9ddcu);
@@ -599,7 +599,7 @@ public static partial class GameAttributes
     public static readonly AttributeId FishingStrength = new(0x692a918au);
     /// <summary>Fishing Strength Bonus: FishingStrength slot 1, float32, Share; player default 0; 0xfc2a9297.</summary>
     public static readonly AttributeId FishingStrength_Adder = new(0xfc2a9297u);
-    /// <summary>Fishing Strength Base: FishingStrength slot 2, float32, Number; player default 0; 0x2d1e69c0 (stand-in GUID: no game data names it).</summary>
+    /// <summary>Fishing Strength (Base): FishingStrength slot 2, float32, Number; player default 0; 0x2d1e69c0 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId FishingStrength_Base = new(0x2d1e69c0u);
     /// <summary>Fishing Strength Multiplier: FishingStrength slot 3, float32, Multiplier; player default 0; 0x3fbb7154 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId FishingStrength_Multiplier = new(0x3fbb7154u);
@@ -607,7 +607,7 @@ public static partial class GameAttributes
     public static readonly AttributeId WetDurationReduction = new(0x6a466752u);
     /// <summary>Oxygen Maximum Modifier: OxygenMaxMod slot 0, float32, Multiplier; = (OxygenMaxMod_Base * OxygenMaxMod_Multiplier) + OxygenMaxMod_Adder; player default 1; 0x61a0a717 (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId OxygenMaxMod = new(0x61a0a717u);
-    /// <summary>Oxygen Maximum Modifier Base: OxygenMaxMod slot 1, float32, Multiplier; player default 1; 0x1899ca3d (stand-in GUID: no game data names it).</summary>
+    /// <summary>Oxygen Maximum Modifier (Base): OxygenMaxMod slot 1, float32, Multiplier; player default 1; 0x1899ca3d (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId OxygenMaxMod_Base = new(0x1899ca3du);
     /// <summary>Oxygen Maximum Modifier Multiplier: OxygenMaxMod slot 2, float32, Multiplier; player default 1; 0x52d7f75e (stand-in GUID: no game data names it).</summary>
     public static readonly AttributeId OxygenMaxMod_Multiplier = new(0x52d7f75eu);
@@ -695,7 +695,7 @@ public static partial class GameAttributes
         public const uint Threat_Range1_Decline = 0xa9b953e1u;
         /// <summary>Threat Bonus.</summary>
         public const uint ThreatBonus = 0x4fefd360u;
-        /// <summary>Threat Bonus Maximum.</summary>
+        /// <summary>Maximum Threat Bonus.</summary>
         public const uint ThreatBonus_Max = 0x8233a0e0u;
         /// <summary>Threat Bonus Regeneration.</summary>
         public const uint ThreatBonus_Recharge = 0xc6097db5u;
@@ -713,11 +713,11 @@ public static partial class GameAttributes
         public const uint Movement_Sprint = 0x0b1bb9b1u;
         /// <summary>Combat Movement Speed.</summary>
         public const uint Movement_Combat = 0x523c7db1u;
-        /// <summary>Movement Custom.</summary>
+        /// <summary>Custom Movement Speed.</summary>
         public const uint Movement_Custom = 0xfcf334c2u;
-        /// <summary>Movement Patrol.</summary>
+        /// <summary>Patrol Speed.</summary>
         public const uint Movement_Patrol = 0xd01097f6u;
-        /// <summary>Movement Flee.</summary>
+        /// <summary>Flee Speed.</summary>
         public const uint Movement_Flee = 0x21588870u;
         /// <summary>Pushback Modifier.</summary>
         public const uint Movement_PushbackMod = 0xb379196cu;
@@ -737,11 +737,11 @@ public static partial class GameAttributes
         public const uint Movement_SwimDive_Sprint_Mod = 0x5afdced7u;
         /// <summary>Damage.</summary>
         public const uint DamageMod = 0xb86636b9u;
-        /// <summary>Damage Modifier Base.</summary>
+        /// <summary>Damage (Base).</summary>
         public const uint DamageMod_Base = 0xade17dc7u;
-        /// <summary>Damage Modifier Multiplier.</summary>
+        /// <summary>Damage Multiplier.</summary>
         public const uint DamageMod_Multiplier = 0x91e2fbbfu;
-        /// <summary>Damage Modifier Bonus.</summary>
+        /// <summary>Damage Bonus.</summary>
         public const uint DamageMod_Adder = 0x9440dc21u;
         /// <summary>Time in the Shroud.</summary>
         public const uint FogResistance = 0x6951df16u;
@@ -853,7 +853,7 @@ public static partial class GameAttributes
         public const uint DamageModBackstab_Adder = 0xefb905bfu;
         /// <summary>Durability.</summary>
         public const uint Durability = 0xed71dc01u;
-        /// <summary>Durability Maximum.</summary>
+        /// <summary>Maximum Durability.</summary>
         public const uint Durability_Max = 0x3c8a292fu;
         /// <summary>Comfort.</summary>
         public const uint Comfort = 0xab4956f3u;
@@ -889,25 +889,25 @@ public static partial class GameAttributes
         public const uint DamageSusceptibility = 0x9001280eu;
         /// <summary>Physical Resistance.</summary>
         public const uint DamageSusceptibility_Physical = 0xf1d4c5bbu;
-        /// <summary>Cutting Damage Taken.</summary>
+        /// <summary>Cutting Resistance.</summary>
         public const uint DamageSusceptibility_Cut = 0x105cae7du;
-        /// <summary>Piercing Damage Taken.</summary>
+        /// <summary>Piercing Resistance.</summary>
         public const uint DamageSusceptibility_Pierce = 0x2f2322aau;
-        /// <summary>Blunt Damage Taken.</summary>
+        /// <summary>Blunt Resistance.</summary>
         public const uint DamageSusceptibility_Blunt = 0xb6da04c5u;
-        /// <summary>Wood Damage Taken.</summary>
+        /// <summary>Wood Resistance.</summary>
         public const uint DamageSusceptibility_Wood = 0x9807d29du;
-        /// <summary>Stone Damage Taken.</summary>
+        /// <summary>Stone Resistance.</summary>
         public const uint DamageSusceptibility_Stone = 0x3db36abfu;
-        /// <summary>Metal Damage Taken.</summary>
+        /// <summary>Metal Resistance.</summary>
         public const uint DamageSusceptibility_Metal = 0x7e682bacu;
         /// <summary>Poison Resistance.</summary>
         public const uint DamageSusceptibility_Poison = 0x3654e43eu;
-        /// <summary>Explosion Damage Taken.</summary>
+        /// <summary>Explosion Resistance.</summary>
         public const uint DamageSusceptibility_Explosion = 0xff8ff394u;
-        /// <summary>Skillshot Damage Taken.</summary>
+        /// <summary>Skillshot Resistance.</summary>
         public const uint DamageSusceptibility_SkillShot = 0x29096433u;
-        /// <summary>Magical Damage Taken.</summary>
+        /// <summary>Magical Resistance (Effective).</summary>
         public const uint DamageSusceptibility_Magical = 0xbeed7d29u;
         /// <summary>Magical Resistance.</summary>
         public const uint DamageSusceptibility_Magical_Base = 0x92124735u;
@@ -915,13 +915,13 @@ public static partial class GameAttributes
         public const uint DamageSusceptibility_Magical_Adder = 0xb9c5b4b2u;
         /// <summary>Magical Damage Taken Multiplier.</summary>
         public const uint DamageSusceptibility_Magical_Multiplier = 0x383ac636u;
-        /// <summary>Fire Damage Taken.</summary>
+        /// <summary>Fire Resistance.</summary>
         public const uint DamageSusceptibility_Fire = 0x99ad774au;
         /// <summary>Shroud Resistance.</summary>
         public const uint DamageSusceptibility_Fog = 0x343730adu;
-        /// <summary>Ice Damage Taken.</summary>
+        /// <summary>Ice Resistance.</summary>
         public const uint DamageSusceptibility_Ice = 0xe2ed3b0cu;
-        /// <summary>Shock Damage Taken.</summary>
+        /// <summary>Shock Resistance.</summary>
         public const uint DamageSusceptibility_Lightning = 0xcb1629fcu;
         /// <summary>Endurance.</summary>
         public const uint Endurance = 0x0cb0cdeau;
@@ -949,55 +949,55 @@ public static partial class GameAttributes
         public const uint Experience_Required = 0x04723f62u;
         /// <summary>Armor Points.</summary>
         public const uint ArmorPoints = 0xeb5cf2a6u;
-        /// <summary>Physical Protection.</summary>
+        /// <summary>Physical Armor.</summary>
         public const uint ArmorPoints_Physical = 0x94e58fb6u;
-        /// <summary>Armor Points Blunt.</summary>
+        /// <summary>Blunt Armor.</summary>
         public const uint ArmorPoints_Blunt = 0x3b0caac9u;
-        /// <summary>Armor Points Blunt Bonus.</summary>
+        /// <summary>Blunt Armor Bonus.</summary>
         public const uint ArmorPoints_Blunt_Adder = 0x66f5d1edu;
-        /// <summary>Armor Points Blunt Base.</summary>
+        /// <summary>Blunt Armor (Base).</summary>
         public const uint ArmorPoints_Blunt_Base = 0x3a1eff75u;
-        /// <summary>Armor Points Pierce.</summary>
+        /// <summary>Piercing Armor.</summary>
         public const uint ArmorPoints_Pierce = 0x9ce25b8bu;
-        /// <summary>Armor Points Pierce Bonus.</summary>
+        /// <summary>Piercing Armor Bonus.</summary>
         public const uint ArmorPoints_Pierce_Adder = 0xb54185a6u;
-        /// <summary>Armor Points Pierce Base.</summary>
+        /// <summary>Piercing Armor (Base).</summary>
         public const uint ArmorPoints_Pierce_Base = 0x10207b1eu;
-        /// <summary>Armor Points Cut.</summary>
+        /// <summary>Cutting Armor.</summary>
         public const uint ArmorPoints_Cut = 0xa4f76e0au;
-        /// <summary>Armor Points Cut Bonus.</summary>
+        /// <summary>Cutting Armor Bonus.</summary>
         public const uint ArmorPoints_Cut_Adder = 0xcc3aa3b9u;
-        /// <summary>Armor Points Cut Base.</summary>
+        /// <summary>Cutting Armor (Base).</summary>
         public const uint ArmorPoints_Cut_Base = 0x74bfd9c2u;
         /// <summary>Physical Armor Bonus.</summary>
         public const uint ArmorPoints_Physical_Adder = 0xa85d5218u;
         /// <summary>Physical Armor (Base).</summary>
         public const uint ArmorPoints_Physical_Base = 0xe2f4a5b4u;
-        /// <summary>Magical Protection.</summary>
+        /// <summary>Magical Armor.</summary>
         public const uint ArmorPoints_Magical = 0xd4b57d0cu;
-        /// <summary>Armor Points Fire.</summary>
+        /// <summary>Fire Armor.</summary>
         public const uint ArmorPoints_Fire = 0xe2078da9u;
-        /// <summary>Armor Points Fire Bonus.</summary>
+        /// <summary>Fire Armor Bonus.</summary>
         public const uint ArmorPoints_Fire_Adder = 0x13bd2773u;
-        /// <summary>Armor Points Fire Base.</summary>
+        /// <summary>Fire Armor (Base).</summary>
         public const uint ArmorPoints_Fire_Base = 0x9aee3113u;
-        /// <summary>Armor Points Shroud.</summary>
+        /// <summary>Shroud Armor.</summary>
         public const uint ArmorPoints_Fog = 0x6be8b435u;
-        /// <summary>Armor Points Shroud Base.</summary>
+        /// <summary>Shroud Armor (Base).</summary>
         public const uint ArmorPoints_Fog_Base = 0x4ae33affu;
-        /// <summary>Armor Points Shroud Bonus.</summary>
+        /// <summary>Shroud Armor Bonus.</summary>
         public const uint ArmorPoints_Fog_Adder = 0x27e5c302u;
-        /// <summary>Armor Points Ice.</summary>
+        /// <summary>Ice Armor.</summary>
         public const uint ArmorPoints_Ice = 0xfd79be67u;
-        /// <summary>Armor Points Ice Base.</summary>
+        /// <summary>Ice Armor (Base).</summary>
         public const uint ArmorPoints_Ice_Base = 0x4791e051u;
-        /// <summary>Armor Points Ice Bonus.</summary>
+        /// <summary>Ice Armor Bonus.</summary>
         public const uint ArmorPoints_Ice_Adder = 0xece9f0c3u;
-        /// <summary>Armor Points Lightning.</summary>
+        /// <summary>Shock Armor.</summary>
         public const uint ArmorPoints_Lightning = 0xfc768cbdu;
-        /// <summary>Armor Points Lightning Base.</summary>
+        /// <summary>Shock Armor (Base).</summary>
         public const uint ArmorPoints_Lightning_Base = 0x7ba57ad0u;
-        /// <summary>Armor Points Lightning Bonus.</summary>
+        /// <summary>Shock Armor Bonus.</summary>
         public const uint ArmorPoints_Lightning_Adder = 0x18068aaeu;
         /// <summary>Magical Armor Bonus.</summary>
         public const uint ArmorPoints_Magical_Adder = 0x16b03a6fu;
@@ -1005,11 +1005,11 @@ public static partial class GameAttributes
         public const uint ArmorPoints_Magical_Base = 0x1f0106e7u;
         /// <summary>Magic Damage.</summary>
         public const uint MagicDamageMod = 0x222b02e3u;
-        /// <summary>Magic Damage Modifier Physical Cut.</summary>
+        /// <summary>Magic Cutting Damage.</summary>
         public const uint MagicDamageMod_Physical_Cut = 0xff58fb8au;
-        /// <summary>Magic Damage Modifier Physical Blunt.</summary>
+        /// <summary>Magic Blunt Damage.</summary>
         public const uint MagicDamageMod_Physical_Blunt = 0x84dbc34du;
-        /// <summary>Magic Damage Modifier Physical Pierce.</summary>
+        /// <summary>Magic Piercing Damage.</summary>
         public const uint MagicDamageMod_Physical_Pierce = 0x5af32410u;
         /// <summary>Ice Damage.</summary>
         public const uint MagicDamageMod_Magical_Ice = 0x58522414u;
@@ -1021,19 +1021,19 @@ public static partial class GameAttributes
         public const uint MagicDamageMod_Magical_Lightning = 0x1103d389u;
         /// <summary>Ranged &amp; Dagger Damage.</summary>
         public const uint RangedDamageMod = 0x2170d42fu;
-        /// <summary>Ranged Damage Modifier Physical Cut.</summary>
+        /// <summary>Ranged Cutting Damage.</summary>
         public const uint RangedDamageMod_Physical_Cut = 0x8b84a6aeu;
-        /// <summary>Ranged Damage Modifier Physical Blunt.</summary>
+        /// <summary>Ranged Blunt Damage.</summary>
         public const uint RangedDamageMod_Physical_Blunt = 0x28843526u;
-        /// <summary>Ranged Damage Modifier Physical Pierce.</summary>
+        /// <summary>Ranged Piercing Damage.</summary>
         public const uint RangedDamageMod_Physical_Pierce = 0x52e1feecu;
-        /// <summary>Ranged Damage Modifier Magical Ice.</summary>
+        /// <summary>Ranged Ice Damage.</summary>
         public const uint RangedDamageMod_Magical_Ice = 0x5462c832u;
-        /// <summary>Ranged Damage Modifier Magical Shroud.</summary>
+        /// <summary>Ranged Shroud Damage.</summary>
         public const uint RangedDamageMod_Magical_Fog = 0xa947a2f9u;
-        /// <summary>Ranged Damage Modifier Magical Fire.</summary>
+        /// <summary>Ranged Fire Damage.</summary>
         public const uint RangedDamageMod_Magical_Fire = 0x2d0544d4u;
-        /// <summary>Ranged Damage Modifier Magical Lightning.</summary>
+        /// <summary>Ranged Shock Damage.</summary>
         public const uint RangedDamageMod_Magical_Lightning = 0xcee6fb21u;
         /// <summary>Melee Damage.</summary>
         public const uint MeleeDamageMod = 0x6910f358u;
@@ -1043,13 +1043,13 @@ public static partial class GameAttributes
         public const uint MeleeDamageMod_Physical_Blunt = 0x6e54a812u;
         /// <summary>Piercing Damage.</summary>
         public const uint MeleeDamageMod_Physical_Pierce = 0x82e6800fu;
-        /// <summary>Melee Damage Modifier Magical Ice.</summary>
+        /// <summary>Melee Ice Damage.</summary>
         public const uint MeleeDamageMod_Magical_Ice = 0x49feb860u;
-        /// <summary>Melee Damage Modifier Magical Shroud.</summary>
+        /// <summary>Melee Shroud Damage.</summary>
         public const uint MeleeDamageMod_Magical_Fog = 0x480a08fau;
-        /// <summary>Melee Damage Modifier Magical Fire.</summary>
+        /// <summary>Melee Fire Damage.</summary>
         public const uint MeleeDamageMod_Magical_Fire = 0x4bf9591fu;
-        /// <summary>Melee Damage Modifier Magical Lightning.</summary>
+        /// <summary>Melee Shock Damage.</summary>
         public const uint MeleeDamageMod_Magical_Lightning = 0xf7374201u;
         /// <summary>Rested.</summary>
         public const uint Rested = 0x4a533833u;
@@ -1075,7 +1075,7 @@ public static partial class GameAttributes
         public const uint HealingMod_Base = 0xbd2555cbu;
         /// <summary>Healing Multiplier.</summary>
         public const uint HealingMod_Multiplier = 0xe47c9b12u;
-        /// <summary>Damage Modifier Against.</summary>
+        /// <summary>Damage Against.</summary>
         public const uint DamageModAgainst = 0xea6cec18u;
         /// <summary>Damage against Ranged enemies.</summary>
         public const uint DamageModAgainst_Ranged = 0x649de6a7u;
@@ -1161,7 +1161,7 @@ public static partial class GameAttributes
         public const uint DamageModSneak_Multiplier = 0xd989fdacu;
         /// <summary>Body Heat Maximum Modifier.</summary>
         public const uint BodyHeatMaxMod = 0x2925b757u;
-        /// <summary>Body Heat Maximum Modifier Base.</summary>
+        /// <summary>Body Heat Maximum Modifier (Base).</summary>
         public const uint BodyHeatMaxMod_Base = 0x484dc1feu;
         /// <summary>Body Heat Maximum Modifier Multiplier.</summary>
         public const uint BodyHeatMaxMod_Multiplier = 0x5d0df0afu;
@@ -1203,13 +1203,13 @@ public static partial class GameAttributes
         public const uint Oxygen_MaxBase = 0x572fec41u;
         /// <summary>Fuel.</summary>
         public const uint Fuel = 0x05b0bf75u;
-        /// <summary>Fuel Maximum.</summary>
+        /// <summary>Maximum Fuel.</summary>
         public const uint Fuel_Max = 0xa00e2601u;
         /// <summary>Fishing Endurance.</summary>
         public const uint FishingEndurance = 0x60bfd11au;
         /// <summary>Fishing Endurance Bonus.</summary>
         public const uint FishingEndurance_Adder = 0xd03b509fu;
-        /// <summary>Fishing Endurance Base.</summary>
+        /// <summary>Fishing Endurance (Base).</summary>
         public const uint FishingEndurance_Base = 0x7ffb429bu;
         /// <summary>Fishing Endurance Multiplier.</summary>
         public const uint FishingEndurance_Multiplier = 0x700c9ddcu;
@@ -1217,7 +1217,7 @@ public static partial class GameAttributes
         public const uint FishingStrength = 0x692a918au;
         /// <summary>Fishing Strength Bonus.</summary>
         public const uint FishingStrength_Adder = 0xfc2a9297u;
-        /// <summary>Fishing Strength Base.</summary>
+        /// <summary>Fishing Strength (Base).</summary>
         public const uint FishingStrength_Base = 0x2d1e69c0u;
         /// <summary>Fishing Strength Multiplier.</summary>
         public const uint FishingStrength_Multiplier = 0x3fbb7154u;
@@ -1225,7 +1225,7 @@ public static partial class GameAttributes
         public const uint WetDurationReduction = 0x6a466752u;
         /// <summary>Oxygen Maximum Modifier.</summary>
         public const uint OxygenMaxMod = 0x61a0a717u;
-        /// <summary>Oxygen Maximum Modifier Base.</summary>
+        /// <summary>Oxygen Maximum Modifier (Base).</summary>
         public const uint OxygenMaxMod_Base = 0x1899ca3du;
         /// <summary>Oxygen Maximum Modifier Multiplier.</summary>
         public const uint OxygenMaxMod_Multiplier = 0x52d7f75eu;
@@ -1316,7 +1316,7 @@ public static partial class GameAttributes
         public const string Threat_Range1_Decline = "6059524b-6e67-0c75-038a-9198d8329604";
         /// <summary>Threat Bonus (stand-in).</summary>
         public const string ThreatBonus = "6059524b-6e67-0c75-038a-9198d5a2a109";
-        /// <summary>Threat Bonus Maximum.</summary>
+        /// <summary>Maximum Threat Bonus.</summary>
         public const string ThreatBonus_Max = "09af0275-3ed7-417a-9409-b426be041209";
         /// <summary>Threat Bonus Regeneration.</summary>
         public const string ThreatBonus_Recharge = "6328acc3-30d1-48f9-b146-aa28e6bcd629";
@@ -1334,11 +1334,11 @@ public static partial class GameAttributes
         public const string Movement_Sprint = "fb6d1030-dbd4-4c07-89e7-534d28b1a9c0";
         /// <summary>Combat Movement Speed (stand-in).</summary>
         public const string Movement_Combat = "625b544d-7069-0e77-058c-939ae5fe5162";
-        /// <summary>Movement Custom (stand-in).</summary>
+        /// <summary>Custom Movement Speed (stand-in).</summary>
         public const string Movement_Custom = "6059524b-6e67-0c75-038a-9198d26806b1";
-        /// <summary>Movement Patrol (stand-in).</summary>
+        /// <summary>Patrol Speed (stand-in).</summary>
         public const string Movement_Patrol = "625b544d-7069-0e77-058c-939a93d5f106";
-        /// <summary>Movement Flee (stand-in).</summary>
+        /// <summary>Flee Speed (stand-in).</summary>
         public const string Movement_Flee = "635c554e-716a-0f78-068d-949b4fdf7d96";
         /// <summary>Pushback Modifier.</summary>
         public const string Movement_PushbackMod = "0b5202ab-9aa4-4b67-b28f-69d961caf0bf";
@@ -1358,11 +1358,11 @@ public static partial class GameAttributes
         public const string Movement_SwimDive_Sprint_Mod = "9647c5f4-7ca4-4362-b123-17745a2d6cc7";
         /// <summary>Damage (stand-in).</summary>
         public const string DamageMod = "635c554e-716a-0f78-068d-949bd8a82f01";
-        /// <summary>Damage Modifier Base (stand-in).</summary>
+        /// <summary>Damage (Base) (stand-in).</summary>
         public const string DamageMod_Base = "625b544d-7069-0e77-058c-939a3712afac";
-        /// <summary>Damage Modifier Multiplier.</summary>
+        /// <summary>Damage Multiplier.</summary>
         public const string DamageMod_Multiplier = "ee7181db-bb23-441d-b54e-a5351245f8fa";
-        /// <summary>Damage Modifier Bonus (stand-in).</summary>
+        /// <summary>Damage Bonus (stand-in).</summary>
         public const string DamageMod_Adder = "625b544d-7069-0e77-058c-939a13660249";
         /// <summary>Time in the Shroud.</summary>
         public const string FogResistance = "50749714-f3d5-47ea-aa42-c94e8c63af90";
@@ -1474,7 +1474,7 @@ public static partial class GameAttributes
         public const string DamageModBackstab_Adder = "031da9fc-25a8-4d8e-88f7-f50f2751c9cd";
         /// <summary>Durability.</summary>
         public const string Durability = "85e1ddde-97cc-4bc4-b415-c20320b6c285";
-        /// <summary>Durability Maximum (stand-in).</summary>
+        /// <summary>Maximum Durability (stand-in).</summary>
         public const string Durability_Max = "6059524b-6e67-0c75-038a-91980aaa82d4";
         /// <summary>Comfort (stand-in).</summary>
         public const string Comfort = "6059524b-6e67-0c75-038a-9198da4ba32e";
@@ -1510,25 +1510,25 @@ public static partial class GameAttributes
         public const string DamageSusceptibility = "6059524b-6e67-0c75-038a-919837165096";
         /// <summary>Physical Resistance.</summary>
         public const string DamageSusceptibility_Physical = "9e147516-5765-4c3a-9e75-7405ffee7e9e";
-        /// <summary>Cutting Damage Taken.</summary>
+        /// <summary>Cutting Resistance.</summary>
         public const string DamageSusceptibility_Cut = "3c40b8a1-6146-45e1-a5b4-96e26aa8f970";
-        /// <summary>Piercing Damage Taken.</summary>
+        /// <summary>Piercing Resistance.</summary>
         public const string DamageSusceptibility_Pierce = "763b78f6-21cc-4a16-8a7b-eee0ff735e3e";
-        /// <summary>Blunt Damage Taken.</summary>
+        /// <summary>Blunt Resistance.</summary>
         public const string DamageSusceptibility_Blunt = "75bd2050-a925-498c-98fe-9f8ac8a64f07";
-        /// <summary>Wood Damage Taken (stand-in).</summary>
+        /// <summary>Wood Resistance (stand-in).</summary>
         public const string DamageSusceptibility_Wood = "6059524b-6e67-0c75-038a-91982d2ab693";
-        /// <summary>Stone Damage Taken (stand-in).</summary>
+        /// <summary>Stone Resistance (stand-in).</summary>
         public const string DamageSusceptibility_Stone = "625b544d-7069-0e77-058c-939abac7958c";
-        /// <summary>Metal Damage Taken (stand-in).</summary>
+        /// <summary>Metal Resistance (stand-in).</summary>
         public const string DamageSusceptibility_Metal = "615a534c-6f68-0d76-048b-92991e82c31a";
         /// <summary>Poison Resistance.</summary>
         public const string DamageSusceptibility_Poison = "96f041eb-8611-4664-a826-0262abc52e58";
-        /// <summary>Explosion Damage Taken.</summary>
+        /// <summary>Explosion Resistance.</summary>
         public const string DamageSusceptibility_Explosion = "8a9fd51c-f562-4562-bc67-5cc870489a2c";
-        /// <summary>Skillshot Damage Taken (stand-in).</summary>
+        /// <summary>Skillshot Resistance (stand-in).</summary>
         public const string DamageSusceptibility_SkillShot = "625b544d-7069-0e77-058c-939a207c486a";
-        /// <summary>Magical Damage Taken (stand-in).</summary>
+        /// <summary>Magical Resistance (Effective) (stand-in).</summary>
         public const string DamageSusceptibility_Magical = "625b544d-7069-0e77-058c-939a26fdd837";
         /// <summary>Magical Resistance.</summary>
         public const string DamageSusceptibility_Magical_Base = "7db690ee-6a37-4221-9516-bc8994f1db03";
@@ -1536,13 +1536,13 @@ public static partial class GameAttributes
         public const string DamageSusceptibility_Magical_Adder = "635c554e-716a-0f78-068d-949b1109e6d1";
         /// <summary>Magical Damage Taken Multiplier.</summary>
         public const string DamageSusceptibility_Magical_Multiplier = "953105c0-7fba-44b6-88c3-f33089d72b7a";
-        /// <summary>Fire Damage Taken.</summary>
+        /// <summary>Fire Resistance.</summary>
         public const string DamageSusceptibility_Fire = "142aa1a6-a25c-47c6-b6c7-241f525f197f";
         /// <summary>Shroud Resistance.</summary>
         public const string DamageSusceptibility_Fog = "12058b0b-fc5f-4c5d-ad6d-db83091c79c1";
-        /// <summary>Ice Damage Taken.</summary>
+        /// <summary>Ice Resistance.</summary>
         public const string DamageSusceptibility_Ice = "b4fce925-8793-47af-aa41-b14d72a7831c";
-        /// <summary>Shock Damage Taken.</summary>
+        /// <summary>Shock Resistance.</summary>
         public const string DamageSusceptibility_Lightning = "9335eca1-bd14-476d-b11c-d68ab9866e51";
         /// <summary>Endurance (stand-in).</summary>
         public const string Endurance = "615a534c-6f68-0d76-048b-92992d67f2b3";
@@ -1570,55 +1570,55 @@ public static partial class GameAttributes
         public const string Experience_Required = "635c554e-716a-0f78-068d-949bbd03e253";
         /// <summary>Armor Points (stand-in).</summary>
         public const string ArmorPoints = "625b544d-7069-0e77-058c-939a41733a4f";
-        /// <summary>Physical Protection (stand-in).</summary>
+        /// <summary>Physical Armor (stand-in).</summary>
         public const string ArmorPoints_Physical = "6059524b-6e67-0c75-038a-9198b2bed623";
-        /// <summary>Armor Points Blunt (stand-in).</summary>
+        /// <summary>Blunt Armor (stand-in).</summary>
         public const string ArmorPoints_Blunt = "6059524b-6e67-0c75-038a-919817ed3583";
-        /// <summary>Armor Points Blunt Bonus (stand-in).</summary>
+        /// <summary>Blunt Armor Bonus (stand-in).</summary>
         public const string ArmorPoints_Blunt_Adder = "615a534c-6f68-0d76-048b-929951a23071";
-        /// <summary>Armor Points Blunt Base (stand-in).</summary>
+        /// <summary>Blunt Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Blunt_Base = "625b544d-7069-0e77-058c-939ad31f9456";
-        /// <summary>Armor Points Pierce (stand-in).</summary>
+        /// <summary>Piercing Armor (stand-in).</summary>
         public const string ArmorPoints_Pierce = "615a534c-6f68-0d76-048b-92993068324c";
-        /// <summary>Armor Points Pierce Bonus (stand-in).</summary>
+        /// <summary>Piercing Armor Bonus (stand-in).</summary>
         public const string ArmorPoints_Pierce_Adder = "625b544d-7069-0e77-058c-939af669f8d2";
-        /// <summary>Armor Points Pierce Base (stand-in).</summary>
+        /// <summary>Piercing Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Pierce_Base = "615a534c-6f68-0d76-048b-9299d969c403";
-        /// <summary>Armor Points Cut (stand-in).</summary>
+        /// <summary>Cutting Armor (stand-in).</summary>
         public const string ArmorPoints_Cut = "625b544d-7069-0e77-058c-939aadb951e0";
-        /// <summary>Armor Points Cut Bonus (stand-in).</summary>
+        /// <summary>Cutting Armor Bonus (stand-in).</summary>
         public const string ArmorPoints_Cut_Adder = "625b544d-7069-0e77-058c-939ae281cfd2";
-        /// <summary>Armor Points Cut Base (stand-in).</summary>
+        /// <summary>Cutting Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Cut_Base = "6059524b-6e67-0c75-038a-9198c7919409";
         /// <summary>Physical Armor Bonus.</summary>
         public const string ArmorPoints_Physical_Adder = "68a64242-abf2-4839-bf4c-6c9aaa04dac4";
         /// <summary>Physical Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Physical_Base = "6059524b-6e67-0c75-038a-9198c0d501ed";
-        /// <summary>Magical Protection (stand-in).</summary>
+        /// <summary>Magical Armor (stand-in).</summary>
         public const string ArmorPoints_Magical = "615a534c-6f68-0d76-048b-929933629137";
-        /// <summary>Armor Points Fire (stand-in).</summary>
+        /// <summary>Fire Armor (stand-in).</summary>
         public const string ArmorPoints_Fire = "6059524b-6e67-0c75-038a-919880f1249d";
-        /// <summary>Armor Points Fire Bonus (stand-in).</summary>
+        /// <summary>Fire Armor Bonus (stand-in).</summary>
         public const string ArmorPoints_Fire_Adder = "625b544d-7069-0e77-058c-939a66f8010f";
-        /// <summary>Armor Points Fire Base (stand-in).</summary>
+        /// <summary>Fire Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Fire_Base = "615a534c-6f68-0d76-048b-92995e49c596";
-        /// <summary>Armor Points Shroud (stand-in).</summary>
+        /// <summary>Shroud Armor (stand-in).</summary>
         public const string ArmorPoints_Fog = "6059524b-6e67-0c75-038a-919832aeff21";
-        /// <summary>Armor Points Shroud Base (stand-in).</summary>
+        /// <summary>Shroud Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Fog_Base = "625b544d-7069-0e77-058c-939a33fc66a9";
-        /// <summary>Armor Points Shroud Bonus (stand-in).</summary>
+        /// <summary>Shroud Armor Bonus (stand-in).</summary>
         public const string ArmorPoints_Fog_Adder = "625b544d-7069-0e77-058c-939ac05e90c7";
-        /// <summary>Armor Points Ice (stand-in).</summary>
+        /// <summary>Ice Armor (stand-in).</summary>
         public const string ArmorPoints_Ice = "635c554e-716a-0f78-068d-949bd2860951";
-        /// <summary>Armor Points Ice Base (stand-in).</summary>
+        /// <summary>Ice Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Ice_Base = "625b544d-7069-0e77-058c-939aefa86390";
-        /// <summary>Armor Points Ice Bonus.</summary>
+        /// <summary>Ice Armor Bonus.</summary>
         public const string ArmorPoints_Ice_Adder = "63042004-4159-494d-84a0-649ff6bef77b";
-        /// <summary>Armor Points Lightning (stand-in).</summary>
+        /// <summary>Shock Armor (stand-in).</summary>
         public const string ArmorPoints_Lightning = "6059524b-6e67-0c75-038a-9198d31b6c06";
-        /// <summary>Armor Points Lightning Base (stand-in).</summary>
+        /// <summary>Shock Armor (Base) (stand-in).</summary>
         public const string ArmorPoints_Lightning_Base = "625b544d-7069-0e77-058c-939ae0cfe404";
-        /// <summary>Armor Points Lightning Bonus (stand-in).</summary>
+        /// <summary>Shock Armor Bonus (stand-in).</summary>
         public const string ArmorPoints_Lightning_Adder = "6059524b-6e67-0c75-038a-9198ac87e39b";
         /// <summary>Magical Armor Bonus.</summary>
         public const string ArmorPoints_Magical_Adder = "48d6f3cd-212d-44a2-a26d-ce5e6885b377";
@@ -1626,11 +1626,11 @@ public static partial class GameAttributes
         public const string ArmorPoints_Magical_Base = "625b544d-7069-0e77-058c-939a62ffe68d";
         /// <summary>Magic Damage.</summary>
         public const string MagicDamageMod = "92f40832-6ae3-4bc2-b514-6dcc904eb25c";
-        /// <summary>Magic Damage Modifier Physical Cut.</summary>
+        /// <summary>Magic Cutting Damage.</summary>
         public const string MagicDamageMod_Physical_Cut = "0ff4cdb4-189e-4d54-b526-84eabdb33978";
-        /// <summary>Magic Damage Modifier Physical Blunt.</summary>
+        /// <summary>Magic Blunt Damage.</summary>
         public const string MagicDamageMod_Physical_Blunt = "550183fc-4280-4046-bbcf-07b0d55f2832";
-        /// <summary>Magic Damage Modifier Physical Pierce.</summary>
+        /// <summary>Magic Piercing Damage.</summary>
         public const string MagicDamageMod_Physical_Pierce = "d3f37663-bc3a-4a12-839e-d7908ef4a1bb";
         /// <summary>Ice Damage.</summary>
         public const string MagicDamageMod_Magical_Ice = "11cce559-2ebb-44a5-9584-7384a881cacd";
@@ -1642,19 +1642,19 @@ public static partial class GameAttributes
         public const string MagicDamageMod_Magical_Lightning = "972387ec-9b9f-495f-84eb-fb4441cfbe73";
         /// <summary>Ranged &amp; Dagger Damage.</summary>
         public const string RangedDamageMod = "63262131-9a59-4766-a1be-19bd5c0e81f7";
-        /// <summary>Ranged Damage Modifier Physical Cut.</summary>
+        /// <summary>Ranged Cutting Damage.</summary>
         public const string RangedDamageMod_Physical_Cut = "caeea1ef-0eb8-4cf2-b2a8-9f5df113242b";
-        /// <summary>Ranged Damage Modifier Physical Blunt.</summary>
+        /// <summary>Ranged Blunt Damage.</summary>
         public const string RangedDamageMod_Physical_Blunt = "574e7275-fa66-4732-8ca5-d03768eae49c";
-        /// <summary>Ranged Damage Modifier Physical Pierce.</summary>
+        /// <summary>Ranged Piercing Damage.</summary>
         public const string RangedDamageMod_Physical_Pierce = "fea8358d-7e6b-4100-93b2-a099837d94c3";
-        /// <summary>Ranged Damage Modifier Magical Ice.</summary>
+        /// <summary>Ranged Ice Damage.</summary>
         public const string RangedDamageMod_Magical_Ice = "c8f897e0-1a86-4498-9d29-71b93b421021";
-        /// <summary>Ranged Damage Modifier Magical Shroud.</summary>
+        /// <summary>Ranged Shroud Damage.</summary>
         public const string RangedDamageMod_Magical_Fog = "39828425-8363-4a28-a6a3-3095462df570";
-        /// <summary>Ranged Damage Modifier Magical Fire.</summary>
+        /// <summary>Ranged Fire Damage.</summary>
         public const string RangedDamageMod_Magical_Fire = "93751533-ce64-455b-936c-895ee43eae4d";
-        /// <summary>Ranged Damage Modifier Magical Lightning.</summary>
+        /// <summary>Ranged Shock Damage.</summary>
         public const string RangedDamageMod_Magical_Lightning = "46b6f239-bb3f-4c87-8e94-91577aa2ba66";
         /// <summary>Melee Damage.</summary>
         public const string MeleeDamageMod = "a673b002-e7f7-49ea-95db-334c72b418bc";
@@ -1664,13 +1664,13 @@ public static partial class GameAttributes
         public const string MeleeDamageMod_Physical_Blunt = "ab9dcc78-4e9e-4795-b93a-d1fc43741d49";
         /// <summary>Piercing Damage.</summary>
         public const string MeleeDamageMod_Physical_Pierce = "4c38ee96-5d32-4e84-8d2d-ae6080f022f1";
-        /// <summary>Melee Damage Modifier Magical Ice.</summary>
+        /// <summary>Melee Ice Damage.</summary>
         public const string MeleeDamageMod_Magical_Ice = "b6d2a1ed-294a-4898-8da2-2b3ded039306";
-        /// <summary>Melee Damage Modifier Magical Shroud.</summary>
+        /// <summary>Melee Shroud Damage.</summary>
         public const string MeleeDamageMod_Magical_Fog = "1bc5d2ac-2957-4dde-88dd-9fb4f6b6f3a1";
-        /// <summary>Melee Damage Modifier Magical Fire.</summary>
+        /// <summary>Melee Fire Damage.</summary>
         public const string MeleeDamageMod_Magical_Fire = "94d4b2b4-410b-4778-8dd9-4f327ecb4d50";
-        /// <summary>Melee Damage Modifier Magical Lightning.</summary>
+        /// <summary>Melee Shock Damage.</summary>
         public const string MeleeDamageMod_Magical_Lightning = "a1b6f1e0-0a65-4c14-8bb4-2ed8bc6dd213";
         /// <summary>Rested (stand-in).</summary>
         public const string Rested = "6059524b-6e67-0c75-038a-9198b4d46406";
@@ -1696,7 +1696,7 @@ public static partial class GameAttributes
         public const string HealingMod_Base = "6059524b-6e67-0c75-038a-91981cb4f971";
         /// <summary>Healing Multiplier (stand-in).</summary>
         public const string HealingMod_Multiplier = "6059524b-6e67-0c75-038a-91988f5c9800";
-        /// <summary>Damage Modifier Against (stand-in).</summary>
+        /// <summary>Damage Against (stand-in).</summary>
         public const string DamageModAgainst = "625b544d-7069-0e77-058c-939a86a34e10";
         /// <summary>Damage against Ranged enemies.</summary>
         public const string DamageModAgainst_Ranged = "a28a93b3-439f-4fea-8295-be550cd68e7f";
@@ -1782,7 +1782,7 @@ public static partial class GameAttributes
         public const string DamageModSneak_Multiplier = "635c554e-716a-0f78-068d-949bf21e5534";
         /// <summary>Body Heat Maximum Modifier (stand-in).</summary>
         public const string BodyHeatMaxMod = "6059524b-6e67-0c75-038a-91982b6621ae";
-        /// <summary>Body Heat Maximum Modifier Base (stand-in).</summary>
+        /// <summary>Body Heat Maximum Modifier (Base) (stand-in).</summary>
         public const string BodyHeatMaxMod_Base = "6059524b-6e67-0c75-038a-9198a7e9abcc";
         /// <summary>Body Heat Maximum Modifier Multiplier (stand-in).</summary>
         public const string BodyHeatMaxMod_Multiplier = "6059524b-6e67-0c75-038a-9198387c3a10";
@@ -1824,13 +1824,13 @@ public static partial class GameAttributes
         public const string Oxygen_MaxBase = "625b544d-7069-0e77-058c-939a65d5d0ee";
         /// <summary>Fuel.</summary>
         public const string Fuel = "f1f1df74-fbe8-4826-aaed-0030eec428c5";
-        /// <summary>Fuel Maximum (stand-in).</summary>
+        /// <summary>Maximum Fuel (stand-in).</summary>
         public const string Fuel_Max = "625b544d-7069-0e77-058c-939abceded2e";
         /// <summary>Fishing Endurance (stand-in).</summary>
         public const string FishingEndurance = "625b544d-7069-0e77-058c-939af29c425d";
         /// <summary>Fishing Endurance Bonus.</summary>
         public const string FishingEndurance_Adder = "443d5eb2-d6bc-4539-b269-9ac35f76529e";
-        /// <summary>Fishing Endurance Base (stand-in).</summary>
+        /// <summary>Fishing Endurance (Base) (stand-in).</summary>
         public const string FishingEndurance_Base = "6059524b-6e67-0c75-038a-9198007352c7";
         /// <summary>Fishing Endurance Multiplier (stand-in).</summary>
         public const string FishingEndurance_Multiplier = "625b544d-7069-0e77-058c-939aca4b405a";
@@ -1838,7 +1838,7 @@ public static partial class GameAttributes
         public const string FishingStrength = "615a534c-6f68-0d76-048b-92991b652223";
         /// <summary>Fishing Strength Bonus.</summary>
         public const string FishingStrength_Adder = "4fa4a721-950e-4be3-adc3-79e234602a7b";
-        /// <summary>Fishing Strength Base (stand-in).</summary>
+        /// <summary>Fishing Strength (Base) (stand-in).</summary>
         public const string FishingStrength_Base = "6059524b-6e67-0c75-038a-9198d16425c3";
         /// <summary>Fishing Strength Multiplier (stand-in).</summary>
         public const string FishingStrength_Multiplier = "6059524b-6e67-0c75-038a-91986191dcb9";
@@ -1846,7 +1846,7 @@ public static partial class GameAttributes
         public const string WetDurationReduction = "0a52c4b7-777c-4022-a258-ccdab4d15848";
         /// <summary>Oxygen Maximum Modifier (stand-in).</summary>
         public const string OxygenMaxMod = "6059524b-6e67-0c75-038a-91988cc1b81b";
-        /// <summary>Oxygen Maximum Modifier Base (stand-in).</summary>
+        /// <summary>Oxygen Maximum Modifier (Base) (stand-in).</summary>
         public const string OxygenMaxMod_Base = "615a534c-6f68-0d76-048b-92996b4c4ca5";
         /// <summary>Oxygen Maximum Modifier Multiplier (stand-in).</summary>
         public const string OxygenMaxMod_Multiplier = "625b544d-7069-0e77-058c-939acfff5d08";
@@ -1903,18 +1903,18 @@ public static partial class GameAttributes
         new(0x54d80d2au, "Threat_Ranged1", "Threat Ranged 1", DisplayNameSource.Derived, 0x00000000u, "Threat", 14, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198bd4bf6c7"), true, 0.5, true, "Clamp(Threat_Ranged1, 0, Threat_PoolMax)", null),
         new(0xa9b953e1u, "Threat_Range1_Decline", "Threat Range 1 Decline", DisplayNameSource.Derived, 0x00000000u, "Threat", 15, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198d8329604"), true, 0.5, true, null, null),
         new(0x4fefd360u, "ThreatBonus", "Threat Bonus", DisplayNameSource.Derived, 0x00000000u, "ThreatBonus", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198d5a2a109"), true, null, false, "Clamp(ThreatBonus, 0, ThreatBonus_Max)", null),
-        new(0x8233a0e0u, "ThreatBonus_Max", "Threat Bonus Maximum", DisplayNameSource.Derived, 0x00000000u, "ThreatBonus", 1, AttributeValueType.Float32, AttributeFormat.Number, new Guid("09af0275-3ed7-417a-9409-b426be041209"), false, null, false, null, null),
+        new(0x8233a0e0u, "ThreatBonus_Max", "Maximum Threat Bonus", DisplayNameSource.Derived, 0x00000000u, "ThreatBonus", 1, AttributeValueType.Float32, AttributeFormat.Number, new Guid("09af0275-3ed7-417a-9409-b426be041209"), false, null, false, null, null),
         new(0xc6097db5u, "ThreatBonus_Recharge", "Threat Bonus Regeneration", DisplayNameSource.Derived, 0x00000000u, "ThreatBonus", 2, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6328acc3-30d1-48f9-b146-aa28e6bcd629"), false, null, false, null, null),
         new(0x96071f78u, "Movement", "Movement", DisplayNameSource.Derived, 0x00000000u, "Movement", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("625b544d-7069-0e77-058c-939aa78dc9f8"), true, 0.0, true, null, null),
-        new(0x03789e0eu, "Movement_Mod", "Movement Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("75f222d4-8cb9-4e4b-bb99-73f692d78f07"), false, 1.0, true, "Clamp(Movement_Mod, 0, 1.4013e-43)", null),
+        new(0x03789e0eu, "Movement_Mod", "Movement Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("75f222d4-8cb9-4e4b-bb99-73f692d78f07"), false, 1.0, true, "Clamp(Movement_Mod, 0, 100)", null),
         new(0x43086319u, "Movement_Sneak", "Sneak Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 2, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("4c68f1ac-2a3b-4a25-a2bd-ada76b9fd549"), false, 2.0, true, null, "movementSneak"),
         new(0xb5c249d3u, "Movement_Walk", "Walk Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 3, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("6059524b-6e67-0c75-038a-9198fbc07241"), true, 2.3, true, null, null),
         new(0xdaeed24eu, "Movement_Run", "Normal Speed", DisplayNameSource.Game, 0xb53321e6u, "Movement", 4, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("5e7f6d98-a05a-4337-bfe3-d9ae314a26cf"), false, 5.0, true, null, "movementNormal"),
         new(0x0b1bb9b1u, "Movement_Sprint", "Sprint Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 5, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("fb6d1030-dbd4-4c07-89e7-534d28b1a9c0"), false, 8.0, true, null, "movementSprint"),
         new(0x523c7db1u, "Movement_Combat", "Combat Movement Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 6, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("625b544d-7069-0e77-058c-939ae5fe5162"), true, 2.3, true, null, null),
-        new(0xfcf334c2u, "Movement_Custom", "Movement Custom", DisplayNameSource.Derived, 0x00000000u, "Movement", 7, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("6059524b-6e67-0c75-038a-9198d26806b1"), true, 0.0, true, null, null),
-        new(0xd01097f6u, "Movement_Patrol", "Movement Patrol", DisplayNameSource.Derived, 0x00000000u, "Movement", 8, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("625b544d-7069-0e77-058c-939a93d5f106"), true, 0.0, true, null, null),
-        new(0x21588870u, "Movement_Flee", "Movement Flee", DisplayNameSource.Derived, 0x00000000u, "Movement", 9, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("635c554e-716a-0f78-068d-949b4fdf7d96"), true, 0.0, true, null, null),
+        new(0xfcf334c2u, "Movement_Custom", "Custom Movement Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 7, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("6059524b-6e67-0c75-038a-9198d26806b1"), true, 0.0, true, null, null),
+        new(0xd01097f6u, "Movement_Patrol", "Patrol Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 8, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("625b544d-7069-0e77-058c-939a93d5f106"), true, 0.0, true, null, null),
+        new(0x21588870u, "Movement_Flee", "Flee Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 9, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("635c554e-716a-0f78-068d-949b4fdf7d96"), true, 0.0, true, null, null),
         new(0xb379196cu, "Movement_PushbackMod", "Pushback Modifier", DisplayNameSource.Catalog, 0x00000000u, "Movement", 10, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("0b5202ab-9aa4-4b67-b28f-69d961caf0bf"), false, 1.0, true, null, null),
         new(0x9f54afbeu, "Movement_RotationMod", "Turn Speed Modifier", DisplayNameSource.Catalog, 0x00000000u, "Movement", 11, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("530f710f-25e7-4e03-a6ba-ace6cdb92ba9"), false, 1.0, true, null, null),
         new(0xa4a22d69u, "Movement_SwimRun", "Swim Speed", DisplayNameSource.Catalog, 0x00000000u, "Movement", 12, AttributeValueType.Float32, AttributeFormat.MetersPerSecond, new Guid("625b544d-7069-0e77-058c-939ab991ee18"), true, 2.0, true, null, "movementSwim"),
@@ -1924,9 +1924,9 @@ public static partial class GameAttributes
         new(0x465130dcu, "Movement_Swim_Mod", "Swim Speed Modifier", DisplayNameSource.Catalog, 0x00000000u, "Movement", 16, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-9198aeefdca2"), true, 1.0, true, null, null),
         new(0x5afdced7u, "Movement_SwimDive_Sprint_Mod", "Swim and Dive Sprint Modifier", DisplayNameSource.Catalog, 0x00000000u, "Movement", 17, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("9647c5f4-7ca4-4362-b123-17745a2d6cc7"), false, 1.0, true, null, null),
         new(0xb86636b9u, "DamageMod", "Damage", DisplayNameSource.Catalog, 0x00000000u, "DamageMod", 0, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("635c554e-716a-0f78-068d-949bd8a82f01"), true, 0.0, true, "(DamageMod_Base * DamageMod_Multiplier) + DamageMod_Adder", "damageMod"),
-        new(0xade17dc7u, "DamageMod_Base", "Damage Modifier Base", DisplayNameSource.Derived, 0x00000000u, "DamageMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("625b544d-7069-0e77-058c-939a3712afac"), true, 1.0, true, null, null),
-        new(0x91e2fbbfu, "DamageMod_Multiplier", "Damage Modifier Multiplier", DisplayNameSource.Derived, 0x00000000u, "DamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("ee7181db-bb23-441d-b54e-a5351245f8fa"), false, 1.0, true, null, null),
-        new(0x9440dc21u, "DamageMod_Adder", "Damage Modifier Bonus", DisplayNameSource.Derived, 0x00000000u, "DamageMod", 3, AttributeValueType.Float32, AttributeFormat.Share, new Guid("625b544d-7069-0e77-058c-939a13660249"), true, 0.0, true, null, null),
+        new(0xade17dc7u, "DamageMod_Base", "Damage (Base)", DisplayNameSource.Catalog, 0x00000000u, "DamageMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("625b544d-7069-0e77-058c-939a3712afac"), true, 1.0, true, null, null),
+        new(0x91e2fbbfu, "DamageMod_Multiplier", "Damage Multiplier", DisplayNameSource.Catalog, 0x00000000u, "DamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("ee7181db-bb23-441d-b54e-a5351245f8fa"), false, 1.0, true, null, null),
+        new(0x9440dc21u, "DamageMod_Adder", "Damage Bonus", DisplayNameSource.Catalog, 0x00000000u, "DamageMod", 3, AttributeValueType.Float32, AttributeFormat.Share, new Guid("625b544d-7069-0e77-058c-939a13660249"), true, 0.0, true, null, null),
         new(0x6951df16u, "FogResistance", "Time in the Shroud", DisplayNameSource.Game, 0x8cb1e8c3u, "FogResistance", 0, AttributeValueType.Int32, AttributeFormat.Seconds, new Guid("50749714-f3d5-47ea-aa42-c94e8c63af90"), false, 100, true, "Clamp(FogResistance, FogResistance_Min, FogResistance_Max)", "fogResistance"),
         new(0xb34ad82fu, "FogResistance_Max", "Maximum Time in the Shroud", DisplayNameSource.Catalog, 0x00000000u, "FogResistance", 1, AttributeValueType.Int32, AttributeFormat.Seconds, new Guid("ddf240c2-a45c-445f-bfc7-49c6d32b6cc3"), false, 0, true, "Max(60, (FogResistance_MaxFlameBase + (FogResistance_MaxAdder - FogResistance_MaxSubstract)))", "fogResistanceMax"),
         new(0x11c09660u, "FogResistance_Min", "Minimum Time in the Shroud", DisplayNameSource.Catalog, 0x00000000u, "FogResistance", 2, AttributeValueType.Int32, AttributeFormat.Seconds, new Guid("635c554e-716a-0f78-068d-949bf9922d49"), true, 0, true, null, null),
@@ -1982,7 +1982,7 @@ public static partial class GameAttributes
         new(0xccf5629fu, "DamageModBackstab_Multiplier", "Backstab Damage Multiplier", DisplayNameSource.Catalog, 0x00000000u, "DamageModBackstab", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("f441b9a8-7134-4c3e-b4f6-c2eb59eb39f7"), false, 1.1, true, null, null),
         new(0xefb905bfu, "DamageModBackstab_Adder", "Backstab Damage Bonus", DisplayNameSource.Catalog, 0x00000000u, "DamageModBackstab", 3, AttributeValueType.Float32, AttributeFormat.Share, new Guid("031da9fc-25a8-4d8e-88f7-f50f2751c9cd"), false, 0.0, true, null, null),
         new(0xed71dc01u, "Durability", "Durability", DisplayNameSource.Derived, 0x00000000u, "Durability", 0, AttributeValueType.Int32, AttributeFormat.Points, new Guid("85e1ddde-97cc-4bc4-b415-c20320b6c285"), false, null, false, "Clamp(Durability, 0, Durability_Max)", null),
-        new(0x3c8a292fu, "Durability_Max", "Durability Maximum", DisplayNameSource.Derived, 0x00000000u, "Durability", 1, AttributeValueType.Int32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-91980aaa82d4"), true, null, false, null, null),
+        new(0x3c8a292fu, "Durability_Max", "Maximum Durability", DisplayNameSource.Derived, 0x00000000u, "Durability", 1, AttributeValueType.Int32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-91980aaa82d4"), true, null, false, null, null),
         new(0xab4956f3u, "Comfort", "Comfort", DisplayNameSource.Catalog, 0x00000000u, "Comfort", 0, AttributeValueType.Int32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198da4ba32e"), true, 0, true, "Clamp(Comfort, 0, 255)", "comfortLevel"),
         new(0xa8b3504au, "ParryProficiency", "Parry Power", DisplayNameSource.Game, 0x120cf4a4u, "ParryProficiency", 0, AttributeValueType.Float32, AttributeFormat.Percent, new Guid("625b544d-7069-0e77-058c-939a46ec2407"), true, 0.0, true, "(ParryProficiency_Base * ParryProficiency_Multiplier) + ParryProficiency_Adder", "parryProficiency"),
         new(0x00adc22eu, "ParryProficiency_Base", "Parry Power (Base)", DisplayNameSource.Catalog, 0x00000000u, "ParryProficiency", 1, AttributeValueType.Float32, AttributeFormat.Number, new Guid("1d05303a-24d0-4bc1-b7f2-d81e599de00a"), false, 0.0, true, null, null),
@@ -1993,30 +1993,30 @@ public static partial class GameAttributes
         new(0x601a2839u, "ToolDamageMod_Metal", "Tool Damage to Metal", DisplayNameSource.Catalog, 0x00000000u, "ToolDamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("b66d447b-371d-469e-b239-f1cc95c6303d"), false, 1.0, true, null, null),
         new(0x8a3257cau, "ToolDamageMod_Stone", "Tool Damage to Stone", DisplayNameSource.Catalog, 0x00000000u, "ToolDamageMod", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("dd9d281e-986c-46d1-9491-f1345f0fb226"), false, 1.0, true, null, null),
         new(0x798018b3u, "Revive", "Revive", DisplayNameSource.Derived, 0x00000000u, "Revive", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("625b544d-7069-0e77-058c-939ad4932e13"), true, 0.0, true, null, null),
-        new(0x47915909u, "Revive_Delay", "Revive Duration", DisplayNameSource.Game, 0xf8d9480au, "Revive", 1, AttributeValueType.Float32, AttributeFormat.Seconds, new Guid("91216372-d948-4750-88e6-a76b39fee4c8"), false, 0.0, true, "Clamp((Revive_Delay_Base * Revive_Delay_Mod), Revive_Delay_Min, 1.4013e-44)", "reviveDuration"),
+        new(0x47915909u, "Revive_Delay", "Revive Duration", DisplayNameSource.Game, 0xf8d9480au, "Revive", 1, AttributeValueType.Float32, AttributeFormat.Seconds, new Guid("91216372-d948-4750-88e6-a76b39fee4c8"), false, 0.0, true, "Clamp((Revive_Delay_Base * Revive_Delay_Mod), Revive_Delay_Min, 10)", "reviveDuration"),
         new(0x5c506d65u, "Revive_Healing_Percentage", "Revive Healing", DisplayNameSource.Game, 0x961bad21u, "Revive", 2, AttributeValueType.Float32, AttributeFormat.Percent, new Guid("4c8abd88-1c4a-41ab-baa0-62481fa730f7"), false, 0.1, true, null, "reviveHealth"),
         new(0x86bf73c2u, "Revive_Delay_Base", "Revive Duration (Base)", DisplayNameSource.Catalog, 0x00000000u, "Revive", 3, AttributeValueType.Float32, AttributeFormat.Seconds, new Guid("a65f858f-8ffb-4462-b332-2a3bf3efc105"), false, 6.0, true, null, null),
         new(0x8a776b36u, "Revive_Delay_Mod", "Revive Duration Multiplier", DisplayNameSource.Catalog, 0x00000000u, "Revive", 4, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("635c554e-716a-0f78-068d-949bcdeaa488"), true, 1.0, true, null, null),
         new(0xcc2c4811u, "Revive_Delay_Min", "Minimum Revive Duration", DisplayNameSource.Catalog, 0x00000000u, "Revive", 5, AttributeValueType.Float32, AttributeFormat.Seconds, new Guid("625b544d-7069-0e77-058c-939af0aff908"), true, 1.0, true, null, null),
         new(0x9001280eu, "DamageSusceptibility", "Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-919837165096"), true, 0.0, true, null, null),
-        new(0xf1d4c5bbu, "DamageSusceptibility_Physical", "Physical Resistance", DisplayNameSource.Game, 0x82535595u, "DamageSusceptibility", 1, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("9e147516-5765-4c3a-9e75-7405ffee7e9e"), false, 1.0, true, "Clamp(DamageSusceptibility_Physical, 0, 1.4013e-43)", "physicalBaseSusceptibility"),
-        new(0x105cae7du, "DamageSusceptibility_Cut", "Cutting Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 2, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("3c40b8a1-6146-45e1-a5b4-96e26aa8f970"), false, 1.0, true, "Clamp(DamageSusceptibility_Cut, 0, 1.4013e-43)", "cutSusceptibility"),
-        new(0x2f2322aau, "DamageSusceptibility_Pierce", "Piercing Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 3, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("763b78f6-21cc-4a16-8a7b-eee0ff735e3e"), false, 1.0, true, "Clamp(DamageSusceptibility_Pierce, 0, 1.4013e-43)", "pierceSusceptibility"),
-        new(0xb6da04c5u, "DamageSusceptibility_Blunt", "Blunt Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 4, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("75bd2050-a925-498c-98fe-9f8ac8a64f07"), false, 1.0, true, "Clamp(DamageSusceptibility_Blunt, 0, 1.4013e-43)", "bluntSusceptibility"),
-        new(0x9807d29du, "DamageSusceptibility_Wood", "Wood Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 5, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("6059524b-6e67-0c75-038a-91982d2ab693"), true, 0.0, true, null, null),
-        new(0x3db36abfu, "DamageSusceptibility_Stone", "Stone Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 6, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("625b544d-7069-0e77-058c-939abac7958c"), true, 0.0, true, null, null),
-        new(0x7e682bacu, "DamageSusceptibility_Metal", "Metal Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 7, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("615a534c-6f68-0d76-048b-92991e82c31a"), true, 0.0, true, null, null),
+        new(0xf1d4c5bbu, "DamageSusceptibility_Physical", "Physical Resistance", DisplayNameSource.Game, 0x82535595u, "DamageSusceptibility", 1, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("9e147516-5765-4c3a-9e75-7405ffee7e9e"), false, 1.0, true, "Clamp(DamageSusceptibility_Physical, 0, 100)", "physicalBaseSusceptibility"),
+        new(0x105cae7du, "DamageSusceptibility_Cut", "Cutting Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 2, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("3c40b8a1-6146-45e1-a5b4-96e26aa8f970"), false, 1.0, true, "Clamp(DamageSusceptibility_Cut, 0, 100)", "cutSusceptibility"),
+        new(0x2f2322aau, "DamageSusceptibility_Pierce", "Piercing Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 3, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("763b78f6-21cc-4a16-8a7b-eee0ff735e3e"), false, 1.0, true, "Clamp(DamageSusceptibility_Pierce, 0, 100)", "pierceSusceptibility"),
+        new(0xb6da04c5u, "DamageSusceptibility_Blunt", "Blunt Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 4, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("75bd2050-a925-498c-98fe-9f8ac8a64f07"), false, 1.0, true, "Clamp(DamageSusceptibility_Blunt, 0, 100)", "bluntSusceptibility"),
+        new(0x9807d29du, "DamageSusceptibility_Wood", "Wood Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 5, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("6059524b-6e67-0c75-038a-91982d2ab693"), true, 0.0, true, null, null),
+        new(0x3db36abfu, "DamageSusceptibility_Stone", "Stone Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 6, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("625b544d-7069-0e77-058c-939abac7958c"), true, 0.0, true, null, null),
+        new(0x7e682bacu, "DamageSusceptibility_Metal", "Metal Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 7, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("615a534c-6f68-0d76-048b-92991e82c31a"), true, 0.0, true, null, null),
         new(0x3654e43eu, "DamageSusceptibility_Poison", "Poison Resistance", DisplayNameSource.Game, 0x6b90b684u, "DamageSusceptibility", 8, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("96f041eb-8611-4664-a826-0262abc52e58"), false, 1.0, true, null, "poisonSusceptibility"),
-        new(0xff8ff394u, "DamageSusceptibility_Explosion", "Explosion Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 9, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("8a9fd51c-f562-4562-bc67-5cc870489a2c"), false, 1.0, true, null, null),
-        new(0x29096433u, "DamageSusceptibility_SkillShot", "Skillshot Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 10, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("625b544d-7069-0e77-058c-939a207c486a"), true, 1.0, true, null, null),
-        new(0xbeed7d29u, "DamageSusceptibility_Magical", "Magical Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 11, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("625b544d-7069-0e77-058c-939a26fdd837"), true, 0.0, true, "(DamageSusceptibility_Magical_Base * DamageSusceptibility_Magical_Multiplier) + DamageSusceptibility_Magical_Adder", null),
+        new(0xff8ff394u, "DamageSusceptibility_Explosion", "Explosion Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 9, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("8a9fd51c-f562-4562-bc67-5cc870489a2c"), false, 1.0, true, null, null),
+        new(0x29096433u, "DamageSusceptibility_SkillShot", "Skillshot Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 10, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("625b544d-7069-0e77-058c-939a207c486a"), true, 1.0, true, null, null),
+        new(0xbeed7d29u, "DamageSusceptibility_Magical", "Magical Resistance (Effective)", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 11, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("625b544d-7069-0e77-058c-939a26fdd837"), true, 0.0, true, "(DamageSusceptibility_Magical_Base * DamageSusceptibility_Magical_Multiplier) + DamageSusceptibility_Magical_Adder", null),
         new(0x92124735u, "DamageSusceptibility_Magical_Base", "Magical Resistance", DisplayNameSource.Game, 0x6ff7120au, "DamageSusceptibility", 12, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("7db690ee-6a37-4221-9516-bc8994f1db03"), false, 1.0, true, null, "magicalBaseSusceptibility"),
         new(0xb9c5b4b2u, "DamageSusceptibility_Magical_Adder", "Magical Damage Taken Bonus", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 13, AttributeValueType.Float32, AttributeFormat.Share, new Guid("635c554e-716a-0f78-068d-949b1109e6d1"), true, 0.0, true, null, null),
         new(0x383ac636u, "DamageSusceptibility_Magical_Multiplier", "Magical Damage Taken Multiplier", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 14, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("953105c0-7fba-44b6-88c3-f33089d72b7a"), false, 1.0, true, null, null),
-        new(0x99ad774au, "DamageSusceptibility_Fire", "Fire Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 15, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("142aa1a6-a25c-47c6-b6c7-241f525f197f"), false, 1.0, true, null, "fireSusceptibility"),
+        new(0x99ad774au, "DamageSusceptibility_Fire", "Fire Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 15, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("142aa1a6-a25c-47c6-b6c7-241f525f197f"), false, 1.0, true, null, "fireSusceptibility"),
         new(0x343730adu, "DamageSusceptibility_Fog", "Shroud Resistance", DisplayNameSource.Game, 0x0d76aaa5u, "DamageSusceptibility", 16, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("12058b0b-fc5f-4c5d-ad6d-db83091c79c1"), false, 1.0, true, null, "shroudSusceptibility"),
-        new(0xe2ed3b0cu, "DamageSusceptibility_Ice", "Ice Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 17, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("b4fce925-8793-47af-aa41-b14d72a7831c"), false, 1.0, true, null, "iceSusceptibility"),
-        new(0xcb1629fcu, "DamageSusceptibility_Lightning", "Shock Damage Taken", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 18, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("9335eca1-bd14-476d-b11c-d68ab9866e51"), false, 1.0, true, null, "lightningSusceptibility"),
+        new(0xe2ed3b0cu, "DamageSusceptibility_Ice", "Ice Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 17, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("b4fce925-8793-47af-aa41-b14d72a7831c"), false, 1.0, true, null, "iceSusceptibility"),
+        new(0xcb1629fcu, "DamageSusceptibility_Lightning", "Shock Resistance", DisplayNameSource.Catalog, 0x00000000u, "DamageSusceptibility", 18, AttributeValueType.Float32, AttributeFormat.Susceptibility, new Guid("9335eca1-bd14-476d-b11c-d68ab9866e51"), false, 1.0, true, null, "lightningSusceptibility"),
         new(0x0cb0cdeau, "Endurance", "Endurance", DisplayNameSource.Game, 0x8a2366c1u, "Endurance", 0, AttributeValueType.Int32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-92992d67f2b3"), true, 0, true, "Endurance_Flame_Base + Endurance_Base", "baseAttributes.endurance"),
         new(0x007c2401u, "Endurance_Flame_Base", "Endurance (Flame Blessed)", DisplayNameSource.Catalog, 0x00000000u, "Endurance", 1, AttributeValueType.Int32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939a4f5c7829"), true, 0, true, null, null),
         new(0xf0b152e2u, "Endurance_Base", "Endurance (Personal)", DisplayNameSource.Catalog, 0x00000000u, "Endurance", 2, AttributeValueType.Int32, AttributeFormat.Points, new Guid("6bd1a147-1ea7-441e-8c6e-6f8b68dbcbfe"), false, 0, true, null, null),
@@ -2030,57 +2030,57 @@ public static partial class GameAttributes
         new(0x1d7dd102u, "Experiance_Gain", "Experience Gain", DisplayNameSource.Catalog, 0x00000000u, "Experience", 1, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("f31645d8-4825-4eaa-8bc1-900d7876e58e"), false, 0, true, null, null),
         new(0x04723f62u, "Experience_Required", "Experience Required", DisplayNameSource.Catalog, 0x00000000u, "Experience", 2, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("635c554e-716a-0f78-068d-949bbd03e253"), true, 0, true, null, "experienceRequired"),
         new(0xeb5cf2a6u, "ArmorPoints", "Armor Points", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 0, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939a41733a4f"), true, 0, true, null, null),
-        new(0x94e58fb6u, "ArmorPoints_Physical", "Physical Protection", DisplayNameSource.Game, 0xd9806690u, "ArmorPoints", 1, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198b2bed623"), true, 0, true, "ArmorPoints_Physical_Base + ArmorPoints_Physical_Adder", "armorAttributes.physicalArmor"),
-        new(0x3b0caac9u, "ArmorPoints_Blunt", "Armor Points Blunt", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 2, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-919817ed3583"), true, 0, true, "ArmorPoints_Blunt_Base + ArmorPoints_Blunt_Adder", "armorAttributes.bluntArmor"),
-        new(0x66f5d1edu, "ArmorPoints_Blunt_Adder", "Armor Points Blunt Bonus", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 3, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-929951a23071"), true, 0, true, null, null),
-        new(0x3a1eff75u, "ArmorPoints_Blunt_Base", "Armor Points Blunt Base", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 4, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ad31f9456"), true, 0, true, null, null),
-        new(0x9ce25b8bu, "ArmorPoints_Pierce", "Armor Points Pierce", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 5, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-92993068324c"), true, 0, true, "ArmorPoints_Pierce_Base + ArmorPoints_Pierce_Adder", "armorAttributes.pierceArmor"),
-        new(0xb54185a6u, "ArmorPoints_Pierce_Adder", "Armor Points Pierce Bonus", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 6, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939af669f8d2"), true, 0, true, null, null),
-        new(0x10207b1eu, "ArmorPoints_Pierce_Base", "Armor Points Pierce Base", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 7, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-9299d969c403"), true, 0, true, null, null),
-        new(0xa4f76e0au, "ArmorPoints_Cut", "Armor Points Cut", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 8, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939aadb951e0"), true, 0, true, "ArmorPoints_Cut_Base + ArmorPoints_Cut_Adder", "armorAttributes.cutArmor"),
-        new(0xcc3aa3b9u, "ArmorPoints_Cut_Adder", "Armor Points Cut Bonus", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 9, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ae281cfd2"), true, 0, true, null, null),
-        new(0x74bfd9c2u, "ArmorPoints_Cut_Base", "Armor Points Cut Base", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 10, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198c7919409"), true, 0, true, null, null),
+        new(0x94e58fb6u, "ArmorPoints_Physical", "Physical Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 1, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198b2bed623"), true, 0, true, "ArmorPoints_Physical_Base + ArmorPoints_Physical_Adder", "armorAttributes.physicalArmor"),
+        new(0x3b0caac9u, "ArmorPoints_Blunt", "Blunt Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 2, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-919817ed3583"), true, 0, true, "ArmorPoints_Blunt_Base + ArmorPoints_Blunt_Adder", "armorAttributes.bluntArmor"),
+        new(0x66f5d1edu, "ArmorPoints_Blunt_Adder", "Blunt Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 3, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-929951a23071"), true, 0, true, null, null),
+        new(0x3a1eff75u, "ArmorPoints_Blunt_Base", "Blunt Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 4, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ad31f9456"), true, 0, true, null, null),
+        new(0x9ce25b8bu, "ArmorPoints_Pierce", "Piercing Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 5, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-92993068324c"), true, 0, true, "ArmorPoints_Pierce_Base + ArmorPoints_Pierce_Adder", "armorAttributes.pierceArmor"),
+        new(0xb54185a6u, "ArmorPoints_Pierce_Adder", "Piercing Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 6, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939af669f8d2"), true, 0, true, null, null),
+        new(0x10207b1eu, "ArmorPoints_Pierce_Base", "Piercing Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 7, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-9299d969c403"), true, 0, true, null, null),
+        new(0xa4f76e0au, "ArmorPoints_Cut", "Cutting Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 8, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939aadb951e0"), true, 0, true, "ArmorPoints_Cut_Base + ArmorPoints_Cut_Adder", "armorAttributes.cutArmor"),
+        new(0xcc3aa3b9u, "ArmorPoints_Cut_Adder", "Cutting Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 9, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ae281cfd2"), true, 0, true, null, null),
+        new(0x74bfd9c2u, "ArmorPoints_Cut_Base", "Cutting Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 10, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198c7919409"), true, 0, true, null, null),
         new(0xa85d5218u, "ArmorPoints_Physical_Adder", "Physical Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 11, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("68a64242-abf2-4839-bf4c-6c9aaa04dac4"), false, 0, true, null, null),
         new(0xe2f4a5b4u, "ArmorPoints_Physical_Base", "Physical Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 12, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198c0d501ed"), true, 0, true, null, null),
-        new(0xd4b57d0cu, "ArmorPoints_Magical", "Magical Protection", DisplayNameSource.Game, 0xafc269a2u, "ArmorPoints", 13, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-929933629137"), true, 0, true, "ArmorPoints_Magical_Base + ArmorPoints_Magical_Adder", "armorAttributes.magicalArmor"),
-        new(0xe2078da9u, "ArmorPoints_Fire", "Armor Points Fire", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 14, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-919880f1249d"), true, 0, true, "ArmorPoints_Fire_Base + ArmorPoints_Fire_Adder", "armorAttributes.fireArmor"),
-        new(0x13bd2773u, "ArmorPoints_Fire_Adder", "Armor Points Fire Bonus", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 15, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939a66f8010f"), true, 0, true, null, null),
-        new(0x9aee3113u, "ArmorPoints_Fire_Base", "Armor Points Fire Base", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 16, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-92995e49c596"), true, 0, true, null, null),
-        new(0x6be8b435u, "ArmorPoints_Fog", "Armor Points Shroud", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 17, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-919832aeff21"), true, 0, true, "ArmorPoints_Fog_Base + ArmorPoints_Fog_Adder", "armorAttributes.fogArmor"),
-        new(0x4ae33affu, "ArmorPoints_Fog_Base", "Armor Points Shroud Base", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 18, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939a33fc66a9"), true, 0, true, null, null),
-        new(0x27e5c302u, "ArmorPoints_Fog_Adder", "Armor Points Shroud Bonus", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 19, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ac05e90c7"), true, 0, true, null, null),
-        new(0xfd79be67u, "ArmorPoints_Ice", "Armor Points Ice", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 20, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("635c554e-716a-0f78-068d-949bd2860951"), true, 0, true, "ArmorPoints_Ice_Base + ArmorPoints_Ice_Adder", "armorAttributes.iceArmor"),
-        new(0x4791e051u, "ArmorPoints_Ice_Base", "Armor Points Ice Base", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 21, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939aefa86390"), true, 0, true, null, null),
-        new(0xece9f0c3u, "ArmorPoints_Ice_Adder", "Armor Points Ice Bonus", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 22, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("63042004-4159-494d-84a0-649ff6bef77b"), false, 0, true, null, null),
-        new(0xfc768cbdu, "ArmorPoints_Lightning", "Armor Points Lightning", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 23, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198d31b6c06"), true, 0, true, "ArmorPoints_Lightning_Base + ArmorPoints_Lightning_Adder", "armorAttributes.lightningArmor"),
-        new(0x7ba57ad0u, "ArmorPoints_Lightning_Base", "Armor Points Lightning Base", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 24, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ae0cfe404"), true, 0, true, null, null),
-        new(0x18068aaeu, "ArmorPoints_Lightning_Adder", "Armor Points Lightning Bonus", DisplayNameSource.Derived, 0x00000000u, "ArmorPoints", 25, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198ac87e39b"), true, 0, true, null, null),
+        new(0xd4b57d0cu, "ArmorPoints_Magical", "Magical Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 13, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-929933629137"), true, 0, true, "ArmorPoints_Magical_Base + ArmorPoints_Magical_Adder", "armorAttributes.magicalArmor"),
+        new(0xe2078da9u, "ArmorPoints_Fire", "Fire Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 14, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-919880f1249d"), true, 0, true, "ArmorPoints_Fire_Base + ArmorPoints_Fire_Adder", "armorAttributes.fireArmor"),
+        new(0x13bd2773u, "ArmorPoints_Fire_Adder", "Fire Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 15, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939a66f8010f"), true, 0, true, null, null),
+        new(0x9aee3113u, "ArmorPoints_Fire_Base", "Fire Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 16, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("615a534c-6f68-0d76-048b-92995e49c596"), true, 0, true, null, null),
+        new(0x6be8b435u, "ArmorPoints_Fog", "Shroud Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 17, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-919832aeff21"), true, 0, true, "ArmorPoints_Fog_Base + ArmorPoints_Fog_Adder", "armorAttributes.fogArmor"),
+        new(0x4ae33affu, "ArmorPoints_Fog_Base", "Shroud Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 18, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939a33fc66a9"), true, 0, true, null, null),
+        new(0x27e5c302u, "ArmorPoints_Fog_Adder", "Shroud Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 19, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ac05e90c7"), true, 0, true, null, null),
+        new(0xfd79be67u, "ArmorPoints_Ice", "Ice Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 20, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("635c554e-716a-0f78-068d-949bd2860951"), true, 0, true, "ArmorPoints_Ice_Base + ArmorPoints_Ice_Adder", "armorAttributes.iceArmor"),
+        new(0x4791e051u, "ArmorPoints_Ice_Base", "Ice Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 21, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939aefa86390"), true, 0, true, null, null),
+        new(0xece9f0c3u, "ArmorPoints_Ice_Adder", "Ice Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 22, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("63042004-4159-494d-84a0-649ff6bef77b"), false, 0, true, null, null),
+        new(0xfc768cbdu, "ArmorPoints_Lightning", "Shock Armor", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 23, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198d31b6c06"), true, 0, true, "ArmorPoints_Lightning_Base + ArmorPoints_Lightning_Adder", "armorAttributes.lightningArmor"),
+        new(0x7ba57ad0u, "ArmorPoints_Lightning_Base", "Shock Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 24, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939ae0cfe404"), true, 0, true, null, null),
+        new(0x18068aaeu, "ArmorPoints_Lightning_Adder", "Shock Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 25, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-9198ac87e39b"), true, 0, true, null, null),
         new(0x16b03a6fu, "ArmorPoints_Magical_Adder", "Magical Armor Bonus", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 26, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("48d6f3cd-212d-44a2-a26d-ce5e6885b377"), false, 0, true, null, null),
         new(0x1f0106e7u, "ArmorPoints_Magical_Base", "Magical Armor (Base)", DisplayNameSource.Catalog, 0x00000000u, "ArmorPoints", 27, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939a62ffe68d"), true, 0, true, null, null),
         new(0x222b02e3u, "MagicDamageMod", "Magic Damage", DisplayNameSource.Game, 0x4250f830u, "MagicDamageMod", 0, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("92f40832-6ae3-4bc2-b514-6dcc904eb25c"), false, 1.0, true, null, "magicDamageMod"),
-        new(0xff58fb8au, "MagicDamageMod_Physical_Cut", "Magic Damage Modifier Physical Cut", DisplayNameSource.Derived, 0x00000000u, "MagicDamageMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("0ff4cdb4-189e-4d54-b526-84eabdb33978"), false, 1.0, true, null, null),
-        new(0x84dbc34du, "MagicDamageMod_Physical_Blunt", "Magic Damage Modifier Physical Blunt", DisplayNameSource.Derived, 0x00000000u, "MagicDamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("550183fc-4280-4046-bbcf-07b0d55f2832"), false, 1.0, true, null, null),
-        new(0x5af32410u, "MagicDamageMod_Physical_Pierce", "Magic Damage Modifier Physical Pierce", DisplayNameSource.Derived, 0x00000000u, "MagicDamageMod", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("d3f37663-bc3a-4a12-839e-d7908ef4a1bb"), false, 1.0, true, null, null),
+        new(0xff58fb8au, "MagicDamageMod_Physical_Cut", "Magic Cutting Damage", DisplayNameSource.Catalog, 0x00000000u, "MagicDamageMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("0ff4cdb4-189e-4d54-b526-84eabdb33978"), false, 1.0, true, null, null),
+        new(0x84dbc34du, "MagicDamageMod_Physical_Blunt", "Magic Blunt Damage", DisplayNameSource.Catalog, 0x00000000u, "MagicDamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("550183fc-4280-4046-bbcf-07b0d55f2832"), false, 1.0, true, null, null),
+        new(0x5af32410u, "MagicDamageMod_Physical_Pierce", "Magic Piercing Damage", DisplayNameSource.Catalog, 0x00000000u, "MagicDamageMod", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("d3f37663-bc3a-4a12-839e-d7908ef4a1bb"), false, 1.0, true, null, null),
         new(0x58522414u, "MagicDamageMod_Magical_Ice", "Ice Damage", DisplayNameSource.Game, 0x3722a8dfu, "MagicDamageMod", 4, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("11cce559-2ebb-44a5-9584-7384a881cacd"), false, 1.0, true, null, "magicDamageIce"),
         new(0xacf728fcu, "MagicDamageMod_Magical_Fog", "Shroud Damage", DisplayNameSource.Game, 0x7d2cc66au, "MagicDamageMod", 5, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("a1b5012f-0d48-462e-be11-238cf849ae09"), false, 1.0, true, null, "magicDamageFog"),
         new(0xa67e2fdcu, "MagicDamageMod_Magical_Fire", "Fire Damage", DisplayNameSource.Game, 0x7f387b06u, "MagicDamageMod", 6, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("2c6e590c-c3e2-4c90-b7a2-d8d81855ade4"), false, 1.0, true, null, "magicDamageFire"),
         new(0x1103d389u, "MagicDamageMod_Magical_Lightning", "Shock Damage", DisplayNameSource.Game, 0x8338a244u, "MagicDamageMod", 7, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("972387ec-9b9f-495f-84eb-fb4441cfbe73"), false, 1.0, true, null, "magicDamageLightning"),
         new(0x2170d42fu, "RangedDamageMod", "Ranged & Dagger Damage", DisplayNameSource.Game, 0x4e2b670bu, "RangedDamageMod", 0, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("63262131-9a59-4766-a1be-19bd5c0e81f7"), false, 1.0, true, null, "rangedDamageMod"),
-        new(0x8b84a6aeu, "RangedDamageMod_Physical_Cut", "Ranged Damage Modifier Physical Cut", DisplayNameSource.Derived, 0x00000000u, "RangedDamageMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("caeea1ef-0eb8-4cf2-b2a8-9f5df113242b"), false, 1.0, true, null, null),
-        new(0x28843526u, "RangedDamageMod_Physical_Blunt", "Ranged Damage Modifier Physical Blunt", DisplayNameSource.Derived, 0x00000000u, "RangedDamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("574e7275-fa66-4732-8ca5-d03768eae49c"), false, 1.0, true, null, null),
-        new(0x52e1feecu, "RangedDamageMod_Physical_Pierce", "Ranged Damage Modifier Physical Pierce", DisplayNameSource.Derived, 0x00000000u, "RangedDamageMod", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("fea8358d-7e6b-4100-93b2-a099837d94c3"), false, 1.0, true, null, null),
-        new(0x5462c832u, "RangedDamageMod_Magical_Ice", "Ranged Damage Modifier Magical Ice", DisplayNameSource.Derived, 0x00000000u, "RangedDamageMod", 4, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("c8f897e0-1a86-4498-9d29-71b93b421021"), false, 1.0, true, null, null),
-        new(0xa947a2f9u, "RangedDamageMod_Magical_Fog", "Ranged Damage Modifier Magical Shroud", DisplayNameSource.Derived, 0x00000000u, "RangedDamageMod", 5, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("39828425-8363-4a28-a6a3-3095462df570"), false, 1.0, true, null, null),
-        new(0x2d0544d4u, "RangedDamageMod_Magical_Fire", "Ranged Damage Modifier Magical Fire", DisplayNameSource.Derived, 0x00000000u, "RangedDamageMod", 6, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("93751533-ce64-455b-936c-895ee43eae4d"), false, 1.0, true, null, null),
-        new(0xcee6fb21u, "RangedDamageMod_Magical_Lightning", "Ranged Damage Modifier Magical Lightning", DisplayNameSource.Derived, 0x00000000u, "RangedDamageMod", 7, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("46b6f239-bb3f-4c87-8e94-91577aa2ba66"), false, 1.0, true, null, null),
+        new(0x8b84a6aeu, "RangedDamageMod_Physical_Cut", "Ranged Cutting Damage", DisplayNameSource.Catalog, 0x00000000u, "RangedDamageMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("caeea1ef-0eb8-4cf2-b2a8-9f5df113242b"), false, 1.0, true, null, null),
+        new(0x28843526u, "RangedDamageMod_Physical_Blunt", "Ranged Blunt Damage", DisplayNameSource.Catalog, 0x00000000u, "RangedDamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("574e7275-fa66-4732-8ca5-d03768eae49c"), false, 1.0, true, null, null),
+        new(0x52e1feecu, "RangedDamageMod_Physical_Pierce", "Ranged Piercing Damage", DisplayNameSource.Catalog, 0x00000000u, "RangedDamageMod", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("fea8358d-7e6b-4100-93b2-a099837d94c3"), false, 1.0, true, null, null),
+        new(0x5462c832u, "RangedDamageMod_Magical_Ice", "Ranged Ice Damage", DisplayNameSource.Catalog, 0x00000000u, "RangedDamageMod", 4, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("c8f897e0-1a86-4498-9d29-71b93b421021"), false, 1.0, true, null, null),
+        new(0xa947a2f9u, "RangedDamageMod_Magical_Fog", "Ranged Shroud Damage", DisplayNameSource.Catalog, 0x00000000u, "RangedDamageMod", 5, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("39828425-8363-4a28-a6a3-3095462df570"), false, 1.0, true, null, null),
+        new(0x2d0544d4u, "RangedDamageMod_Magical_Fire", "Ranged Fire Damage", DisplayNameSource.Catalog, 0x00000000u, "RangedDamageMod", 6, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("93751533-ce64-455b-936c-895ee43eae4d"), false, 1.0, true, null, null),
+        new(0xcee6fb21u, "RangedDamageMod_Magical_Lightning", "Ranged Shock Damage", DisplayNameSource.Catalog, 0x00000000u, "RangedDamageMod", 7, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("46b6f239-bb3f-4c87-8e94-91577aa2ba66"), false, 1.0, true, null, null),
         new(0x6910f358u, "MeleeDamageMod", "Melee Damage", DisplayNameSource.Game, 0x04f45b42u, "MeleeDamageMod", 0, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("a673b002-e7f7-49ea-95db-334c72b418bc"), false, 1.0, true, null, "meleeDamageMod"),
         new(0xfc316434u, "MeleeDamageMod_Physical_Cut", "Cutting Damage", DisplayNameSource.Game, 0x31081a27u, "MeleeDamageMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("f5f03c4b-1963-46d5-893e-dd9d840116d6"), false, 1.0, true, null, "meleeDamageCut"),
         new(0x6e54a812u, "MeleeDamageMod_Physical_Blunt", "Blunt Damage", DisplayNameSource.Game, 0x8b842b04u, "MeleeDamageMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("ab9dcc78-4e9e-4795-b93a-d1fc43741d49"), false, 1.0, true, null, "meleeDamageBlunt"),
         new(0x82e6800fu, "MeleeDamageMod_Physical_Pierce", "Piercing Damage", DisplayNameSource.Game, 0xa6b267e0u, "MeleeDamageMod", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("4c38ee96-5d32-4e84-8d2d-ae6080f022f1"), false, 1.0, true, null, "meleeDamagePierce"),
-        new(0x49feb860u, "MeleeDamageMod_Magical_Ice", "Melee Damage Modifier Magical Ice", DisplayNameSource.Derived, 0x00000000u, "MeleeDamageMod", 4, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("b6d2a1ed-294a-4898-8da2-2b3ded039306"), false, 1.0, true, null, null),
-        new(0x480a08fau, "MeleeDamageMod_Magical_Fog", "Melee Damage Modifier Magical Shroud", DisplayNameSource.Derived, 0x00000000u, "MeleeDamageMod", 5, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("1bc5d2ac-2957-4dde-88dd-9fb4f6b6f3a1"), false, 1.0, true, null, null),
-        new(0x4bf9591fu, "MeleeDamageMod_Magical_Fire", "Melee Damage Modifier Magical Fire", DisplayNameSource.Derived, 0x00000000u, "MeleeDamageMod", 6, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("94d4b2b4-410b-4778-8dd9-4f327ecb4d50"), false, 1.0, true, null, null),
-        new(0xf7374201u, "MeleeDamageMod_Magical_Lightning", "Melee Damage Modifier Magical Lightning", DisplayNameSource.Derived, 0x00000000u, "MeleeDamageMod", 7, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("a1b6f1e0-0a65-4c14-8bb4-2ed8bc6dd213"), false, 1.0, true, null, null),
+        new(0x49feb860u, "MeleeDamageMod_Magical_Ice", "Melee Ice Damage", DisplayNameSource.Catalog, 0x00000000u, "MeleeDamageMod", 4, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("b6d2a1ed-294a-4898-8da2-2b3ded039306"), false, 1.0, true, null, null),
+        new(0x480a08fau, "MeleeDamageMod_Magical_Fog", "Melee Shroud Damage", DisplayNameSource.Catalog, 0x00000000u, "MeleeDamageMod", 5, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("1bc5d2ac-2957-4dde-88dd-9fb4f6b6f3a1"), false, 1.0, true, null, null),
+        new(0x4bf9591fu, "MeleeDamageMod_Magical_Fire", "Melee Fire Damage", DisplayNameSource.Catalog, 0x00000000u, "MeleeDamageMod", 6, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("94d4b2b4-410b-4778-8dd9-4f327ecb4d50"), false, 1.0, true, null, null),
+        new(0xf7374201u, "MeleeDamageMod_Magical_Lightning", "Melee Shock Damage", DisplayNameSource.Catalog, 0x00000000u, "MeleeDamageMod", 7, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("a1b6f1e0-0a65-4c14-8bb4-2ed8bc6dd213"), false, 1.0, true, null, null),
         new(0x4a533833u, "Rested", "Rested", DisplayNameSource.Derived, 0x00000000u, "Rested", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198b4d46406"), true, 0.0, true, null, null),
         new(0x81fa3c3du, "Rested_MinDuration", "Rested Duration Bonus", DisplayNameSource.Catalog, 0x00000000u, "Rested", 1, AttributeValueType.Float32, AttributeFormat.Number, new Guid("11b70ea5-82d5-452b-a564-bd58dc0808f8"), false, 5.0, true, null, null),
         new(0xdc3f3f7bu, "Rested_DurationMod", "Rested Duration Multiplier", DisplayNameSource.Catalog, 0x00000000u, "Rested", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("e5ec0ce1-5bfa-41ae-a255-93b12b6db041"), false, 1.0, true, null, null),
@@ -2093,7 +2093,7 @@ public static partial class GameAttributes
         new(0x7ae2ab8fu, "HealingMod_Adder", "Healing Bonus", DisplayNameSource.Catalog, 0x00000000u, "HealingMod", 1, AttributeValueType.Float32, AttributeFormat.Share, new Guid("a45270b3-b791-4dd7-906c-d75ca03f3689"), false, 0.0, true, null, null),
         new(0xbd2555cbu, "HealingMod_Base", "Healing (Base)", DisplayNameSource.Catalog, 0x00000000u, "HealingMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-91981cb4f971"), true, 1.0, true, null, null),
         new(0xe47c9b12u, "HealingMod_Multiplier", "Healing Multiplier", DisplayNameSource.Catalog, 0x00000000u, "HealingMod", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-91988f5c9800"), true, 1.0, true, null, null),
-        new(0xea6cec18u, "DamageModAgainst", "Damage Modifier Against", DisplayNameSource.Derived, 0x00000000u, "DamageModAgainst", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("625b544d-7069-0e77-058c-939a86a34e10"), true, 0.0, true, null, null),
+        new(0xea6cec18u, "DamageModAgainst", "Damage Against", DisplayNameSource.Catalog, 0x00000000u, "DamageModAgainst", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("625b544d-7069-0e77-058c-939a86a34e10"), true, 0.0, true, null, null),
         new(0x649de6a7u, "DamageModAgainst_Ranged", "Damage against Ranged enemies", DisplayNameSource.Game, 0x232b68f5u, "DamageModAgainst", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("a28a93b3-439f-4fea-8295-be550cd68e7f"), false, 1.0, true, null, "rangedFoeDamage"),
         new(0x266bd708u, "DamageModAgainst_Melee", "Damage against Melee enemies", DisplayNameSource.Game, 0x7d881a9cu, "DamageModAgainst", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("90aefbbb-bfd9-4f1b-ba93-9ddd95544b6c"), false, 1.0, true, null, "meleeFoeDamage"),
         new(0x3b4d7540u, "DamageModAgainst_Mage", "Damage against Magical enemies", DisplayNameSource.Game, 0x591012a1u, "DamageModAgainst", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("7d32648b-0224-4ec4-942e-f04ffddd9be3"), false, 1.0, true, null, "magicalFoeDamage"),
@@ -2136,7 +2136,7 @@ public static partial class GameAttributes
         new(0xb25c8ed7u, "DamageModSneak_Adder", "Sneak Attack Damage Bonus", DisplayNameSource.Catalog, 0x00000000u, "DamageModSneak", 2, AttributeValueType.Float32, AttributeFormat.Share, new Guid("b46d6c7a-4535-481d-aa7f-e5f9e7aecd49"), false, 0.0, true, null, null),
         new(0xd989fdacu, "DamageModSneak_Multiplier", "Sneak Attack Damage Multiplier", DisplayNameSource.Catalog, 0x00000000u, "DamageModSneak", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("635c554e-716a-0f78-068d-949bf21e5534"), true, 1.0, true, null, null),
         new(0x2925b757u, "BodyHeatMaxMod", "Body Heat Maximum Modifier", DisplayNameSource.Derived, 0x00000000u, "BodyHeatMaxMod", 0, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-91982b6621ae"), true, 1.0, true, "(BodyHeatMaxMod_Base * BodyHeatMaxMod_Multiplier) + BodyHeatMaxMod_Adder", null),
-        new(0x484dc1feu, "BodyHeatMaxMod_Base", "Body Heat Maximum Modifier Base", DisplayNameSource.Derived, 0x00000000u, "BodyHeatMaxMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-9198a7e9abcc"), true, 1.0, true, null, null),
+        new(0x484dc1feu, "BodyHeatMaxMod_Base", "Body Heat Maximum Modifier (Base)", DisplayNameSource.Derived, 0x00000000u, "BodyHeatMaxMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-9198a7e9abcc"), true, 1.0, true, null, null),
         new(0x5d0df0afu, "BodyHeatMaxMod_Multiplier", "Body Heat Maximum Modifier Multiplier", DisplayNameSource.Derived, 0x00000000u, "BodyHeatMaxMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-9198387c3a10"), true, 1.0, true, null, null),
         new(0x6e4966dfu, "BodyHeatMaxMod_Adder", "Body Heat Maximum Modifier Bonus", DisplayNameSource.Derived, 0x00000000u, "BodyHeatMaxMod", 3, AttributeValueType.Float32, AttributeFormat.Share, new Guid("6059524b-6e67-0c75-038a-91985888d727"), true, 0.0, true, null, null),
         new(0xc12b9270u, "FreezingResistance", "Frost Resistance", DisplayNameSource.Game, 0x6b5619ceu, "FreezingResistance", 0, AttributeValueType.UInt32, AttributeFormat.Points, new Guid("6059524b-6e67-0c75-038a-91982a225c87"), true, 0, true, "FreezingResistance_Base + FreezingResistance_Heat_Source", "freezingResistance"),
@@ -2157,18 +2157,18 @@ public static partial class GameAttributes
         new(0x7ff89f75u, "Oxygen_MaxSubstract", "Maximum Oxygen Reduction", DisplayNameSource.Catalog, 0x00000000u, "Oxygen", 4, AttributeValueType.Int32, AttributeFormat.Seconds, new Guid("615a534c-6f68-0d76-048b-9299437547c1"), true, 0, true, null, "oxygenMaxSubtract"),
         new(0x572fec41u, "Oxygen_MaxBase", "Maximum Oxygen (Base)", DisplayNameSource.Catalog, 0x00000000u, "Oxygen", 5, AttributeValueType.Int32, AttributeFormat.Seconds, new Guid("625b544d-7069-0e77-058c-939a65d5d0ee"), true, 0, true, null, null),
         new(0x05b0bf75u, "Fuel", "Fuel", DisplayNameSource.Derived, 0x00000000u, "Fuel", 0, AttributeValueType.Int32, AttributeFormat.Points, new Guid("f1f1df74-fbe8-4826-aaed-0030eec428c5"), false, null, false, "Clamp(Fuel, 0, Fuel_Max)", null),
-        new(0xa00e2601u, "Fuel_Max", "Fuel Maximum", DisplayNameSource.Derived, 0x00000000u, "Fuel", 1, AttributeValueType.Int32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939abceded2e"), true, null, false, null, null),
+        new(0xa00e2601u, "Fuel_Max", "Maximum Fuel", DisplayNameSource.Derived, 0x00000000u, "Fuel", 1, AttributeValueType.Int32, AttributeFormat.Points, new Guid("625b544d-7069-0e77-058c-939abceded2e"), true, null, false, null, null),
         new(0x60bfd11au, "FishingEndurance", "Fishing Endurance", DisplayNameSource.Derived, 0x00000000u, "FishingEndurance", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("625b544d-7069-0e77-058c-939af29c425d"), true, 1.0, true, "(FishingEndurance_Base * FishingEndurance_Multiplier) + FishingEndurance_Adder", null),
         new(0xd03b509fu, "FishingEndurance_Adder", "Fishing Endurance Bonus", DisplayNameSource.Derived, 0x00000000u, "FishingEndurance", 1, AttributeValueType.Float32, AttributeFormat.Share, new Guid("443d5eb2-d6bc-4539-b269-9ac35f76529e"), false, 0.0, true, null, null),
-        new(0x7ffb429bu, "FishingEndurance_Base", "Fishing Endurance Base", DisplayNameSource.Derived, 0x00000000u, "FishingEndurance", 2, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198007352c7"), true, 0.0, true, null, null),
+        new(0x7ffb429bu, "FishingEndurance_Base", "Fishing Endurance (Base)", DisplayNameSource.Derived, 0x00000000u, "FishingEndurance", 2, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198007352c7"), true, 0.0, true, null, null),
         new(0x700c9ddcu, "FishingEndurance_Multiplier", "Fishing Endurance Multiplier", DisplayNameSource.Derived, 0x00000000u, "FishingEndurance", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("625b544d-7069-0e77-058c-939aca4b405a"), true, 0.0, true, null, null),
         new(0x692a918au, "FishingStrength", "Fishing Strength", DisplayNameSource.Derived, 0x00000000u, "FishingStrength", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("615a534c-6f68-0d76-048b-92991b652223"), true, 1.0, true, "(FishingStrength_Base * FishingStrength_Multiplier) + FishingStrength_Adder", null),
         new(0xfc2a9297u, "FishingStrength_Adder", "Fishing Strength Bonus", DisplayNameSource.Derived, 0x00000000u, "FishingStrength", 1, AttributeValueType.Float32, AttributeFormat.Share, new Guid("4fa4a721-950e-4be3-adc3-79e234602a7b"), false, 0.0, true, null, null),
-        new(0x2d1e69c0u, "FishingStrength_Base", "Fishing Strength Base", DisplayNameSource.Derived, 0x00000000u, "FishingStrength", 2, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198d16425c3"), true, 0.0, true, null, null),
+        new(0x2d1e69c0u, "FishingStrength_Base", "Fishing Strength (Base)", DisplayNameSource.Derived, 0x00000000u, "FishingStrength", 2, AttributeValueType.Float32, AttributeFormat.Number, new Guid("6059524b-6e67-0c75-038a-9198d16425c3"), true, 0.0, true, null, null),
         new(0x3fbb7154u, "FishingStrength_Multiplier", "Fishing Strength Multiplier", DisplayNameSource.Derived, 0x00000000u, "FishingStrength", 3, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-91986191dcb9"), true, 0.0, true, null, null),
         new(0x6a466752u, "WetDurationReduction", "Wet Duration Reduction", DisplayNameSource.Game, 0x5399a991u, "WetDurationReduction", 0, AttributeValueType.Int32, AttributeFormat.Seconds, new Guid("0a52c4b7-777c-4022-a258-ccdab4d15848"), false, 0, true, null, "wetDurationReduction"),
         new(0x61a0a717u, "OxygenMaxMod", "Oxygen Maximum Modifier", DisplayNameSource.Derived, 0x00000000u, "OxygenMaxMod", 0, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("6059524b-6e67-0c75-038a-91988cc1b81b"), true, 1.0, true, "(OxygenMaxMod_Base * OxygenMaxMod_Multiplier) + OxygenMaxMod_Adder", null),
-        new(0x1899ca3du, "OxygenMaxMod_Base", "Oxygen Maximum Modifier Base", DisplayNameSource.Derived, 0x00000000u, "OxygenMaxMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("615a534c-6f68-0d76-048b-92996b4c4ca5"), true, 1.0, true, null, null),
+        new(0x1899ca3du, "OxygenMaxMod_Base", "Oxygen Maximum Modifier (Base)", DisplayNameSource.Derived, 0x00000000u, "OxygenMaxMod", 1, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("615a534c-6f68-0d76-048b-92996b4c4ca5"), true, 1.0, true, null, null),
         new(0x52d7f75eu, "OxygenMaxMod_Multiplier", "Oxygen Maximum Modifier Multiplier", DisplayNameSource.Derived, 0x00000000u, "OxygenMaxMod", 2, AttributeValueType.Float32, AttributeFormat.Multiplier, new Guid("625b544d-7069-0e77-058c-939acfff5d08"), true, 1.0, true, null, null),
         new(0x2f074320u, "OxygenMaxMod_Adder", "Oxygen Maximum Modifier Bonus", DisplayNameSource.Derived, 0x00000000u, "OxygenMaxMod", 3, AttributeValueType.Float32, AttributeFormat.Share, new Guid("6059524b-6e67-0c75-038a-9198f53daaa3"), true, 0.0, true, null, null),
         new(0x69b1a926u, "EnemyTargetSelectionBonus", "Enemy Target Selection Bonus", DisplayNameSource.Catalog, 0x00000000u, "EnemyTargetSelectionBonus", 0, AttributeValueType.Float32, AttributeFormat.Number, new Guid("57069383-e483-461b-bd7f-8f44c18e6391"), false, 0.0, true, "EnemyTargetSelectionBonus", null),

@@ -286,7 +286,9 @@ public sealed class AttributeInfo
     public Guid Guid { get; }
 
     /// <summary>True when no game data names the attribute by GUID and <see cref="Guid"/> is Kiln's stand-in: 16 bytes with
-    /// the attribute's FNV-1a, which the game reads the same (it only ever hashes the reference).</summary>
+    /// the attribute's FNV-1a, which the game reads the same (it only ever hashes the reference). A stand-in is made from the
+    /// id alone (the same on every build and machine) and is never a game GUID (version nibble 0, where the game's are version
+    /// 4). Should a later build name the attribute by a GUID of its own, the catalog takes it and the stand-in keeps working.</summary>
     public bool GuidIsStandIn { get; }
 
     /// <summary>The value on a fresh player (the game's player template, 1_Player) before gear, skills, buffs and the Flame
