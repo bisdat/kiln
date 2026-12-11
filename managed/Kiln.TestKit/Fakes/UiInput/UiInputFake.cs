@@ -54,7 +54,8 @@ internal sealed unsafe class UiInputFake : IKitFake
         if (_table == null)
         {
             var t = (UiNative.InputTable*)NativeMemory.AllocZeroed((nuint)sizeof(UiNative.InputTable));  // process lifetime
-            t->Header = new ServiceHeader { Size = (uint)sizeof(UiNative.InputTable), Version = 1 };
+            // the size of what the fake implements: the five v1 functions, up to the rumble slots (0.2.0-dev.32.37) it has not
+            t->Header = new ServiceHeader { Size = (uint)((byte*)&t->RumblePlay - (byte*)t), Version = 1 };
             t->SubscribeOwned = &SubscribeOwned;
             t->Unsubscribe = &Unsubscribe;
             t->Disown = &Disown;
