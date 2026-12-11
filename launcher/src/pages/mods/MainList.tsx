@@ -363,17 +363,17 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     const row = list?.querySelector<HTMLElement>("li.inspected");
     if (!list || !row) return;
     revealDetail(list, row, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
-    // while it shows: the list can get shorter under the row, or pushed down in a short window's scrolling column (the
-    // undo strip after a switch, the window), and a row in sight is kept whole (one the player scrolled away stays away)
+    // while it shows: the list can get shorter under the row, or be pushed down in a short window's scrolling column
+    // (the undo strip after a switch, the summary over the list, the window), and a row in sight is kept in sight with
+    // the panel (one the player scrolled away stays away). Observed: the list and the column's children.
     if (typeof ResizeObserver === "undefined") return;
     const column = scrollParentOf(list);
     const ro = new ResizeObserver(() => {
       const r = list.querySelector<HTMLElement>("li.inspected");
-      if (r) keepRowWhole(list, r, column);
+      if (r) keepRowWhole(list, r, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
     });
     ro.observe(list);
-    const box = list.closest<HTMLElement>(".k-mods");
-    if (box) ro.observe(box);
+    for (const el of column ? [...column.children] : [list.closest(".k-mods")]) if (el) ro.observe(el);
     return () => ro.disconnect();
   }, [inspectedKey]);
   const keys = (e: KeyboardEvent) => {

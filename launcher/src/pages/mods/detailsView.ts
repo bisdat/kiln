@@ -43,14 +43,13 @@ export function revealDetail(list: HTMLElement, row: HTMLElement, panel: HTMLEle
   column.scrollTop += shiftToShow(both.bottom - both.top <= view.bottom - view.top ? both : r, view);
 }
 
-/** The list (or the strip above it) changed size while the panel shows `row`: a row partly cut off by the list's edge, or
- *  by the edge of the column that scrolls around it (`column`, a short window), is scrolled back whole into sight, the
- *  list first; a row wholly out of sight (scrolled away by the player) is left where it is. */
-export function keepRowWhole(list: HTMLElement, row: HTMLElement, column: HTMLElement | null = null): void {
-  const cut = (view: Span) => {
-    const r = row.getBoundingClientRect();
-    return r.bottom > view.top && r.top < view.bottom ? shiftToShow(r, view, 2) : 0;
-  };
-  list.scrollTop += cut(list.getBoundingClientRect());
-  if (column) column.scrollTop += cut(column.getBoundingClientRect());
+/** Something around the list changed size while the panel shows `row` (the undo strip after a switch, the summary
+ *  above the list, the window): if the row is still in the list's view, even cut by its edge, it and the panel are brought
+ *  back into sight as when the panel opened (revealDetail); a row wholly out of the list's view (scrolled away by the
+ *  player) is left where it is. */
+export function keepRowWhole(list: HTMLElement, row: HTMLElement, panel: HTMLElement | null): void {
+  const r = row.getBoundingClientRect();
+  const v = list.getBoundingClientRect();
+  if (r.bottom <= v.top || r.top >= v.bottom) return;
+  revealDetail(list, row, panel);
 }
