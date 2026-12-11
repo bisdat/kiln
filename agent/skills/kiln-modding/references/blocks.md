@@ -38,10 +38,11 @@ dev.32.37+ effect parts (generic, server side):
   `Spawns`, `Vfx`, `Sound`, `Dig` and a teleport to `Place` move there. `ZoneBlock.At` and `SummonBlock.At` do the
   same for a zone or a summon. With no aim, it stays where it happens.
 - `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = true }` moves the target (`On = Caster`: the
-  caster) with the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`.
+  caster) with the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`. The aim is the client's camera
+  (a modified client can aim through walls): keep `Sight` on to stop at walls; a dig at the aim has no sight check.
 - `Leech = new LeechBlock { Health = 0.25f }` is the game's leech perk: a share of what the triggering hit dealt. It
-  works only in an `OnHit`/`OnKill` of a weapon, armour, perk or talent. For a spell's own hits, use
-  `EntityDamagedEvent` + `Abilities.CauseOf(e).Item`.
+  works only in an `OnHit`/`OnKill` of a weapon, armour, perk or talent (in a spell: lint KL341). For a spell's own
+  hits, use `EntityDamagedEvent` + `Abilities.CauseOf(e).Item` + `Combat.Heal` (blocks.md "Leech from code").
 - `Teleport = new TeleportBlock { To = TeleportTo.Respawn }` is a recall: the player goes to their respawn point.
 - `Gives = new GiveBlock { Item, Count }` gives items to the target (`On = Caster`: the caster). What does not fit
   drops at their feet (`Items.GiveOrDrop`).

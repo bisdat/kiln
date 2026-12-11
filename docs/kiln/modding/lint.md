@@ -729,6 +729,15 @@ blocks/run.json:9:23: error KL340: run fixture-blocks-run.Later: its declaration
 Fix: rename the method's parameter to a binding, give it the binding's type, make it `Optional<T>`, or give the effect what it
 binds; declare the native through `[ImpactNative]` (the build writes `"sync": true` and the argc).
 
+### KL341 leech-place
+A `leech` (since 0.2.0-dev.32.37) in a spell block: inline anywhere in the spell, or in a named effect the spell uses. A leech gives
+back a share of the hit that triggered its effect, and only a wielder's `onHit` or `onKill` (a weapon's, armour's, perk's or
+talent's) reads one; a spell's programs read none, and Kiln.Blocks refuses the spell when it compiles it.
+```text
+blocks/spells.json:5:24: error KL341: spell "inline": leech gives back a share of the hit that triggered the effect, and a spell's programs read none; for a spell's own hits, give the spell a perk with the leech, or use the C# recipe (EntityDamagedEvent, Abilities.CauseOf, Combat.Heal: docs/kiln/modding/blocks.md, "Leech from code")
+```
+Fix: move the leech to a perk the spell grants, or leech from code ([Leech from code](blocks.md#effects)).
+
 ## KL35x: mod values (mod-values/*.json)
 What [Kiln.ModValues](schemas/kiln-mod-values.md) refuses when it loads a mod's value definitions, beyond what the schema says.
 A refused definition is not made: code that reads or changes that value gets a definition error. KL356 is a warning about
@@ -1017,7 +1026,8 @@ Fix: give each step its own name or stem.
 
 ### KL514 native-hash
 Error. A native's `hash` is not FNV-1a of its name, so its ECALLs would call nothing; or its `argc` differs from its
-`args`.
+`args`; or (since 0.2.0-dev.32.37) its name's FNV-1a is the hash of one of Kiln's own natives (`kiln.AimPoint`), which Kiln
+refuses to register.
 ```text
 impact/natives.json:4:15: error KL514: hash 0x12345678 is not FNV-1a("fixture-files.Ping") = 0x8807b1ea: the ECALLs would call nothing
 ```

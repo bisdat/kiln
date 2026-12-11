@@ -84,6 +84,7 @@ rules! {
     MATERIAL_POOL = "KL334", "material-pool", Error, "a building material pool, or a blueprint's materialPool, that kiln.worldtables refuses";
     SURFACE_TEXTURE = "KL333", "surface-texture", Error, "a building surface's PNG that kiln.surfaces refuses, or reads otherwise than it looks";
     RUN_BINDING = "KL340", "run-binding", Error, "an effect's run native with a parameter Blocks cannot bind, or a required one with nothing to bind in that effect";
+    LEECH_PLACE = "KL341", "leech-place", Error, "a leech in a spell block: a spell's program reads no hit, so leech works only in a weapon's, armour's, perk's or talent's onHit or onKill";
     MOD_VALUE_NUMBER = "KL350", "mod-value-number", Error, "a mod value's number (min, max, initial, a threshold) outside the 64-bit range";
     MOD_VALUE_BOUNDS = "KL351", "mod-value-bounds", Error, "a mod value whose min is above its max, or whose initial is outside them";
     MOD_VALUE_THRESHOLDS = "KL352", "mod-value-thresholds", Error, "experience thresholds that do not strictly increase";

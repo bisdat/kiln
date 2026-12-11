@@ -1104,6 +1104,41 @@ fn run_bindings_reject_wrong_sizes_and_damage_with_only_knockback() {
     assert!(bindings.iter().any(|d| d.message.contains("damage") && d.message.contains("nothing")), "{}", report.to_text());
 }
 
+/// 0.2.0-dev.32.37: a leech in a spell (inline, or a named effect it uses) is KL341 and names the C# recipe; a weapon's onHit is fine.
+#[test]
+fn a_leech_in_a_spell_is_refused_and_names_the_recipe() {
+    let d = tmp("leech-place");
+    std::fs::create_dir_all(d.join("blocks")).unwrap();
+    std::fs::write(d.join("kiln.mod.json"), r#"{"id":"leech-place","version":"1.0.0","apiVersion":"0.2.0","side":"server"}"#).unwrap();
+    std::fs::write(d.join("blocks/spells.json"), r#"{"format":1,
+      "effects":{"drain":{"leech":{"health":0.25}},"plain":{"heal":1}},
+      "spells":{
+        "inline":{"onCast":[{"leech":{"mana":0.1}}]},
+        "named":{"onCast":["drain","plain"]}
+      },
+      "weapons":{"sword":{"onHit":[{"leech":{"health":0.1}}]}}
+    }"#).unwrap();
+    let report = run(&[d], &opts());
+    let leech: Vec<_> = report.diagnostics.iter().filter(|d| d.code == "KL341").collect();
+    assert_eq!(leech.len(), 2, "{}", report.to_text());
+    assert!(leech.iter().all(|d| d.message.contains("Leech from code") && d.message.contains("EntityDamagedEvent")), "{}", report.to_text());
+    assert!(leech.iter().any(|d| d.message.contains("spell \"inline\"")), "{}", report.to_text());
+    assert!(leech.iter().any(|d| d.message.contains("effect \"drain\"")), "{}", report.to_text());
+}
+
+/// 0.2.0-dev.32.37: a mod's native whose FNV-1a-32 is kiln.AimPoint's ("spoof.XxHpgN7") is KL514: Kiln refuses to register it.
+#[test]
+fn a_native_with_a_kiln_natives_hash_is_refused() {
+    let d = tmp("native-kiln-hash");
+    std::fs::create_dir_all(d.join("impact")).unwrap();
+    std::fs::write(d.join("kiln.mod.json"), r#"{"id":"spoof","version":"1.0.0","apiVersion":"0.2.0","side":"server"}"#).unwrap();
+    std::fs::write(d.join("impact/natives.json"), r#"{"format":1,"natives":[{"name":"spoof.XxHpgN7","argc":0},{"name":"spoof.Fine","argc":0}]}"#).unwrap();
+    let report = run(&[d], &opts());
+    let hash: Vec<_> = report.diagnostics.iter().filter(|d| d.code == "KL514").collect();
+    assert_eq!(hash.len(), 1, "{}", report.to_text());
+    assert!(hash[0].message.contains("kiln.AimPoint"), "{}", report.to_text());
+}
+
 #[test]
 fn effect_run_names_obey_the_registry_byte_limit() {
     let d = tmp("run-name-limit");
