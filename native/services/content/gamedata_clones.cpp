@@ -3444,7 +3444,8 @@ bool gd_perk_named(const std::string& name, const std::string& mod, uint8_t out[
     if (key.rfind("game:", 0) == 0) key = key.substr(5);
     const std::string own = mod.empty() ? std::string() : mod + "." + key;
     std::lock_guard lock(gd::g_mu);
-    for (const std::string& k : {key, own}) {
+    // the item's own mod's block first: a bare name is its own block's before any other clone of that exact name
+    for (const std::string& k : {own, key}) {
         if (k.empty()) continue;
         for (const gd::Def& d : gd::g_defs)
             if (d.section == KILN_GD_PERKS && !d.orphan && d.state != "error" && d.name == k) {

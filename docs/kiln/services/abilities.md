@@ -462,9 +462,18 @@ JSON writes the name). `BuffTags.Of(buff)` gives a buff's (Frost Slow is `Frost`
   the records do say, by `tools/bufftags/bufftags.py` and the rules in `tools/bufftags/rules.json` (data): the attributes
   a buff's program lowers or writes (`Movement_Mod` lowered on a debuff is `slow`: frost, mud, tar, bile;
   `FogResistance_MaxSubstract` or `DamageSusceptibility_Fog` is `shroud`) and the game's name every record of one family
-  shares (16 "Burning", 15 "Poisoned"). 89 of the 274 game buffs have a tag on server 27235125. The table is embedded in
-  Kiln.Abilities (`BuffTags/buff-tags.json`); a buff it does not list gets the tags of its English game name at run time
-  (a mod's clone of Poisoned is poison).
+  shares (16 "Burning", 15 "Poisoned"). 89 of the 274 game buffs have a tag (game data build 1273043). The table is
+  embedded in Kiln.Abilities (`BuffTags/buff-tags.json`); a buff it does not list gets the tags of its English game name
+  at run time (a mod's clone of Poisoned is poison).
+- *Made from the repo alone.* The script's input is committed: `tools/bufftags/data/buffs.json`, each game buff's name,
+  slot and attribute changes, with the data build it came from (the table records it under `"data"`). `bufftags.py`
+  regenerates the table from it and `bufftags.py --check` (and `tools/bufftags/tests`) fails when the table is stale. For a
+  new game build: `bufftags.py extract --bundle <export>` from a data export of the game's buff collection with each
+  record's program read (build 1273043's was the open datamine Destrayon/Unshrouded's `planner/data/bundle.json`), then
+  `bufftags.py`, and commit both.
+- *After a game update.* The table names buffs by id, the hash of the buff's GUID, which a game update keeps. A buff the
+  update adds is untagged until the table is made again (unless its English name matches a name rule, read at run time),
+  a removed one is never seen, and none is tagged as something it is not.
 - *Mods add tags*: `BuffTags.Add(buff, tag)` (until disposed or the mod unloads), a status block's `tags`, and
   `"buffTags": { "0x741a5d15": ["poison"] }` beside the sections of a `blocks/*.json` file (a buff by id, `game:buff_<id>`
   or GUID; until the mod makes its blocks again). Kiln's own tags stay.
@@ -486,19 +495,28 @@ application; null every hit), `Attacks` (`AttackCategories` filter; none: any ki
 through the game's removeBuff with the last hit; the game's buffs have no stacks, so it goes whole).
 - What counts: a game hit (not `Combat.Damage`, not a hit of the building blocks' effects, which carry
   `AttackCategories.Other`, so an effect or a handler's own damage never counts) that took health from another entity.
+  `CountKilnHits = true` counts Kiln's own hits too (then the handler's own damage is a hit dealt: bound it with `Hits` or
+  `Consume`); the game's few `Other` hits count only with it as well.
+- One hit counts once: a hit on a weak spot with health of its own changes the weak spot and the creature (two
+  `EntityDamagedEvent`s, one `ImpactId`) and counts as one hit, its `Target` the creature (`EntityDamagedEvent.RootTarget`;
+  `Hit.Target` is the level the event reports). An area hit counts once per creature it hit, and a zone's next tick (a
+  later step) is a new hit.
 - An application is the buff's entity: applied again after it ended, replaced, or refreshed with more time than it had at
   the last hit, it starts over. Each registration counts on its own. It holds until disposed or its mod unloads. Tick
   thread, server. Status blocks' `onHitDealt` is this.
 
 ```csharp
-// "Empower": the next 3 melee hits set the target on fire; the status goes with the third
-Abilities.OnHitDealtWhile(empower, h => Abilities.ApplyBuffById(h.Target, GameBuffs.Ids.Burning_25e2886a),
+// "Empower" (a StatusBlock's handle: its Guid is the buff): the next 3 melee hits set the target on fire; the status goes
+// with the third
+Abilities.OnHitDealtWhile(empower.Guid, h => Abilities.ApplyBuffById(h.Target, GameBuffs.Ids.Burning_25e2886a),
     new HitDealtOptions { Hits = 3, Attacks = AttackCategories.Melee, Consume = true });
 ```
 
 **Healing received while a buff is on: `AddHealingReceivedWhile(buff, share)` (since 0.2.0-dev.32.37).** One more share of
 [Combat's healing received](combat.md#healing-received-since-020-dev3237): while an entity has the buff, the heals it
-receives change by the share (0.25 a quarter more, -0.5 half). Status blocks' `Stat.HealingReceived` is this.
+receives change by the share (0.25 a quarter more, -0.5 half): for a buff a mod does not make, such as the game's
+Hemotoxin. A status block (and a perk, talent or affix) says it with `Stat.HealingReceived` in its `modifies`, which grants
+Kiln's healing-received attribute through the game's own apply.
 
 **Buff gained and ended: `BuffGainedEvent` and `BuffEndedEvent`.** `BuffGainedEvent(Target, Buff, Slot, Remaining,
 Level, BuffEntity)` comes when an entity has a buff it did not have at the previous step, whatever put it there (an

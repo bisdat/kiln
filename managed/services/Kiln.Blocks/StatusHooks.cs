@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-// What a status block asks of the server while the game runs (since 0.2.0-dev.32.37): its tags (BuffTags), its Kiln-applied
-// modifiers (healing-received: Abilities.AddHealingReceivedWhile) and its onHitDealt trigger (Abilities.OnHitDealtWhile, which
-// runs a program of the trigger's effects on what was hit, with the holder as the caster). Registered when the block's content
-// is committed, forgotten when its mod makes its blocks again.
+// What a status block asks of the server while the game runs (since 0.2.0-dev.32.37): its tags (BuffTags) and its onHitDealt
+// trigger (Abilities.OnHitDealtWhile, which runs a program of the trigger's effects on what was hit, with the holder as the
+// caster). Registered when the block's content is committed, forgotten when its mod makes its blocks again. (Its
+// healing-received modifier is a mod attribute the game grants like any stat: Kiln.Combat/HealingReceived.cs.)
 namespace Kiln;
 
 internal static class StatusHooks
@@ -25,18 +25,15 @@ internal static class StatusHooks
                 if (tag.IsNone) throw new BlockError(ctx.Block, $"tags[{i}]", "a buff tag: \"poison\", \"fire\", \"frost\", \"slow\", \"bleed\", \"shroud\", \"stun\", \"wet\" or a mod's own");
                 hooks.Add(() => BuffTags.Add(buff, tag, null));
             }
-        foreach (var (stat, value) in s.Modifies)
-            if (stat.Virtual && ReferenceEquals(stat, Stat.HealingReceived))
-                hooks.Add(() => BuffHealing.Add(buff, value, null));
         if (s.OnHitDealt is { } trigger)
         {
             if (trigger.Effects is not { Count: > 0 }) throw new BlockError(ctx.Block, "onHitDealt.effects", "a trigger needs at least one effect");
             if (trigger.Hits is < 1) throw new BlockError(ctx.Block, "onHitDealt.hits", $"{trigger.Hits} is less than 1");
             var program = TargetProgram(ctx, low, $"{key}.hitDealt", trigger.Effects, "onHitDealt.effects");
-            var options = new HitDealtOptions { Hits = trigger.Hits, Attacks = trigger.Attacks, Consume = trigger.Consume };
+            var options = new HitDealtOptions { Hits = trigger.Hits, Attacks = trigger.Attacks, Consume = trigger.Consume, CountKilnHits = trigger.CountKilnHits };
             var name = ctx.Block;
             hooks.Add(() => Abilities.HitTriggers.Add(buff, h => Run(program, h.Holder, h.Target, name), options, null));
-            low.Json["onHitDealt"] = $"{(trigger.Hits is { } n ? $"next {n} hits" : "every hit")}{(trigger.Attacks != AttackCategories.None ? $" ({trigger.Attacks})" : "")}{(trigger.Consume ? ", consumed" : "")}";
+            low.Json["onHitDealt"] = $"{(trigger.Hits is { } n ? $"next {n} hits" : "every hit")}{(trigger.Attacks != AttackCategories.None ? $" ({trigger.Attacks.DisplayName()})" : "")}{(trigger.Consume ? ", consumed" : "")}{(trigger.CountKilnHits ? ", Kiln's hits too" : "")}";
         }
         if (s.Tags is { Count: > 0 }) low.Json["tags"] = string.Join(", ", s.Tags.Select(t => t.Name));
         if (hooks.Count == 0) return;

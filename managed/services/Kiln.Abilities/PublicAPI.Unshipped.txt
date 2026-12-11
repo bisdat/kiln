@@ -385,6 +385,8 @@ Kiln.HitDealtOptions.Attacks.get -> Kiln.AttackCategories
 Kiln.HitDealtOptions.Attacks.init -> void
 Kiln.HitDealtOptions.Consume.get -> bool
 Kiln.HitDealtOptions.Consume.init -> void
+Kiln.HitDealtOptions.CountKilnHits.get -> bool
+Kiln.HitDealtOptions.CountKilnHits.init -> void
 Kiln.HitDealtOptions.Equals(Kiln.HitDealtOptions? other) -> bool
 Kiln.HitDealtOptions.HitDealtOptions() -> void
 Kiln.HitDealtOptions.Hits.get -> int?

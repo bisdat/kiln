@@ -54,6 +54,16 @@ inline void stage_released(ActiveLandings& active, uint64_t group, uint32_t prog
     active[group] = meta;
 }
 
+// The DAMAGED event of one level of a hit (0.2.0-dev.32.37). The conclusion calls applyHitToEntity once per ImpactHierarchy
+// level of the hit (a weak spot, its parent, the creature; docs/re/combat.md "The hit pipeline"), and each level whose Health
+// changed reports itself: `target` is that level. `part` is the hit's root target (fill_from_hit put it in `target`: the
+// record's rootTarget, else its target), the same on every level, so (impact_id, part) is one hit however many levels it
+// changed (Kiln.Abilities' hit-dealt trigger counts it once; EntityDamagedEvent.RootTarget).
+inline void level_identity(KilnCombatEvent& ev, uint32_t level_target) {
+    ev.part = ev.target ? ev.target : level_target;
+    ev.target = level_target;
+}
+
 inline void attach_damaged(const ActiveLandings& active, uint64_t group, bool kiln, KilnCombatEvent& ev,
                            std::vector<DamagedParts>& out_parts, size_t max_parts = 20000) {
     if (kiln) {

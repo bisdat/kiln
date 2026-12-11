@@ -1004,7 +1004,7 @@ void on_apply_hit_after(gf::combat::applyHit::AfterEvent& ev) {
         HitBuf copy;
         const bool copied = copy_bytes(copy.b, hit, static_cast<size_t>(H.size));
         if (copied) fill_from_hit(dev, copy.b);
-        dev.target = frame.target;  // the entity whose health changed (each hierarchy level reports itself)
+        kc::damaged::level_identity(dev, frame.target);  // target: the level whose health changed; part: the hit's root target
         dev.amount = after >= 0 ? frame.before - after : -frame.hc;
         dev.health_before = frame.before;
         dev.health_after = after;

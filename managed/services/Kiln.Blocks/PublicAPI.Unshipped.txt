@@ -79,6 +79,8 @@ Kiln.HitsDealtBlock.Attacks.get -> Kiln.AttackCategories
 Kiln.HitsDealtBlock.Attacks.init -> void
 Kiln.HitsDealtBlock.Consume.get -> bool
 Kiln.HitsDealtBlock.Consume.init -> void
+Kiln.HitsDealtBlock.CountKilnHits.get -> bool
+Kiln.HitsDealtBlock.CountKilnHits.init -> void
 Kiln.HitsDealtBlock.Effects.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>!
 Kiln.HitsDealtBlock.Effects.init -> void
 Kiln.HitsDealtBlock.Equals(Kiln.HitsDealtBlock? other) -> bool
@@ -94,4 +96,4 @@ override Kiln.HitsDealtBlock.GetHashCode() -> int
 override Kiln.HitsDealtBlock.ToString() -> string!
 static Kiln.HitsDealtBlock.operator !=(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
 static Kiln.HitsDealtBlock.operator ==(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
-static readonly Kiln.Stat.HealingReceived -> Kiln.Stat!
+static Kiln.Stat.HealingReceived.get -> Kiln.Stat!

@@ -45,7 +45,9 @@ players. `stat.DisplayChange(v)` writes a change in its attribute's unit ("+0.8 
 `docs/kiln/services/attributes.md`.
 dev.32.37 statuses: `OnHitDealt = new HitsDealtBlock { Hits = 3, Attacks = AttackCategories.Melee, Consume = true, Effects =
 [...] }` (JSON `"onHitDealt": { "hits": 3, "attacks": "melee", "consume": true, "effects": [...] }`; effects on what the holder
-hit), `Tags = [BuffTag.Frost]` (`"tags"`), `Stat.HealingReceived` (`"healing-received"`, statuses only: heals received);
+hit, once per creature; `CountKilnHits = true` counts Kiln's own hits too), `Tags = [BuffTag.Frost]` (`"tags"`),
+`Stat.HealingReceived` (`"healing-received"`: heals received, Kiln's mod attribute `kiln:healing-received`, so perks,
+talents and affixes grant it too);
 effects: `Cleanses = [BuffTag.Poison]` (`"cleanses"`: every debuff of that kind); a block file's `"buffTags": { "0x741a5d15":
 ["poison"] }` tags other buffs. Page: docs/kiln/modding/blocks.md "Statuses".
 

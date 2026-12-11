@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 // healing-received while an entity has a buff (since 0.2.0-dev.32.37): a source of Combat's healing-received shares
-// (Kiln.Combat/HealingReceived.cs). A status block's "healing-received" modifier is one of these.
+// (Kiln.Combat/HealingReceived.cs) for any buff, the game's included. (A status block's "healing-received" modifier is not
+// one of these: it grants Kiln's healing-received attribute through the game's own apply, as perks and talents do.)
 namespace Kiln;
 
 public static partial class Abilities
 {
     /// <summary>While an entity has <paramref name="buff"/>, the healing it receives changes by <paramref name="share"/>
     /// (0.25 a quarter more, -0.5 half): one more share of <c>Combat.AddHealingReceived</c>'s sum, read from the entity's
-    /// buff slots at each heal (a player, a creature, an NPC). Several buffs and registrations add up. It holds until
-    /// disposed or its mod unloads. Tick thread, server. Since 0.2.0-dev.32.37.</summary>
+    /// buff slots at each heal (a player, a creature, an NPC). For a buff that is not a mod's own status block, such as the
+    /// game's Hemotoxin (a status block says it with <c>Stat.HealingReceived</c> in its modifies). Several buffs and
+    /// registrations add up. It holds until disposed or its mod unloads. Tick thread, server. Since 0.2.0-dev.32.37.</summary>
     /// <example><code>
     /// Abilities.AddHealingReceivedWhile(GameBuffs.Ids.Hemotoxin_5ac4f364, -0.5);   // Hemotoxin also halves heals
     /// </code></example>

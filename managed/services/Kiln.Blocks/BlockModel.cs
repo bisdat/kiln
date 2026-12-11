@@ -304,7 +304,8 @@ public sealed record StatusBlock : IBlock, ITweakable
 /// <summary>A status's trigger on the hits its holder deals (<see cref="StatusBlock.OnHitDealt"/>): "the next 3 melee hits set
 /// the target on fire". It counts each application of the status on its own: applied again, or refreshed with more time, it
 /// starts over. Hits count when they take health from another entity and are the game's (a weapon, a spell, a creature's
-/// attack); the hits of building-block effects, these included, never count. Since 0.2.0-dev.32.37.</summary>
+/// attack), once per creature hit (a weak spot's hit is the creature's); the hits of building-block effects, these included,
+/// count only with <see cref="CountKilnHits"/>. Since 0.2.0-dev.32.37.</summary>
 public sealed record HitsDealtBlock
 {
     /// <summary>What happens to what was hit. Their caster is whoever has the status.</summary>
@@ -317,6 +318,10 @@ public sealed record HitsDealtBlock
     public AttackCategories Attacks { get; init; }
     /// <summary>True: the status ends with its last hit (the game's buffs have no stacks: it goes whole).</summary>
     public bool Consume { get; init; }
+    /// <summary>True: Kiln's own hits count too (<c>Combat.Damage</c> hits, and the hits of building-block effects, these
+    /// included): <c>HitDealtOptions.CountKilnHits</c>. Then the trigger's own damage counts as a hit dealt, so bound it with
+    /// <see cref="Hits"/> or <see cref="Consume"/>. JSON <c>"countKilnHits": true</c>.</summary>
+    public bool CountKilnHits { get; init; }
 }
 
 /// <summary>Whether a status is a buff or a debuff.</summary>

@@ -19,6 +19,13 @@ public sealed record HitDealtOptions
     /// <see cref="Hits"/> hits, or after the first when <see cref="Hits"/> is null. The game's buffs have no stacks
     /// (applying one again refreshes or replaces it), so the buff goes whole.</summary>
     public bool Consume { get; init; }
+
+    /// <summary>True: Kiln's own hits count too: <c>Combat.Damage</c> hits with the holder as attacker, and the hits of the
+    /// building blocks' effects (which carry <see cref="AttackCategories.Other"/>; so do the game's few hits of that kind,
+    /// which count only with this). False (the default): only the game's hits count, so a handler's or an effect's own
+    /// damage never triggers it again. With it on, a handler that deals damage as the holder counts its own hit: bound it
+    /// with <see cref="Hits"/> or <see cref="Consume"/>, or it runs again on each of them.</summary>
+    public bool CountKilnHits { get; init; }
 }
 
 /// <summary>A hit dealt by the holder of a buff, for <see cref="Abilities.OnHitDealtWhile"/>. Since 0.2.0-dev.32.37.</summary>
@@ -37,8 +44,8 @@ public sealed class BuffHitDealt
     public EntityId Holder { get; }
     /// <summary>The buff.</summary>
     public BuffId Buff { get; }
-    /// <summary>What was hit.</summary>
-    public EntityId Target => Hit.Target;
+    /// <summary>What was hit: the creature (for a hit on its weak spot, the creature: <see cref="EntityDamagedEvent.RootTarget"/>).</summary>
+    public EntityId Target => Hit.RootTarget;
     /// <summary>The hit itself: its amount, its kinds (<see cref="EntityDamagedEvent.Attacks"/>), where it landed.</summary>
     public EntityDamagedEvent Hit { get; }
     /// <summary>Which hit of this application of the buff it is: 1 for the first.</summary>
@@ -55,12 +62,15 @@ public static partial class Abilities
     /// <see cref="HitDealtOptions.Hits"/> only the next N hits of each application count; <see cref="HitDealtOptions.Attacks"/>
     /// filters by kind (melee, ranged, magic); <see cref="HitDealtOptions.Consume"/> takes the buff off with the last one. What
     /// counts: a game hit (not a <c>Combat.Damage</c> call, not a hit of Kiln's building blocks' own effects, which carry
-    /// <see cref="AttackCategories.Other"/>, so a handler's or an effect's own damage never counts) that took health from
-    /// another entity. Each registration counts on its own. It holds until disposed or its mod unloads. Tick thread,
-    /// server. Since 0.2.0-dev.32.37.</summary>
+    /// <see cref="AttackCategories.Other"/>, so a handler's or an effect's own damage never counts; <see cref="HitDealtOptions.CountKilnHits"/>
+    /// counts those too) that took health from another entity. One hit counts once: a hit on a weak spot with health of its
+    /// own reports the weak spot and the creature (two <see cref="EntityDamagedEvent"/>s), and counts as one hit on the
+    /// creature; an area hit counts once per creature it hit. Each registration counts on its own. It holds until disposed
+    /// or its mod unloads. Tick thread, server. Since 0.2.0-dev.32.37.</summary>
     /// <example><code>
-    /// // "Empower": the next 3 melee hits of whoever has it set the target on fire; the status goes with the third
-    /// Abilities.OnHitDealtWhile(empower.BuffId, h => Abilities.ApplyBuffById(h.Target, GameBuffs.Ids.Burning_25e2886a),
+    /// // "Empower" (a StatusBlock's handle: its Guid is the buff): the next 3 melee hits of whoever has it set the target on
+    /// // fire; the status goes with the third
+    /// Abilities.OnHitDealtWhile(empower.Guid, h => Abilities.ApplyBuffById(h.Target, GameBuffs.Ids.Burning_25e2886a),
     ///     new HitDealtOptions { Hits = 3, Attacks = AttackCategories.Melee, Consume = true });
     /// </code></example>
     /// <exception cref="ArgumentException"><paramref name="buff"/> is <see cref="BuffId.None"/>, or
@@ -131,6 +141,10 @@ internal sealed class BuffHitTriggers(IHitTriggerNatives natives)
     private readonly object _gate = new();
     private readonly List<Trigger> _list = new();
     private IDisposable? _sub;
+    // One hit counts once (tick thread only): the hits already seen this step, by (impact, root target, attacker). A hit on a
+    // weak spot with health of its own reports each level that changed (the weak spot, then the creature).
+    private readonly HashSet<(uint Impact, uint Root, uint Attacker)> _seen = new();
+    private ulong _seenStep = ulong.MaxValue;
 
     /// <summary>Tests: no subscription (they call <see cref="OnDamaged"/> themselves).</summary>
     internal bool Subscribes = true;
@@ -164,19 +178,30 @@ internal sealed class BuffHitTriggers(IHitTriggerNatives natives)
     /// <summary>A hit's damage: the triggers of the buffs its attacker has.</summary>
     internal void OnDamaged(EntityDamagedEvent e)
     {
-        if (e.Amount <= 0 || (e.Flags & HitFlags.Healing) != 0 || e.Origin != CombatOrigin.Game) return;
-        if ((e.Attacks & AttackCategories.Other) != 0) return;  // Kiln's effects' own hits: an effect never triggers itself
+        if (e.Amount <= 0 || (e.Flags & HitFlags.Healing) != 0) return;
+        // Kiln's own hits (Combat.Damage, and the effects' hits the blocks mark Other): only for CountKilnHits
+        var kiln = e.Origin != CombatOrigin.Game || (e.Attacks & AttackCategories.Other) != 0;
         var holder = e.Attacker;
-        if (holder.IsNone || holder == e.Target) return;
+        if (holder.IsNone || holder == e.Target || holder == e.RootTarget) return;
         Trigger[] list;
         lock (_gate)
         {
             if (_list.Count == 0) return;
             list = _list.ToArray();
         }
+        if (e.ImpactId != 0)
+        {
+            if (e.Step != _seenStep)
+            {
+                _seen.Clear();
+                _seenStep = e.Step;
+            }
+            if (!_seen.Add((e.ImpactId, e.RootTarget.Value, holder.Value))) return;  // another level of a hit already counted
+        }
         IReadOnlyList<(uint Id, TimeSpan? Remaining)>? buffs = null;
         foreach (var t in list)
         {
+            if (kiln && !t.Options.CountKilnHits) continue;
             if (t.Options.Attacks != AttackCategories.None && (e.Attacks & t.Options.Attacks) == 0) continue;
             buffs ??= natives.Buffs(holder);
             var at = -1;

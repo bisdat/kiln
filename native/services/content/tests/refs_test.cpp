@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Compile the real manifest reader and ownership decision on the host; discard unused game-memory paths at link time.
 #include "../refs.cpp"
+#include "../held_warning.h"
 #include <array>
 #include <cstdarg>
 #include <map>
@@ -48,7 +49,7 @@ bool gd_perk_defined(const uint8_t guid[16]) {
 bool gd_perk_named(const std::string& name, const std::string& mod, uint8_t out[16]) {
     std::string key = name;
     if (const size_t c = key.find(':'); c != std::string::npos && c > 0) key[c] = '.';
-    for (const std::string& k : {key, mod.empty() ? std::string() : mod + "." + key})
+    for (const std::string& k : {mod.empty() ? std::string() : mod + "." + key, key})  // own mod's block first, as gamedata_clones.cpp
         if (auto it = test_perk_clones.find(k); it != test_perk_clones.end()) {
             std::memcpy(out, it->second.data(), 16);
             return true;
@@ -410,9 +411,29 @@ void perk_references() {
 #endif
 }
 
+// 0.2.0-dev.32.37: newcontent.cpp's held warning of a "perks" reference not there yet, on a fake clock: nothing before 20 s,
+// once at 20 s, never again; only "perks[...]" problems a retry may resolve are held.
+void held_warning() {
+    using namespace kc;
+    const std::string held = std::string("perks[2]: no perk \"frost-edgy\" ") + kPerkPending;
+    check(held_problem(held), "a perk name nothing has yet is held");
+    check(!held_problem("perks[0]: wrong length (4 bytes, want 16)"), "a perk reference that can never resolve warns at once");
+    check(!held_problem("model: no item \"x\" the game has loaded"), "a late problem of another field is not held");
+    HeldWarning w;
+    check(!w.due(50000), "nothing held: never due");
+    w.start(1000);
+    check(!w.due(1000) && !w.due(1000 + kHeldMs - 1), "not before 20 s");
+    check(w.due(1000 + kHeldMs), "due at 20 s");
+    check(!w.due(1000 + kHeldMs + 1) && !w.due(1000 + 10 * kHeldMs), "and only once");
+    HeldWarning z;
+    z.start(0);  // a clock reading 0 still starts it
+    check(!z.due(kHeldMs - 1) && z.due(kHeldMs + 1), "a start at clock 0 counts too");
+}
+
 int main(int argc, char** argv) {
     try {
         perk_references();
+        held_warning();
         table_references();
     pool_references_need_their_binding();
         malformed_entries();

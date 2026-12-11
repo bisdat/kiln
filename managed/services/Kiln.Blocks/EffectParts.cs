@@ -267,7 +267,11 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     internal static Stat? FromKey(string? key)
     {
         if (string.IsNullOrWhiteSpace(key)) return null;
-        if (Premade(key) is { } known) return known;
+        if (Premade(key) is { } known)
+        {
+            if (ReferenceEquals(known, HealingReceivedStat)) HealingReceivedRuntime.Define();
+            return known;
+        }
         if (Guid.TryParse(key, out var g)) return new Stat(key, g);
         var name = key;
         StatKind? kind = null;
@@ -345,20 +349,22 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     public static readonly Stat Healing = Share("healing", "a45270b3-b791-4dd7-906c-d75ca03f3689");
     /// <summary>Healing received, as a share: 0.25 is a quarter more, -0.5 half, -1 none, on the heals its holder receives
     /// (healing spells, potions, food, skills, <c>Combat.Heal</c>; not natural regeneration, which <see cref="HealthRegen"/>
-    /// is). The game has no such attribute: Kiln applies it in the heal event path, so it works on statuses only
-    /// (<see cref="StatusBlock.Modifies"/>; in C# <c>Combat.AddHealingReceived</c>), and adds up with every other source
-    /// (other statuses, other mods). Since 0.2.0-dev.32.37.</summary>
-    public static readonly Stat HealingReceived = new("healing-received", BlockIds.Derive("kiln", "stat", "healing-received")) { Virtual = true };
-
-    /// <summary>True for a stat the game has no attribute for (<see cref="HealingReceived"/>): Kiln applies it itself, on
-    /// statuses only.</summary>
-    internal bool Virtual { get; init; }
-
-    /// <summary>A block error when <paramref name="stat"/> is a virtual stat, which only a status can carry.</summary>
-    internal static void OnlyOnStatuses(BlockContext ctx, Stat stat, string path)
+    /// is). The game has no such attribute, so it is Kiln's mod attribute <c>"kiln:healing-received"</c>
+    /// (<c>Attributes.HealingReceived</c>, defined when this is first read): a status, perk, talent or affix grants it through
+    /// the game's own apply and revert, like any stat, and Kiln scales heals by it in the heal event path, added up with every
+    /// other source (other statuses, perks, <c>Combat.AddHealingReceived</c>). Since 0.2.0-dev.32.37.</summary>
+    public static Stat HealingReceived
     {
-        if (stat.Virtual) throw new BlockError(ctx.Block, path, $"{stat.Key} is Kiln's, not one of the game's attributes: only a status's modifies takes it");
+        get
+        {
+            HealingReceivedRuntime.Define();
+            return HealingReceivedStat;
+        }
     }
+
+    // The premade itself (its GUID is the attribute's, from its key alone: no definition needed to name it); reading it through
+    // HealingReceived or its key defines the attribute, so the grants reach Kiln's store.
+    private static readonly Stat HealingReceivedStat = new(HealingReceivedRuntime.Name, ModAttribute.MakeGuid(HealingReceivedRuntime.Key, 0));
     /// <summary>Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7 to
     /// 1.2. Not a share, as this premade once said: use <see cref="ParryBase"/> (the same) or <see cref="ParryPower"/> (a share).</summary>
     [Obsolete("Stat.Parry adds a flat amount to the parry base (weapons give 0.7 to 1.2), not a share. Use Stat.ParryBase for the same, or Stat.ParryPower for a share (0.1 = 10% more parry power).")]
@@ -511,7 +517,7 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     [
         Strength, Constitution, Dexterity, Endurance, Intelligence, Spirit,
         MaxHealth, MaxMana, MaxStamina, HealthRegen, ManaRegen, StaminaRegen, MaxOxygen, ShroudTime,
-        MoveSpeed, SprintSpeed, MeleeDamage, RangedDamage, MagicDamage, CritChance, CritDamage, Healing, HealingReceived, Parry,
+        MoveSpeed, SprintSpeed, MeleeDamage, RangedDamage, MagicDamage, CritChance, CritDamage, Healing, HealingReceivedStat, Parry,
         StaminaUseClimb, StaminaUseGlide, StaminaUseSprint,
         PhysicalArmor, MagicalArmor, Block,
         ResistPhysical, ResistMagical, ResistCut, ResistPierce, ResistBlunt, ResistFire, ResistIce, ResistLightning, ResistShroud, ResistPoison,
@@ -555,6 +561,7 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     internal static Stat? OfModKey(string? key)
     {
         if (string.IsNullOrEmpty(key) || !key.Contains(':')) return null;
+        if (key.StartsWith(HealingReceivedRuntime.Key, StringComparison.OrdinalIgnoreCase)) HealingReceivedRuntime.Define();  // Kiln's own, on first use
         if (Attributes.FindMod(key) is { } whole) return Of(whole);
         var at = key.LastIndexOf(':');
         if (at > 0 && Attributes.FindMod(key[..at]) is { } a &&

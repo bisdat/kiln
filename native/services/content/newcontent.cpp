@@ -53,6 +53,7 @@
 #include "boot_text_undo.h"
 #include "code_frontend.h"  // gate-writes-loops: the menu hook's reads land no Gate write (codefront::Look)
 #include "content.h"
+#include "held_warning.h"  // a kitbash "perks" reference's warning held back while a mod's PerkBlock may still come
 #include "menulayout.h"  // kiln.stationmenus: station menu layouts and the own workshops' trees (own_build)
 #include "missing_input.h"  // the attack release while the held item is one this client lacks (plain logic)
 #include "missing_item_texts.h"  // the null item's ("Missing mod item") texts in every language Kiln ships
@@ -754,8 +755,7 @@ struct CloneRec {
     uint32_t claim[KILN_WORLD_KINDS] = {};  // per world kind: the session whose registry has it (0: none)
     size_t problems = 0;                    // its kitbash problems left (each clone resolves on its own)
     bool retry = false;                     // one of them may resolve later ("the game has loaded")
-    uint64_t held_since = 0;                // GetTickCount64 of the build whose perk references were held back (held_problem)
-    bool held_warned = false;               // their warning was given after kHeldMs
+    HeldWarning held;                       // the warning of its held perk references (held_problem), due kHeldMs after the build
 };
 
 // World `kind`, in session `session`, is about to put the clone into its registry. Only that world's own registration
@@ -1326,15 +1326,7 @@ void note_crafted(Def& d, const std::string& recipe) {
 }
 
 // The kitbash problems a later retry may resolve: a reference that is not loaded yet (kiln.assets may serve it later).
-bool late_problems(const std::vector<std::string>& problems) {
-    return std::any_of(problems.begin(), problems.end(),
-                       [](const std::string& w) { return w.find("the game has loaded") != std::string::npos; });
-}
-
-// A "perks" reference not there yet (0.2.0-dev.32.37): a PerkBlock of the item's own mod may be defined after the item (blocks
-// compile after a pack's items), so its warning waits kHeldMs for a retry to resolve it; a name or GUID nothing has by then warns.
-bool held_problem(const std::string& w) { return w.rfind("perks[", 0) == 0 && late_problems({w}); }
-constexpr uint64_t kHeldMs = 20000;
+bool late_problems(const std::vector<std::string>& problems) { return std::any_of(problems.begin(), problems.end(), late_problem); }
 
 // *retry: this clone has a reference that may resolve later (late_problems).
 uintptr_t build_clone(Def& d, uintptr_t base, WorldState& ws, bool* retry, uint32_t* shown_root, std::string* why) {
@@ -2030,7 +2022,7 @@ bool sync_world_pass(uint32_t kind, uintptr_t world) {
                     continue;
                 }
                 c.problems = d.warnings.size();
-                if (std::any_of(d.warnings.begin(), d.warnings.end(), held_problem)) c.held_since = GetTickCount64();
+                if (std::any_of(d.warnings.begin(), d.warnings.end(), held_problem)) c.held.start(GetTickCount64());
                 it = d.clones.emplace(base.info, c).first;
                 d.error.clear();
                 set_alias(d.guid, d.icon_guid);  // the UI's icon texture: the base item's, or "icon"'s
@@ -2850,8 +2842,7 @@ void retry_kitbash(uint32_t kind, WorldState& ws) {
             }
             if (ko.problems.size() >= c.problems) {
                 // still the same: a held perk reference warns once its time is up
-                if (c.held_since && !c.held_warned && GetTickCount64() - c.held_since >= kHeldMs) {
-                    c.held_warned = true;
+                if (c.held.due(GetTickCount64())) {
                     for (const std::string& w : ko.problems)
                         if (held_problem(w)) LOGW("new content: item %s: %s (skipped; the base's value stays)", d.name.c_str(), w.c_str());
                 }

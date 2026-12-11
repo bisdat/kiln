@@ -128,8 +128,10 @@ typedef struct KilnCombatEvent {
     uint32_t size;          /* sizeof(KilnCombatEvent) */
     uint32_t kind;          /* KILN_COMBAT_* */
     uint64_t id;            /* unique per event (HURT/HEAL: the held hit) */
-    KilnEntity target;      /* the victim / patient (the hit's root target: a creature, not its weakspot) */
-    KilnEntity part;        /* the entity the hit landed on (a weakspot child), = target if none */
+    KilnEntity target;      /* the victim / patient (the hit's root target: a creature, not its weakspot). DAMAGED: the
+                               entity whose health changed (each level of a weak spot's hit that changed reports itself) */
+    KilnEntity part;        /* the entity the hit landed on (a weakspot child), = target if none. DAMAGED: the hit's root
+                               target (the creature), the same on each level of the hit that reports (since 0.2.0-dev.32.37) */
     KilnEntity attacker;    /* root source (player for player hits); 0 unknown */
     KilnEntity source;      /* the direct source (weapon, projectile, attacker) */
     int32_t amount;         /* HURT/HEAL: magnitude (writable); DAMAGED: health lost (> 0) or gained (< 0) */

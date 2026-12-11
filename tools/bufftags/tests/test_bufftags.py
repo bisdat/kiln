@@ -45,6 +45,29 @@ class BuffTagsTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             bufftags.build({"buffs": {"1": {"name": "Poisoned", "slot": "Debuff"}}}, bad)
 
+    def test_the_committed_table_is_what_the_committed_input_gives(self):
+        # the table regenerates from the repo alone (no file outside it); a stale table fails here
+        data = json.loads((ROOT / bufftags.DATA).read_text(encoding="utf-8"))
+        want = json.dumps(bufftags.build(data, RULES), indent=1, ensure_ascii=False) + "\n"
+        self.assertEqual((ROOT / bufftags.OUT).read_text(encoding="utf-8"), want)
+        self.assertEqual(json.loads(want)["data"]["build"], data["meta"]["build"])
+        self.assertEqual(bufftags.main(["--check"]), 0)
+
+    def test_extract_keeps_what_the_rules_read(self):
+        bundle = {"meta": {"game": "Enshrouded", "build": 7, "other": 1}, "buffs": {
+            "20": {"name": "Frost Slow", "slot": "Debuff", "lifetimeS": 5, "calls": ["ApplyChange"],
+                   "effects": [change("Movement_Mod", -0.5), {"node": "FetchAttribute", "attribute": "Health"}]},
+            "3": {"name": "Rested", "slot": "Rested", "effects": []},
+        }}
+        data = bufftags.extract(bundle, "test")
+        self.assertEqual(data["meta"], {"game": "Enshrouded", "build": 7, "exporter": "test"})
+        self.assertEqual(list(data["buffs"]), ["3", "20"])                       # by id
+        self.assertEqual(data["buffs"]["3"], {"name": "Rested", "slot": "Rested"})
+        self.assertEqual(data["buffs"]["20"]["effects"], [change("Movement_Mod", -0.5)])
+        self.assertEqual(json.loads(bufftags.dump_input(data)), data)
+        self.assertEqual(bufftags.build(data, RULES)["buffs"], {"0x00000014": ["frost", "slow"]})
+        self.assertEqual(bufftags.build(data, RULES)["data"]["build"], 7)
+
     def test_the_committed_table_names_every_tag_of_the_rules(self):
         table = json.loads((ROOT / bufftags.OUT).read_text(encoding="utf-8"))
         self.assertEqual(table["tags"], RULES["tags"])

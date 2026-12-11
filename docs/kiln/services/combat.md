@@ -227,7 +227,7 @@ All are posted on the tick thread in **Pre** (before the sim step) and only buil
 | `EntityHealEvent` | LivingHealEvent | before a heal applies; `Cause`: `Hit` (healing hits, held one step), `Regeneration` (the game's health_recharge, held one step), `Attribute` (changeAttributeValue: potions/food/skills adding Health directly; reported the Pre after it applied), `Kiln` (inside `Combat.Heal`) | `Amount`, `Cancel()` (Attribute: Kiln takes the heal back / corrects it, never below 1 for a living entity); `HealthAfter`, `EffectiveAmount`, `Overheal` update dynamically |
 | `EntityKnockbackEvent` | LivingKnockBackEvent | a held hit with a push-back or hit reaction is about to apply (after its `EntityHurtEvent`; none when that was canceled), and inside `Combat.Damage` for Kiln hits with `PushBack`/`Reaction` | `Strength` (0..255), `Direction`, `Reaction`; `Cancel()` = no push-back, no stagger (the damage still applies) |
 | `EntityFallEvent` | LivingFallEvent | fall damage is about to apply (the game's fall_damage_infliction; held one step) | `Damage` (0 cancels), `Cancel()` = no damage, no hard-landing stagger; `Distance`, `DamageFraction`, `Lethal`. God-mode entities arrive canceled |
-| `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health (no 1-step hold when subscribed alone) | observe only: before/after/max, `KillingBlow`, `ImpactId`, `ProgramId`, `DamageByType`, `OwnerPlayer` |
+| `EntityDamagedEvent` | (after LivingDamageEvent) | the Pre after a hit changed an entity's health (no 1-step hold when subscribed alone) | observe only: before/after/max, `KillingBlow`, `ImpactId`, `RootTarget`, `ProgramId`, `DamageByType`, `OwnerPlayer` |
 | `EntityDeathEvent` | LivingDeathEvent | the Pre after the game's death program marked the actor dead | observe only (see below). `Killer`/`Source` = the killing blow's, `Origin` Game/Kiln/Other |
 | `EntityDropsEvent` | LivingDropsEvent | a loot container appeared within 4 m of a corpse within 30 s of the death (one event per container, for the nearest such corpse, the latest death on a tie; about 1 s after it appeared, or at a player's first open when that comes first; most enemy containers fill on that open, see below) | `Cancel()` = the container is destroyed; change items with Kiln.Items on `Container`; dev.32.37+: `LootLevel`, `LootNode`, `LootTier` (what it fills with, before `Filled`) |
 | `PlayerRespawnEvent` | PlayerRespawnEvent | a dead player is alive again (respawn or revive) | observe only |
@@ -246,6 +246,12 @@ hit). The same byte reaches `EntityHurtEvent`, `EntityHealEvent` and `EntityDama
 `Attacks` there too), read from the hit's own record (`HitEvent.attackCategory`, +0xDF). Kiln's building blocks mark
 their effects' hits `Other`, so a trigger on hits can tell them apart. `attacks.DisplayName()` names them for players
 ("Melee", "Magic, Area", never null or empty).
+- The byte is the game's own: Kiln copies it from the hit record and never classifies a hit itself. What the game gives,
+  seen on a dedicated server (lab 2026-12-11, `mods/tests/combat-status-test`, the game's own explosion templates owned by a
+  lab bot): Fireball and Ice Bolt blasts are `Magic | Area` (36); the TNT blast (`Explosion_Player_Tool_TNT_T1`) is
+  `Ranged | Area` (34): the game files a thrown explosive under ranged. `Explosions.Explode`'s exact-radius blast gives
+  its hits `Ranged | Area` too (its program's `AttackCategoryMask`). A creature's melee or ranged attack was not seen in
+  the lab (a lab bot is never attacked: no game client).
 
 ```csharp
 Events.On<EntityDamagedEvent>(e =>
@@ -260,6 +266,12 @@ or calls `Cancel()` (`HealthBefore < 0` gives `HealthAfter == -1` and `Effective
 already above max, `HealthAfter` stays `HealthBefore`). For `HealCause.Attribute`, the engine clamps to `HealthMax`
 before Kiln reads the delta, so `Overheal` starts at 0 unless a handler raises `Amount` above `HealthMax - HealthBefore`.
 
+`EntityDamagedEvent` reports each entity whose health a hit changed: a hit on a weak spot with health of its own changes
+the weak spot and the creature (the game applies a hit to each level of its target's ImpactHierarchy), so it comes twice
+with the same `ImpactId`: `Target` the weak spot, then the creature. `RootTarget` (since 0.2.0-dev.32.37) is the creature
+on both, so one hit is one (`ImpactId`, `RootTarget`); count hits by that pair (the hit-dealt trigger,
+`Abilities.OnHitDealtWhile`, does).
+
 `EntityDamagedEvent` exposes `ImpactId`, `ProgramId`, `OwnerPlayer`, and `DamageByType` (`DamageAmounts` scaled from the
 engine's post-armour proportions to actual health lost `Amount`, including overkill clamping; 0 when `Amount <= 0` or
 `HitFlags.Healing` is set; `DamageAmounts.Unattributed` and `ProgramId == 0` for `Combat.Damage` true damage or when
@@ -269,25 +281,36 @@ engine's post-armour proportions to actual health lost `Amount`, including overk
 ### Healing received (since 0.2.0-dev.32.37)
 
 The game's `HealingMod` (`Stat.Healing`) is the healer's: applyDamage reads it from the attacker's components, so it
-scales the heals its holder casts. For the heals an entity **receives**, Kiln keeps shares of its own and applies them in
-the heal event path:
+scales the heals its holder casts. The game has no attribute for the heals an entity **receives**, so Kiln makes one: the
+mod attribute `kiln:healing-received` ([attributes.md](attributes.md#mods-own-attributes-since-020-dev3237),
+`Attributes.HealingReceived`, "Healing Received", a share at least -1), and applies it in the heal event path:
 
 ```csharp
 using var blessed = Combat.AddHealingReceived(player.Entity, 0.5);        // heals on this player are 50% stronger
 Abilities.AddHealingReceivedWhile(GameBuffs.Ids.Hemotoxin_5ac4f364, -0.5); // whoever has Hemotoxin heals half
+var ring = Blocks.Define("mending-ring", new ArmorBlock { Name = "Mending Ring", Slot = ArmorSlot.Ring,
+    Stats = new ArmorStats { Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Of(Attributes.HealingReceived)] = 0.15 } } });
 double m = Combat.HealingReceivedOf(player.Entity);                        // 1 + every share, never below 0
 ```
 
 - Every share of an entity adds up: `Combat.AddHealingReceived` (this entity), `Abilities.AddHealingReceivedWhile`
-  (while it has a buff, read from its buff slots at each heal), and status blocks with `Stat.HealingReceived` in
-  `modifies`. The heal becomes `round(Amount × max(0, 1 + sum))`.
+  (while it has a buff, read from its buff slots at each heal: for the game's buffs), and the attribute's value, which
+  statuses, perks, talents and affixes grant with `Stat.HealingReceived` in `modifies` (JSON `"healing-received"` or
+  `"kiln:healing-received"`), armour with `EquipBonus.Of(Attributes.HealingReceived)`, and code with
+  `Attributes.HealingReceived.Add(entity, share)`: the game's own apply and revert, as for any stat. The heal becomes
+  `round(Amount × max(0, 1 + sum))`, at most 1,000,000,000 (a heal already larger keeps its amount), so health plus heal
+  never overflows; shares so large that the sum is no number (`+∞` and `-∞`) leave heals as they are.
 - Healing hits (`HealCause.Hit`), effects that add health (`Attribute`: potions, food, skills) and `Combat.Heal`
   (`Kiln`) are scaled; natural regeneration (`Regeneration`) is not: it has its own stat (`Stat.HealthRegen`, the game's
   `HealthRechargeMod`).
-- Kiln's own `EntityHealEvent` handler runs at `EventPriority.High`, so a mod's handler at `Normal` sees the scaled
-  amount and can still change it. It is subscribed only while a share exists; like any heal handler it holds every entity
-  hit for one step.
-- A share holds until it is disposed or its mod unloads. Tick thread, server.
+- **Order.** Kiln's own `EntityHealEvent` handler runs before every mod's handler, also their `EventPriority.Highest`
+  ones, whoever subscribed first (`Events.OnBeforeMods`, internal): every mod handler sees the scaled `Amount`
+  (`OriginalAmount` keeps the heal as it came) and can still change or cancel it.
+- **Cost.** The attribute is defined the first time anything names it (`Attributes.HealingReceived`,
+  `Stat.HealingReceived`, a data file's key); from then on, or while a share exists, Kiln's heal handler is subscribed,
+  and like any heal handler it holds every entity hit for one step. A server where nothing names it pays nothing.
+- The game's grants reach the attribute only with `combat.mod_attributes` (the mod-attribute natives); code shares work
+  either way. A share holds until it is disposed or its mod unloads. Tick thread, server.
 
 #### Server vs. Joined Client
 

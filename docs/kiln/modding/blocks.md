@@ -110,8 +110,10 @@ A debuff also shows on the health bar over a creature that has it, in white like
 (every hit without it), only of the kinds `Attacks` names (`AttackCategories.Melee`, `Melee | Magic`; JSON `"melee, magic"`),
 and with `Consume` the status ends with the last one (the game's buffs have no stacks, so it goes whole). Each application
 counts on its own: applied again, or refreshed with more time, it starts over. A hit counts when it is the game's (a
-weapon, a spell, a creature's attack) and takes health from another entity; the hits of effects never count, so its own
-`Effects` cannot trigger it. Players, creatures and NPCs alike: the server reads the holder's buff slots at each hit.
+weapon, a spell, a creature's attack) and takes health from another entity, once per creature (a hit on a weak spot is
+one hit on its creature; an area hit, one on each creature in it); the hits of effects do not count, so its own `Effects`
+cannot trigger it, unless `CountKilnHits` (JSON `"countKilnHits": true`) says Kiln's own hits count too (then bound it
+with `Hits` or `Consume`). Players, creatures and NPCs alike: the server reads the holder's buff slots at each hit.
 
 ```json
 "empower": { "name": "Empower", "kind": "buff", "seconds": 20, "tags": ["arcane"],
@@ -136,7 +138,7 @@ A block file can also tag other buffs, the game's included: `"buffTags": { "0x74
 | `DamageVsMagical`, `DamageVsMelee`, `DamageVsRanged`, `DamageVsFlying`, `DamageVsHollow`, `DamageVsDrak`, `DamageVsFell`, `DamageVsVukah`, `DamageVsScavenger`, `DamageVsWildlife`, `DamageVsAncients` | Shares: 0.1 is 10% more against that enemy family |
 | `SprintSpeedMetersPerSecond`, `ParryBase` | Added as they are: metres per second (the player sprints at 8), parry power (weapons have 0.7 to 1.2) |
 | `ResistPhysical`, `ResistMagical`, `ResistCut`, `ResistPierce`, `ResistBlunt`, `ResistFire`, `ResistIce`, `ResistLightning`, `ResistShroud`, `ResistPoison` | Shares of that damage taken away |
-| `HealingReceived` (since 0.2.0-dev.32.37) | Shares of the heals its holder receives: 0.25 is a quarter more, -0.5 half (`Healing` is the heals it casts). Kiln's, not a game attribute: it works on statuses only, adds up with every other source ([combat.md](../services/combat.md#healing-received-since-020-dev3237)), and leaves natural regeneration to `HealthRegen` |
+| `HealingReceived` (since 0.2.0-dev.32.37) | Shares of the heals its holder receives: 0.25 is a quarter more, -0.5 half (`Healing` is the heals it casts). The game has none, so it is Kiln's mod attribute `kiln:healing-received`: statuses, perks, talents and affixes grant it like any stat, it adds up with every other source ([combat.md](../services/combat.md#healing-received-since-020-dev3237)), and leaves natural regeneration to `HealthRegen` |
 
 Any of the game's 307 attributes is a stat too: `Stat.Of(GameAttributes.Movement_SwimRun)`, with the kind its value type
 asks for (`Stat.Of(id, StatKind.Points)` picks another). That includes the attributes no game data names by GUID: Kiln

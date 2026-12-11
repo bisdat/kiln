@@ -628,11 +628,6 @@ internal sealed partial class EffectEmitter
             var path = $"modifies[{stat.Key}]";
             if (stat.Whole && value != Math.Floor(value)) throw new BlockError(ctx.Block, path, $"{value}: {stat.Key} takes whole numbers");
             if (value == 0) throw new BlockError(ctx.Block, path, "0 changes nothing");
-            if (stat.Virtual)
-            {
-                if (!double.IsFinite(value)) throw new BlockError(ctx.Block, path, $"{value} is not a number");
-                continue;  // Kiln's own (healing-received): StatusHooks applies it while the status is on, no game attribute
-            }
             var n = modifies.Count;
             var type = stat.Whole ? ImpactType.Sint32 : ImpactType.Float;
             var m = ($"modify{n}",

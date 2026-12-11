@@ -2,8 +2,11 @@
 // Buff tags (since 0.2.0-dev.32.37): what kind of buff a buff is (poison, fire, frost, slow, bleed, shroud, stun, wet), from
 // the game's data. A buff record carries no damage type (the item or attack that applies it carries the DamageSetup), so the
 // table is made offline from what the records say (tools/bufftags: the attributes a buff's program lowers or writes, and the
-// game's name every record of one family shares) and embedded here; the same name rules apply at run time to buffs the table
-// does not list. Mods add tags in C# (BuffTags.Add), in blocks/*.json ("buffTags") and on their statuses (StatusBlock.Tags).
+// game's name every record of one family shares; its input is committed, tools/bufftags/data/buffs.json) and embedded here;
+// the same name rules apply at run time to buffs the table does not list. The table is keyed by buff id (the hash of the
+// buff's GUID, the same on every game build), so after a game update a new buff is untagged unless its name matches a rule,
+// and nothing is tagged wrongly. Mods add tags in C# (BuffTags.Add), in blocks/*.json ("buffTags") and on their statuses
+// (StatusBlock.Tags).
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -93,8 +96,10 @@ internal sealed class BuffTagJsonConverter : JsonConverter<BuffTag>
 /// <summary>The tags of buffs: which buffs are poison, fire, frost, slow, bleed, shroud, stun or wet. Kiln's table is made from
 /// the game's data (the attributes a buff's program lowers, such as movement speed for a slow, and the game's name each buff of a
 /// family shares, such as the 16 Burning records), so every game buff of a kind has its tag; a buff the table does not list gets
-/// the tags of its game name (a mod's clone of Poisoned is poison). Mods add their own: <see cref="Add"/>, <c>"buffTags"</c> in
-/// <c>blocks/*.json</c>, a status block's <c>tags</c>. Any thread. Since 0.2.0-dev.32.37.</summary>
+/// the tags of its game name (a mod's clone of Poisoned is poison). The table names buffs by id, which a game update keeps: a
+/// buff the update adds has no tag until Kiln's table has it (unless its name matches), and none is tagged wrongly. Mods add
+/// their own: <see cref="Add"/>, <c>"buffTags"</c> in <c>blocks/*.json</c>, a status block's <c>tags</c>. Any thread. Since
+/// 0.2.0-dev.32.37.</summary>
 /// <example><code>
 /// if (BuffTags.Has(GameBuffs.Ids.Poisoned_5f425faf, BuffTag.Poison)) ...
 /// foreach (var b in Abilities.BuffsOf(player.Entity)) Log.Info($"{b.DisplayName}: {string.Join(", ", b.Tags)}");
@@ -113,12 +118,15 @@ public static class BuffTags
 
     private static readonly object Gate = new();
     private static readonly List<Added> Adds = new();
-    private static Table? _table;
+    private static readonly Lazy<Table> _table = new(Load);
 
-    internal sealed record Table(IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, BuffTag[]> ByName, IReadOnlyDictionary<uint, BuffTag[]> ByBuff);
+    /// <param name="DataBuild">The game data build the table was made from (tools/bufftags/data/buffs.json's); null when it
+    /// does not say.</param>
+    internal sealed record Table(IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, BuffTag[]> ByName,
+        IReadOnlyDictionary<uint, BuffTag[]> ByBuff, int? DataBuild = null);
 
     /// <summary>Kiln's table (the embedded buff-tags.json), read once.</summary>
-    internal static Table Kiln => _table ??= Load();
+    internal static Table Kiln => _table.Value;
 
     /// <summary>Tests: a buff's game name in English (null: <see cref="BuffId.DisplayNameIn"/> "en-us").</summary>
     internal static Func<uint, string?>? NameOverride;
@@ -221,7 +229,9 @@ public static class BuffTags
         var byBuff = new Dictionary<uint, BuffTag[]>();
         foreach (var p in r.GetProperty("buffs").EnumerateObject())
             if (BuffId.TryParse(p.Name, out var id)) byBuff[id.Value] = Tags(p.Value);
-        return new Table(names, byName, byBuff);
+        int? build = r.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object &&
+                     data.TryGetProperty("build", out var b) && b.ValueKind == JsonValueKind.Number && b.TryGetInt32(out var n) ? n : null;
+        return new Table(names, byName, byBuff, build);
 
         static BuffTag[] Tags(JsonElement e) => e.EnumerateArray().Select(x => new BuffTag(x.GetString()!)).ToArray();
     }

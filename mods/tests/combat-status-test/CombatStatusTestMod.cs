@@ -9,7 +9,8 @@
 //    hit, then the status is taken off (consume), and a later hit runs nothing;
 //  - Abilities.RemoveBuffsTagged(bot, BuffTag.Poison) takes Poisoned off and leaves the Frost Slow on;
 //  - healing received: a Combat.Heal of 20 on the bot with a +100% share (half from Combat.AddHealingReceived, half from a
-//    status block's healing-received while the bot has it) heals 40, and 20 again without them.
+//    status block's healing-received while the bot has it: Kiln's mod attribute kiln:healing-received, granted by the game's
+//    own applyAttributeValue and taken back by its revert) heals 40, and 20 again without them.
 using System.Diagnostics;
 using Kiln;
 
@@ -243,6 +244,7 @@ public sealed class CombatStatusTestMod : Mod
             await Abilities.ApplyBuff(bot, _blessed.Guid);
             await Steps(6);
             Info($"multiplier {Combat.HealingReceivedOf(bot)}");
+            Check(Math.Abs(Attributes.HealingReceived.Get(bot) - 0.5) < 1e-6, $"the status granted kiln:healing-received through the game's apply ({Attributes.HealingReceived.Get(bot)})");
             Check(Math.Abs(Combat.HealingReceivedOf(bot) - 2.0) < 1e-6, $"HealingReceivedOf: 1 + 0.5 (code) + 0.5 (status) = {Combat.HealingReceivedOf(bot)}");
             Combat.SetHealth(bot, max / 2);
             var healed = Combat.Heal(bot, 20);
@@ -252,6 +254,7 @@ public sealed class CombatStatusTestMod : Mod
             await Abilities.RemoveBuff(bot, BuffId.Of(_blessed.Guid));
         }
         await Steps(6);
+        Check(Math.Abs(Attributes.HealingReceived.Get(bot)) < 1e-6, $"its end took the attribute back through the game's revert ({Attributes.HealingReceived.Get(bot)})");
         Combat.SetHealth(bot, max / 2);
         Combat.Heal(bot, 20);
         var plain = Combat.GetHealth(bot)?.Current;

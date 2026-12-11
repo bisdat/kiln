@@ -22,6 +22,7 @@ public sealed class StatusPrimitivesTests : IDisposable
     {
         BuffTags.NameOverride = null;
         BuffHealing.BuffsOverride = null;
+        HealingReceivedRuntime.AttributeOverride = null;
         StatusHooks.RunOverride = null;
     }
 
@@ -47,9 +48,11 @@ public sealed class StatusPrimitivesTests : IDisposable
     [Fact]
     public void A_buff_the_table_misses_takes_its_game_names_tags()
     {
-        BuffTags.NameOverride = id => id == 0x12345678 ? "Poisoned" : null;
+        BuffTags.NameOverride = id => id == 0x12345678 ? "Poisoned" : id == 0x1234567a ? "Some New Hex" : null;
         Assert.Equal([BuffTag.Poison], BuffTags.Of(0x12345678));
-        Assert.Empty(BuffTags.Of(0x12345679));
+        Assert.Empty(BuffTags.Of(0x12345679));       // a buff a game update added, no name known: untagged
+        Assert.Empty(BuffTags.Of(0x1234567a));       // named, but no rule: untagged
+        Assert.Equal(1273043, BuffTags.Kiln.DataBuild);  // the game data build the table was made from
     }
 
     [Fact]
@@ -109,11 +112,13 @@ public sealed class StatusPrimitivesTests : IDisposable
         public void Log(string text) => Logs.Add(text);
     }
 
-    private static EntityDamagedEvent Hit(EntityId attacker, EntityId target, AttackCategories attacks, int amount = 10, CombatOrigin origin = CombatOrigin.Game) =>
+    private static EntityDamagedEvent Hit(EntityId attacker, EntityId target, AttackCategories attacks, int amount = 10, CombatOrigin origin = CombatOrigin.Game,
+        uint impact = 0, EntityId root = default, ulong step = 0) =>
         new(new CombatNative.Event
         {
-            Kind = CombatNative.Damaged, Attacker = attacker.Value, Target = target.Value, Source = attacker.Value, Amount = amount,
+            Kind = CombatNative.Damaged, Attacker = attacker.Value, Target = target.Value, Part = root.Value, Source = attacker.Value, Amount = amount,
             AttackCategory = (byte)attacks, Origin = (byte)origin, HealthBefore = 100, HealthAfter = 100 - amount, HealthMax = 100,
+            ImpactId = impact, Step = step,
         });
 
     [Fact]
@@ -167,6 +172,49 @@ public sealed class StatusPrimitivesTests : IDisposable
     }
 
     [Fact]
+    public void One_hit_counts_once_a_weak_spots_levels_are_one_hit_on_the_creature_and_an_area_counts_each_creature()
+    {
+        var n = new Natives();
+        n.Held[Player.Value] = [(0xabc, 900, TimeSpan.FromSeconds(10))];
+        var set = new BuffHitTriggers(n) { Subscribes = false };
+        var seen = new List<(EntityId Target, EntityId Level, int Count)>();
+        set.Add(0xabc, h => seen.Add((h.Target, h.Hit.Target, h.Count)), new HitDealtOptions { Hits = 5 }, null);
+        var weakSpot = new EntityId(5002);
+
+        // one swing on the wolf's weak spot (health of its own): the weak spot's level, then the wolf's, one impact
+        set.OnDamaged(Hit(Player, weakSpot, AttackCategories.Melee, impact: 0x111, root: Wolf, step: 40));
+        set.OnDamaged(Hit(Player, Wolf, AttackCategories.Melee, impact: 0x111, root: Wolf, step: 40));
+        Assert.Equal([(Wolf, weakSpot, 1)], seen);                        // once, and on the creature
+        Assert.Equal(new EntityId(5000), Hit(Player, Wolf, AttackCategories.Melee).RootTarget);  // no root sent: the target
+
+        // one blast on two creatures: a hit on each
+        set.OnDamaged(Hit(Player, Wolf, AttackCategories.Magic | AttackCategories.Area, impact: 0x222, root: Wolf, step: 41));
+        set.OnDamaged(Hit(Player, Other, AttackCategories.Magic | AttackCategories.Area, impact: 0x222, root: Other, step: 41));
+        // a zone's next tick (the same impact, a later step) is a new hit
+        set.OnDamaged(Hit(Player, Wolf, AttackCategories.Magic | AttackCategories.Area, impact: 0x222, root: Wolf, step: 42));
+        Assert.Equal([1, 2, 3, 4], seen.Select(x => x.Count));
+        Assert.Equal([Wolf, Wolf, Other, Wolf], seen.Select(x => x.Target));
+    }
+
+    [Fact]
+    public void CountKilnHits_counts_Combat_Damage_and_block_effect_hits_too()
+    {
+        var n = new Natives();
+        n.Held[Player.Value] = [(0xabc, 900, null)];
+        var set = new BuffHitTriggers(n) { Subscribes = false };
+        var game = 0;
+        var all = 0;
+        set.Add(0xabc, _ => game++, new HitDealtOptions(), null);
+        set.Add(0xabc, _ => all++, new HitDealtOptions { CountKilnHits = true }, null);
+        set.OnDamaged(Hit(Player, Wolf, AttackCategories.None, origin: CombatOrigin.Kiln));               // Combat.Damage
+        set.OnDamaged(Hit(Player, Wolf, AttackCategories.Magic | AttackCategories.Other));                // a block effect's hit
+        set.OnDamaged(Hit(Player, Wolf, AttackCategories.Melee));                                          // the game's
+        set.OnDamaged(Hit(Player, Player, AttackCategories.Melee, origin: CombatOrigin.Kiln));             // itself: never
+        Assert.Equal(1, game);
+        Assert.Equal(3, all);
+    }
+
+    [Fact]
     public void A_handler_that_throws_is_logged_and_the_consume_still_happens()
     {
         var n = new Natives();
@@ -209,6 +257,43 @@ public sealed class StatusPrimitivesTests : IDisposable
         HealingReceivedRuntime.Apply(wolf);
         Assert.Equal(0, wolf.Amount);                             // never below 0
         Assert.Equal(0, HealingReceivedRuntime.Multiplier(Wolf));
+        Assert.Equal(20, wolf.OriginalAmount);
+    }
+
+    [Fact]
+    public void Healing_received_adds_Kilns_attribute_and_stays_a_number_for_huge_shares()
+    {
+        HealingReceivedRuntime.AttributeOverride = e => e == Player ? 0.25 : 0;   // what statuses, perks, talents granted
+        using var a = HealingReceivedRuntime.Add(Player, 0.5, null);
+        Assert.Equal(1.75, HealingReceivedRuntime.Multiplier(Player), 6);
+
+        using var huge = HealingReceivedRuntime.Add(Other, double.MaxValue, null);
+        using var huge2 = HealingReceivedRuntime.Add(Other, double.MaxValue, null);
+        Assert.Equal(double.PositiveInfinity, HealingReceivedRuntime.Multiplier(Other));
+        var big = Heal(Other, 20, HealCause.Hit);
+        HealingReceivedRuntime.Apply(big);
+        Assert.Equal(HealingReceivedRuntime.MaxHeal, big.Amount);                   // capped: health + heal stays a 32-bit number
+        Assert.Equal(int.MaxValue, HealingReceivedRuntime.Scale(int.MaxValue, 2)); // a heal already larger keeps its amount
+        Assert.Equal(0, HealingReceivedRuntime.Scale(0, double.PositiveInfinity)); // 0 x infinity is no number: 0 stays 0
+
+        using var minus = HealingReceivedRuntime.Add(Other, -double.MaxValue, null);
+        using var minus2 = HealingReceivedRuntime.Add(Other, -double.MaxValue, null);
+        using var minus3 = HealingReceivedRuntime.Add(Other, -double.MaxValue, null);
+        Assert.Equal(1, HealingReceivedRuntime.Multiplier(Other));                  // +inf and -inf: no number, so heals stay as they are
+        Assert.Equal(20, HealingReceivedRuntime.Scale(20, double.NaN));
+    }
+
+    private sealed class OrderEvent : KilnEvent;
+
+    [Fact]
+    public void Kilns_before_mods_handler_runs_ahead_of_a_mods_Highest_handler_that_subscribed_first()
+    {
+        var order = new List<string>();
+        using var mod = Events.On<OrderEvent>(_ => order.Add("mod highest"), EventPriority.Highest);
+        using var normal = Events.On<OrderEvent>(_ => order.Add("mod normal"));
+        using var kiln = Events.OnBeforeMods<OrderEvent>(_ => order.Add("kiln"));
+        Events.Post(new OrderEvent());
+        Assert.Equal(["kiln", "mod highest", "mod normal"], order);
     }
 
     // ---- the attack kinds of a hit ---------------------------------------------------------------------------------------
@@ -246,6 +331,11 @@ public sealed class StatusPrimitivesTests : IDisposable
     [Fact]
     public void A_status_with_onHitDealt_tags_and_healing_received_registers_them_when_committed()
     {
+        var healingReceived = Stat.HealingReceived;
+        Assert.True(HealingReceivedRuntime.Defined);                  // naming it defines Kiln's attribute
+        Assert.Equal(Attributes.HealingReceived.Guid, healingReceived.Attribute);
+        Assert.Equal("kiln:healing-received", Attributes.HealingReceived.Key);
+        Assert.Equal("Healing Received", healingReceived.DisplayName);
         var mod = NewMod("lanef-status");
         var status = new StatusBlock
         {
@@ -256,19 +346,17 @@ public sealed class StatusPrimitivesTests : IDisposable
         };
         var (handle, low, _) = Compiler.Lower(mod, "empower", status);
         var listing = Listing(mod);
-        // healing-received is Kiln's: no game attribute is written for it, move speed is
-        Assert.Equal(1, listing.Split('\n').Count(l => l.Contains("applyAttributeValue(")));
+        // healing-received is Kiln's mod attribute: the game applies it as it applies move speed
+        Assert.Equal(2, listing.Split('\n').Count(l => l.Contains("applyAttributeValue(")));
         Assert.Contains(mod.Programs.Keys, k => k.ToString() != "" && mod.Programs[k].Listing.Contains("applyDamage("));
         var buff = BuffId.Of(handle.Guid);
         var before = Abilities.HitTriggers.Count;
         low.CommitAfter();
         try
         {
-            Assert.Equal(4, StatusHooks.CountOf("lanef-status"));    // two tags, the healing share, the trigger
+            Assert.Equal(3, StatusHooks.CountOf("lanef-status"));    // two tags and the trigger
             Assert.Equal([BuffTag.Fire, new BuffTag("arcane")], BuffTags.Of(buff));
             Assert.Equal(before + 1, Abilities.HitTriggers.Count);
-            BuffHealing.BuffsOverride = e => e == Player ? [buff.Value] : [];
-            Assert.Equal(1.5, HealingReceivedRuntime.Multiplier(Player), 6);
         }
         finally
         {
@@ -276,18 +364,21 @@ public sealed class StatusPrimitivesTests : IDisposable
         }
         Assert.Empty(BuffTags.Of(buff));
         Assert.Equal(before, Abilities.HitTriggers.Count);
-        Assert.Equal(1, HealingReceivedRuntime.Multiplier(Player));
     }
 
     [Fact]
-    public void Cleanses_signals_the_server_and_healing_received_is_for_statuses_only()
+    public void Cleanses_signals_the_server_and_a_perk_grants_healing_received_like_any_stat()
     {
         var mod = NewMod("lanef-cleanse");
         Compiler.Lower(mod, "antidote", new StatusBlock { Name = "Antidote", Kind = StatusKind.Buff, Seconds = 1, OnApply = [new EffectBlock { Cleanses = [BuffTag.Poison, BuffTag.Bleed] }] });
-        Assert.Equal(2, Listing(mod).Split('\n').Count(l => l.Contains("kiln.Signal(target,")));
+        var signals = Listing(mod).Split('\n').Where(l => l.Contains("kiln.Signal(target,")).ToList();
+        Assert.Equal(2, signals.Count);
+        Assert.All([AbilityRuntime.CleanseTag(BuffTag.Poison), AbilityRuntime.CleanseTag(BuffTag.Bleed)],
+            t => Assert.Equal(0xB1120000u, t & 0xFFFF8000u));                  // Kiln's cleanse tags: their own signal range
+        var perkMod = NewMod("lanef-perk");
         var perk = new PerkBlock { Name = "Blessed", Modifies = new Dictionary<Stat, double> { [Stat.HealingReceived] = 0.2 } };
-        var e = Assert.Throws<BlockError>(() => Compiler.Lower(NewMod("lanef-perk"), "blessed", perk));
-        Assert.Contains("only a status's modifies", e.Message);
+        Compiler.Lower(perkMod, "blessed", perk);                             // no refusal: the game grants the mod attribute
+        Assert.Contains(perkMod.Programs.Values, p => p.Listing.Contains("applyAttributeValue("));
     }
 
     [Fact]
@@ -302,6 +393,9 @@ public sealed class StatusPrimitivesTests : IDisposable
         Assert.Equal(AttackCategories.Melee | AttackCategories.Magic, s.OnHitDealt!.Attacks);
         Assert.Equal(3, s.OnHitDealt.Hits);
         Assert.True(s.OnHitDealt.Consume);
+        Assert.False(s.OnHitDealt.CountKilnHits);
+        Assert.True(BlockJson.Parse<StatusBlock>("""{ "name": "E", "seconds": 1, "onHitDealt": { "countKilnHits": true, "effects": [ { "cleanses": ["poison"] } ] } }""").OnHitDealt!.CountKilnHits);
+        Assert.Equal(Stat.HealingReceived.Attribute, BlockJson.Parse<StatusBlock>("""{ "name": "E", "seconds": 1, "modifies": { "kiln:healing-received": 0.1 } }""").Modifies.Keys.Single().Attribute);
         Assert.Throws<JsonException>(() => BlockJson.Parse<EffectBlock>("""{ "cleanses": ["two words"] }"""));
     }
 
