@@ -3,7 +3,8 @@
 //! downloaded, installed or changed. `--offline` makes no request, `--refresh` asks again although a recent answer
 //! is remembered (a provider's request limit still holds), `--json` prints the result set as it is.
 //!
-//! GitHub sources are read anonymously. Mods installed from Nexus Mods are checked by the launcher, which holds the
+//! GitHub sources are read anonymously. A mod with no source of its own may get a candidate from a Crucible pack (the
+//! player's installed packs, then a bounded public search; shown with the pack and its creator, never installed here). Mods installed from Nexus Mods are checked by the launcher, which holds the
 //! sign-in; this command never signs in and makes no request to Nexus Mods: it shows what the launcher last saw
 //! (an "update available" kept and marked stale, anything else as unknown).
 
@@ -15,7 +16,7 @@ use kiln_manage::paths::DataDirs;
 use kiln_manage::updates::coordinator::{self, CheckOptions, CheckReport, UpdateProvider};
 use kiln_manage::updates::github::{self, GithubProvider};
 use kiln_manage::updates::nexus::NexusProvider;
-use kiln_manage::updates::{Coverage, ModUpdateStatus, UpdateState};
+use kiln_manage::updates::{Coverage, CrucibleProvider, ModUpdateStatus, UpdateState};
 use std::sync::Arc;
 
 #[derive(clap::Args)]
@@ -58,14 +59,22 @@ impl nexus_api::Transport for NoNexus {
     }
 }
 
-/// The check over a data folder with a given transport: what `run` does after it has picked the real ones.
+/// The check over a data folder with a given transport, without Crucible's packs (the tests' fixed request lists).
+#[cfg(test)]
 pub fn check(dirs: &DataDirs, transport: &dyn Transport, opts: &CheckOptions) -> kiln_manage::Result<CheckReport> {
+    check_with(dirs, transport, opts, None)
+}
+
+/// [`check`], and for the mods with no source of their own, Crucible's packs when `crucible` is given (and Crucible is
+/// on in this build): the player's installed packs and a bounded public search (kiln_manage::crucible::mod_updates).
+pub fn check_with(dirs: &DataDirs, transport: &dyn Transport, opts: &CheckOptions, crucible: Option<&dyn UpdateProvider>) -> kiln_manage::Result<CheckReport> {
     let github = GithubProvider::new(dirs, transport, &github::user_agent());
     // signed out by construction: no token, and a transport that sends nothing
     let app = nexus_api::AppId::kiln_launcher(kiln_manage::VERSION);
     let catalog = Catalog::new(kiln_manage::nexus::catalog::root_of(dirs), nexus_api::Client::new(Arc::new(NoNexus), None, app));
     let nexus = NexusProvider::new(dirs, Some(&catalog));
-    let providers: [&dyn UpdateProvider; 2] = [&github, &nexus];
+    let mut providers: Vec<&dyn UpdateProvider> = vec![&github, &nexus];
+    providers.extend(crucible);
     coordinator::check(dirs, &providers, opts, &mut kiln_manage::task::NoProgress)
 }
 
@@ -124,6 +133,12 @@ pub fn table(r: &CheckReport) -> String {
         if let Some(url) = s.page_url.as_deref().filter(|_| matches!(s.state, UpdateState::Available | UpdateState::NewUpload)) {
             out.push_str(&format!("    page: {}\n", plain(url, 300)));
         }
+        // a candidate from someone else's pack says whose (the launcher's Install checks it and asks)
+        if let Some(c) = s.source.as_ref().and_then(|x| x.crucible.as_ref()) {
+            let by = c.creator.as_deref().map(|n| format!(" by {}", plain(n, 64))).unwrap_or_default();
+            let credit = c.credit.as_ref().map(|x| format!(", credited to {} ({})", plain(&x.author, 64), plain(&x.source, 200))).unwrap_or_default();
+            out.push_str(&format!("    from: Crucible pack {}{by}{credit}\n", plain(&c.pack_name, 128)));
+        }
     }
     let n = |st: UpdateState| r.mods.iter().filter(|s| s.state == st).count();
     out.push_str(&format!("{} mod(s): {} with an update, {} up to date, {} unknown, {} without a source{}\n", r.mods.len(),
@@ -145,11 +160,11 @@ pub fn run(a: UpdatesArgs, json: bool) -> Result<i32> {
     let UpdatesCmd::Check { offline, refresh } = a.cmd;
     let dirs = DataDirs::locate()?;
     let opts = CheckOptions { offline, refresh, ..CheckOptions::manual() };
-    let report = if offline {
-        check(&dirs, &NoNetwork, &opts)?
-    } else {
-        check(&dirs, &net::UreqTransport::with_timeouts(github::REQUEST_TIMEOUT, github::REQUEST_TIMEOUT), &opts)?
-    };
+    let transport: Box<dyn Transport> = if offline { Box::new(NoNetwork) } else { Box::new(net::UreqTransport::with_timeouts(github::REQUEST_TIMEOUT, github::REQUEST_TIMEOUT)) };
+    // Crucible's packs, for the mods with no source of their own (nothing when Crucible is off in this build)
+    let ep = kiln_manage::crucible::Endpoints::production();
+    let packs = CrucibleProvider::new(&dirs, kiln_manage::crucible::Crucible::new(&ep, transport.as_ref(), kiln_manage::VERSION));
+    let report = check_with(&dirs, transport.as_ref(), &opts, packs.enabled().then_some(&packs as &dyn UpdateProvider))?;
     if json {
         crate::out::print_json(&document(&report));
     } else {
@@ -307,7 +322,7 @@ mod tests {
         let mut s = ModUpdateStatus::new(
             kiln_manage::library::LibraryRef { kind: kiln_manage::manifest::ModKind::Kiln, id: "m".into(), version: "1.0.0\u{1b}]0;title\u{7}".into(), hash: "kdh1:0".into() },
             "M", None).with_state(UpdateState::Available);
-        s.source = Some(kiln_manage::updates::SourceInfo { provider: kiln_manage::updates::Provider::Github, destination: "a/b".into(), origin: kiln_manage::updates::SourceOrigin::Manifest, authenticated: false, spec: None });
+        s.source = Some(kiln_manage::updates::SourceInfo { provider: kiln_manage::updates::Provider::Github, destination: "a/b".into(), origin: kiln_manage::updates::SourceOrigin::Manifest, authenticated: false, spec: None, crucible: None });
         s.candidate_version = Some("2.0.0\nMOD  INSTALLED".into());
         s.page_url = Some("https://github.com/a/b/releases/tag/v2\u{1b}[8m".into());
         let r = CheckReport { format: 1, checked_at: "2027-01-15T08:00:00Z".into(), offline: false, mods: vec![s] };

@@ -48,6 +48,7 @@ export function flowWord(f: Flow, step: FlowStep | undefined, t: TFunction): str
   switch (f.kind) {
     case "create": return t("servers.list.word.installing");
     case "backup": return t("servers.list.word.backingUp");
+    case "reset": return t("servers.reset.word");
     case "restart": return t("servers.list.word.restarting");
     case "start": return t("servers.list.word.starting");
     case "stop": return t("servers.list.word.stopping");

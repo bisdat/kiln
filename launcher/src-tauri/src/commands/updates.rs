@@ -7,6 +7,10 @@
 //! installed from Nexus Mods are checked through the launcher's own catalog, with the player's sign-in when there is
 //! one, as before.
 //!
+//! Mods with no source of their own may get a candidate from a Crucible pack (kiln_manage::crucible::mod_updates: the
+//! player's installed packs, then a bounded public search; nothing while Crucible is off). Such a candidate is shown with
+//! its pack and creator and installed only by `updates_crucible_install`, the player's Install.
+//!
 //! The request may carry one change of a mod's update source, applied before the check: a manual mapping (refused
 //! with `conflict` when the mod is checked against another place and the change is not confirmed), the confirmation
 //! of a source that changed by itself, or the removal of a mapping.
@@ -20,7 +24,8 @@ use kiln_manage::updates::coordinator::{self, CheckItem, CheckOptions, CheckRepo
 use kiln_manage::updates::github::{self, GithubProvider};
 use kiln_manage::updates::nexus::NexusProvider;
 use kiln_manage::updates::receipt;
-use kiln_manage::updates::{ModUpdateStatus, Provider};
+use kiln_manage::updates::{CrucibleProvider, ModUpdateStatus, Provider};
+use kiln_manage::crucible::{mod_updates, Crucible};
 use kiln_manage::Error;
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -76,6 +81,9 @@ impl UpdateProvider for Remembered<'_> {
     }
     fn check(&self, items: &[CheckItem], opts: &CheckOptions, progress: &mut dyn Progress) -> kiln_manage::Result<Vec<ModUpdateStatus>> {
         self.0.check(items, &CheckOptions { offline: true, refresh: false, automatic: false, ..opts.clone() }, progress)
+    }
+    fn check_unsourced(&self, targets: &[coordinator::Target], opts: &CheckOptions, progress: &mut dyn Progress) -> kiln_manage::Result<Vec<Option<ModUpdateStatus>>> {
+        self.0.check_unsourced(targets, &CheckOptions { offline: true, refresh: false, automatic: false, ..opts.clone() }, progress)
     }
 }
 
@@ -165,8 +173,36 @@ fn check_now(request: &UpdatesRequest) -> Result<CheckReport, Error> {
     // the launcher's own catalog (the player's sign-in, if any); none in a build with Nexus Mods off
     let catalog = super::nexus::the_catalog().ok();
     let nexus = NexusProvider::new(&dirs, catalog.as_deref());
-    let providers: [&dyn UpdateProvider; 2] = [&github, &nexus];
+    // Crucible's packs, for the mods with no source of their own: none while Crucible is off in this build
+    let service = super::crucible::service().ok();
+    let packs = service.as_ref().map(|(ep, t)| {
+        let transport: &dyn Transport = if request.asks(Provider::Crucible) { t.as_ref() } else { &NoNetwork };
+        CrucibleProvider::new(&dirs, Crucible::new(ep, transport, &super::crucible::launcher_version()))
+    });
+    let mut providers: Vec<&dyn UpdateProvider> = vec![&github, &nexus];
+    if let Some(p) = packs.as_ref().filter(|p| p.enabled()) {
+        providers.push(p);
+    }
     run(&dirs, &providers, request, kiln_manage::util::now_unix())
+}
+
+/// The player's Install of an update a Crucible pack offers for a mod with no source of its own (a task; result
+/// `kiln_manage::crucible::mod_updates::InstallResult`). The archive the notice named is downloaded from Crucible's CDN
+/// (size and sha256 checked) and imported into the Library (every kdh1 checked); no profile changes (the UI then offers
+/// "Use <version>"). Refused with `conflict` (detail `{installed, candidate, reason}`) until the request carries
+/// `acceptAuthors`, unless the copy comes from a pack the player installed (worked out again from their instances, never
+/// from the request) and names the same, known authors as the installed version (0.2.0-dev.32.37: `TrustReason`).
+#[tauri::command]
+pub async fn updates_crucible_install(app: AppHandle, request: mod_updates::InstallRequest) -> Result<super::TaskId, Error> {
+    let d = blocking(dirs).await?;
+    let title = format!("Installing {} from a Crucible pack", request.id);
+    Ok(super::app::spawn_task(&app, "updates_crucible_install", title, move |p| {
+        let (ep, t) = super::crucible::service()?;
+        let c = Crucible::new(&ep, t.as_ref(), &super::crucible::launcher_version());
+        let r = mod_updates::install(&d, &c, &request, p)?;
+        super::app::launcher_log("updates", &format!("installed {} {} from Crucible pack version {} (authors changed: {})", r.library_ref.id, r.library_ref.version, request.version_id, r.authors_changed));
+        super::app::to_value(r)
+    }))
 }
 
 #[cfg(test)]
@@ -280,6 +316,32 @@ mod tests {
         assert_eq!(seen(&nx), [(1, true, false), (1, false, true), (1, false, false), (1, false, false)]);
         assert!(!request(serde_json::json!({"offline": true, "providers": ["nexus"]})).asks(Provider::Nexus));
         assert!(UpdatesRequest::default().asks(Provider::Github));
+    }
+
+    /// Crucible's packs, for mods with no source: asked only when the request asks Crucible; otherwise offline.
+    #[test]
+    fn crucible_is_asked_only_about_mods_with_no_source_and_only_when_the_request_names_it() {
+        struct Packs(Mutex<Vec<(Vec<String>, bool)>>);
+        impl UpdateProvider for Packs {
+            fn provider(&self) -> Provider {
+                Provider::Crucible
+            }
+            fn check(&self, _: &[CheckItem], _: &CheckOptions, _: &mut dyn Progress) -> kiln_manage::Result<Vec<ModUpdateStatus>> {
+                panic!("no mod has Crucible as its own source")
+            }
+            fn check_unsourced(&self, targets: &[coordinator::Target], opts: &CheckOptions, _: &mut dyn Progress) -> kiln_manage::Result<Vec<Option<ModUpdateStatus>>> {
+                self.0.lock().unwrap().push((targets.iter().map(|t| t.library_ref.id.clone()).collect(), opts.offline));
+                Ok(vec![None; targets.len()])
+            }
+        }
+        let (_t, dirs) = library("crucible");
+        let (gh, packs) = (Fake(Provider::Github, Mutex::default()), Packs(Mutex::default()));
+        run(&dirs, &[&gh, &packs], &request(serde_json::json!({"providers": ["nexus"]})), NOW).unwrap();
+        run(&dirs, &[&gh, &packs], &UpdatesRequest::default(), NOW).unwrap();
+        let r = run(&dirs, &[&gh, &packs], &request(serde_json::json!({"providers": ["crucible"]})), NOW).unwrap();
+        // local-tweaks has no source; lantern-glow names its GitHub repository and is never handed to Crucible
+        assert_eq!(*packs.0.lock().unwrap(), [(vec!["local-tweaks".to_string()], true), (vec!["local-tweaks".to_string()], false), (vec!["local-tweaks".to_string()], false)]);
+        assert_eq!(of(&r, "local-tweaks").state, UpdateState::Unsupported);
     }
 
     #[test]

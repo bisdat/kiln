@@ -1836,6 +1836,15 @@ export interface ServerBackup {
    *  server build it has no verified record of, before any mod ran (the same contents, restored the same way). */
   source: "kilnctl" | "kiln" | "mods-off" | "new-build";
 }
+/** (dev.32.37) What server_world_reset did (kiln_manage::server::reset::WorldReset). */
+export interface WorldReset {
+  /** the backup made first (source "kilnctl", on the Backups list) */
+  backup: ServerBackup;
+  /** what was emptied: "savegame", "kiln-worlds", "kiln-worldtables", "kiln-build-regions", "kiln-terrain" */
+  removed: string[];
+  /** files deleted */
+  files: number;
+}
 export interface ServerQuery {
   name: string;
   players: number;
@@ -3157,6 +3166,8 @@ export const serverBackups = (serverId: ServerId) => call<ServerBackup[]>("serve
 export const serverBackupCreate = (serverId: ServerId) => call<TaskId>("server_backup_create", { serverId });
 /** Task result: null. */
 export const serverBackupRestore = (serverId: ServerId, name: string) => call<TaskId>("server_backup_restore", { serverId, name });
+/** (dev.32.37) Reset world: the stopped server's world backed up, then deleted (a fresh one at the next start). Task result: WorldReset. */
+export const serverWorldReset = (serverId: ServerId) => call<TaskId>("server_world_reset", { serverId });
 export const serverQuery = (serverId: ServerId) => call<ServerQuery>("server_query", { serverId });
 export const serverModpackStatus = (serverId: ServerId) => call<ModpackPublishState>("server_modpack_status", { serverId });
 /** Task result: BuiltModpack. */
@@ -3424,7 +3435,7 @@ export const COMMANDS = [
   "editor_storage_read", "editor_return_storage",
   "server_list", "server_get", "server_create", "server_import", "server_remove", "server_status", "server_start", "server_stop",
   "server_keep_running", "server_restart", "server_update", "server_deploy", "server_settings_get", "server_settings_set", "server_mods",
-  "server_mods_sync", "server_mods_plan", "server_mods_add", "server_mods_check", "server_mods_remove", "server_mods_undo", "server_mods_backups", "server_mods_match", "server_mod_enable", "rented_test", "rented_add", "rented_update", "rented_get", "rented_secret", "rented_trust", "rented_status", "rented_plan", "rented_kiln_plan", "rented_drop_plan", "rented_apply", "rented_discard", "rented_backups", "server_backups", "server_backup_create", "server_backup_restore", "server_query",
+  "server_mods_sync", "server_mods_plan", "server_mods_add", "server_mods_check", "server_mods_remove", "server_mods_undo", "server_mods_backups", "server_mods_match", "server_mod_enable", "rented_test", "rented_add", "rented_update", "rented_get", "rented_secret", "rented_trust", "rented_status", "rented_plan", "rented_kiln_plan", "rented_drop_plan", "rented_apply", "rented_discard", "rented_backups", "rented_players_settings", "rented_players_settings_last", "server_backups", "server_backup_create", "server_backup_restore", "server_world_reset", "server_query",
   "server_modpack_status", "server_modpack_build", "server_modpack_publish",
   "admin_connect", "admin_open_web_panel", "admin_close_web_panel", "admin_web_panels", "admin_web_panel_settings", "admin_web_panel_settings_set", "admin_disconnect", "admin_sessions", "admin_call", "admin_subscribe", "admin_unsubscribe",
   "modpack_pending", "modpack_inspect", "modpack_install", "modpack_dismiss",
@@ -3446,6 +3457,7 @@ export const COMMANDS = [
   "data_folder_notice_ack", "data_folder_restart",
   "app_started", "app_close_seen", "app_close_unsaved", "app_render_frame", "app_render_set", "app_render_x11_set", "app_render_force_set", "app_render_report",
   "updates_check",
+  "updates_crucible_install",
   "app_desktop_set",
   "app_locales",
   "app_sandbox_set",
@@ -3455,7 +3467,7 @@ export const COMMANDS = [
   "community_posts", "community_post_seen", "community_post_solved", "community_post_delete", "community_presence_facts", "community_report_prepare", "community_report_send",
   "community_report_send_anonymous", "community_reports", "community_reports_refresh", "community_report_seen", "community_report_notify", "community_report_delete", "community_report_forget",
   "tester_status", "tester_join", "tester_leave", "tester_result_set", "tester_results_send", "community_steam_keyboard",
-  "pack_inspect", "pack_install", "pack_instance", "pack_instances", "pack_lacking", "pack_update_plan", "pack_update", "pack_queued", "pack_apply_queued", "pack_undo", "pack_uninstall", "pack_build", "pack_verify", "pack_diff", "pack_secret_scan", "pack_peek_format", "pack_local_files", "pack_local_write", "pack_local_save", "pack_check", "crucible_status", "crucible_open", "crucible_install", "crucible_updates", "crucible_update_plan", "crucible_update", "crucible_repair", "crucible_own_update", "crucible_share", "crucible_shared", "crucible_trust", "crucible_trust_set", "crucible_links", "crucible_resume", "crucible_clipboard",
+  "pack_inspect", "pack_install", "pack_instance", "pack_instances", "pack_lacking", "pack_update_plan", "pack_update", "pack_queued", "pack_apply_queued", "pack_undo", "pack_uninstall", "pack_build", "pack_verify", "pack_diff", "pack_secret_scan", "pack_peek_format", "pack_local_files", "pack_local_write", "pack_local_save", "pack_check", "crucible_status", "crucible_open", "crucible_install", "crucible_updates", "crucible_update_plan", "crucible_update", "crucible_repair", "crucible_own_update", "crucible_share", "crucible_shared", "server_players_pack", "server_players_pack_set", "crucible_share_server", "crucible_server_shared", "crucible_server_preview", "crucible_server_put", "crucible_trust", "crucible_trust_set", "crucible_links", "crucible_resume", "crucible_clipboard",
   "datapack_links", "datapack_preview", "datapack_target", "datapack_add",
   "studio_list", "studio_create", "studio_get", "studio_save", "studio_delete", "studio_credits_set", "studio_capture", "studio_capture_set", "studio_take_settings", "studio_order", "studio_layer_files", "studio_layer_read", "studio_layer_write", "studio_layer_delete", "studio_layer_set", "studio_layer_lint", "studio_pick", "studio_fields", "studio_categories", "studio_catalog_status", "studio_catalog_ensure", "studio_analyze", "studio_test", "studio_test_report", "studio_test_end", "studio_build", "studio_publish_check", "studio_publish", "studio_set_visibility", "studio_server_pack", "studio_server_pack_plan",
   // the check before Play and the restore's BASE
@@ -4041,7 +4053,7 @@ export interface CrucibleShareResult {
 export interface CrucibleShared {
   profile: string; pack: CruciblePack; version: CrucibleVersion;
   /** null: the profile matches what was shared. */
-  changed: { added: string[]; updated: string[]; removed: string[] } | null;
+  changed: { added: string[]; updated: string[]; removed: string[]; /** (0.2.0-dev.32.37) a server's pack: its settings files changed */ settings?: boolean } | null;
   /** Account-owned shares still require sign-in to update; native owner capabilities never cross IPC. */
   requiresSignIn: boolean;
 }
@@ -4068,6 +4080,49 @@ export const crucibleOwnUpdate = (gameId: GameId | null, request: { studio: stri
 export const crucibleShare = (request: CrucibleShareRequest, gameId?: GameId | null) => call<TaskId>("crucible_share", { request, gameId: gameId ?? null });
 export const crucibleShared = (profileId: ProfileId) => call<CrucibleShared | null>("crucible_shared", { profileId });
 export const crucibleTrust = () => call<CrucibleTrust[]>("crucible_trust");
+
+// (0.2.0-dev.32.37, Pawz) a server's pack for its players, and a Crucible code put on a server
+/** A mod picked for a server's players' pack, by kind and id (its version: the Library's newest at every share). */
+export interface PlayersPackPick { kind: ModKind; id: string }
+/** One mod of a server's players' pack: `from` "server" (it runs there) or "players" (picked for players only);
+ *  `needs` "both", "players" or "server" (players don't need it). */
+export interface PlayersPackPart { kind: ModKind; id: string; version: string; hash: string; name: string | null; from: "server" | "players"; needs: "both" | "players" | "server" }
+/** Why a mod is not in the pack: "by-hand" (put on the server by hand: no Library entry), "not-in-library", "layer"
+ *  (a second pack layer). */
+export interface PlayersPackLeftOut { kind: ModKind; id: string; name: string | null; why: "by-hand" | "not-in-library" | "layer" }
+export interface PlayersPackPlan {
+  name: string;
+  mods: PlayersPackPart[];
+  leftOut: PlayersPackLeftOut[];
+  /** the server's settings files the pack carries (relative to kiln/config) */
+  settings: { path: string; mod: string | null; side: "both" | "client" | "server" }[];
+  /** "not-in-pack" (its mod is not in the pack), "full" (1 MiB of settings reached), "private" (`key`, or the whole file,
+   *  looks private: `detail` says how), "unknown" (a game setting the game does not have), or the build's reason */
+  settingsLeftOut: { path: string; key?: string | null; why: string; detail?: string | null }[];
+  gameSettings: boolean;
+  layer: string | null;
+  /** the picked client-only mods and the pack's name (none: "Server pack"; never the server's name by itself) */
+  setup: { clientMods: PlayersPackPick[]; title?: string | null };
+}
+/** crucible::ServerPreview: a code's pack and what putting it on a server changes there. */
+export interface CrucibleServerPreview { preview: CruciblePreview; plan: PackServerInstallPlan; gameSettings: boolean; settings: string[] }
+export const serverPlayersPack = (serverId: ServerId) => call<PlayersPackPlan>("server_players_pack", { serverId });
+export const serverPlayersPackSet = (serverId: ServerId, clientMods: PlayersPackPick[], title?: string | null) =>
+  call<{ clientMods: PlayersPackPick[]; title?: string | null }>("server_players_pack_set", { serverId, clientMods, title: title ?? null });
+/** (0.2.0-dev.32.37) What rented_players_settings read of a rented server for its players' pack (only gameSettings of its
+ *  enshrouded_server.json is kept). */
+export interface RentedSettingsRead { dir: string; files: number; gameSettings: boolean; skipped?: string[]; read: string }
+/** A task; result RentedSettingsRead: a rented server's kiln/config and game settings read (never written) over its connection. */
+export const rentedPlayersSettings = (serverId: ServerId) => call<TaskId>("rented_players_settings", { serverId });
+export const rentedPlayersSettingsLast = (serverId: ServerId) => call<RentedSettingsRead | null>("rented_players_settings_last", { serverId });
+/** A task; result CrucibleShareResult. The next share of the same server is the next version under the same code. */
+export const crucibleShareServer = (serverId: ServerId, title?: string | null) => call<TaskId>("crucible_share_server", { serverId, title: title ?? null });
+export const crucibleServerShared = (serverId: ServerId) => call<CrucibleShared | null>("crucible_server_shared", { serverId });
+/** A task; result CrucibleServerPreview (downloads what the Library lacks of the pack's server part; the server does not change). */
+export const crucibleServerPreview = (serverId: ServerId, target: string) => call<TaskId>("crucible_server_preview", { serverId, target });
+/** A task; result PackServerInstallResult. Refused while the server runs; `consent` must be true. */
+export const crucibleServerPut = (serverId: ServerId, versionId: string, answers?: ServerExactOptions) =>
+  call<TaskId>("crucible_server_put", { serverId, versionId, consent: true, answers: answers ?? null });
 export const crucibleTrustSet = (id: string, name: string, trusted: boolean) => call<null>("crucible_trust_set", { id, name, trusted });
 /** kiln:// links that arrived (drained); "kiln://crucible-link" {count} says one did. */
 export const crucibleLinks = () => call<string[]>("crucible_links");

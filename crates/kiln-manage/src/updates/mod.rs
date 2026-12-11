@@ -1,6 +1,7 @@
 //! Update checks for installed mods: is a newer version published, and where. A check ends in a notice and a link.
 //! Nothing here downloads a mod, installs one, changes a profile or reloads anything, and nothing in the game makes
-//! a request: only the launcher and `kiln updates check` call this module.
+//! a request: only the launcher and `kiln updates check` call this module. (The one install is the player's "Install"
+//! of a Crucible candidate, `crate::crucible::mod_updates::install`, outside the check.)
 //!
 //! | module | what |
 //! |---|---|
@@ -11,6 +12,7 @@
 //! | [`github`] | the GitHub provider: anonymous reads of a repository's releases, at most one small metadata file per check, never a mod's zip |
 //! | [`cache`] | what checks remember (`<data>/updates/cache.json`): the last answer per source, its validators, waits after failures and request limits |
 //! | [`nexus`] | the Nexus Mods provider: the existing signed-in check of the catalog, unchanged, as statuses |
+//! | [`crate::crucible::mod_updates`] | the Crucible provider: for mods with no source of their own, a newer version in a Crucible pack (the player's installed packs, then a bounded public search), shown with the pack and its creator; installed only when the player says so |
 //!
 //! The rule every part keeps: a check that did not succeed never reads as "up to date". It is `unknown` with a
 //! reason, or an earlier "update available" kept and marked stale.
@@ -25,7 +27,8 @@ pub mod status;
 
 pub use coordinator::{check, CheckItem, CheckOptions, CheckReport, Target, UpdateProvider};
 pub use receipt::{SourceIdentity, SourceReceipt};
-pub use status::{CandidateIdentity, Compatibility, Coverage, ModUpdateStatus, Provider, SourceInfo, SourceOrigin, UnknownReason, UpdateState};
+pub use status::{CandidateIdentity, Compatibility, Coverage, CrucibleSource, ModUpdateStatus, Provider, SourceInfo, SourceOrigin, UnknownReason, UpdateState};
+pub use crate::crucible::mod_updates::CrucibleProvider;
 
 use crate::paths::DataDirs;
 use crate::Result;

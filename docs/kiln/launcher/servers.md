@@ -399,6 +399,19 @@ list's right-click menu have Open folder for a server on this PC.
     is not on the server, and every mod of a rented server, has Open library copy only, and its tooltip says why ("...: it
     is not on this server" / "...: this server's files are not on this PC"). There is no Open game folder here: the
     server's own folder is the one on the page's head and Overview (Open folder, Copy path).
+  - **Use a Crucible code** (header, 0.2.0-dev.32.37, Pawz; shown while Crucible is on; `pages/servers/ServerCrucibleCode.tsx`):
+    a Crucible pack on this server from its code, not only from a `.kilnpack` file. The code (or a share or kiln://
+    link) is the dialog's one text field, filled in from the clipboard as Got a code? does (Paste too). Open reads the
+    pack and downloads what the Library lacks of its server part (`crucible_server_preview`; a client-only mod is never
+    downloaded for a server): the pack, its creator, version and Crucible's checks, what goes on and what comes off
+    the server (mods that change skill costs marked), the settings files it writes into `kiln/config` and its game
+    settings, then "I trust {creator}'s pack". Put on the server is Pack Studio's "Put on a server" flow
+    (`pages/servers/serverPackPut.tsx`, shared by both): the asks first (taking off a mod that changes skill costs,
+    adding one that changes characters, replacing a copy put there by hand), a running server as one flow (stop, put
+    on, start again, after "Stop {server} to put the pack on?"), then `crucible_server_put`: the server's mods become
+    the pack's server part (the launcher's others into its backups, the toast's Undo), its settings and game settings
+    written ([crucible.md](crucible.md), "A Crucible code put on a server"). A dropped `.kilnpack` still only adds its
+    server mods (below).
   - **Match a profile...** (header): the player's profiles as cards, then `server_mods_match` (`manage::match_plan`):
     what goes on (adds and updates of the profile's enabled mods a server runs), what comes off (the server's mods not
     in the profile, or off in it; never Kiln.Admin), and as notes what is there already, what players only need, and
@@ -530,7 +543,66 @@ list's right-click menu have Open folder for a server on this PC.
   verified record of, whoever started the server
   ([dedicated-servers.md](../dedicated-servers.md#a-new-game-versions-first-start-backs-up-the-world-first-020-dev3214)),
   restored the same way (what it replaces is listed as `new-build-before-restore-<stamp>`).
-- **modpack**: [modpacks.md](modpacks.md).
+- **Reset world** (0.2.0-dev.32.37, Pawz, for modpack testing): World > World rules has a "Reset the world" card, there
+  while the server is stopped too (`admin/pages/WorldResetCard.tsx` through `AdminHost.useWorldReset`,
+  [admin-pages.md](admin-pages.md)). The dialog names the server, says what happens in order and asks for the server's
+  name typed; "Start the server again afterwards" is on by default. Then one flow in the server's activity (kind
+  `reset`, in Recent too): Stop when it runs (players are disconnected), then `server_world_reset`
+  (`kiln_manage::server::reset`): the world goes into a kilnctl tarball first (the same as Back up: the savegame folder
+  and `kiln/data`, on the Backups list, restorable as any tarball), the tarball is read back (`tar -tzf`) and must hold
+  every file about to go, and only then the savegame folder's contents and Kiln's world records (`kiln/data/worlds`,
+  `worldtables/worlds`, `kiln.build/regions`, `kiln.terrain`) are deleted; the folders stay, the rest of `kiln/data`
+  and the server's files are untouched. Then Start when chosen; the game makes a fresh world at that start. The done
+  toast names the backup, with Backups and (not started again) Start. Refused, nothing deleted: while the server runs (it
+  is checked again right before the delete), without a world ("no world yet"), when the backup or its check fails,
+  while another backup or restore of the save runs (the saves' lock of the server is held throughout), and when
+  `saveDirectory` points at the server folder, one of its parents, a drive or file-system root, a home folder or one
+  that holds it, a folder inside the server's `kiln/` or `mods/`, the backup folder (kilnctl's `backup_dir`) or one that
+  holds it (the reset would delete its own backup), or a folder that holds `enshrouded_server.exe`,
+  `enshrouded_server.json` or `kiln/` (a server folder is never deleted); also when the savegame folder, one of Kiln's
+  world folders or `kiln/data` is a link or junction (the tarball would hold the link, not the world). A link inside the
+  savegame folder is deleted as a link: what it points to stays. Crash safety: each world folder is first moved into the
+  backup folder (`.world-reset-<stamp>/`, one rename each, Kiln's records before the save) and an empty one made in its
+  place, then deleted there, so a crash never leaves the server with a half-deleted world; what a reset that did not
+  finish left there is deleted by the next reset. A folder that cannot be moved (another disk, a file held open) is
+  emptied where it is. A rented server's page
+  says its host's panel resets the world (with Open the host's panel when its address is set; the launcher writes only
+  `kiln/` and `mods/` there); a remote server's card says to do it on that machine. Not offered to the AI assistants
+  (destructive).
+- **modpack**: [modpacks.md](modpacks.md). (0.2.0-dev.32.37, Pawz) Above it, **Pack code for players**
+  (`pages/servers/ServerPlayersPack.tsx`; a server on this PC, while Crucible is on): one Crucible code that installs
+  everything a player needs to join, so players install it and join with every mod and setting in place. The card lists
+  the pack as mod tiles with icons: **From the server** (the server's switched-on mods from the Library; "server only"
+  for one players don't need) and **For players only** (client-only mods the owner adds with **Add mods**, a picker of
+  the Library as ticked rows with icons, client-only mods first and a filter, never typed ids; an X takes one out),
+  what is left out and why (a mod put there by hand: add it from the Library to share it), and the settings files that
+  go with it (every setting of the pack's mods in `kiln/config`, client configs too, as the players' defaults whether
+  locked or not; `-server` files, the lock rules and the files of a mod only the server runs for servers only, the files
+  of a mod picked for players for players only; the ones left out with the reason) and the game settings. **Pack name**:
+  what players see on Crucible ("Server pack" when empty; the server's own name is never put in by itself). **Make a
+  pack code** shares it link-only (`crucible_share_server`) and copies the code; the card then shows the link and the
+  code with Copy, and "The server changed since the code was made" (mods or settings) with **Update the pack**, the same
+  code's next version ([crucible.md](crucible.md), "A server's pack for its players").
+
+  **Nothing private goes with it** (review, the privacy page's "no personal data in packs"): the pack is public to anyone
+  with its code. What it carries is chosen by allow-list first (the settings files of the pack's own mods; of
+  `enshrouded_server.json` only `gameSettings`, and of those only the settings the game has, each with a value of its
+  kind: never the server's name, password, ports, user groups or bans), then every value is checked against a
+  deny-list (`kiln_manage::server::players_pack::private_leaf`): keys that name a secret (the pack build's secret scan),
+  an address, a host, a port, a ban or allow list, admins, moderators, owners, players' or accounts' ids, an e-mail,
+  phone, MOTD or server name (text, lists and objects under them; numbers only for ports, passwords, PINs and ids, so
+  `maxAdmins: 3` and `banOnKick: true` stay), and values shaped like a secret (tokens, Discord webhooks, Steam ids), an
+  IP address (not 0.0.0.0 or 127.x) or an e-mail address, under any key. Such a key is left out of its file and listed
+  under "Left out" as "looks private" (the file's other keys travel); a file whose keys cannot be told apart (a key
+  with a dot in its name, a file that is not JSON or INI) is left out whole.
+
+  **A rented server** has the same card on its page (`RentedServer.tsx`): its mods are the launcher's copy of its mod
+  folders (read when the page opens), its settings are read over its connection, never written there
+  (`rented_players_settings`, `kiln_manage::rented::ops::players_settings`: every file of `kiln/config`, at most 256 KB
+  each, 2000 files and 16 MB in all, links not followed, and the `gameSettings` of its `enshrouded_server.json`; only
+  `gameSettings` of that file is kept on this PC, in the server's rented folder `players-settings/`). The card says when
+  they were last read, with **Read the settings**; **Make a pack code** reads them again first, so the pack has the
+  server's settings as they are now. Without a kept password the read asks for it as the page's other actions do.
 - **admin/**: the admin pages over `AdminHub` ([admin-pages.md](admin-pages.md)).
 
 ## Rented servers

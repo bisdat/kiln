@@ -765,3 +765,44 @@ fn a_file_that_appears_where_one_is_moved_into_place_teaches_nothing_and_is_left
     assert!(!super::quirks::Quirks::load(&layout).direct_upload, "a race is no refusal of temporary names");
     no_temp_names(&f);
 }
+
+/// (0.2.0-dev.32.37 review) A rented server's settings for its players' pack: its kiln/config files (bounded) and the
+/// gameSettings of its enshrouded_server.json are read, nothing is written on the host, and only gameSettings of that
+/// file is kept on this PC (its name, password, groups never). The players' pack reads that copy.
+#[test]
+fn a_rented_servers_settings_are_read_only_for_its_players_pack() {
+    let f = Fake::new();
+    f.file("kiln/config/alpha.json", b"{ \"range\": 5 }\n");
+    f.file("kiln/config/emf/beta.ini", b"a = 1\n");
+    f.file("kiln/config/huge.json", &vec![b' '; (super::ops::SETTINGS_FILE_MAX + 1) as usize]);
+    f.file("enshrouded_server.json", br#"{"name": "Pawz place", "password": "hunter2", "userGroups": [{"name": "Admin", "password": "x"}],
+        "gameSettings": {"playerHealthFactor": 2}}"#);
+    let t = temp("rented-players-settings");
+    let layout = Layout::new(t.path().join("srv"));
+    std::fs::create_dir_all(layout.mirror()).unwrap();
+    let r = super::ops::players_settings_at(&layout, &mut session(&f), &mut NoProgress).unwrap();
+    assert_eq!((r.files, r.game_settings), (2, true));
+    assert!(r.skipped.iter().any(|s| s.contains("huge.json")), "{:?}", r.skipped);
+    let dir = super::ops::players_settings_dir(&layout);
+    assert_eq!(std::fs::read(dir.join("kiln/config/alpha.json")).unwrap(), b"{ \"range\": 5 }\n");
+    assert!(dir.join("kiln/config/emf/beta.ini").is_file() && !dir.join("kiln/config/huge.json").exists());
+    let game = std::fs::read_to_string(dir.join("enshrouded_server.json")).unwrap();
+    assert!(game.contains("playerHealthFactor") && !game.contains("hunter2") && !game.contains("Pawz") && !game.contains("userGroups"), "{game}");
+    assert_eq!(super::ops::players_settings_last(&layout).map(|l| l.files), Some(2));
+    let writes: Vec<String> = f.ops().into_iter().filter(|o| ["put", "mkdir", "rename", "rm", "rmdir"].iter().any(|w| o.starts_with(&format!("{w} ")))).collect();
+    assert!(writes.is_empty(), "nothing written on the host: {writes:?}");
+
+    // the players' pack reads that copy (no mods on this mirror: the file belongs to no mod of the pack)
+    let dirs = crate::paths::DataDirs::at(t.path().join("data"));
+    let inst = super::ops::mirror_instance("rent1", &layout);
+    let src = crate::server::players_pack::source_at(&dirs, &inst, &dir).unwrap();
+    assert!(src.plan.game_settings);
+    assert!(src.plan.settings_left_out.iter().any(|s| s.path == "alpha.json" && s.why == "not-in-pack"), "{:?}", src.plan.settings_left_out);
+
+    // read again: the copy is replaced whole (a file gone from the host is gone here too)
+    let g = Fake::new();
+    g.file("kiln/config/alpha.json", b"{ \"range\": 6 }\n");
+    let r = super::ops::players_settings_at(&layout, &mut session(&g), &mut NoProgress).unwrap();
+    assert_eq!((r.files, r.game_settings), (1, false));
+    assert!(!dir.join("kiln/config/emf/beta.ini").exists() && !dir.join("enshrouded_server.json").exists());
+}

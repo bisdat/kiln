@@ -685,7 +685,8 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
                   </button>
                   {(r.found || r.note || r.age || (r.lib && noticeable(statusOf(updates.data, r.kind, r.id), r.entry?.version))) && (
                     <span className="k-mod-note">
-                      {r.lib && <UpdateBadge status={statusOf(updates.data, r.kind, r.id)} installed={r.entry?.version} />}
+                      {r.lib && <UpdateBadge status={statusOf(updates.data, r.kind, r.id)} installed={r.entry?.version}
+                        onUse={loaded ? (ref) => mods.setVersion(r, ref.version, ref.hash) : undefined} />}
                       {r.found && <span className="k-mod-where">{t("mods.order.gameFolder")}</span>}
                       {r.note && <span className={`k-tone-${r.note.tone}`} title={r.note.title}>{r.note.text}</span>}
                       {r.age && r.age !== r.note && <span className={`k-tone-${r.age.tone}`} title={r.age.title}>{r.age.text}</span>}

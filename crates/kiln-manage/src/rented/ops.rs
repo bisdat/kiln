@@ -539,3 +539,101 @@ pub fn plan_drop_at(dirs: &DataDirs, id: &str, layout: Layout, s: &mut Session, 
     p.notes.push("A rented server reads new mods when it starts: restart it from your host's panel afterwards.".into());
     Ok(p)
 }
+
+// ------------------------------------------------------------------------------------------------- players' pack (0.2.0-dev.32.37)
+
+/// Settings files read for a players' pack: each at most this big (a settings file the pack carries is at most 64 KiB;
+/// schema snapshots may be bigger)...
+pub const SETTINGS_FILE_MAX: u64 = 256 * 1024;
+/// ...at most this many...
+pub const SETTINGS_FILES_MAX: usize = 2000;
+/// ...and this much in all.
+pub const SETTINGS_TOTAL_MAX: u64 = 16 * 1024 * 1024;
+
+/// What [`players_settings`] read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsRead {
+    /// The folder the players' pack reads (`kiln/config/`, an `enshrouded_server.json` with only `gameSettings`).
+    pub dir: PathBuf,
+    /// Files of `kiln/config` read.
+    pub files: u32,
+    /// The server's settings file had game settings.
+    pub game_settings: bool,
+    /// What was not read (too big, too many, a link), for the player.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
+    /// When (RFC 3339).
+    pub read: String,
+}
+
+/// The folder of a rented server's settings as last read for its players' pack.
+pub fn players_settings_dir(layout: &Layout) -> PathBuf {
+    layout.root.join("players-settings")
+}
+
+/// (0.2.0-dev.32.37) A rented server's settings for its players' pack (crate::server::players_pack::source_at), read over
+/// its connection and never written there: every file of its `kiln/config` (bounded: [`SETTINGS_FILE_MAX`],
+/// [`SETTINGS_FILES_MAX`], [`SETTINGS_TOTAL_MAX`]; links are not followed) and the `gameSettings` of its
+/// `enshrouded_server.json`. Only `gameSettings` is kept on this PC: the server's name, password, groups and bans are not
+/// written anywhere. The copy replaces the last one whole.
+pub fn players_settings(id: &str, spec: &RentedSpec, secret: &Secret, progress: &mut dyn Progress) -> Result<SettingsRead> {
+    players_settings_at(&Layout::of(id)?, &mut open(spec, secret)?, progress)
+}
+
+pub fn players_settings_at(layout: &Layout, s: &mut Session, progress: &mut dyn Progress) -> Result<SettingsRead> {
+    let _lock = layout.lock()?;
+    progress.report(Some(0.0), "reading the server's settings");
+    let out = players_settings_dir(layout);
+    let tmp = crate::library::TempDir::new(&layout.root, "players-settings")?;
+    let config = RPath::new("kiln/config")?;
+    let listing = mirror::list_path(s, &config)?;
+    let mut read = SettingsRead { dir: out.clone(), skipped: listing.skipped.clone(), ..Default::default() };
+    let mut total = 0u64;
+    let n = listing.files.len().max(1);
+    for (i, (path, e)) in listing.files.iter().enumerate() {
+        if progress.canceled() {
+            return Err(Error::new(ErrorCode::Canceled, "canceled"));
+        }
+        if read.files as usize >= SETTINGS_FILES_MAX {
+            read.skipped.push(format!("{path}: more than {SETTINGS_FILES_MAX} files in kiln/config"));
+            continue;
+        }
+        if e.size > SETTINGS_FILE_MAX || total + e.size > SETTINGS_TOTAL_MAX {
+            read.skipped.push(format!("{path}: too big for a settings file"));
+            continue;
+        }
+        let rp = RPath::new(path)?;
+        let Some(bytes) = s.read(&rp, SETTINGS_FILE_MAX)? else { continue };
+        total += bytes.len() as u64;
+        let to = rp.on(tmp.path());
+        if let Some(d) = to.parent() {
+            std::fs::create_dir_all(d).map_err(crate::util::io_at(d, "creating"))?;
+        }
+        std::fs::write(&to, &bytes).map_err(crate::util::io_at(&to, "writing"))?;
+        read.files += 1;
+        progress.report(Some(0.9 * (i + 1) as f32 / n as f32), &format!("read {path}"));
+    }
+    // the game settings, and nothing else of that file
+    let game_file = crate::server::game::CONFIG;
+    if let Some(bytes) = s.read(&RPath::new(game_file)?, 1024 * 1024)?
+        && let Ok(v) = crate::admin::parse_jsonc(&crate::manifest::decode_text(&bytes))
+        && let Some(g) = v.get("gameSettings").filter(|g| g.is_object())
+    {
+        let p = tmp.path().join(game_file);
+        crate::util::write_json_atomic(&p, &serde_json::json!({ "gameSettings": g }))?;
+        read.game_settings = true;
+    }
+    read.read = crate::util::now_rfc3339();
+    crate::util::write_json_atomic(&tmp.path().join(".read.json"), &read)?;
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::rename(tmp.path(), &out).map_err(crate::util::io_at(&out, "replacing"))?;
+    tmp.keep();
+    progress.report(Some(1.0), &format!("read {} settings files of the server", read.files));
+    Ok(read)
+}
+
+/// What the last [`players_settings`] read (None: never read on this PC).
+pub fn players_settings_last(layout: &Layout) -> Option<SettingsRead> {
+    crate::util::read_json(&players_settings_dir(layout).join(".read.json")).ok().flatten()
+}

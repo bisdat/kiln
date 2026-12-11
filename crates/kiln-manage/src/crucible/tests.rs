@@ -8,6 +8,11 @@ use crate::net::{Response, WireRequest};
 use crate::task::NoProgress;
 use std::sync::Mutex;
 
+/// Update checks from Crucible packs for mods with no source of their own (super::mod_updates), against this fake.
+mod mod_updates;
+/// (0.2.0-dev.32.37) A server's pack for its players and a Crucible code put on a server, against this fake.
+mod server_pack;
+
 const KEY: &str = "sessionkeysessionkeysessionkeysessionkey123"; // 43 characters, as a relay session
 const OWNER: &str = "195336310146334720";
 const API_BASE: &str = "https://api.crucible.test/kiln/crucible/api/v1";
@@ -32,6 +37,7 @@ struct State {
     patches: Vec<Value>,
     fail_credits: u32,                 // the next PUT /credits calls that answer 503
     gone: std::collections::BTreeSet<String>, // packs that answer 410 (deleted or taken down)
+    limit_search: bool,                // GET /search answers 429 (slow down)
 }
 
 struct Fake {
@@ -160,7 +166,9 @@ impl Fake {
 
     fn handle(&self, req: WireRequest) -> Result<Response> {
         let path = req.url.path_and_query.split('?').next().unwrap().to_string();
-        self.requests.lock().unwrap().push(format!("{} {}{}", req.method.as_str(), req.url.host, path));
+        // a search is logged with its words (which mod was looked up)
+        let logged = if path.ends_with("/search") { req.url.path_and_query.as_str() } else { path.as_str() };
+        self.requests.lock().unwrap().push(format!("{} {}{}", req.method.as_str(), req.url.host, logged));
         let authed = req.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("authorization") && v == &format!("Bearer {KEY}"));
         let mut s = self.s.lock().unwrap();
         let host = req.url.host.as_str();
@@ -260,6 +268,20 @@ impl Fake {
             (Method::Get, ["packs", id, "head"]) => {
                 let latest = s.packs[*id].3.clone();
                 json(200, serde_json::json!({ "pack": id, "title": "x", "version": latest.map(|v| Self::version_view(&s, &v)) }))
+            }
+            // public packs whose title or latest index names the words (Crucible's FTS over titles and mod names)
+            (Method::Get, ["search"]) => {
+                if s.limit_search {
+                    return json(429, serde_json::json!({ "error": "rate-limited", "message": "Slow down." }));
+                }
+                let q = req.url.path_and_query.split_once("?q=").map(|(_, q)| q.split('&').next().unwrap_or("").replace("%20", " ").to_lowercase()).unwrap_or_default();
+                let hits: Vec<Value> = s.packs.iter().filter(|(id, p)| s.public.contains(*id) && p.3.is_some()).filter(|(_, p)| {
+                    let ix = &s.versions[p.3.as_ref().unwrap()].2;
+                    let names: Vec<String> = ix["mods"].as_array().into_iter().flatten()
+                        .flat_map(|m| [m["id"].as_str().unwrap_or("").to_lowercase(), m["name"].as_str().unwrap_or("").to_lowercase()]).collect();
+                    q.split(' ').filter(|w| !w.is_empty()).all(|w| p.2.to_lowercase().contains(w) || names.iter().any(|n| n.contains(w)))
+                }).map(|(id, _)| Self::pack_view(&s, id)).collect();
+                json(200, serde_json::json!({ "packs": hits, "page": 1, "more": false }))
             }
             (Method::Post, ["versions", vid, "uploads"]) if anonymous => {
                 let pack = s.versions[*vid].0.clone();

@@ -1,6 +1,6 @@
 // /servers/:id/admin/world: time of day (time_get/time_set), weather (weather_reset), a
 // broadcast to everyone, and the live world settings (settings_get/settings_set with the game's ranges; settings_save
-// makes them permanent).
+// makes them permanent). (0.2.0-dev.32.37) "Reset the world", the host's (./WorldResetCard.tsx), also while stopped.
 import { useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { invalidateAdmin, useAdminCall, useAdminQuery, useHasOp } from "../../api/admin";
@@ -11,6 +11,7 @@ import { GAME_SETTINGS, NS_PER_MIN, checkSetting, groupLabel, optionLabel, setti
 import type { SettingsGet, SettingsSet, TimeState } from "../types";
 import { Choice } from "../pick/controls";
 import { Badge, Banner, Button, Card, Page, PageHeader, Slider, TextInput, Toggle, confirm, toastError, toastOk } from "../ui";
+import { WorldResetCard } from "./WorldResetCard";
 
 function WorldPage() {
   const t = useT();
@@ -29,6 +30,8 @@ function WorldPage() {
       <NeedsOp ops={["settings_get", "settings_set"]} what={t("admin.world.liveSettings")}>
         <SettingsCard />
       </NeedsOp>
+      {/* the host's (AdminHost.useWorldReset): outside the op gates, so it shows while the server is stopped too */}
+      <WorldResetCard />
     </Page>
   );
 }

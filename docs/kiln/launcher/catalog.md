@@ -192,7 +192,10 @@ read the same result (`CheckReport`, also sent as the event `kiln://mod-updates`
 
 - **Where a mod is checked.** In this order: the source you set yourself (a mod's menu, Updates…), the record of its
   install from the Catalog, the `updates` its author wrote into the manifest. Nothing else: Kiln never guesses a source
-  from a name or a homepage. A mod with none shows "No update source".
+  from a name or a homepage. A mod with none shows "No update source", unless a Crucible pack carries a newer version
+  of it (0.2.0-dev.32.37): then its notice opens a dialog that names the pack, its creator and the pack's credit, and
+  installs that version into the Library only on **Install**, asking again when it names other authors
+  ([crucible.md](crucible.md), "Update checks from Crucible packs").
 - **What a check asks.** For a GitHub source: the repository's public release list, anonymously (no account, no
   cookie, nothing about you, your PC or your other mods; one repository per request), and at most the small
   `kiln-release.json` of the newest release. For a Nexus Mods source: the catalog's signed-in check, as above. A check

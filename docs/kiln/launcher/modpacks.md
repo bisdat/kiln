@@ -1,6 +1,9 @@
 # Server modpacks
 
 Crucible packs (format 2, `.kilnpack`, made by players for players) are another thing: [crucible.md](crucible.md).
+Since 0.2.0-dev.32.37 the server's Modpack page also makes a Crucible pack for its players ("Pack code for players": its
+mods, the client-only mods picked for players, every setting of them and its game settings, one code players install
+before they join), and its Mods page puts a Crucible pack on the server from its code ([crucible.md](crucible.md)).
 
 How a player gets a server's mods: the server says what it needs, the launcher offers it, the player agrees, the
 launcher downloads, checks and installs it into a profile. Formats: [contracts.md](contracts.md) 5.8 and 5.9,

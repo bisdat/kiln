@@ -1,6 +1,7 @@
 // /servers/:id/modpack: the server side of modpacks. What players need (mods with
 // clients: "mod", by kdh1), a deterministic zip of them, and the URL players download it from (written into
-// network.json; a running server re-reads it at once). Hosting the zip is up to the admin.
+// network.json; a running server re-reads it at once). Hosting the zip is up to the admin. (0.2.0-dev.32.37) Above it,
+// the pack code for players (ServerPlayersPack.tsx): the same mods plus client-only ones and every setting, on Crucible.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send } from "lucide-react";
 import { useState } from "react";
@@ -8,7 +9,8 @@ import { useParams } from "react-router-dom";
 import * as api from "../../api/commands";
 import type { BuiltModpack, RequiredMod } from "../../api/commands";
 import { Banner, Button, Card, Field, KeyValue, Page, Table, TextInput, fmtBytes, runTask, shortHash, toast, type Column } from "../../ui";
-import { sk } from "./serverApi";
+import { sk, useServer } from "./serverApi";
+import ServerPlayersPack from "./ServerPlayersPack";
 import { useT } from "../../i18n";
 
 export default function ServerModpackPage() {
@@ -16,6 +18,10 @@ export default function ServerModpackPage() {
   const { id = "" } = useParams();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: sk.modpack(id), queryFn: () => api.serverModpackStatus(id) });
+  const srv = useServer(id);
+  // (0.2.0-dev.32.37) a server on this computer makes its players' Crucible pack here (a remote or rented one has no
+  // folder here)
+  const local = !!srv.data?.dir && srv.data.kind !== "remote";
   const [name, setName] = useState("");
   const [version, setVersion] = useState("1");
   const [url, setUrl] = useState("");
@@ -52,6 +58,7 @@ export default function ServerModpackPage() {
   const stale = built && cfg && cfg.sha256 !== built.sha256;
   return (
     <Page>
+      {local && <ServerPlayersPack id={id} name={srv.data?.name ?? id} />}
       <Card title={t("servers.modpack.needTitle")} sub={t("servers.modpack.needSub")} flush>
         <Table columns={cols} rows={q.data?.required ?? []} rowKey={(m) => `${m.kind}:${m.id}`} empty={t("servers.modpack.needEmpty")} aria-label={t("servers.modpack.required")} />
       </Card>

@@ -287,6 +287,101 @@ pub async fn crucible_shared(profile_id: String) -> Result<Option<crucible::Shar
     blocking(move || crucible::shared(&dirs()?, &profile_id)).await
 }
 
+// ------------------------------------------------------------------------------------------------- servers (0.2.0-dev.32.37)
+
+/// (Pawz) What a server's pack for its players holds now (kiln_manage::server::players_pack::plan): its mods from the
+/// Library, the client-only mods picked for players, the settings files and game settings it carries, what it leaves out.
+#[tauri::command]
+pub async fn server_players_pack(server_id: String) -> Result<kiln_manage::server::players_pack::Plan, Error> {
+    blocking(move || kiln_manage::server::players_pack::plan(&dirs()?, &kiln_manage::server::instance::get(&server_id)?)).await
+}
+
+/// Sets the mods only players need in a server's pack (by kind and id; each from the Library) and the pack's name
+/// (None or empty: "Server pack"; the pack is never named after the server by itself).
+#[tauri::command]
+pub async fn server_players_pack_set(server_id: String, client_mods: Vec<kiln_manage::server::players_pack::ModPick>, title: Option<String>)
+    -> Result<kiln_manage::server::players_pack::Setup, Error> {
+    blocking(move || {
+        let inst = kiln_manage::server::instance::get(&server_id)?;
+        kiln_manage::server::players_pack::set_setup(&dirs()?, &inst.id, client_mods, title)
+    })
+    .await
+}
+
+/// Shares a server's pack for its players to Crucible (a task; result `crucible::ShareResult`): the code players install
+/// before they join. The next share is the pack's next version under the same code.
+#[tauri::command]
+pub async fn crucible_share_server(app: AppHandle, server_id: String, title: Option<String>) -> Result<TaskId, Error> {
+    let (d, key) = blocking(move || {
+        enabled()?;
+        Ok((dirs()?, super::community::session_key()))
+    })
+    .await?;
+    Ok(spawn_task(&app, "crucible_share_server", "Sharing the server's pack to Crucible".to_string(), move |p| {
+        let (ep, t) = enabled()?;
+        let c = Crucible::new(&ep, t.as_ref(), &version()).with_session(key);
+        let inst = kiln_manage::server::instance::get(&server_id)?;
+        if inst.runner == kiln_manage::server::instance::ServerRunner::Rented {
+            // the settings as the server has them now (read only), then the pack
+            super::rented::read_players_settings(&inst.id, &mut kiln_manage::server::instance::Scaled { inner: p, from: 0.0, to: 0.1 })?;
+        }
+        let r = crucible::share_server(&d, &c, &inst, title.as_deref(), None, p)?;
+        launcher_log("crucible", &format!("shared server {} as {} version {}", inst.id, r.pack.id, r.version.number));
+        to_value(r)
+    }))
+}
+
+/// What a server's pack was shared as, and whether its mods or settings changed since.
+#[tauri::command]
+pub async fn crucible_server_shared(server_id: String) -> Result<Option<crucible::SharedState>, Error> {
+    blocking(move || crucible::shared_server(&dirs()?, &kiln_manage::server::instance::get(&server_id)?)).await
+}
+
+/// (Pawz) A Crucible code (or link) for a server: the pack's preview and what putting it on the server changes there (a
+/// task; result `crucible::ServerPreview`). Downloads what the Library lacks of the pack's server part; the server does
+/// not change.
+#[tauri::command]
+pub async fn crucible_server_preview(app: AppHandle, server_id: String, target: String) -> Result<TaskId, Error> {
+    let d = blocking(move || {
+        enabled()?;
+        dirs()
+    })
+    .await?;
+    Ok(spawn_task(&app, "crucible_server_preview", format!("Reading the Crucible pack {target}"), move |p| {
+        let (ep, t) = enabled()?;
+        let c = Crucible::new(&ep, t.as_ref(), &version());
+        let inst = kiln_manage::server::instance::get(&server_id)?;
+        let r = crucible::server_preview(&d, &c, &inst, &target, p)?;
+        SEEN.lock().unwrap().insert(r.preview.version.id.clone(), r.preview.pack.clone());
+        to_value(r)
+    }))
+}
+
+/// Puts a Crucible pack version (from [`crucible_server_preview`]) on a server (a task; result
+/// `pack::ServerInstallResult`): the server's mods become the pack's server part (the launcher's others into its
+/// backups, Undo), its settings files into `kiln/config`, its game settings into enshrouded_server.json. Refused while
+/// the server runs; `consent` must be true (the pack holds code from other people); `answers` as `studio_server_pack`.
+#[tauri::command]
+pub async fn crucible_server_put(app: AppHandle, server_id: String, version_id: String, consent: bool,
+                                 answers: Option<kiln_manage::server::manage::ExactOptions>) -> Result<TaskId, Error> {
+    if !consent {
+        return Err(Error::new(ErrorCode::ConsentRequired, "This pack contains mods, including code, from other people: confirm first."));
+    }
+    let d = blocking(move || {
+        enabled()?;
+        dirs()
+    })
+    .await?;
+    Ok(spawn_task(&app, "crucible_server_put", "Putting a Crucible pack on the server".to_string(), move |p| {
+        let (ep, t) = enabled()?;
+        let c = Crucible::new(&ep, t.as_ref(), &version());
+        let inst = kiln_manage::server::instance::get(&server_id)?;
+        let r = crucible::put_on_server(&d, &c, &inst, &version_id, answers.clone().unwrap_or_default(), p)?;
+        launcher_log("crucible", &format!("put Crucible version {version_id} on server {}", inst.id));
+        to_value(r)
+    }))
+}
+
 #[tauri::command]
 pub async fn crucible_trust() -> Result<Vec<crucible::Trust>, Error> {
     blocking(|| Ok(crucible::trusted(&dirs()?))).await

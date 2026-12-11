@@ -6,11 +6,15 @@
 // and the mod the mock Nexus catalog installed (weather-plus) follows mockNexus.ts's state.
 // Tests and the console: `__kilnUpdatesMock.calls()` (every request so far), `.githubRequests()` (how many times a
 // GitHub source was asked online), `.offline(true)` (the provider is not reachable: an online check answers like an
-// offline one, with reason network), `.set(id, patch)`.
+// offline one, with reason network), `.set(id, patch)`, `.crucible(id, offer | null)` (a Crucible pack offers a newer
+// version of a mod with no source of its own; off by default, so no other test sees one; its install is refused with
+// `conflict` until acceptAuthors as crucible::mod_updates refuses it: `otherAuthors` (reason authors), `noAuthors`
+// (unknown), else a pack not installed (`pack.installed`, false by default: not-installed)), `.crucibleInstalls()`
+// (the install requests so far).
 import type { KilnError, LibraryEntry } from "./commands";
 import type { InstalledCatalogMod } from "./nexus";
 import { NEXUS_MOCK_ENABLED } from "./mockNexus";
-import type { CheckReport, ModUpdateStatus, SourceChange, UpdateSourceInfo, UpdatesRequest, UpdatesSpec } from "./updates";
+import type { CheckReport, CrucibleInstallRequest, CrucibleSource, CrucibleTrustReason, ModUpdateStatus, SourceChange, UpdateSourceInfo, UpdatesRequest, UpdatesSpec } from "./updates";
 import { compareVersions } from "./updates";
 
 type Handler = (args: Record<string, unknown>) => unknown;
@@ -18,8 +22,29 @@ type Emit = (name: string, payload: unknown) => void;
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z");
 
-export function updatesMockHandlers(handlers: Record<string, Handler>, emit: Emit): Record<string, Handler> {
+/** A pack's offer for the mock (`__kilnUpdatesMock.crucible`). */
+export interface MockCrucibleOffer { version: string; pack?: Partial<CrucibleSource>; otherAuthors?: boolean; noAuthors?: boolean }
+
+/** The second yes a mock install needs (kiln_manage::crucible::mod_updates::TrustReason, same order), with the lists. */
+function secondYes(o: MockCrucibleOffer): { installed: string[] | null; candidate: string[] | null; reason: CrucibleTrustReason } | null {
+  if (o.otherAuthors) return { installed: ["ember"], candidate: ["mallory"], reason: "authors" };
+  if (o.noAuthors) return { installed: ["ember"], candidate: null, reason: "unknown" };
+  if (!o.pack?.installed) return { installed: ["ember"], candidate: ["ember"], reason: "not-installed" };
+  return null;
+}
+
+/** What mock.ts lends: its task runner and its Library import (a Crucible install puts a version into the Library). */
+export interface UpdatesMockDeps {
+  startTask: (kind: string, title: string, steps: readonly string[], finish: () => unknown, stepMs?: number) => string;
+  importPaths: (paths: string[]) => { imported: { kind: string; id: string; version: string; hash: string }[]; existing: { kind: string; id: string; version: string; hash: string }[] };
+}
+
+const SHA = "5e".repeat(32);
+
+export function updatesMockHandlers(handlers: Record<string, Handler>, emit: Emit, deps?: UpdatesMockDeps): Record<string, Handler> {
   const calls: UpdatesRequest[] = [];
+  const offers = new Map<string, MockCrucibleOffer>();
+  const crucibleInstalls: CrucibleInstallRequest[] = [];
   let unreachable = false;
   let githubRequests = 0;
   // the accepted source per mod, and what a check last saw there
@@ -82,6 +107,18 @@ export function updatesMockHandlers(handlers: Record<string, Handler>, emit: Emi
         candidateVersion: i.latestVersion, candidateIdentity: i.latestGsid ? { releaseId: null, tag: null, assetId: null, assetName: null, artifactSha256: null, fileVersionId: i.latestGsid } : null,
         state: i.updateAvailable ? "available" : i.latestVersion ? "current" : "unknown", reason: i.latestVersion ? null : "network", coverage: "complete", checkedAt: iso(now - 600_000),
         pageUrl: `https://www.nexusmods.com/enshrouded/mods/${nexus.modId}?tab=files`, name: nexus.name };
+    } else if (!src && offers.has(key) && (online || lastAnswer.has(`crucible:${key}`))) {
+      // a Crucible pack's newer version of a mod with no source of its own (crucible::mod_updates): found online, then
+      // remembered; a version that is not higher is no candidate
+      const o = offers.get(key)!;
+      if (online) lastAnswer.set(`crucible:${key}`, now);
+      if (compareVersions(o.version, base.installedVersion) === 1) {
+        const crucible: CrucibleSource = { packId: "pck_ember", packName: "Ember run", versionId: "pv_ember2", packVersion: "1.0.1", creator: "Emberfox",
+          credit: { author: "Ember", source: "https://example.com/mods" }, installed: false, size: 48_213, ...o.pack };
+        s = { ...base, source: { provider: "crucible", destination: crucible.packName, origin: "crucible", authenticated: false, crucible }, state: "available",
+          candidateVersion: o.version, candidateIdentity: { releaseId: crucible.versionId, tag: null, assetId: null, assetName: e.name, artifactSha256: SHA, fileVersionId: null },
+          checkedAt: iso(lastAnswer.get(`crucible:${key}`)!), pageUrl: "https://frostdev.io/kiln/crucible/p/H7QK3MZP" };
+      }
     } else if (src?.spec.provider === "nexus") {
       // a Nexus Mods file the catalog did not install: not checked (nexus.rs); in a build with Nexus Mods off its
       // provider is not there, and the mod is disabled with its source kept (coordinator.rs)
@@ -100,6 +137,8 @@ export function updatesMockHandlers(handlers: Record<string, Handler>, emit: Emi
       offline: (on: boolean) => { unreachable = on; },
       set: (id: string, patch: Partial<ModUpdateStatus>) => { patches.set(id, patch); },
       publish: (repo: string, version: string) => { published.set(repo.toLowerCase(), version); },
+      crucible: (id: string, offer: MockCrucibleOffer | null) => { if (offer) offers.set(`kiln/${id}`, offer); else offers.delete(`kiln/${id}`); },
+      crucibleInstalls: () => JSON.parse(JSON.stringify(crucibleInstalls)),
     };
   }
 
@@ -115,6 +154,24 @@ export function updatesMockHandlers(handlers: Record<string, Handler>, emit: Emi
       const report: CheckReport = { format: 1, checkedAt: iso(now), offline: !!req.offline, mods: library.map((e) => status(e, online, now)) };
       emit("kiln://mod-updates", JSON.parse(JSON.stringify(report)));
       return report;
+    },
+    updates_crucible_install: (a) => {
+      const req = a.request as CrucibleInstallRequest;
+      crucibleInstalls.push(JSON.parse(JSON.stringify(req)));
+      const o = offers.get(`${req.kind}/${req.id}`);
+      if (!o || req.sha256 !== SHA) reject("not_found", "This pack no longer carries that version of the mod. Check for updates again.");
+      const lib = (handlers.library_list({}) as LibraryEntry[]).find((e) => e.kind === req.kind && e.id === req.id);
+      const from = { kind: req.kind, id: req.id, version: lib?.versions[0]?.version ?? "0.0.0", hash: lib?.versions[0]?.hash ?? "" };
+      if (!deps) reject("unsupported", "No mock task runner.");
+      return deps!.startTask("updates_crucible_install", `Installing ${req.id} from a Crucible pack`, ["Reading the pack", "Downloading", "Checking the mod"], () => {
+        const ask = secondYes(o!);
+        if (ask && !req.acceptAuthors)
+          throw { code: "conflict", message: `${req.id} ${o!.version} from this pack needs your second yes (${ask.reason}). Install it only if you trust the pack.`,
+            detail: ask } satisfies KilnError;
+        const r = deps!.importPaths([`/mock/crucible/cache/${req.id}-${o!.version}.zip`]);
+        const ref = [...r.imported, ...r.existing].find((x) => x.id === req.id) ?? { ...from, version: o!.version };
+        return { from, libraryRef: ref, imported: r.imported.length > 0, downloaded: 48_213, authorsChanged: !!(o!.otherAuthors || o!.noAuthors) };
+      }, 200);
     },
   };
 }

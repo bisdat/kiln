@@ -21,7 +21,7 @@ import { serverMockHandlers, webPanelMockHooks } from "../pages/servers/mockServ
 import { updateMockHandlers } from "./mockUpdate";
 import { deckMockHandlers } from "../deck/mockDeck";
 import { nexusMockHandlers, NEXUS_MOCK_ENABLED } from "./mockNexus";
-import { MOCK_EFFECTS, serverModsMockHooks, webPanelModMockHooks } from "../pages/servers/mockServers";
+import { MOCK_EFFECTS, serverBackupsMockHooks, serverModsMockHooks, webPanelModMockHooks } from "../pages/servers/mockServers";
 import type { ServerAddItem, ServerAddPlan, ServerAddResult } from "./commands";
 import { communityMockHandlers, communityMockHooks } from "./mockCommunity";
 import { mockReportContents } from "./mockReport";
@@ -116,6 +116,8 @@ const openedPaths: string[] = [];
 const openedFiles: string[] = [];
 /** "Remove its settings too": each mod whose settings went ("<kind>/<id>"; tests: `__kilnMock.settingsRemoved()`). */
 const settingsRemoved: string[] = [];
+/** (0.2.0-dev.32.37) The servers whose world server_world_reset reset (tests: `__kilnMock.worldResets()`). */
+const worldResets: string[] = [];
 /** library_remove's `settings` / library_remove_settings (kiln_manage::mod_settings::remove): refused while the Library
  *  holds a version, else the mod's settings files go, after a copy into the backups folder. */
 function mockRemoveSettings(kind: ModKind, id: string): SettingsRemoval {
@@ -3037,6 +3039,25 @@ const handlers: Record<string, Handler> = {
       rec.status.pid ? "asking Kiln.Admin for a save" : `tar -czf ${name} savegame`, "12 files, 412 KB",
     ], () => ({ name, created: now(), bytes: 412_000, source: "kilnctl" }));
   },
+  // (0.2.0-dev.32.37) Reset world (kiln_manage::server::reset): refused while the server runs and for a rented or remote
+  // server; the backup first (on the Backups list), then the world deleted
+  server_world_reset: (a) => {
+    const rec = srvOf(a);
+    const id = rec.inst.id;
+    if ((rec.inst as { runner?: string }).runner === "rented") reject("unsupported", "a rented server's world is reset from the host's panel (the launcher may change only kiln/ and mods/ there)");
+    if (rec.inst.kind === "remote") reject("unsupported", "a remote server's world is reset on that machine");
+    if (rec.status.pid || rec.status.state === "running") reject("conflict", `stop the server to reset its world (it runs, pid ${rec.status.pid})`);
+    const name = `${id}-savegame-${now().replace(/[-:]/g, "").slice(0, 15)}Z.tar.gz`;
+    return startTask("server_world_reset", `Resetting the world of ${id}`, [
+      "backing up the world first (6 save files, 8 files of Kiln's world records)", `tar -czf ${name}`,
+      `backup ${name} checked: it holds the whole world`, "deleting savegame", "deleting kiln-worlds",
+    ], () => {
+      const backup = { name, created: now(), bytes: 412_000, source: "kilnctl" };
+      serverBackupsMockHooks.add(backup);
+      worldResets.push(id);
+      return { backup, removed: ["savegame", "kiln-worlds"], files: 14 };
+    });
+  },
   admin_sessions: () => [],
   // (0.2.0-dev.31.31) a drop on the server's Mods page (kiln_manage::server::add): the Library's import, then where
   // each mod goes in the server folder; the install puts the confirmed ones in
@@ -3215,7 +3236,7 @@ Object.assign(handlers, deckMockHandlers(handlers));
 // the Discord features: the relay, Discord and the Discord app, faked (./mockCommunity.ts, `?discord=` flags)
 Object.assign(handlers, communityMockHandlers({ emit: mockEmit, gameRunning: () => Object.keys(running).some((g) => !!live(g)) }));
 Object.assign(handlers, nexusMockHandlers(handlers, mockEmit, startTask, quickAdd));
-Object.assign(handlers, updatesMockHandlers(handlers, mockEmit));
+Object.assign(handlers, updatesMockHandlers(handlers, mockEmit, { startTask, importPaths }));
 Object.assign(handlers, vendorMockHandlers(startTask, (id) => gameOf(id).kind));
 // the tray icon and desktop notifications (./mockTray.ts, `?tray=` and `?notify=` flags)
 Object.assign(handlers, trayMockHandlers(() => settings));
@@ -3687,6 +3708,7 @@ if (typeof window !== "undefined") (window as unknown as { __kilnMock?: unknown 
   openedPaths: () => [...openedPaths],
   openedFiles: () => [...openedFiles],
   settingsRemoved: () => [...settingsRemoved],
+  worldResets: () => [...worldResets],
   configsCleared: () => [...configsCleared],
   /** One more config file in a target's folder (tests: a long Configs list); `mod`: the mod its snapshot names. */
   addConfig: (target: ConfigTarget, file: string, mod: string | null) => {
