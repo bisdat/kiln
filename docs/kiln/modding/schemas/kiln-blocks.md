@@ -708,7 +708,7 @@ Damage per kind. On a spell the first one is its main hit: the tooltip's number,
 | `pierce` | number |  | min 0 |
 | `poison` | number |  | min 0 |
 | `shroud` | number |  | min 0 |
-| `stone` | integer |  | min 0 |
+| `stone` | integer |  | Damage to terrain, rocks and structures only: no health from creatures or players (deal blunt for an earth spell that hurts them). min 0 |
 | `wood` | integer |  | min 0 |
 
 ## delivery

@@ -164,6 +164,8 @@ internal static partial class KilnApis
         "M:Kiln.Bases.TryGet(Kiln.BaseId,Kiln.BaseInfo@)", // Bases.TryGet(BaseId, out BaseInfo?): via Bases.Get(BaseId)
         "M:Kiln.Bases.WaterSources(Kiln.BaseId)", // Bases.WaterSources(BaseId): via StationsCore.List(BaseId, bool, string)
         "M:Kiln.Bases.get_All", // Bases.All.get: via StationsCore.CheckRead(string)
+        "M:Kiln.Blink.Check(Kiln.EntityId,Kiln.WorldPosition,Kiln.BlinkOptions)", // Blink.Check(EntityId, WorldPosition, BlinkOptions?): Services.RequireTickThread
+        "M:Kiln.Blink.To(Kiln.EntityId,Kiln.WorldPosition,Kiln.BlinkOptions)", // Blink.To(EntityId, WorldPosition, BlinkOptions?): via Blink.Check(EntityId, WorldPosition, BlinkOptions?)
         "M:Kiln.Blocks.Apply(Kiln.BlockPlan)", // Blocks.Apply(BlockPlan): Services.RequireTickThread
         "M:Kiln.Blocks.Define(System.String,Kiln.BuildingMaterialPoolBlock,Kiln.DefinitionRegistrationOptions)", // Blocks.Define(string, BuildingMaterialPoolBlock, DefinitionRegistrationOptions): Game.AssertTickThread
         "M:Kiln.Blocks.Define(System.String,Kiln.VfxBlock,Kiln.DefinitionRegistrationOptions)", // Blocks.Define(string, VfxBlock, DefinitionRegistrationOptions): Services.RequireTickThread
@@ -816,6 +818,7 @@ internal static partial class KilnApis
         "M:Kiln.Queries.EntitiesInSphere(Kiln.WorldPosition,System.Double,Kiln.EntityId,System.Int32)", // Queries.EntitiesInSphere(WorldPosition, double, EntityId, int): via Queries.Overlap(QueriesNative.EntityRequest, WorldPosition, int, string)
         "M:Kiln.Queries.FindPath(Kiln.QueryPathRequest,System.Threading.CancellationToken)", // Queries.FindPath(QueryPathRequest, CancellationToken): via Queries.Submit(QueryPathRequest, string, string)
         "M:Kiln.Queries.GroundBelow(Kiln.WorldPosition,System.Double,System.Byte)", // Queries.GroundBelow(WorldPosition, double, byte): via Queries.Ray(WorldPosition, WorldPosition, byte, string, string)
+        "M:Kiln.Queries.LineOfSightBetween(Kiln.WorldPosition,Kiln.WorldPosition,Kiln.LineOfSight,System.Byte)", // Queries.LineOfSightBetween(WorldPosition, WorldPosition, LineOfSight, byte): Services.RequireTickThread
         "M:Kiln.Queries.RaycastVoxels(Kiln.WorldPosition,Kiln.WorldPosition,System.Byte)", // Queries.RaycastVoxels(WorldPosition, WorldPosition, byte): via Queries.Ray(WorldPosition, WorldPosition, byte, string, string)
         "M:Kiln.Queries.RequestPath(Kiln.QueryPathRequest)", // Queries.RequestPath(QueryPathRequest): via Queries.Submit(QueryPathRequest, string, string)
         "M:Kiln.Queries.VoxelLineOfSight(Kiln.EntityId,Kiln.EntityId,Kiln.VoxelSightOptions)", // Queries.VoxelLineOfSight(EntityId, EntityId, VoxelSightOptions?): Services.RequireTickThread

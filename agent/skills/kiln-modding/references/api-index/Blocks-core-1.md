@@ -253,7 +253,7 @@ enum: None, Kiln, Mod
 - `Pierce { get; init; } -> float` — Piercing damage.
 - `Poison { get; init; } -> float` — Poison damage.
 - `Shroud { get; init; } -> float` — Shroud damage.
-- `Stone { get; init; } -> int` — Damage to stone, the game's own `stoneDamage` in the hit's damage distribution.
+- `Stone { get; init; } -> int` — Damage to stone, the game's own `stoneDamage` in the hit's damage distribution: it hurts terrain, rocks and...
 - `Total { get; } -> float` — The kinds that hurt, added up.
 - `Wood { get; init; } -> int` — Damage to wood, the game's own `woodDamage` in the hit's damage distribution.
 
@@ -261,6 +261,7 @@ enum: None, Kiln, Mod
 - `Along { get; init; } -> bool` — True: along the line from the caster's chest to the place, a blast every `DigBlock.Radius` metres (at most 16), a...
 - `Keep { get; init; } -> bool` — True (the default): the crater stays after a restart outside a base, as a player's digging does.
 - `Radius { get; init; } -> float` — Metres, 0.25 to 8.
+- `Sight { get; init; } -> LineOfSight?` — Null (the default, JSON `"off"`): no check.
 - `Strength { get; init; } -> DigStrength` — How hard it digs.
 
 ## DigStrength `upcoming` — How hard a `DigBlock` digs: the game's own blasts (`TerrainStrength`'s presets).
@@ -282,6 +283,7 @@ enum: Meteor, Soft, Tnt, TntT3, TntT4, Mine, Barrel
 - `Knockback { get; init; } -> Knockback` — How far the hit pushes the target.
 - `Leech { get; init; } -> LeechBlock?` `upcoming` — The caster gets back shares of the damage the hit that triggered this effect actually dealt (after armour, what the...
 - `On { get; init; } -> EffectOn` — Who it is for: what the trigger gives it (what was hit, who has the status), or the caster, whoever wields the...
+- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — Effects that run when this effect could not happen (since 0.2.0-dev.32.37): its `EffectBlock.Teleport` was refused...
 - `Removes { get; init; } -> IReadOnlyList<StatusRef>?` — Statuses taken off the target: blocks of a mod, or `GameBuffs` constants.
 - `Restores { get; init; } -> RestoreBlock?` — Mana, stamina and health given to the target.
 - `Run { get; init; } -> NativeRef?` `0.2.4` — A mod's `[ImpactNative]` method, called first, in the effect's own program, the moment the effect happens...
@@ -291,6 +293,18 @@ enum: Meteor, Soft, Tnt, TntT3, TntT4, Mine, Barrel
 - `Teleport { get; init; } -> TeleportBlock?` `upcoming` — The target (with `EffectBlock.On` = caster, the caster) is moved: to the caster's aim, or to the effect's place, by...
 - `Then { get; init; } -> IReadOnlyList<EffectRef>?` — More effects, run after this one on the same target.
 - `Vfx { get; init; } -> VfxRef?` — A VFX at the target or the place.
+
+## EffectFailedEvent `upcoming` — An effect of a mod's blocks did not happen (since 0.2.0-dev.32.37): a `TeleportBlock` or a sighted `DigBlock` was refused, or an effect at the caster's aim that has...
+- `Blink { get; } -> BlinkResult?` — A teleport's checks and the game's teleport (`BlinkResult`); null for the rest.
+- `Block { get; } -> string` — The block the effect is in, as "kind name" (`"spell blink"`).
+- `Caster { get; } -> EntityId` — Who cast it (the effect's caster); `EntityId.None` when the server did not learn it.
+- `Failure { get; } -> EffectFailure` — Why it did not happen.
+- `Mod { get; } -> string` — The mod whose block it is.
+- `Reason { get; } -> string` — Why, in words.
+- `Target { get; } -> EntityId` — What it was for: the teleported target, or for a dig and an aim with no target, the caster.
+
+## EffectFailure `upcoming` — Why an effect did not happen (`EffectFailedEvent`, `EffectBlock.OnFail`).
+enum: NoAim, Blocked, NoGround, OutOfBounds, NotKnown, NotMoved
 
 ## EffectOn — Who an `EffectBlock` is for.
 enum: Target, Caster

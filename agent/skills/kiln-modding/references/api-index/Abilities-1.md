@@ -427,7 +427,8 @@ enum: Carrier, Exact
 - `AllowLargeRadius { get; init; } -> bool` — Lets `ExplosionSpec.Radius` (and the crater's) go up to `Explosions.LargeRadiusLimit`.
 - `Damage { get; init; } -> DamageSetup` — The damage of each hit (`ExplosionSpec.DefaultDamage` by default), in points, not factors: with no item behind the...
 - `Debuff { get; init; } -> Guid?` — A buff each landed hit also applies (a buff GUID, as `Abilities.ApplyBuff` takes), or null.
-- `DebuffDuration { get; init; } -> TimeSpan` — How long `ExplosionSpec.Debuff` lasts; zero = the game's 12 seconds.
+- `DebuffDuration { get; init; } -> TimeSpan` — How long `ExplosionSpec.Debuff` (or `ExplosionSpec.DebuffId`) lasts; zero = the game's 12 seconds.
+- `DebuffId { get; init; } -> BuffId?` — `ExplosionSpec.Debuff` named by the game's buff id rather than a GUID (since 0.2.0-dev.32.37)...
 - `static readonly DefaultDamage -> DamageSetup` — The damage a blast deals when the spec gives none: 150 explosion and 40 fire, about a first-tier bomb's hit.
 - `ExactRadius { get; init; } -> bool` — Hit exactly within `ExplosionSpec.Radius` with Kiln's program instead of the game's explosion closest in size...
 - `HitsOwner { get; init; } -> bool` — The owner is hit too.
