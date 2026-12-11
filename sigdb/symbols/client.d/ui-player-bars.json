@@ -1,0 +1,141 @@
+{
+  "format": 1,
+  "side": "client",
+  "comment": "kiln.ui.playerbars v1 (GitHub issue #259): the local player's own HUD bars (health, mana, stamina and the focus/special-ability bar). Every one is drawn by the game's resource bar widget ResourceBar(outRect, bar, style): health, mana and stamina from the HUD status pass (ui/HudStatus, 'vitalBars'), the focus bar from its own pass ('specialAbilityBarLayouter'). Each call passes a bar style from the UI bundle (UiApp's +ui/pb.bundle) at a fixed offset per bar, and returns the bar's laid-out root rectangle (x, y, width, height in canvas units, 'resourceBarRoot'). The widget draws tick marks across the bar every (bar width x tick fraction) when the bar's float at +ui/pb.bar_tick is above 0; the HUD rewrites the mana bar's fraction every frame (the selected spell's mana cost / mana max) and leaves health, stamina and focus at 0 (no ticks). The bar's current/max u32 pair sits at +ui/pb.bar_values (ResourceBarUpdate copies it from the play data). Re-measured on clients 26430625, 27054636, 27063612, 27093864 and 27234833 (static analysis; not seen in a running game). docs/re/game-ui.md 'The player's resource bars'.",
+  "symbols": {
+    "ui/ResourceBar": {
+      "comment": "ResourceBar(Rect* out, Bar* bar, const BarStyle* style): the game's resource bar widget; returns out (the bar root's x, y, w, h in canvas units). Entry hook (before: bar, style and out; after: the rectangle).",
+      "find": [
+        {
+          "pattern": "48 8B C4 4C 89 40 18 48 89 48 08 55 57 41 56 41 57 48 8D A8 ?? ?? ?? ?? 48 81 EC ?? ?? ?? ?? 0F 29 70 A8 48 8B FA 0F 29 78 98 4C 8B F9"
+        }
+      ]
+    },
+    "@ui/PbHudCalls": {
+      "comment": "The HUD status pass's three ResourceBar calls in a row: health (always), mana (unless the HUD hides it), stamina (unless the HUD hides it), each `lea r8, [rsi + style]` with rsi the UI bundle. Which bar is which: the bars these calls draw are filled from the play data's health, mana and stamina pairs (native/services/ui/tests/ui_playerbars_sigdb_test.py checks the order on every build).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/HudStatus",
+            "size": 4096
+          },
+          "pattern": "4C 8D 86 {ui/pb.style_health:d32} 48 8D 57 ?? 48 8D 4C 24 ?? E8 {ui/ResourceBar:rel32} 0F 10 00 0F B6 45 ?? 3C 04 0F 84 ?? ?? ?? ?? 48 03 C0 0F 11 44 C5 ?? FE 45 ?? 45 38 27 75 ?? 4C 8D 86 {ui/pb.style_mana:d32} 48 8D 97 ?? ?? ?? ?? 48 8D 4C 24 ?? E8 ?? ?? ?? ?? 0F 10 00 0F B6 45 ?? 3C 04 0F 84 ?? ?? ?? ?? 48 03 C0 0F 11 44 C5 ?? FE 45 ?? 45 38 26 75 ?? 4C 8D 86 {ui/pb.style_stamina:d32} 48 8D 97 ?? ?? ?? ?? 48 8D 4C 24 ?? E8"
+        }
+      ]
+    },
+    "@ui/PbFocusCall": {
+      "comment": "The focus bar pass ('specialAbilityBarLayouter') draws the focus bar: mov rax, [UiApp]; mov r8, [rax + bundle]; add r8, style; call ResourceBar.",
+      "find": [
+        {
+          "pattern": "48 8B 05 ?? ?? ?? ?? 48 8D 4D ?? 48 8B D7 4C 8B 80 {ui/pb.bundle:d32} 49 81 C0 {ui/pb.style_focus:d32} E8 {ui/ResourceBar:rel32}"
+        }
+      ]
+    },
+    "@ui/PbFocusUpdate": {
+      "comment": "The focus bar pass fills its bar from the play data's focus pair through ResourceBarUpdate(bar, values, 0, 0).",
+      "find": [
+        {
+          "pattern": "45 33 C9 45 33 C0 F2 0F 11 45 ?? 48 8B CF 89 45 ?? E8 {ui/ResourceBarUpdate:rel32}"
+        }
+      ]
+    },
+    "@ui/PbTick": {
+      "comment": "ResourceBar reads the bar's tick fraction (movss xmm4, [rdi + tick]) right after taking its root rectangle; ticks are drawn every (root width x fraction) when it is above 0.",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ResourceBar",
+            "size": 512
+          },
+          "pattern": "E8 ?? ?? ?? ?? F3 0F 10 67 {ui/pb.bar_tick:d8} 41 0F 28 D8 0F 2F E6 0F 10 08"
+        }
+      ]
+    },
+    "@ui/PbBarValues": {
+      "comment": "ResourceBarUpdate copies the {current, max, extra} u32 triple into the bar at +values (movsd [rcx + values], xmm0; mov [rcx + values + 8], eax).",
+      "find": [
+        {
+          "scope": {
+            "symbol": "ui/ResourceBarUpdate",
+            "size": 128
+          },
+          "pattern": "F2 0F 10 02 8B 42 08 48 89 AC 24 ?? ?? ?? ?? 8B 6A 04 F2 0F 11 41 {ui/pb.bar_values:d8} 89 41 ??"
+        }
+      ]
+    },
+    "@ui/PbHudFocusFull": {
+      "comment": "The HUD's own 'focus full' cue: a UI-side watcher compares the play data's focus pair (current == max), and on the rising edge posts UI event special_full through HudEventPost(type, 0). Only the focus bar pass consumes that UI event (it plays the bundle's specialAbilityFull sound once). Captures the post function and the event's type byte.",
+      "find": [
+        {
+          "pattern": "39 87 ?? ?? ?? ?? 0F 94 C2 38 93 ?? ?? ?? ?? 88 93 ?? ?? ?? ?? 0F 95 C0 22 C2 40 38 B3 ?? ?? ?? ?? 0F B6 C0 0F 44 C8 40 88 B3 ?? ?? ?? ?? 84 C9 74 ?? 48 8B 0D ?? ?? ?? ?? 48 8D 55 ?? E8 ?? ?? ?? ?? 33 D2 48 8B 08 48 89 8B ?? ?? ?? ?? B1 {ui/hud.special_full:d8} E8 {ui/HudEventPost:rel32}"
+        }
+      ]
+    }
+  },
+  "constants": {
+    "ui/pb.style_health": {
+      "min_votes": 1
+    },
+    "ui/pb.style_mana": {
+      "min_votes": 1
+    },
+    "ui/pb.style_stamina": {
+      "min_votes": 1
+    },
+    "ui/pb.style_focus": {
+      "min_votes": 1
+    },
+    "ui/pb.bundle": {
+      "min_votes": 1
+    },
+    "ui/pb.bar_tick": {
+      "min_votes": 1
+    },
+    "ui/pb.bar_values": {
+      "min_votes": 1
+    },
+    "ui/hud.special_full": {
+      "min_votes": 1
+    }
+  },
+  "features": {
+    "ui.player_bars": {
+      "symbols": [
+        "ui/ResourceBar",
+        "ui/ResourceBarUpdate",
+        "ui/HudStatus",
+        "ui/GameUiFrame",
+        "ui/UiApp",
+        "@ui/PbHudCalls",
+        "@ui/PbFocusCall",
+        "@ui/PbFocusUpdate",
+        "@ui/PbTick",
+        "@ui/PbBarValues"
+      ],
+      "constants": [
+        "ui/pb.style_health",
+        "ui/pb.style_mana",
+        "ui/pb.style_stamina",
+        "ui/pb.style_focus",
+        "ui/pb.bundle",
+        "ui/pb.bar_tick",
+        "ui/pb.bar_values",
+        "ui/sys.frame_arg",
+        "ui/sys.viewport",
+        "ui/sys.px_per_unit",
+        "ui/sys.canvas_w",
+        "ui/sys.canvas_h"
+      ]
+    },
+    "ui.focus_full_cue": {
+      "symbols": [
+        "ui/HudEventPost",
+        "@ui/PbHudFocusFull",
+        "ui/GameUiFrame"
+      ],
+      "constants": [
+        "ui/hud.special_full"
+      ]
+    }
+  }
+}

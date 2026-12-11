@@ -149,7 +149,7 @@ internal sealed unsafe class UiEnemyBarsFake : IKitFake
         if (hidden != 0 && FakeTables.Off(Ui.EnemyBars.Capability))
             return FakeTables.Unavailable;
         if (owner != 0 && harness.EnemyBarsOwnerRevoked(owner))
-            return EnemyBarsNative.Revoked;
+            return FakeTables.Revoked;
         lock (st.Gate)
         {
             PruneRevokedLocked(harness, st);
@@ -183,7 +183,7 @@ internal sealed unsafe class UiEnemyBarsFake : IKitFake
         if (!TryState(out var harness, out var st) || FakeTables.Off(Ui.EnemyBars.Capability))
             return FakeTables.Unavailable;
         if (owner != 0 && harness.EnemyBarsOwnerRevoked(owner))
-            return EnemyBarsNative.Revoked;
+            return FakeTables.Revoked;
         lock (st.Gate)
         {
             PruneRevokedLocked(harness, st);
@@ -202,7 +202,7 @@ internal sealed unsafe class UiEnemyBarsFake : IKitFake
         if (!TryState(out var harness, out var st))
             return FakeTables.Unavailable;
         if (owner != 0 && harness.EnemyBarsOwnerRevoked(owner))
-            return EnemyBarsNative.Revoked;
+            return FakeTables.Revoked;
         lock (st.Gate)
         {
             PruneRevokedLocked(harness, st);
@@ -225,7 +225,7 @@ internal sealed unsafe class UiEnemyBarsFake : IKitFake
         if (!TryState(out var harness, out var st))
             return FakeTables.Unavailable;
         if (owner != 0 && harness.EnemyBarsOwnerRevoked(owner))
-            return EnemyBarsNative.Revoked;
+            return FakeTables.Revoked;
         lock (st.Gate)
         {
             PruneRevokedLocked(harness, st);

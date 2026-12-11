@@ -1261,3 +1261,23 @@ notes, `dev32/out/rea-explosions/REPORT.md`) and this lane's own disassembly of 
   `Flatten`, `FlattenHorizontal` and `OvergrowthAdd` run through `Base_Terraform_Explosion` (no root, no `rangeFlatten`)
   at the surface over a crater and 1 m under untouched open ground, whose cells stayed as they were; `DecayAdd` there
   answered 1 (paint: not in the cells' fill or material). `Terrain.Damage`'s `Reason` reports it.
+
+## 17. The special ability full notification (0.2.0-dev.32.37, kiln#259) **[dis]**
+
+Static analysis of clients 26430625, 27054636, 27063612, 27093864, 27234833 and servers 26430253, 27054986, 27094742,
+27235125; nothing run. Feature `abilities.special_full` (`sigdb/symbols/server.d/abilities-special-full.json`), service
+`kiln.special_ability` (`docs/kiln/services/special-ability.md`).
+
+- **The program.** `special_ability_update` (descriptor flags 0: the server world and a client's prediction storage; tpl
+  `SpecialAbilityChargeFx`, write `SpecialAbility`, events in `HitEvent`, out `NotifyEvent`) has its update at client
+  `0x23fb10` (26430625: `0x23d550`), server `0x5b220`. Per entity: when `0x2392c0` says no special ability is equipped the update resets focus
+  to 0; at or above max it skips; otherwise it adds the step's gains (records whose target is the iterated entity,
+  `world.currentEntityId`), keeping the start value at `[rsp+0x38]`, the max at `[rsp+0x34]`, the running value in edi.
+- **The test.** `mov eax, [rsp+0x34]; cmp [rsp+0x38], eax; jge skip; cmp edi, eax; jl skip` (`0x23ff00`), then
+  `EmitEvent(JobEventBuffer(job), 0xebbf6cfe /* NotifyEvent */, 0xe0, JobProgramId(job))` filled from the template
+  `SpecialAbilityChargeFx` (notifier GUID -> typeGuid, fxAttachmentOffset -> offset, fxSlot -> slot, attach) with
+  sourceEntityId = the entity. `handle_notifier_events` (a client program) plays the notifier's VFX and sound. edi is
+  dead after the test on both outcomes; r12 is the ProgramContext there (reloaded from its home slot after the loop).
+- **Not the HUD.** The HUD's focus-full sound comes from a UI-side watcher on the play data (`docs/re/game-ui.md`, "The
+  player's resource bars"), not from this event. NotifyEvents are not known to cross the network, so the server's copy
+  is not seen by anyone; the prediction storage's is the one a player sees.

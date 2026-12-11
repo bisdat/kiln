@@ -1003,6 +1003,11 @@ bool enemybars_init() {
     KilnHandle h = 0;
     return kiln::tick::subscribe_world(0, &kiln::uivalues::enemybars_world_event, nullptr, &h) == KILN_OK;
 }
+bool playerbars_init() {
+    if (!inventory_init()) return false;
+    KilnHandle h = 0;
+    return kiln::tick::subscribe_world(0, &kiln::uivalues::playerbars_world_event, nullptr, &h) == KILN_OK;
+}
 }  // namespace
 KILN_SERVICE_ON(ui_inventory, KILN_UI_INVENTORY_SERVICE, KILN_UI_INVENTORY_VERSION, kiln::uivalues::inventory_table(),
                 &inventory_init, ::kiln::svc::kClientSide);
@@ -1055,3 +1060,7 @@ KILN_SERVICE_ON(ui_damagenumbers, KILN_UI_DAMAGENUMBERS_SERVICE, KILN_UI_DAMAGEN
 // Client enemy overhead health bars & level badges (kiln#243): global/per-enemy hide and live anchor reads.
 KILN_SERVICE_ON(ui_enemybars, KILN_UI_ENEMYBARS_SERVICE, KILN_UI_ENEMYBARS_VERSION,
                 kiln::uivalues::enemybars_table(), &enemybars_init, ::kiln::svc::kClientSide);
+
+// The local player's HUD bars (kiln#259): anchors, per-bar tick spacing and the HUD's focus-full cue.
+KILN_SERVICE_ON(ui_playerbars, KILN_UI_PLAYERBARS_SERVICE, KILN_UI_PLAYERBARS_VERSION,
+                kiln::uivalues::playerbars_table(), &playerbars_init, ::kiln::svc::kClientSide);

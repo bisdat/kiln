@@ -31,6 +31,7 @@
 #include "character_name.h"
 #include "log_tracker.h"
 #include "jump.h"
+#include "special_full.h"
 #include "playerstate.h"
 #include "progression.h"
 #include "gate_players_live.h"
@@ -1081,5 +1082,6 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     kiln::progression::main(api, owner);  // kiln.progression (docs/kiln/services/progression.md)
     kiln::playerstate::main(api, owner);  // kiln.playerstate (docs/kiln/services/player-state.md)
     kiln::jump::main(api, owner);  // kiln.jump: the synchronous candidate choice (server and prediction)
+    kiln::special::main(api, owner);  // kiln.special_ability: the game's focus-full notification (kiln#259)
     return api->register_service(owner, KilnStr{KILN_PLAYERS_SERVICE, sizeof(KILN_PLAYERS_SERVICE) - 1}, &kTable);
 }

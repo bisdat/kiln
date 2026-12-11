@@ -21,6 +21,35 @@ public sealed unsafe class EnemyBarsTests
         Assert.Equal(72, sizeof(EnemyBarsNative.Table));
     }
 
+    // kiln.ui.enemybars returns KilnResult codes (positive); EnemyBars once compared with -3 and -5, so "mod is unloading"
+    // never fired and a revoked owner read as "unavailable".
+    [Fact]
+    public void ResultCodesAreTheCoresKilnResult()
+    {
+        var codes = KilnResultCodes();
+        Assert.Equal(0, EnemyBarsNative.Ok);
+        Assert.Equal(codes["KILN_ERR_INVALID_ARGUMENT"], EnemyBarsNative.InvalidArgument);
+        Assert.Equal(codes["KILN_ERR_NOT_FOUND"], EnemyBarsNative.NotFound);
+        Assert.Equal(codes["KILN_ERR_UNAVAILABLE"], EnemyBarsNative.Unavailable);
+        Assert.Equal(codes["KILN_ERR_REVOKED"], EnemyBarsNative.Revoked);
+        Assert.Equal(codes["KILN_ERR_UNAVAILABLE"], PlayerBarsNative.Unavailable);
+        Assert.Equal(codes["KILN_ERR_REVOKED"], PlayerBarsNative.Revoked);
+    }
+
+    internal static Dictionary<string, int> KilnResultCodes([System.Runtime.CompilerServices.CallerFilePath] string source = "")
+    {
+        var d = Path.GetDirectoryName(source);
+        while (d is not null && !File.Exists(Path.Combine(d, "VERSION"))) d = Path.GetDirectoryName(d);
+        Assert.NotNull(d);
+        var header = File.ReadAllText(Path.Combine(d!, "native", "core", "abi", "kiln_api.h"));
+        var codes = new Dictionary<string, int>();
+        foreach (System.Text.RegularExpressions.Match m in
+                 System.Text.RegularExpressions.Regex.Matches(header, @"\b(KILN_(?:OK|ERR_[A-Z_]+))\s*=\s*(\d+)\s*,"))
+            codes.TryAdd(m.Groups[1].Value, int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal(0, codes["KILN_OK"]);
+        return codes;
+    }
+
     [Fact]
     public void WriteUtf8TruncatesSafelyWithoutSplittingCodepoints()
     {

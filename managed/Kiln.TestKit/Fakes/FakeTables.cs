@@ -14,7 +14,7 @@ namespace Kiln.TestKit;
 internal static class FakeTables
 {
     // KilnResult (native/core/abi/kiln_api.h)
-    public const int Ok = 0, InvalidArgument = 1, NotFound = 2, Unavailable = 3, WrongThread = 4, BufferTooSmall = 5, Internal = 7;
+    public const int Ok = 0, InvalidArgument = 1, NotFound = 2, Unavailable = 3, WrongThread = 4, BufferTooSmall = 5, Revoked = 6, Internal = 7;
 
     public const string PlayersService = "kiln.players";
     public const string SavesService = "kiln.saves";

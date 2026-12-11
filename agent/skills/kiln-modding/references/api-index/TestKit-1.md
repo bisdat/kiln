@@ -211,6 +211,24 @@ enum: Apply, Update, End
 - `Scale { get; init; } -> float` — Widget scale multiplier.
 - `ScreenPosition { get; init; } -> Vector2` — Screen position in swapchain pixels.
 
+## TestKit.FakeFocusFull `upcoming` — One notification the scripted game sent in `HarnessSpecialAbility.Step`.
+- `FakeFocusFull(EntityId Entity, TestKit.FakeFocusWorld World, bool Fired, int Value)`
+- `Entity { get; init; } -> EntityId` — The entity.
+- `Fired { get; init; } -> bool` — True when a fire request made the test pass.
+- `Value { get; init; } -> int` — The game's value (unchanged by a fire).
+- `World { get; init; } -> TestKit.FakeFocusWorld` — Where.
+
+## TestKit.FakeFocusStep `upcoming` — One run of the game's focus test in `HarnessSpecialAbility.Step`.
+- `FakeFocusStep(EntityId Entity, TestKit.FakeFocusWorld World, int Previous, int Value, int Max)`
+- `Entity { get; init; } -> EntityId` — The entity.
+- `Max { get; init; } -> int` — The max.
+- `Previous { get; init; } -> int` — Focus at the start of the step.
+- `Value { get; init; } -> int` — Focus after the step's gains.
+- `World { get; init; } -> TestKit.FakeFocusWorld` — Where the update runs.
+
+## TestKit.FakeFocusWorld `upcoming` — The world a scripted focus update runs in (`FakeFocusStep`).
+enum: Server, Prediction
+
 ## TestKit.FakeGameNativeCall `0.2.4` — The call a game native answers in the fake (valid only while its handler runs).
 - `ArgCount { get; } -> int` — The values the ECALL pops.
 - `Bytes(int index) -> Span<byte>` — Argument `index`'s variable (empty for a literal or one not connected).
@@ -387,6 +405,15 @@ enum: GameFirst, ModsFirst, Off
 - `Slot { get; } -> int` — The game's player slot (0..15), the lowest one free at the join.
 - `SteamId { get; } -> ulong` — SteamID64 (the one given to `HarnessPlayers.Join`, or a made-up one).
 - `UserGroupId { get; } -> uint` — The game's raw user-group id (0: unknown).
+
+## TestKit.FakePlayerBar `upcoming` — One bar the scripted HUD draws in `HarnessUiPlayerBars.Frame`.
+- `Bar { get; init; } -> PlayerBar` — Which bar.
+- `CanvasPosition { get; init; } -> Vector2` — The bar's top-left corner in canvas units.
+- `CanvasSize { get; init; } -> Vector2` — The bar's size in canvas units.
+- `GameTickSpacing { get; init; } -> float` — The game's own tick spacing in value units (the mana bar's spell cost; 0 = none).
+- `Max { get; init; } -> int` — The max drawn.
+- `PixelsPerUnit { get; init; } -> float` — Window pixels per canvas unit (the frame's scale); the viewport origin is (0, 0).
+- `Value { get; init; } -> int` — The value drawn.
 
 ## TestKit.FakeProgramLists `0.2.4` — A fake program's descriptor lists: the game's component names (`"Fuel"`), singletons with their namespace.
 - `AnyOf { get; init; } -> IReadOnlyList<string>` — any_of.
@@ -566,20 +593,3 @@ enum: Entity, Item, Destroy, Cleanup
 - `Owner { get; init; } -> ulong` — Native owner id of the caller.
 - `Slot { get; init; } -> VisualSlot?` — Target visual slot, or null for entity-wide or owner-wide clears.
 - `Step { get; init; } -> ulong` — Harness step when the call was made.
-
-## TestKit.FakeVisualsCallKind `0.2.51` — Which native `kiln.visuals` call was recorded by `HarnessVisuals`.
-enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
-
-## TestKit.FakeVitals `0.2.17` — The local player's health, stamina and mana and their maxima, as the game has them.
-- `FakeVitals()`
-- `FakeVitals(uint Health, uint HealthMax, uint Stamina = 0, uint StaminaMax = 0, uint Mana = 0, uint ManaMax = 0)`
-- `Deconstruct(out uint Health, out uint HealthMax, out uint Stamina, out uint StaminaMax, out uint Mana, out uint ManaMax) -> void`
-- `Equals(TestKit.FakeVitals other) -> bool`
-- `Health { get; init; } -> uint` — Current health.
-- `HealthMax { get; init; } -> uint` — Maximum health.
-- `Mana { get; init; } -> uint` — Current mana.
-- `ManaMax { get; init; } -> uint` — Maximum mana.
-- `static operator !=(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
-- `static operator ==(TestKit.FakeVitals left, TestKit.FakeVitals right) -> bool`
-- `Stamina { get; init; } -> uint` — Current stamina.
-- `StaminaMax { get; init; } -> uint` — Maximum stamina.

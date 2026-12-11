@@ -95,11 +95,11 @@
         },
         {
           "name": "abilities.buff_list",
-          "members": 4
+          "members": 8
         },
         {
           "name": "abilities.buffs",
-          "members": 5
+          "members": 8
         },
         {
           "name": "abilities.natives.attach",
@@ -112,6 +112,10 @@
         {
           "name": "abilities.sequences",
           "members": 3
+        },
+        {
+          "name": "abilities.special_full",
+          "members": 2
         },
         {
           "name": "gems.craft",
@@ -747,6 +751,14 @@
         "docs/kiln/services/creatures.md"
       ],
       "capabilities": [
+        {
+          "name": "animals.read",
+          "members": 6
+        },
+        {
+          "name": "animals.write",
+          "members": 5
+        },
         {
           "name": "creatures.arsenals",
           "members": 3
@@ -1718,7 +1730,7 @@
         },
         {
           "name": "kiln.skills",
-          "members": 5
+          "members": 8
         },
         {
           "name": "skills.canvas",
@@ -1945,6 +1957,10 @@
           "members": 1
         },
         {
+          "name": "ui.focus_full_cue",
+          "members": 1
+        },
+        {
           "name": "ui.gemforge.inspect",
           "members": 2
         },
@@ -1955,6 +1971,10 @@
         {
           "name": "ui.item_detail",
           "members": 2
+        },
+        {
+          "name": "ui.player_bars",
+          "members": 1
         },
         {
           "name": "ui.slots.click",
