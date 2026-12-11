@@ -480,6 +480,26 @@ public sealed record EquipBonus(string Key, string Config, uint Row, string Form
     /// <summary>Sprint speed, as a share: 0.05 is 5%.</summary>
     public static readonly EquipBonus SprintSpeed = new("sprint-speed", "0x0a0c87e7", 0xbd98219d, "Percentage", false);
     internal static readonly EquipBonus[] All = [Health, Stamina, Mana, HealthRegen, StaminaRegen, ManaRegen, MeleeDamage, RangedDamage, MagicDamage, CritChance, CritDamage, FrostResist, SprintSpeed];
+
+    /// <summary>The mod attribute this bonus grants (<see cref="Of"/>); <see cref="Guid.Empty"/> for a bonus of the game's
+    /// equipment program (<see cref="Config"/>). Since 0.2.0-dev.32.37.</summary>
+    public Guid Attribute { get; init; }
+
+    /// <summary>A mod's own attribute as a gear bonus (<see cref="Attributes.Define"/>): <c>Bonus = { [EquipBonus.Of(echo)] =
+    /// 0.15 }</c> on armour gives the attribute to whoever wears it, from the moment it is worn until it is taken off (the
+    /// game's equipment program has no slot for a mod's attribute, so Kiln runs a small program for the wearer, as it runs
+    /// a weapon's <c>OnHit</c>). Kiln clients show it as a line in the item's tooltip ("+15% Spell Echo"); a vanilla client
+    /// shows nothing, and the bonus still counts on the server. <paramref name="slot"/> as in <see cref="Stat.Of(ModAttribute, ModAttributeSlot)"/>.
+    /// Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="attribute"/> is null.</exception>
+    public static EquipBonus Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value)
+    {
+        var stat = Stat.Of(attribute, slot);
+        return new EquipBonus(stat.Key, "", 0, attribute.Whole ? "Normal" : "Percentage", stat.Whole) { Attribute = stat.Attribute };
+    }
+
+    /// <summary>The mod attribute of this bonus as a stat; null for a bonus of the game's equipment program.</summary>
+    internal Stat? ModStat => Attribute == Guid.Empty ? null : new Stat(Key, Attribute, Whole);
     /// <summary>The bonus's key, the name JSON gives it.</summary>
     public override string ToString() => Key;
 }

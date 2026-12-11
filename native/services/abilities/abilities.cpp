@@ -75,7 +75,8 @@ static_assert(offsetof(KilnAbilitiesApi, item_use) == 312 && offsetof(KilnAbilit
 static_assert(offsetof(KilnAbilitiesApi, impact_pool) == 328 && offsetof(KilnAbilitiesApi, impact_list) == 336 &&
               offsetof(KilnAbilitiesApi, impact_get) == 344 && offsetof(KilnAbilitiesApi, impact_release) == 352 &&
               offsetof(KilnAbilitiesApi, impact_track) == 360 && offsetof(KilnAbilitiesApi, impact_untrack) == 368 &&
-              offsetof(KilnAbilitiesApi, impact_notes) == 376 && sizeof(KilnAbilitiesApi) == 384 &&
+              offsetof(KilnAbilitiesApi, impact_notes) == 376 && offsetof(KilnAbilitiesApi, impact_self) == 384 &&
+              sizeof(KilnAbilitiesApi) == 392 &&
               sizeof(KilnImpactInstance) == 88 && offsetof(KilnImpactInstance, fate) == 32 &&
               offsetof(KilnImpactInstance, has_template) == 48 && offsetof(KilnImpactInstance, program) == 56 &&
               offsetof(KilnImpactInstance, template_guid) == 72 && sizeof(KilnImpactPool) == 48 && sizeof(KilnImpactTrack) == 32 &&
@@ -2230,6 +2231,14 @@ KilnResult KILN_CALL t_instance_info(uint32_t impact_id, KilnEntity* self, uint3
     return KILN_OK;
 }
 
+// since 0.2.0-dev.32.37: any thread inside the step (kiln.combat.damage on the impact's job thread), as self_of runs for
+// the natives' own calls
+KilnResult KILN_CALL t_impact_self(uint32_t impact_id, KilnEntity* self) {
+    if (!self) return KILN_ERR_INVALID_ARGUMENT;
+    *self = impact_id ? self_of(impact_id) : 0;
+    return *self ? KILN_OK : KILN_ERR_NOT_FOUND;
+}
+
 KilnResult KILN_CALL t_entity_overrides(KilnEntity entity, const KilnConfigOverride* list, uint32_t count,
                                         uint32_t steps) {
     if (!entity || (count && !list) || count > 64) return KILN_ERR_INVALID_ARGUMENT;
@@ -3415,6 +3424,7 @@ const KilnAbilitiesApi kTable = {
     &iw::t_impact_track,
     &iw::t_impact_untrack,
     &iw::t_impact_notes,
+    &t_impact_self,  // since 0.2.0-dev.32.37 (attr-custom), after kiln#116's impact members
 };
 
 // ------------------------------------------------------------------------------------------- boot --------------

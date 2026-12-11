@@ -66,13 +66,17 @@ fi
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined \
     -I"$here/../../../core/abi" "$here/speed_test.cpp" -o "$out/speed-test"
 "$out/speed-test"
+# ... and under TSan (since 0.2.0-dev.32.37: set_rates_n against the bow site's staff and wand reads)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread \
+    -I"$here/../../../core/abi" "$here/speed_test.cpp" -o "$out/speed-test-tsan"
+setarch "$(uname -m)" -R "$out/speed-test-tsan"
 # the melee sampler bound to its sites (since 0.2.0-dev.31.31): hook bodies over fakes, ASan/UBSan, then TSan (threads)
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined \
     -I"$here/../../../core/abi" "$here/sampler_test.cpp" -o "$out/sampler-test"
 "$out/sampler-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread \
     -I"$here/../../../core/abi" "$here/sampler_test.cpp" -o "$out/sampler-test-tsan"
-"$out/sampler-test-tsan"
+setarch "$(uname -m)" -R "$out/sampler-test-tsan"
 # the sampler's per-step cost without sanitizers (-O2), as the release DLL is built
 g++ -std=c++20 -O2 -Wall -Wextra -pthread -I"$here/../../../core/abi" "$here/sampler_test.cpp" -o "$out/sampler-test-o2"
 "$out/sampler-test-o2" | grep -E "^sampler: (one|all)"
@@ -82,12 +86,12 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined \
 "$out/hostility-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread \
     -I"$here/../../../core/abi" "$here/hostility_test.cpp" -o "$out/hostility-test-tsan"
-"$out/hostility-test-tsan"
+setarch "$(uname -m)" -R "$out/hostility-test-tsan"
 # the villager guard (since 0.2.0-dev.31.33): hits on and by villagers with a combat body, the clamp, records, floors; ASan/UBSan, then TSan
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined "$here/guard_test.cpp" -o "$out/guard-test"
 "$out/guard-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/guard_test.cpp" -o "$out/guard-test-tsan"
-"$out/guard-test-tsan"
+setarch "$(uname -m)" -R "$out/guard-test-tsan"
 # Ready with kiln.caps present and kiln.world unavailable must report the reason and return (the status lock held over
 # the report deadlocked it: the timeout fails the run); ASan/UBSan like the other shelter tests
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -D__fastcall= -I"$here/../../npcai/tests/stubs" \
@@ -109,7 +113,7 @@ timeout 10 "$out/shelter-aggro-row-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined "$here/shelter_test.cpp" -o "$out/shelter-test"
 "$out/shelter-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/shelter_test.cpp" -o "$out/shelter-test-tsan"
-"$out/shelter-test-tsan"
+setarch "$(uname -m)" -R "$out/shelter-test-tsan"
 # kiln.combat.damage (0.2.0-dev.32.9, kiln#174): applyDamage's four sites over a fake frame, the record the dispatcher gets,
 # what it may change (eax, the crit byte) and what is never touched; ASan/UBSan
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/damage_test.cpp" -o "$out/damage-test"
@@ -117,6 +121,19 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../
 # EntityDamagedEvent program_id and post-armour type-weight capture across unheld, held, weakspot and Kiln hits
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/damaged_events_test.cpp" -o "$out/damaged-events-test"
 "$out/damaged-events-test"
+# kiln.combat.resources (0.2.0-dev.32.37, Combat.OnCost / Combat.OnRegen): the cost reader's exit and the regeneration
+# ramp's rate site over fake frames (the payer's reads, the check's view matched to a player, the dispatch decisions, a
+# payment taking its check's answer), the kept answers and the player table under concurrent writers; ASan/UBSan, then TSan
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/costregen_test.cpp" -o "$out/costregen-test"
+"$out/costregen-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/costregen_test.cpp" -o "$out/costregen-test-tsan"
+setarch "$(uname -m)" -R "$out/costregen-test-tsan"
+# kiln.combat.release (Combat.OnRelease, 0.2.0-dev.32.37): the shot's count, the event the dispatcher sees, the extra
+# projectiles' yaw and consume over fake memory; ASan/UBSan, then TSan (each worker's shot is its own)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/release_test.cpp" -o "$out/release-test"
+"$out/release-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/release_test.cpp" -o "$out/release-test-tsan"
+setarch "$(uname -m)" -R "$out/release-test-tsan"
 
 # Read-only environment observations: real slice-wrap coordinator and owner-draining subscriptions.
 sed -n '/^void KILN_CALL on_world_event(/,/^}/p' "$here/../combat.cpp" > "$out/environment_world_event.h"

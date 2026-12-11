@@ -562,7 +562,9 @@ void read_routes() {
                          {kTrigger, "Tool", &r.tool, kU16},
                          {kTrigger, "SpecialAbility", &r.special_ability, kU16},
                          {kTrigger, "ExternalAbortAndOverride", &r.external_override, kU16},
-                         {"keen::ranged_weapon::WeaponType", "Bow", &r.bow, kU8}};
+                         {"keen::ranged_weapon::WeaponType", "Bow", &r.bow, kU8},
+                         {"keen::ranged_weapon::WeaponType", "Staff", &r.staff, kU8},
+                         {"keen::ranged_weapon::WeaponType", "Wand", &r.wand, kU8}};
     std::string missing;
     for (const Want& w : want) {
         int64_t v = -1;
@@ -849,21 +851,41 @@ KilnResult KILN_CALL t_set_rates(const float defaults[KILN_ACTION_KINDS], const 
     return rc;
 }
 
+// since 0.2.0-dev.32.37: the kinds past the first three (staffs and wands)
+KilnResult KILN_CALL t_set_rates_n(uint32_t kinds, const float* defaults, const KilnEntity* entities, const float* rates,
+                                   uint32_t count) {
+    if (g_world && g_world->header.size >= offsetof(KilnWorldApi, in_program) + sizeof(void*) && g_world->in_program &&
+        g_world->in_program())
+        return KILN_ERR_WRONG_THREAD;
+    bool any = false;
+    if (!g_rates.set_n(kinds, defaults, entities, rates, count, &any)) return KILN_ERR_INVALID_ARGUMENT;
+    KilnResult rc = KILN_OK;
+    if (any && !g_active.load()) rc = activate();
+    if (g_rates.melee_fast() && g_active.load() && !g_sampler_tried.load()) activate_sampler();
+    return rc;
+}
+
 KilnResult KILN_CALL t_status(KilnActionSpeedStatus* out) {
-    if (!out || out->size < sizeof(KilnActionSpeedStatus)) return KILN_ERR_INVALID_ARGUMENT;
-    std::memset(reinterpret_cast<uint8_t*>(out) + sizeof(uint32_t), 0, sizeof *out - sizeof(uint32_t));
+    // the size before 0.2.0-dev.32.37 (up to detail) is still accepted; the appended fields are filled when it covers them
+    if (!out || out->size < KILN_ACTION_SPEED_STATUS_V1_SIZE) return KILN_ERR_INVALID_ARGUMENT;
+    const size_t size = std::min<size_t>(out->size, sizeof *out);
+    std::memset(reinterpret_cast<uint8_t*>(out) + sizeof(uint32_t), 0, size - sizeof(uint32_t));
     out->parts = g_parts | (g_item_kinds.ready() ? KILN_SPEED_ITEMS : 0u) | (g_classes.ready() ? KILN_SPEED_CLASSES : 0u) |
                  (g_sampler_parts && !g_sampler.off.load() ? KILN_SPEED_SAMPLING : 0u);
     out->active = g_active.load() ? 1 : 0;
     out->scaling = g_rates.scaling() ? 1 : 0;
     out->wraps = g_active.load() ? wrap_bits() : 0;
-    for (int k = 0; k < kKinds; ++k) out->defaults[k] = g_rates.default_rate(k);
+    for (int k = 0; k < KILN_ACTION_KINDS; ++k) out->defaults[k] = g_rates.default_rate(k);
     out->players = g_rates.players();
     out->items = g_item_kinds.size();
     out->sequence_scaled = g_counters.seq.load();
     out->graph_scaled = g_counters.graph.load();
     out->bow_scaled = g_counters.bow.load();
     out->unmarked = g_counters.unmarked.load();
+    if (size >= sizeof *out) {
+        out->kinds = kKinds;
+        out->cast_scaled = g_counters.cast.load();
+    }
     std::lock_guard lock(g_mu);
     const std::string classes = g_classes_why.empty() ? std::string() : "weapon classes: off, " + g_classes_why + "; ";
     std::snprintf(out->detail, sizeof out->detail, "%s%s", g_detail.c_str(), classes.c_str());
@@ -908,7 +930,7 @@ KilnResult KILN_CALL t_set_weapon_classes(const KilnActionWeaponClass* classes, 
 
 const KilnActionSpeedApi kTable = {
     {sizeof(KilnActionSpeedApi), KILN_ACTION_SPEED_VERSION}, &t_set_rates, &t_status, &t_item_kinds, &t_set_item_kinds,
-    &t_set_class_rates, &t_weapon_classes, &t_set_weapon_classes, &t_combo_speed,
+    &t_set_class_rates, &t_weapon_classes, &t_set_weapon_classes, &t_combo_speed, &t_set_rates_n,
 };
 
 bool cst(const char* name, int64_t* out) { return g_api->constant(KilnStr{name, std::strlen(name)}, out) == KILN_OK; }
@@ -1008,7 +1030,7 @@ void boot(const KilnApi* api, KilnOwner owner) {
         g_layout.bow_params = params;
         g_parts |= KILN_SPEED_BOW;
     } else {
-        note("combat.bow_timing is off on this game build: bow draw and fire durations keep the game's timing");
+        note("combat.bow_timing is off on this game build: bow, staff and wand charge and fire durations keep the game's timing");
     }
     boot_sampler();
     LOGI("resolved: sequence clock %s, graph %s, bow timing %s%s", (g_parts & KILN_SPEED_SEQUENCE) ? "yes" : "NO",
@@ -1051,6 +1073,8 @@ void on_ready() {
     g_layout.seq_trigger = trig;
     g_layout.seq_item = item;
     read_routes();
+    // staffs and wands ride the bow site (since 0.2.0-dev.32.37): on where it is and the build names both types
+    if ((g_parts & KILN_SPEED_BOW) && g_layout.routes.staff >= 0 && g_layout.routes.wand >= 0) g_parts |= KILN_SPEED_CAST;
     // the sampler's layouts against the game's reflection, where it is: any difference switches the sampler off
     if (g_sampler_parts) {
         struct Field { const char* type; const char* path; int64_t want; };

@@ -122,6 +122,7 @@ enum: Head, UpperBody, Arms, LowerBody, Feet
 
 ## EquipBonus — A stat a piece of gear adds while it is worn.
 - `EquipBonus(string Key, string Config, uint Row, string Format, bool Whole)`
+- `Attribute { get; init; } -> Guid` `upcoming` — The mod attribute this bonus grants (`EquipBonus.Of`); `Guid.Empty` for a bonus of the game's equipment program...
 - `Config { get; init; } -> string` — The id of the item config the value goes into, as `0x` and eight hex digits.
 - `static readonly CritChance -> EquipBonus` — Critical hit chance, as a share: 0.05 is 5%.
 - `static readonly CritDamage -> EquipBonus` — Critical hit damage, as a share: 0.05 is 5%.
@@ -134,6 +135,7 @@ enum: Head, UpperBody, Arms, LowerBody, Feet
 - `static readonly Mana -> EquipBonus` — Mana, in whole points.
 - `static readonly ManaRegen -> EquipBonus` — Mana regeneration, in whole points.
 - `static readonly MeleeDamage -> EquipBonus` — Melee damage, as a share: 0.05 is 5%.
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> EquipBonus` `upcoming` — A mod's own attribute as a gear bonus (`Attributes.Define`): `Bonus = { [EquipBonus.Of(echo)] = 0.15 }` on armour...
 - `static readonly RangedDamage -> EquipBonus` — Ranged damage, as a share: 0.05 is 5%.
 - `Row { get; init; } -> uint` — The id of the tooltip row that shows the bonus.
 - `static readonly SprintSpeed -> EquipBonus` — Sprint speed, as a share: 0.05 is 5%.

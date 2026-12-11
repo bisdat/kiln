@@ -44,9 +44,9 @@
     }
   },
   "declared": {
-    "symbols": 1165,
-    "constants": 1204,
-    "features": 282
+    "symbols": 1184,
+    "constants": 1226,
+    "features": 285
   },
   "features": {
     "abilities.attributes": true,
@@ -75,6 +75,7 @@
     "combat.actor_states": true,
     "combat.attr_heals": true,
     "combat.bow_timing": true,
+    "combat.cost": true,
     "combat.damage_calc": true,
     "combat.deaths": true,
     "combat.falls": true,
@@ -86,6 +87,8 @@
     "combat.pvp": true,
     "combat.pvp.masks": true,
     "combat.regen": true,
+    "combat.regen_rate": true,
+    "combat.release": true,
     "combat.shelter.buffs": true,
     "content.drops": true,
     "content.items": true,
@@ -413,6 +416,11 @@
     "combat/AttrChangeRecord": "0x18412a",
     "combat/AttrFind": "0x9a3590",
     "combat/ClearPendingHits": "0x99f2f0",
+    "combat/CostPay": "0x41b30",
+    "combat/CostPayFirst": "0x41ceb",
+    "combat/CostPayLast": "0x41d6a",
+    "combat/CostReader": "0x1bdb10",
+    "combat/CostResult": "0x1be0bb",
     "combat/DamageFinal": "0x181c28",
     "combat/DamageHit": "0x181997",
     "combat/DamageQueued": "0x1826c6",
@@ -428,7 +436,18 @@
     "combat/HitConclusion": "0x199000",
     "combat/PendingPush": "0x9ad850",
     "combat/RegenAdd": "0x58611",
+    "combat/RegenBodyHeatProgram": "0x55640",
+    "combat/RegenManaProgram": "0x594d0",
     "combat/RegenProgram": "0x57fa0",
+    "combat/RegenRamp": "0x545d0",
+    "combat/RegenRate": "0x5476e",
+    "combat/RegenRetBodyHeat": "0x55a62",
+    "combat/RegenRetHealth": "0x584e1",
+    "combat/RegenRetMana": "0x59a32",
+    "combat/RegenRetStamina": "0x5c063",
+    "combat/RegenStaminaProgram": "0x5b930",
+    "combat/ReleaseCount": "0x471dc",
+    "combat/ReleaseSpawn": "0x47292",
     "combat/TriggerKnowledgeOnKill": "0x1c0670",
     "combat/pvp.FactionOf": "0x189d10",
     "combat/pvp.FilterFaction": "0x185ed0",
@@ -1196,6 +1215,23 @@
     "combat/attr.flags": "0x6",
     "combat/attr.registry_map": "0x68",
     "combat/attr.storage": "0x4",
+    "combat/cost.config": "0x77",
+    "combat/cost.config_home": "0x20",
+    "combat/cost.ctx": "0x7f",
+    "combat/cost.ctx_mana": "0x10",
+    "combat/cost.ctx_stamina": "0x8",
+    "combat/cost.frame": "0xa0",
+    "combat/cost.id_fuel": "0xc8492400",
+    "combat/cost.id_fuel_charges": "0xe99aaff8",
+    "combat/cost.id_mana": "0xaf236ece",
+    "combat/cost.id_special": "0x2de5f1f5",
+    "combat/cost.id_stamina": "0x727d7f78",
+    "combat/cost.item_id": "0x8",
+    "combat/cost.pushes": "0x28",
+    "combat/cost.rbp": "0xd1",
+    "combat/cost.saved_r12": "0x18",
+    "combat/cost.saved_rdi": "0x10",
+    "combat/cost.value": "0x8",
     "combat/dmg.attack_mod": "0x38",
     "combat/dmg.attack_mod_off": "0xa4",
     "combat/dmg.crit": "0x41",
@@ -1234,6 +1270,11 @@
     "combat/pvp.list_mgr": "0x110",
     "combat/pvp.root_field": "0x4",
     "combat/pvp.var_offset": "0xe",
+    "combat/regen.frame": "0x40",
+    "combat/regen.pushes": "0x18",
+    "combat/release.actor": "0x390",
+    "combat/release.params_consume": "0xe0",
+    "combat/release.params_rot": "0x30",
     "combat/shelter.applied": "0x1",
     "combat/shelter.ctx_data": "0x10",
     "combat/shelter.ctx_iter": "0x30",
@@ -2691,6 +2732,53 @@
         "combat.regen": "static"
       }
     },
+    "combat-costregen": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@combat/CostReader.slots": "static",
+        "combat/CostPay": "static",
+        "combat/CostPayFirst": "static",
+        "combat/CostPayLast": "static",
+        "combat/CostReader": "static",
+        "combat/CostResult": "static",
+        "combat/RegenBodyHeatProgram": "static",
+        "combat/RegenManaProgram": "static",
+        "combat/RegenRamp": "static",
+        "combat/RegenRate": "static",
+        "combat/RegenRetBodyHeat": "static",
+        "combat/RegenRetHealth": "static",
+        "combat/RegenRetMana": "static",
+        "combat/RegenRetStamina": "static",
+        "combat/RegenStaminaProgram": "static"
+      },
+      "constants": {
+        "combat/cost.config": "static",
+        "combat/cost.config_home": "static",
+        "combat/cost.ctx": "static",
+        "combat/cost.ctx_mana": "static",
+        "combat/cost.ctx_stamina": "static",
+        "combat/cost.frame": "static",
+        "combat/cost.id_fuel": "static",
+        "combat/cost.id_fuel_charges": "static",
+        "combat/cost.id_mana": "static",
+        "combat/cost.id_special": "static",
+        "combat/cost.id_stamina": "static",
+        "combat/cost.item_id": "static",
+        "combat/cost.pushes": "static",
+        "combat/cost.rbp": "static",
+        "combat/cost.saved_r12": "static",
+        "combat/cost.saved_rdi": "static",
+        "combat/cost.value": "static",
+        "combat/regen.frame": "static",
+        "combat/regen.pushes": "static"
+      },
+      "features": {
+        "combat.cost": "static",
+        "combat.regen_rate": "static"
+      }
+    },
     "combat-damage": {
       "level": "static",
       "date": "2026-12-09",
@@ -2798,6 +2886,25 @@
       "features": {
         "combat.pvp": "static",
         "combat.pvp.masks": "static"
+      }
+    },
+    "combat-release": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@combat/ReleaseActor": "static",
+        "@combat/ReleaseParams": "static",
+        "combat/ReleaseCount": "static",
+        "combat/ReleaseSpawn": "static"
+      },
+      "constants": {
+        "combat/release.actor": "static",
+        "combat/release.params_consume": "static",
+        "combat/release.params_rot": "static"
+      },
+      "features": {
+        "combat.release": "static"
       }
     },
     "combat-shelter": {

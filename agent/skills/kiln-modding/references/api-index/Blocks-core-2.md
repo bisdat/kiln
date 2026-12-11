@@ -118,7 +118,6 @@
 - `static readonly Endurance -> Stat` — The endurance attribute, in whole points.
 - `static readonly GreatswordDamage -> Stat` `upcoming` — Greatsword damage (WeaponCategoryDamageMod_GreatSword), as a share: 0.1 is 10% more.
 - `static readonly Healing -> Stat` — Healing, as a share: 0.1 is 10% more.
-- `static readonly HealingReceived -> Stat` `upcoming` — Healing received, as a share: 0.25 is a quarter more, -0.5 half, -1 none, on the heals its holder receives (healing...
 - `static readonly HealthRegen -> Stat` — Health regeneration, in whole points.
 - `static readonly HealthRegenDelay -> Stat` `upcoming` — The delay before health regenerates (Health_RechargeTimeout), in whole milliseconds (the player's is 500).
 - `Id { get; } -> AttributeId` `upcoming` — The game's attribute this stat changes (FNV-1a of `Stat.Attribute`): its catalog record, display name and format are...
@@ -139,6 +138,7 @@
 - `static readonly MoveSpeed -> Stat` — Movement speed, as a share: 0.1 is 10% more, -0.5 is half.
 - `static Of(AttributeId attribute) -> Stat` `upcoming` — Any of the game's attributes as a stat, with the kind its value type asks for: `StatKind.Resist` for a...
 - `static Of(AttributeId attribute, StatKind kind) -> Stat` `upcoming` — Any of the game's attributes as a stat of the given kind (a premade of the same attribute and kind when there is one).
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> Stat` `upcoming` — A mod's own attribute as a stat (`Attributes.Define`): a perk, a status, a talent, an affix or a skill node that...
 - `static readonly OneHandedDamage -> Stat` `upcoming` — One-handed melee damage: axes, clubs and swords (WeaponCategoryDamageMod_Single), as a share: 0.1 is 10% more.
 - `static readonly Parry -> Stat` — Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7...
 - `static readonly ParryBase -> Stat` `upcoming` — Parry power's base (ParryProficiency_Base, where a weapon's or shield's own parry power goes: 0.7 on two-handed...
@@ -200,12 +200,10 @@ enum: Points, Share, Resist
 - `Name { get; init; } -> string` — The status's name, as players read it in the buff bar.
 - `OnApply { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever has it when it starts.
 - `OnExpire { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever has it when it ends.
-- `OnHitDealt { get; init; } -> HitsDealtBlock?` `upcoming` — Runs on what whoever has it hits: the next `HitsDealtBlock.Hits` hits they deal (every hit when it says none), of...
 - `OnTick { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever has it every `StatusBlock.TickEvery` seconds.
 - `Refreshes { get; init; } -> bool` — Applied again while it runs: the timer starts over (true), or the new one replaces the old (false).
 - `Screen { get; init; } -> ScreenRef?` — A full-screen effect on the screen of the player who has it, from when it starts until it ends, then by its fade out.
 - `Seconds { get; init; } -> double` — Seconds it lasts unless whoever applies it says otherwise.
-- `Tags { get; init; } -> IReadOnlyList<BuffTag>?` `upcoming` — What kind of status it is (`BuffTag`: `"poison"`, `"frost"`, a mod's own): what `BuffTags.Of` answers for it, and...
 - `TickEvery { get; init; } -> double` — Seconds between runs of `StatusBlock.OnTick`.
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the buff it makes: `Tweak = { { GameFields.Buffs.HideInUi, true } }`.
 - `Vfx { get; init; } -> VfxRef?` — A VFX on whoever has it, for as long as they have it.

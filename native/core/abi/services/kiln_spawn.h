@@ -330,6 +330,13 @@ typedef struct KilnSpawnApi {
     KilnResult(KILN_CALL* spawner_of)(KilnEntity entity, KilnEntity* out_spawner);
     KilnResult(KILN_CALL* owner_info)(KilnEntity entity, KilnSpawnOwnerInfo* out);
     KilnResult(KILN_CALL* set_owner_listener)(KilnOwner owner, KilnSpawnOwnerListenerFn fn, void* user);
+    /* Appended since 0.2.0-dev.32.37 (check header.size): the items a game-spawned entity was made with, from its
+     * keen::ecs::ImpactItemConfig (or the actor spawn that made it, or its nearest recorded ancestor's): `used_item` the
+     * used item (the weapon of a swing, the bow of an arrow, the staff of a spell, a tool, a thrown item, a perk's
+     * carrier) and `ammo_item` its ammunition (the arrow, the spell; 0 without). Both ItemIds (FNV-1a-32 of the item GUID).
+     * Any thread: the hook records only (no ECS read, no template lookup). KILN_ERR_NOT_FOUND (both 0): no record of this
+     * world's session, or one made without items (a creature's attack, a save-loaded entity). Either pointer may be NULL. */
+    KilnResult(KILN_CALL* owner_items)(KilnEntity entity, uint32_t* used_item, uint32_t* ammo_item);
 } KilnSpawnApi;
 
 /* world_state() */
@@ -360,7 +367,8 @@ KILN_SPAWN_ASSERT(sizeof(KilnSpawnOwnerEvent) == 200 && offsetof(KilnSpawnOwnerE
 KILN_SPAWN_ASSERT(sizeof(void*) != 8 || (offsetof(KilnSpawnApi, spawn_by) == 136 && offsetof(KilnSpawnApi, origin) == 152 &&
                                          offsetof(KilnSpawnApi, spawn_item_ex) == 160 && offsetof(KilnSpawnApi, owner_player_of) == 168 &&
                                          offsetof(KilnSpawnApi, spawner_of) == 176 && offsetof(KilnSpawnApi, owner_info) == 184 &&
-                                         offsetof(KilnSpawnApi, set_owner_listener) == 192 && sizeof(KilnSpawnApi) == 200),
+                                         offsetof(KilnSpawnApi, set_owner_listener) == 192 && offsetof(KilnSpawnApi, owner_items) == 200 &&
+                                         sizeof(KilnSpawnApi) == 208),
                   "KilnSpawnApi trailing layout");
 #undef KILN_SPAWN_ASSERT
 #endif

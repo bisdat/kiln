@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include <atomic>
 #include <chrono>
 
 #include "../sampler_bind.h"
@@ -29,13 +30,14 @@ enum : uint16_t {
     kPrimary = 1, kPrimaryTap = 2, kPrimaryHold = 3, kHeavy = 4, kSecondary = 5, kToolTrigger = 6, kSpecialAbility = 15,
     kExternalOverride = 24
 };
-constexpr uint8_t kWeaponBow = 0;
+constexpr uint8_t kWeaponBow = 0, kWeaponStaff = 1, kWeaponWand = 2;
 constexpr int kRangedUnknown = -1;  // RangedTypes: never seen
 
 static Routes reflected_routes() {
     Routes r;
     r.primary = kPrimary, r.primary_tap = kPrimaryTap, r.primary_hold = kPrimaryHold, r.heavy = kHeavy;
     r.tool = kToolTrigger, r.special_ability = kSpecialAbility, r.external_override = kExternalOverride, r.bow = kWeaponBow;
+    r.staff = kWeaponStaff, r.wand = kWeaponWand;
     return r;
 }
 static const Routes kRoutes = reflected_routes();
@@ -95,6 +97,49 @@ static void rate_table() {
     CHECK(t.set(kOnes, nullptr, 0, &any) && !any && !t.scaling() && t.rate(64, KILN_ACTION_TOOL) == 1.0f);
 }
 
+// set_rates_n (since 0.2.0-dev.32.37): staffs and wands as kinds 3 and 4 of the same table, per player and as defaults;
+// set_rates (3 kinds) leaves them at 1; refusals change nothing
+static void rate_table_cast() {
+    static_assert(KILN_ACTION_STAFF == 3 && KILN_ACTION_WAND == 4 && KILN_ACTION_KINDS_ALL == 5 && KILN_ACTION_KINDS == 3,
+                  "kinds are append-only; KILN_ACTION_KINDS sizes shipped structs");
+    static_assert(sizeof(KilnActionRate) == 16, "KilnActionRate shipped with three rates");
+    RateTable t;
+    bool any = true;
+    const float d5[5] = {1.0f, 1.0f, 1.0f, 2.0f, 1.0f};
+    CHECK(t.set_n(5, d5, nullptr, nullptr, 0, &any) && any && t.scaling());  // a staff default alone installs the links
+    CHECK(t.rate(5, KILN_ACTION_STAFF) == 2.0f && t.rate(5, KILN_ACTION_WAND) == 1.0f && t.rate(5, KILN_ACTION_BOW) == 1.0f);
+    // a player with values of its own, rows of 5
+    const KilnEntity who[2] = {7, 9};
+    const float rows[10] = {1, 1, 1, 3.0f, 4.0f, /* 9 */ 2.0f, 1, 1, 1, 0.25f};
+    CHECK(t.set_n(5, d5, who, rows, 2, &any) && any);
+    CHECK(t.rate(7, KILN_ACTION_STAFF) == 3.0f && t.rate(7, KILN_ACTION_WAND) == 4.0f && t.rate(7, KILN_ACTION_MELEE) == 1.0f);
+    CHECK(t.rate(9, KILN_ACTION_MELEE) == 2.0f && t.rate(9, KILN_ACTION_WAND) == 0.5f);  // clamped to [0.5, 10]
+    CHECK(t.rate(8, KILN_ACTION_STAFF) == 2.0f);  // the default
+    // with the class layer, as every kind
+    const KilnActionClassRate cls[] = {{7, 5, {}, 2.0f}};
+    CHECK(t.set_classes(cls, 1, &any) && t.rate(7, KILN_ACTION_STAFF, 5) == 6.0f && t.rate(7, KILN_ACTION_WAND, 5) == 8.0f);
+    CHECK(t.set_classes(nullptr, 0, &any));
+    // 4 kinds: the wand past them is 1
+    const float d4[4] = {1, 1, 1, 1.5f};
+    CHECK(t.set_n(4, d4, nullptr, nullptr, 0, &any) && t.rate(7, KILN_ACTION_STAFF) == 1.5f && t.rate(7, KILN_ACTION_WAND) == 1.0f);
+    // set_rates: the first three kinds only, staffs and wands back at 1, nothing scaling
+    CHECK(t.set(kOnes, nullptr, 0, &any) && !any && !t.scaling() && t.rate(7, KILN_ACTION_STAFF) == 1.0f);
+    // refusals: too few or too many kinds, NaN in a staff rate, a non-player, the same entity twice; the table stays
+    CHECK(t.set_n(5, d5, nullptr, nullptr, 0, &any) && t.rate(1, KILN_ACTION_STAFF) == 2.0f);
+    const float d6[6] = {1, 1, 1, 1, 1, 1};
+    CHECK(!t.set_n(2, d5, nullptr, nullptr, 0, &any) && !t.set_n(6, d6, nullptr, nullptr, 0, &any));
+    const float nan5[5] = {1, 1, 1, std::numeric_limits<float>::quiet_NaN(), 1};
+    CHECK(!t.set_n(5, nan5, nullptr, nullptr, 0, &any));
+    const KilnEntity npc[1] = {1024};
+    CHECK(!t.set_n(5, d5, npc, rows, 1, &any));
+    const KilnEntity twice[2] = {3, 3};
+    CHECK(!t.set_n(5, d5, twice, rows, 2, &any));
+    CHECK(!t.set_n(5, d5, who, nullptr, 2, &any));
+    CHECK(t.rate(1, KILN_ACTION_STAFF) == 2.0f);  // still the last good table
+    // the status rows only ever carry the first three (KilnActionSpeedStatus.defaults is 3 wide)
+    CHECK(t.default_rate(KILN_ACTION_STAFF) == 2.0f);
+}
+
 static void routes() {
     // the game's ItemFlag bits (KilnItemInfo.item_flags; keen::ItemFlag on 26430625): HasPIDE 1, IsBlueprint 3,
     // IsTerraformer 7, UsesFuel 13, IsSalvageable 17
@@ -124,15 +169,25 @@ static void routes() {
     // Combat And Attack Tweaks); a weapon's special stays the game's, as there
     CHECK(classify(15, KILN_ACTION_TOOL, kRangedUnknown, kRoutes) == KILN_ACTION_TOOL);
     CHECK(classify(15, KILN_ACTION_MELEE, kRangedUnknown, kRoutes) == kNone && classify(15, KILN_ACTION_BOW, kWeaponBow, kRoutes) == kNone);
-    // ranged: a bow only while the actor's ranged weapon is a bow (0); staffs (1) and wands (2) never, unknown never
+    // ranged: the kind of the actor's ranged weapon type: a bow (0) is Bow, and since 0.2.0-dev.32.37 a staff (1) is Staff
+    // and a wand (2) Wand; unknown never
     CHECK(classify(kPrimary, KILN_ACTION_BOW, kWeaponBow, kRoutes) == KILN_ACTION_BOW);
-    CHECK(classify(kPrimary, KILN_ACTION_BOW, 1, kRoutes) == kNone && classify(kPrimary, KILN_ACTION_BOW, 2, kRoutes) == kNone);
+    CHECK(classify(kPrimary, KILN_ACTION_BOW, kWeaponStaff, kRoutes) == KILN_ACTION_STAFF);
+    CHECK(classify(kPrimaryHold, KILN_ACTION_BOW, kWeaponWand, kRoutes) == KILN_ACTION_WAND);
+    CHECK(classify(kPrimary, KILN_ACTION_BOW, 3, kRoutes) == kNone);  // a WeaponType the build does not name
     CHECK(classify(kPrimary, KILN_ACTION_BOW, kRangedUnknown, kRoutes) == kNone);
+    CHECK(classify(kHeavy, KILN_ACTION_BOW, kWeaponStaff, kRoutes) == kNone && classify(8, KILN_ACTION_BOW, kWeaponWand, kRoutes) == kNone);
+    // a melee weapon or a tool is never Staff or Wand, whatever ranged weapon the actor had last
+    CHECK(classify(kPrimary, KILN_ACTION_MELEE, kWeaponStaff, kRoutes) == KILN_ACTION_MELEE && classify(kPrimary, KILN_ACTION_TOOL, kWeaponWand, kRoutes) == KILN_ACTION_TOOL);
+    CHECK(ranged_kind(kWeaponBow, kRoutes) == KILN_ACTION_BOW && ranged_kind(kWeaponStaff, kRoutes) == KILN_ACTION_STAFF &&
+          ranged_kind(kWeaponWand, kRoutes) == KILN_ACTION_WAND && ranged_kind(-1, kRoutes) == kNone && ranged_kind(7, kRoutes) == kNone);
     CHECK(classify(kHeavy, KILN_ACTION_BOW, kWeaponBow, kRoutes) == kNone && classify(kSecondary, KILN_ACTION_BOW, kWeaponBow, kRoutes) == kNone);
     // the shot: server_player_ranged_weapon starts it with ExternalAbortAndOverride (24) and the bow as the used item
-    // (S 0xD9414 / C 0x2ED474, docs/re/actionspeed-audit.md); staffs and wands still never, melee and tools never by it
+    // (S 0xD9414 / C 0x2ED474, docs/re/actionspeed-audit.md); a staff's and a wand's the same way at their own kinds (since
+    // 0.2.0-dev.32.37), an unknown type never, melee and tools never by it
     CHECK(classify(24, KILN_ACTION_BOW, kWeaponBow, kRoutes) == KILN_ACTION_BOW);
-    CHECK(classify(24, KILN_ACTION_BOW, 1, kRoutes) == kNone && classify(24, KILN_ACTION_BOW, kRangedUnknown, kRoutes) == kNone);
+    CHECK(classify(24, KILN_ACTION_BOW, kWeaponStaff, kRoutes) == KILN_ACTION_STAFF && classify(24, KILN_ACTION_BOW, kWeaponWand, kRoutes) == KILN_ACTION_WAND);
+    CHECK(classify(24, KILN_ACTION_BOW, kRangedUnknown, kRoutes) == kNone);
     CHECK(classify(24, KILN_ACTION_MELEE, kRangedUnknown, kRoutes) == kNone && classify(24, KILN_ACTION_TOOL, kRangedUnknown, kRoutes) == kNone);
     // no item kind: the game's timing (eating, interacting, unarmed)
     CHECK(classify(kPrimary, kNone, kWeaponBow, kRoutes) == kNone);
@@ -148,6 +203,13 @@ static void routes() {
     CHECK(classify(kPrimary, KILN_ACTION_BOW, kWeaponBow, no_bow) == kNone && classify(24, KILN_ACTION_BOW, kWeaponBow, no_bow) == kNone);
     CHECK(classify(kPrimary, KILN_ACTION_MELEE, kRangedUnknown, no_bow) == KILN_ACTION_MELEE);
     CHECK(classify(kToolTrigger, KILN_ACTION_TOOL, kRangedUnknown, no_bow) == KILN_ACTION_TOOL);
+    CHECK(classify(kPrimary, KILN_ACTION_BOW, kWeaponStaff, no_bow) == KILN_ACTION_STAFF);
+    // ... without Staff or Wand (a build whose reflection lacks the name): that weapon keeps the game's timing, the others scale
+    Routes no_cast = kRoutes;
+    no_cast.staff = no_cast.wand = -1;
+    CHECK(!no_cast.complete());
+    CHECK(classify(kPrimary, KILN_ACTION_BOW, kWeaponStaff, no_cast) == kNone && classify(24, KILN_ACTION_BOW, kWeaponWand, no_cast) == kNone);
+    CHECK(classify(kPrimary, KILN_ACTION_BOW, kWeaponBow, no_cast) == KILN_ACTION_BOW);
     // ... without Heavy, heavy swings keep the game's timing; light swings and the bow still scale
     Routes no_heavy = kRoutes;
     no_heavy.heavy = -1;
@@ -156,9 +218,9 @@ static void routes() {
     CHECK(classify(kPrimary, KILN_ACTION_BOW, kWeaponBow, no_heavy) == KILN_ACTION_BOW);
     // a build that renumbers the enums: the routes follow the names, not the old numbers
     Routes moved = kRoutes;
-    moved.primary = 30, moved.bow = 2;
+    moved.primary = 30, moved.bow = 2, moved.wand = 0;
     CHECK(classify(30, KILN_ACTION_MELEE, kRangedUnknown, moved) == KILN_ACTION_MELEE && classify(kPrimary, KILN_ACTION_MELEE, kRangedUnknown, moved) == kNone);
-    CHECK(classify(30, KILN_ACTION_BOW, 2, moved) == KILN_ACTION_BOW && classify(30, KILN_ACTION_BOW, kWeaponBow, moved) == kNone);
+    CHECK(classify(30, KILN_ACTION_BOW, 2, moved) == KILN_ACTION_BOW && classify(30, KILN_ACTION_BOW, kWeaponBow, moved) == KILN_ACTION_WAND);
     // the ranged type is unknown until the bow site sees it (-1: no WeaponType, which is a byte)
     RangedTypes seen;
     CHECK(seen.get(3) == kRangedUnknown && seen.get(1u << 30) == kRangedUnknown);
@@ -366,11 +428,56 @@ static void sequence_hook() {
         SeqFrame fall(3, 24, 0);
         seq_clock(fall.r, w.L, w.env(kAuthority, kProgSim), w.counters);
         CHECK(fall.elapsed == 33'333'333);
-        // and so does a staff's shot
+        // and so does a staff's shot at the bow's rate: a staff has its own (1 here)
         w.ranged.put(3, 1);
         SeqFrame staff(3, 24, 0xBB);
         seq_clock(staff.r, w.L, w.env(kAuthority, kProgSim), w.counters);
         CHECK(staff.elapsed == 33'333'333);
+    }
+    // staffs and wands (since 0.2.0-dev.32.37): the cast and the shot at their own kinds, in every run, never at the
+    // bow's; the graph follows through the record
+    {
+        const KilnEntity who[1] = {3};
+        const float d5[5] = {1.0f, 3.0f, 1.0f, 2.0f, 1.0f};
+        const float own[5] = {1.0f, 3.0f, 1.0f, 2.0f, 4.0f};  // player 3: wands at 4
+        CHECK(w.rates.set_n(5, d5, who, own, 1, &any) && any);
+        const uint64_t staff_before = w.counters.scaled[KILN_ACTION_STAFF].load();
+        w.ranged.put(3, kWeaponStaff);
+        for (uint8_t scope : {kAuthority, kPrediction, kPresentation})
+            for (uint16_t t : {kPrimary, kExternalOverride}) {
+                SeqFrame f(3, t, 0xBB);
+                seq_clock(f.r, w.L, w.env(scope, kProgSim, 100, 3), w.counters);
+                CHECK(f.elapsed == 66'666'666);
+                CHECK(w.records.recent(scope, 3, 100) == 2.0f);
+            }
+        CHECK(w.counters.scaled[KILN_ACTION_STAFF].load() == staff_before + 6);
+        // another player: the staff default (2); not the local player of a client run: the game's
+        {
+            SeqFrame other(4, kPrimary, 0xBB);
+            w.ranged.put(4, kWeaponStaff);
+            seq_clock(other.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+            CHECK(other.elapsed == 66'666'666);
+            SeqFrame remote(4, kPrimary, 0xBB);
+            seq_clock(remote.r, w.L, w.env(kPrediction, kProgSim, 100, 3), w.counters);
+            CHECK(remote.elapsed == 33'333'333);
+        }
+        w.ranged.put(3, kWeaponWand);
+        SeqFrame wand(3, kPrimaryHold, 0xBB);
+        seq_clock(wand.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+        CHECK(wand.elapsed == 133'333'332);
+        SeqFrame shot(3, 24, 0xBB);
+        seq_clock(shot.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+        CHECK(shot.elapsed == 133'333'332 && w.counters.scaled[KILN_ACTION_WAND].load() == 2);
+        // a melee swing of the same player is Melee (1), not the wand's
+        SeqFrame swing(3, kPrimary, 0xAA);
+        seq_clock(swing.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+        CHECK(swing.elapsed == 33'333'333);
+        // set_rates again (three kinds): staffs and wands back to the game's timing
+        const float b[3] = {1.0f, 3.0f, 1.0f};
+        CHECK(w.rates.set(b, nullptr, 0, &any));
+        SeqFrame after(3, kPrimary, 0xBB);
+        seq_clock(after.r, w.L, w.env(kAuthority, kProgSim), w.counters);
+        CHECK(after.elapsed == 33'333'333);
     }
 }
 
@@ -577,9 +684,11 @@ static void bow_hook() {
     fresh(kWeaponBow, C, F);
     CHECK(run(kAuthority) == std::make_pair(C / 2, F / 2) && w.counters.bow == 1);
     CHECK(w.ranged.get(3) == kWeaponBow);
-    // staffs and wands: left to the game (and remembered, so their shots are never Bow)
-    fresh(1, C, F);
-    CHECK(run(kAuthority) == std::make_pair(C, F) && w.ranged.get(3) == 1);
+    // staffs and wands at the bow's rate: left to the game (and remembered, so their shots are never Bow)
+    fresh(kWeaponStaff, C, F);
+    CHECK(run(kAuthority) == std::make_pair(C, F) && w.ranged.get(3) == kWeaponStaff);
+    fresh(kWeaponWand, C, F);
+    CHECK(run(kAuthority) == std::make_pair(C, F) && w.ranged.get(3) == kWeaponWand && w.counters.cast == 0);
     // prediction: the local player only; presentation never runs this program
     fresh(kWeaponBow, C, F);
     CHECK(run(kPrediction, 3) == std::make_pair(C / 2, F / 2));
@@ -628,6 +737,104 @@ static void bow_hook() {
     }
 }
 
+// Staffs and wands at the bow site (since 0.2.0-dev.32.37): the parameter block the builder made for them divided at their
+// own rates (the class layer included), counted apart from bows; what the game's builder put in is what is divided: a
+// staff's max(staff, spell) x RangedCombat_Spell_* (Fireball I: 2.5 s and 1.0 s), a wand's own 0.25 s and 0.416 s (no
+// attribute), the wand's hold attack (charge 0, fire 1.5 s). Prediction for the local player only, as bows.
+static void cast_hook() {
+    World w;
+    bool any = false;
+    uint8_t frame[0x400] = {};
+    const uintptr_t rbp = reinterpret_cast<uintptr_t>(frame);
+    uint8_t* params = frame + 0x1B0;
+    uint32_t entity = 3;
+    BowClasses classes;
+    auto run = [&](uint8_t type, int64_t charge, int64_t fire, uint8_t scope = kAuthority, uint32_t local = 0) {
+        params[0] = type;
+        std::memcpy(params + 8, &charge, 8);
+        std::memcpy(params + 0x10, &fire, 8);
+        KilnRegisters r{};
+        r.rbp = rbp, r.rax = rbp + 0x1B0, r.r12 = reinterpret_cast<uintptr_t>(&entity);
+        Env e = w.env(scope, kProgRanged, 100, local);
+        e.bow_classes = &classes;
+        bow_timing(r, w.L, e, w.counters);
+        int64_t c, f;
+        std::memcpy(&c, params + 8, 8);
+        std::memcpy(&f, params + 0x10, 8);
+        return std::pair<int64_t, int64_t>{c, f};
+    };
+    const int64_t staff_c = 2'500'000'000, staff_f = 1'000'000'000;  // Fireball I through a staff
+    const int64_t wand_c = 250'000'000, wand_f = 416'000'000, hold_f = 1'500'000'000;
+    // only the bow set: staffs and wands keep the game's durations
+    const float bow_only[3] = {1.0f, 2.0f, 1.0f};
+    CHECK(w.rates.set(bow_only, nullptr, 0, &any));
+    CHECK(run(kWeaponStaff, staff_c, staff_f) == std::make_pair(staff_c, staff_f));
+    CHECK(run(kWeaponWand, wand_c, wand_f) == std::make_pair(wand_c, wand_f) && w.counters.cast == 0);
+    // staff 1.25 (a mod's "haste" of 0.25), wand 2
+    const float d5[5] = {1.0f, 1.0f, 1.0f, 1.25f, 2.0f};
+    CHECK(w.rates.set_n(5, d5, nullptr, nullptr, 0, &any) && any);
+    CHECK(run(kWeaponStaff, staff_c, staff_f) == std::make_pair(INT64_C(2'000'000'000), INT64_C(800'000'000)));
+    CHECK(run(kWeaponWand, wand_c, wand_f) == std::make_pair(INT64_C(125'000'000), INT64_C(208'000'000)));
+    CHECK(run(kWeaponWand, 0, hold_f) == std::make_pair(INT64_C(0), INT64_C(750'000'000)));  // the hold: charge stays 0
+    CHECK(run(kWeaponBow, 1'000'000'000, 500'000'000) == std::make_pair(INT64_C(1'000'000'000), INT64_C(500'000'000)));
+    CHECK(w.counters.cast == 3 && w.counters.bow == 0);
+    CHECK(w.ranged.get(3) == kWeaponBow);
+    // slower: 0.5 doubles them
+    const float slow[5] = {1.0f, 1.0f, 1.0f, 0.5f, 1.0f};
+    CHECK(w.rates.set_n(5, slow, nullptr, nullptr, 0, &any));
+    CHECK(run(kWeaponStaff, staff_c, staff_f) == std::make_pair(INT64_C(5'000'000'000), INT64_C(2'000'000'000)));
+    // the class layer: the staff's class, as the clock recorded it for this entity
+    CHECK(w.rates.set_n(5, d5, nullptr, nullptr, 0, &any));
+    const KilnActionClassRate cls[] = {{0, 9, {}, 2.0f}};
+    CHECK(w.rates.set_classes(cls, 1, &any));
+    classes.put(3, 9);
+    CHECK(run(kWeaponStaff, staff_c, staff_f) == std::make_pair(INT64_C(1'000'000'000), INT64_C(400'000'000)));  // 1.25 x 2
+    classes.put(3, 0);
+    CHECK(w.rates.set_classes(nullptr, 0, &any));
+    // prediction: the local player only; presentation never runs this program
+    CHECK(run(kWeaponWand, wand_c, wand_f, kPrediction, 3) == std::make_pair(INT64_C(125'000'000), INT64_C(208'000'000)));
+    CHECK(run(kWeaponWand, wand_c, wand_f, kPrediction, 4) == std::make_pair(wand_c, wand_f));
+    CHECK(run(kWeaponWand, wand_c, wand_f, kPresentation, 3) == std::make_pair(wand_c, wand_f));
+    // a build whose reflection lacks Staff (and Wand): those keep the game's durations, bows are untouched by it
+    {
+        const Routes keep = w.L.routes;
+        w.L.routes.staff = w.L.routes.wand = -1;
+        CHECK(run(kWeaponStaff, staff_c, staff_f) == std::make_pair(staff_c, staff_f) && w.ranged.get(3) == kWeaponStaff);
+        CHECK(run(kWeaponWand, wand_c, wand_f) == std::make_pair(wand_c, wand_f));
+        w.L.routes = keep;
+    }
+    // the census line names them
+    const std::string s = w.counters.summary();
+    CHECK(s.find("staff and wand parameter blocks divided: 6") != std::string::npos);
+}
+
+
+// set_rates_n from the tick thread while job threads read staff and wand rates (the bow site's reads): a reader sees one
+// table's value or the other's, never a torn or another player's (run under TSan by run.sh's speed-test-tsan)
+static void cast_rates_threads() {
+    RateTable t;
+    bool any = false;
+    const KilnEntity who[2] = {5, 6};
+    const float a_d[5] = {1, 1, 1, 2.0f, 3.0f}, a_r[10] = {1, 1, 1, 4.0f, 5.0f, 1, 1, 1, 6.0f, 7.0f};
+    const float b_d[5] = {1, 1, 1, 8.0f, 9.0f}, b_r[10] = {1, 1, 1, 1.5f, 2.5f, 1, 1, 1, 3.5f, 4.5f};
+    CHECK(t.set_n(5, a_d, who, a_r, 2, &any));
+    std::atomic<bool> stop{false};
+    std::atomic<int> bad{0};
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 3; ++i)
+        readers.emplace_back([&] {
+            while (!stop.load(std::memory_order_relaxed)) {
+                const float s5 = t.rate(5, KILN_ACTION_STAFF), w6 = t.rate(6, KILN_ACTION_WAND), s7 = t.rate(7, KILN_ACTION_STAFF);
+                if (s5 != 4.0f && s5 != 1.5f && s5 != 2.0f && s5 != 8.0f) bad.fetch_add(1);
+                if (w6 != 7.0f && w6 != 4.5f && w6 != 3.0f && w6 != 9.0f) bad.fetch_add(1);
+                if (s7 != 2.0f && s7 != 8.0f) bad.fetch_add(1);
+            }
+        });
+    for (int i = 0; i < 2000; ++i) CHECK(t.set_n(5, (i & 1) ? a_d : b_d, who, (i & 1) ? a_r : b_r, 2, &any));
+    stop = true;
+    for (auto& th : readers) th.join();
+    CHECK(bad.load() == 0);
+}
 
 // ---- CATT's lab numbers for bows: 1.5x on a 1.0 s charge and 0.5 s fire gave 0.667 s and 0.333 s ----
 static void bow_one_and_a_half() {
@@ -1119,6 +1326,7 @@ static void combo_read() {
 
 int main() {
     rate_table();
+    rate_table_cast();
     routes();
     arithmetic();
     sequence_hook();
@@ -1126,6 +1334,8 @@ int main() {
     graph_hooks();
     bindings_capacity_and_threads();
     bow_hook();
+    cast_hook();
+    cast_rates_threads();
     bow_one_and_a_half();
     sampler();
     cost();

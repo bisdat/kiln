@@ -94,7 +94,8 @@
       "2": { "wrap": "file" },
       "3": { "wrap": "file" },
       "11": { "wrap": "method" },
-      "12": { "wrap": "method", "attrs": "[RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]", "method": "public override void OnRegistry(RegistryContext context)", "before": ["if (!Kiln.Registry.Registries.Available) return;", "var registry = Kiln.Registry.Registries.For(context);"], "stubs": ["Dictionary<RegistryId, RegistryId> spells"] }
+      "12": { "wrap": "method", "stubs": ["IReadOnlyList<(ItemId Item, int Count)> stacks", "ItemInfo hammer"] },
+      "13": { "wrap": "method", "attrs": "[RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]", "method": "public override void OnRegistry(RegistryContext context)", "before": ["if (!Kiln.Registry.Registries.Available) return;", "var registry = Kiln.Registry.Registries.For(context);"], "stubs": ["Dictionary<RegistryId, RegistryId> spells"] }
     } },
     "docs/kiln/services/pets.md": { "cover": "all", "fences": {
       "1": { "skip": "a signature listing of the contract (no bodies, no modifiers), not code" },

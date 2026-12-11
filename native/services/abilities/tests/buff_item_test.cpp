@@ -108,9 +108,11 @@ int main() {
               offsetof(KilnAbilitiesApi, item_use) == 312,
           "item-aware slot appends without moving old slots");
     // since 0.2.0-dev.32.37 (kiln#116): the impact instances' members come after it
-    check(offsetof(KilnAbilitiesApi, impact_pool) == 328 && offsetof(KilnAbilitiesApi, impact_notes) == 376 &&
-              sizeof(KilnAbilitiesApi) == 384,
+    check(offsetof(KilnAbilitiesApi, impact_pool) == 328 && offsetof(KilnAbilitiesApi, impact_notes) == 376,
           "the impact members append after buff_apply_item");
+    // since 0.2.0-dev.32.37 (attr-custom): impact_self after the impact members (merge order: kiln#116 landed first)
+    check(offsetof(KilnAbilitiesApi, impact_self) == 384 && sizeof(KilnAbilitiesApi) == 392,
+          "impact_self appends after the impact members without moving them");
     fake_game_types::Catalog catalog;
     catalog.add_struct("keen::ItemId", 4, {});
     types = fake_game_types::api(&catalog);

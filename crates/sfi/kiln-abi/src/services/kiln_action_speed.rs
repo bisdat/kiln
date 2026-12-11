@@ -7,13 +7,18 @@ pub const KILN_ACTION_CLASSES: u32 = 32;
 pub const KILN_ACTION_CLASS_RATES_MAX: u32 = 2080;
 pub const KILN_ACTION_COMBO_SKILLS: u32 = 8;
 pub const KILN_ACTION_KINDS: i32 = 3;
+pub const KILN_ACTION_KINDS_ALL: i32 = 5;
 pub const KILN_ACTION_MELEE: i32 = 0;
 pub const KILN_ACTION_SPEED_MAX: f32 = 10.0;
 pub const KILN_ACTION_SPEED_MIN: f32 = 0.5;
 pub const KILN_ACTION_SPEED_SERVICE: &[u8] = b"kiln.combat.speed\0";
+pub const KILN_ACTION_SPEED_STATUS_V1_SIZE: u32 = 328;
 pub const KILN_ACTION_SPEED_VERSION: u32 = 1;
+pub const KILN_ACTION_STAFF: i32 = 3;
 pub const KILN_ACTION_TOOL: i32 = 2;
+pub const KILN_ACTION_WAND: i32 = 4;
 pub const KILN_SPEED_BOW: i32 = 4;
+pub const KILN_SPEED_CAST: i32 = 512;
 pub const KILN_SPEED_CLASSES: i32 = 256;
 pub const KILN_SPEED_GRAPH: i32 = 2;
 pub const KILN_SPEED_ITEMS: i32 = 128;
@@ -88,6 +93,9 @@ pub struct KilnActionSpeedStatus {
     pub bow_scaled: u64,
     pub unmarked: u64,
     pub detail: [core::ffi::c_char; 256],
+    pub kinds: u32,
+    pub reserved2: u32,
+    pub cast_scaled: u64,
 }
 
 #[repr(C)]
@@ -102,4 +110,5 @@ pub struct KilnActionSpeedApi {
     pub weapon_classes: Option<unsafe extern "C" fn(*mut KilnActionWeaponClass, u32, *mut u32) -> KilnResult>,
     pub set_weapon_classes: Option<unsafe extern "C" fn(*const KilnActionWeaponClass, u32) -> KilnResult>,
     pub combo_speed: Option<unsafe extern "C" fn(u32, *const u32, u32, *mut KilnActionComboSpeed) -> KilnResult>,
+    pub set_rates_n: Option<unsafe extern "C" fn(u32, *const f32, *const KilnEntity, *const f32, u32) -> KilnResult>,
 }

@@ -1448,6 +1448,17 @@ KilnResult KILN_CALL t_owner_info(KilnEntity entity, KilnSpawnOwnerInfo* out) {
     return guarded("owner_info", [&]() -> KilnResult { return i_owner_info_query(entity, out); });
 }
 
+// since 0.2.0-dev.32.37: any thread (kiln.combat.damage's conclusion worker), the hook records only
+KilnResult KILN_CALL t_owner_items(KilnEntity entity, uint32_t* used_item, uint32_t* ammo_item) {
+    return guarded("owner_items", [&]() -> KilnResult {
+        if (used_item) *used_item = 0;
+        if (ammo_item) *ammo_item = 0;
+        if (!entity) return KILN_ERR_INVALID_ARGUMENT;
+        const uint32_t sess = g_origin_session.load(std::memory_order_acquire);
+        return g_spawn_owners.find_items(entity, sess, used_item, ammo_item) ? KILN_OK : KILN_ERR_NOT_FOUND;
+    });
+}
+
 KilnResult KILN_CALL t_set_owner_listener(KilnOwner owner, KilnSpawnOwnerListenerFn fn, void* user) {
     return guarded("set_owner_listener", [&]() -> KilnResult {
         if (!owner) return KILN_ERR_INVALID_ARGUMENT;
@@ -1749,6 +1760,7 @@ const KilnSpawnApi kTable = {
     &t_spawner_of,
     &t_owner_info,
     &t_set_owner_listener,
+    &t_owner_items,  // since 0.2.0-dev.32.37
 };
 
 }  // namespace

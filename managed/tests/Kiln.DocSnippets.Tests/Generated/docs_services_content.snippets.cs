@@ -105,15 +105,13 @@ namespace DocSnippets.docs_services_content_12
     using static DocSnippets.docs_services_content_12.Stubs;
     internal static class Stubs
     {
-        public static Dictionary<RegistryId, RegistryId> spells => default!;
+        public static IReadOnlyList<(ItemId Item, int Count)> stacks => default!;
+        public static ItemInfo hammer => default!;
     }
-    [RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]
     public sealed partial class Snippet : Mod
     {
-        public override void OnRegistry(RegistryContext context)
+        public async Task Run()
         {
-            if (!Kiln.Registry.Registries.Available) return;
-            var registry = Kiln.Registry.Registries.For(context);
 #line 1525 "docs/kiln/services/content.md"
 // Sort a chest's stacks under the game's headings (a client; on a server ItemGroup is the category fallback).
 foreach (var stack in stacks)
@@ -124,6 +122,33 @@ foreach (var stack in stacks)
         Log.Info($"{info.DisplayName}: {group.DisplayName}");
     }
 foreach (var place in Content.ItemGroups(hammer.Id, "de")) Log.Info($"{place.Place}: {place}");  // every menu that lists it
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_content_13
+{
+    using static DocSnippets.docs_services_content_13.Stubs;
+    internal static class Stubs
+    {
+        public static Dictionary<RegistryId, RegistryId> spells => default!;
+    }
+    [RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]
+    public sealed partial class Snippet : Mod
+    {
+        public override void OnRegistry(RegistryContext context)
+        {
+            if (!Kiln.Registry.Registries.Available) return;
+            var registry = Kiln.Registry.Registries.For(context);
+#line 1554 "docs/kiln/services/content.md"
+registry.Alter(stage =>
+{
+    foreach (var item in stage.Items.Select("game:ammo_*"))
+        if (item.Ammunition == RegistryAmmunition.Spell && item.PlacedTemplate is { } cast)
+            spells[item.Id] = cast;                                   // the projectile a spell casts
+    var perks = stage.Items["game:weapon_t3_1h_sword_02"].Perks;      // the perk per rarity slot
+});
 #line default
         }
     }
