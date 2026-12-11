@@ -2548,6 +2548,38 @@ pub(crate) fn importing_exact() -> bool {
     EXACT.with(std::cell::Cell::get)
 }
 
+/// What the caller of an import knows that the imported files do not say ([`with_import_hints`]). An add-on's folder
+/// (crate::addons) names no title or version of its own.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ImportHints {
+    /// A Nexus Mods install: the mod page's title.
+    pub title: Option<String>,
+    /// A Nexus Mods install: the file's version.
+    pub version: Option<String>,
+    /// A pack or modpack ([`import_exact`]): the version (in the ref) and name it recorded for each entry, by kind, id
+    /// and hash, so the entry is the one its profile names.
+    pub entries: Vec<(LibraryRef, Option<String>)>,
+}
+
+thread_local! {
+    static HINTS: std::cell::RefCell<ImportHints> = std::cell::RefCell::new(ImportHints::default());
+}
+
+/// Runs `f` (an import) with `hints`; the ones before are back afterwards.
+pub(crate) fn with_import_hints<T>(hints: ImportHints, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<ImportHints>);
+    impl Drop for Reset {
+        fn drop(&mut self) { if let Some(h) = self.0.take() { HINTS.with(|x| *x.borrow_mut() = h); } }
+    }
+    let _reset = Reset(Some(HINTS.with(|x| std::mem::replace(&mut *x.borrow_mut(), hints))));
+    f()
+}
+
+/// The hints of the import running on this thread ([`with_import_hints`]).
+pub(crate) fn import_hints() -> ImportHints {
+    HINTS.with(|x| x.borrow().clone())
+}
+
 pub fn import(dirs: &DataDirs, paths: &[PathBuf], progress: &mut dyn Progress) -> Result<ImportReport> {
     import_scoped(dirs, paths, progress, false)
 }

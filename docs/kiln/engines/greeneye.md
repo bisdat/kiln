@@ -14,8 +14,10 @@ the mod where Greeneye Loader would put it, `<game>/greeneye/<id>/` with its `mo
 **Add-ons (since 0.2.0-dev.32.37).** A download that holds only files for a mod's folder, with no `mod.json` (the HD map
 for The Worst Map Mod: `greeneye/unlock-map-markers/hdworld.pak` and `hdzones.bin`), is added to the Library as an
 add-on for that mod, and activation puts its files into Kiln's copy in `<game>/greeneye/<id>/` while both are on
-([universal-loader.md](../universal-loader.md#213-add-ons-for-another-mod)). Files the player copies into that copy by
-hand stay too (below).
+([universal-loader.md](../universal-loader.md#213-add-ons-for-another-mod)). Switching the add-on off or removing it
+takes its files out again; the mod's own files, what it wrote and files the player copied into that copy by hand stay
+(below), and a file of the player's with the same name as one of the add-on's waits in `kiln/kept-mod-files/` while
+the add-on is on.
 
 **Where a profile's Greeneye mod runs from (since dev.24).** Greeneye's API gives a mod its folder as
 `...\greeneye\<id>\` (`modDir`), and mods keep their settings, logs and per-world data there: The Worst Map Mod writes

@@ -1783,6 +1783,19 @@ fn sync_copies(dirs: &DataDirs, profile: &Profile, install: &GameInstall, warnin
             };
             Ok((m, install.path.join(crate::paths::game::KILN).join(rel)))
         }).collect::<Result<Vec<_>>>()?;
+        // a mod with add-ons (crate::addons) under a core too old to run it from Kiln's copy in the game (where the add-ons
+        // go): it runs this copy, which has the mod's own files only
+        if crate::engine_mods::run_folder(k).is_some() && *reader.get_or_init(|| runtime_profile_reader(dirs, install)) < reader_for_game_path(k) {
+            let addons = crate::addons::in_list(dirs, k, list_of(&profile.mods, k));
+            for (m, dst) in &wanted {
+                if addons.of(&m.id).is_empty() { continue; }
+                for (a, _) in addons.of(&m.id) {
+                    warnings.push(format!("{}:{}: the add-on {} is not in {}: the Kiln runtime in the game is too old to run {} from \
+                        its folder in the game, so it runs that copy, which has the mod's own files only. Update Kiln's runtime \
+                        (Runtime page) and activate again", k.as_str(), a.id, addons.name(&a.id), dst.display(), m.id));
+                }
+            }
+        }
         for e in std::fs::read_dir(&kdir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if !wanted.iter().any(|(_, dst)| *dst == e.path()) {

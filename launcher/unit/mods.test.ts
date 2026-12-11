@@ -280,8 +280,13 @@ test("an add-on says which mod it is for, and that it does nothing while that mo
   // the mod switched off: the add-on would go nowhere
   const alone = buildRows(inputs({ library: [wmm, hd], profile: profile({ greeneye: [pm("unlock-map-markers", false), pm(hd.id, true, "0.0.0")] }) }));
   expect(alone.find((r) => r.id === hd.id)).toMatchObject({ note: { text: "Needs The Worst Map Mod", tone: "warn" },
-    wontRun: "it is an add-on for The Worst Map Mod, which is off in this profile" });
+    wontRun: "it is an add-on for The Worst Map Mod, which is not on in this profile" });
   // off itself: still says what it is
   const off = buildRows(inputs({ library: [wmm, hd], profile: profile({ greeneye: [pm("unlock-map-markers")] }) }));
   expect(off.find((r) => r.id === hd.id)).toMatchObject({ on: false, note: { text: "Add-on for The Worst Map Mod" } });
+  // under another note it still does not count as running while its mod is off
+  hd.versions[0].loaderPart = "only its data";
+  const noted = buildRows(inputs({ library: [wmm, hd], profile: profile({ greeneye: [pm("unlock-map-markers", false), pm(hd.id, true, "0.0.0")] }) }));
+  expect(noted.find((r) => r.id === hd.id)).toMatchObject({ note: { text: "Only partly runs" },
+    wontRun: "it is an add-on for The Worst Map Mod, which is not on in this profile" });
 });

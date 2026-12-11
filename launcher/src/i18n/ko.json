@@ -1514,7 +1514,8 @@
       "save": "세이브 파일",
       "reshade": "ReShade 프리셋",
       "cheatTable": "치트 테이블",
-      "asi": "ASI 플러그인"
+      "asi": "ASI 플러그인",
+      "addon": "애드온"
     },
     "dialogs": {
       "loaded": "{name} 불러옴",
@@ -4964,6 +4965,10 @@
       "failedLast": "지난 실행에서 실패",
       "leftInFolder": "게임 폴더에 남음",
       "partly": "일부만 실행",
+      "addonFor": "{name}용 애드온",
+      "addonForTip": "애드온: {name}용 파일이며 자체 모드는 없습니다. 둘 다 켜져 있는 동안 Kiln이 그 모드와 함께 게임의 {folder} 폴더에 넣습니다. 애드온을 끄거나 제거하면 그 파일은 다시 빠지고, 모드 자체 파일과 설정, 직접 추가한 파일은 그대로 남습니다.",
+      "addonNeedsWhy": "{name}용 애드온인데, {name}이(가) 이 프로필에서 켜져 있지 않습니다",
+      "addonNeedsTip": "{name}용 애드온: 파일이 그 모드의 폴더에 들어가므로 {name}도 이 프로필에서 켜야 작동합니다.",
       "changed": "디스크에서 바뀜",
       "changedTip": "Kiln이 가져온 뒤 폴더에서 파일이 바뀌었습니다. 바뀐 파일을 쓰면 지금의 이름과 정보로 불러옵니다.",
       "olderGame": "게임 업데이트 이전에 제작됨",

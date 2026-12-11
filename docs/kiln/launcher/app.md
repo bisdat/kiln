@@ -111,7 +111,8 @@ text is about Kiln's own kind it says "Kiln mods".
   "Needs XHL-Core" (when `engine_status` found none), "Failed at the last start" (mods.json/native.json of the run that
   wrote boot.json), "Left in the game folder" (an off mod whose placed copy the last activation kept: `Activation.retained`),
   "Add-on for <mod>" (an add-on, `LibraryVersion.addonFor`: files Kiln puts into that mod's folder; on hover where) or
-  "Needs <mod>" while that mod is off in the profile ([universal-loader.md](../universal-loader.md#213-add-ons-for-another-mod)).
+  "Needs <mod>" while that mod is not on in the profile (the row then counts as not running, also under another note)
+  ([universal-loader.md](../universal-loader.md#213-add-ons-for-another-mod)).
   An add-on whose mod is not in the Library is not added: the drop's details say which mod to install first.
 - **Made before the game update** (0.2.0-dev.32.17, `mod_age`, `shell/mods.ts` `ageNote`): "Built before the game update"
   on the version a row uses when its explicit native build list, or Flame keys without recipes, names only older game

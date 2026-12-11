@@ -69,6 +69,16 @@ fn addon(t: &Path) -> PathBuf {
     z
 }
 
+/// The add-on's zip as a browser download from its Nexus page names it (version 1.0 or 1.1), `world` its hdworld.pak.
+fn addon_named(t: &Path, version: &str, world: &[u8]) -> PathBuf {
+    let z = t.join(format!("HD Map and Mini Map - The Worst Addon-515-{}-1733912345.zip", version.replace('.', "-")));
+    zip_of(&[
+        ("greeneye/unlock-map-markers/hdworld.pak", world.to_vec()),
+        ("greeneye/unlock-map-markers/hdzones.bin", b"hd zones".to_vec()),
+    ], &z);
+    z
+}
+
 fn import(dirs: &DataDirs, p: &Path) -> ImportReport {
     library::import(dirs, &[p.to_path_buf()], &mut NoProgress).unwrap()
 }
@@ -218,27 +228,174 @@ fn activation_puts_the_addon_into_the_mods_copy_and_switching_it_off_restores_th
 }
 
 #[test]
-fn a_player_copy_of_the_addons_files_goes_aside_when_the_addon_brings_its_own() {
-    // the workaround before 32.37: the player copied hdworld.pak into Kiln's copy by hand; it was the player's file
+fn a_player_copy_of_the_addons_files_waits_aside_while_the_addon_is_on_and_comes_back_after() {
+    // the workaround before 32.37: the player copied hdworld.pak into Kiln's copy by hand; it is the player's file
     let t = tmp("manual");
     let dirs = DataDirs::at(t.0.join("data"));
     let g = game(&t.0);
     let m = import(&dirs, &wmm(&t.0)).imported[0].clone();
     let pid = profile::create(&dirs, "Map", None).unwrap().id;
     let copy = g.path.join("greeneye/unlock-map-markers");
+    let kept = g.path.join("kiln/kept-mod-files/greeneye/unlock-map-markers");
     activate_with(&dirs, &g, &pid, vec![pm(&m, true)]);
-    put(&copy, "hdworld.pak", b"hd world tiles");
-    put(&copy, "hdzones.bin", b"hd zones");
+    put(&copy, "hdworld.pak", b"the player's own tiles");
+    put(&copy, "hdzones.bin", b"the player's own zones");
     // still there after the next activation and an off/on: extra files in Kiln's copy are the player's
     activate_with(&dirs, &g, &pid, vec![pm(&m, false)]);
     activate_with(&dirs, &g, &pid, vec![pm(&m, true)]);
-    assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), b"hd world tiles");
-    // now the add-on: its files are Kiln's, and switching it off leaves no hd file in the copy
+    assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), b"the player's own tiles");
+    // now the add-on: its files are in the copy, the player's wait in the kept folder, and the launcher says so
     let a = import(&dirs, &addon(&t.0)).imported[0].clone();
-    activate_with(&dirs, &g, &pid, vec![pm(&m, true), pm(&a, true)]);
+    let (act, _) = activate_with(&dirs, &g, &pid, vec![pm(&m, true), pm(&a, true)]);
     assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), b"hd world tiles");
+    assert_eq!(std::fs::read(kept.join("hdworld.pak")).unwrap(), b"the player's own tiles");
+    assert!(act.kept_files.iter().any(|k| k.contains("kept your files (hdworld.pak, hdzones.bin)") && k.contains("back when the add-on is off")),
+        "{:?}", act.kept_files);
+    // the add-on off: the player's files are back, byte for byte, and nothing waits any more
     activate_with(&dirs, &g, &pid, vec![pm(&m, true), pm(&a, false)]);
-    assert!(!copy.join("hdworld.pak").exists() && !copy.join("hdzones.bin").exists(), "{:?}", files(&copy));
+    assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), b"the player's own tiles");
+    assert_eq!(std::fs::read(copy.join("hdzones.bin")).unwrap(), b"the player's own zones");
+    assert!(!kept.join("hdworld.pak").exists() && !kept.join("hdzones.bin").exists(), "{:?}", files(&kept));
+    // and they stay the player's: the next activation keeps them
+    activate_with(&dirs, &g, &pid, vec![pm(&m, true)]);
+    assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), b"the player's own tiles");
+}
+
+#[test]
+fn removing_the_addon_keeps_the_mods_files_what_it_wrote_and_the_players_own_files() {
+    // the add-on, a file the player added under another name, a file the player added under the add-on's name and the
+    // files the mod writes, all in one copy; then the add-on leaves the profile and the Library
+    let t = tmp("together");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0);
+    let m = import(&dirs, &wmm(&t.0)).imported[0].clone();
+    let a = import(&dirs, &addon(&t.0)).imported[0].clone();
+    let pid = profile::create(&dirs, "Map", None).unwrap().id;
+    let copy = g.path.join("greeneye/unlock-map-markers");
+    let own = files(&library::path_of(&dirs, &m).unwrap());
+    activate_with(&dirs, &g, &pid, vec![pm(&m, true)]);
+    put(&copy, "hdzones.bin", b"the player's zones");
+    put(&copy, "icons/custom.png", b"the player's icons");
+    activate_with(&dirs, &g, &pid, vec![pm(&m, true), pm(&a, true)]);
+    // while it runs, the mod writes its settings, its progress and a cache, and changes the setting it ships
+    put(&copy, "minimap_config.ini", b"[MinimapV2]\nZoom=3\n");
+    put(&copy, "looted_chests.ini", b"chest1\n");
+    put(&copy, "cache/tiles.db", b"cache");
+    assert_eq!(std::fs::read(copy.join("hdzones.bin")).unwrap(), b"hd zones");
+    assert!(profile::refresh_active(&dirs, &g).unwrap().is_none(), "what the mod wrote changes nothing to redo");
+
+    activate_with(&dirs, &g, &pid, vec![pm(&m, true)]);
+    library::remove(&dirs, &a, false).unwrap();
+    activate_with(&dirs, &g, &pid, vec![pm(&m, true)]);
+    let mut want = own.clone();
+    want.extend(["hdzones.bin", "icons/custom.png", "minimap_config.ini", "looted_chests.ini", "cache/tiles.db"].map(String::from));
+    assert_eq!(files(&copy), want, "the mod's own files, what it wrote and the player's");
+    assert!(!copy.join("hdworld.pak").exists());
+    assert_eq!(std::fs::read(copy.join("hdzones.bin")).unwrap(), b"the player's zones");
+    assert_eq!(std::fs::read(copy.join("icons/custom.png")).unwrap(), b"the player's icons");
+    assert_eq!(std::fs::read(copy.join("cache/tiles.db")).unwrap(), b"cache");
+    assert_eq!(std::fs::read(copy.join("looted_chests.ini")).unwrap(), b"chest1\n");
+    for f in &own {
+        assert_eq!(std::fs::read(copy.join(f)).unwrap(), std::fs::read(library::path_of(&dirs, &m).unwrap().join(f)).unwrap(), "{f}");
+    }
+}
+
+#[test]
+fn two_addons_with_the_same_file_the_last_by_id_wins_with_a_warning() {
+    let t = tmp("two");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0);
+    let m = import(&dirs, &wmm(&t.0)).imported[0].clone();
+    let a = import(&dirs, &addon(&t.0)).imported[0].clone();
+    // another add-on with its own hdworld.pak and a file of its own
+    let other = t.0.join("Darker Map Tiles.zip");
+    zip_of(&[("greeneye/unlock-map-markers/hdworld.pak", b"dark tiles".to_vec()),
+             ("greeneye/unlock-map-markers/dark.cfgx", b"dark".to_vec())], &other);
+    let b = import(&dirs, &other).imported[0].clone();
+    assert_ne!(a.id, b.id);
+    let pid = profile::create(&dirs, "Map", None).unwrap().id;
+    let copy = g.path.join("greeneye/unlock-map-markers");
+    let (first, last) = if a.id < b.id { (&a, &b) } else { (&b, &a) };
+    let last_bytes: &[u8] = if last.id == b.id { b"dark tiles" } else { b"hd world tiles" };
+    let first_bytes: &[u8] = if first.id == b.id { b"dark tiles" } else { b"hd world tiles" };
+    // either order in the profile: the same file in the copy, and the warning names both
+    for mods in [vec![pm(&m, true), pm(&a, true), pm(&b, true)], vec![pm(&m, true), pm(&b, true), pm(&a, true)]] {
+        let (act, _) = activate_with(&dirs, &g, &pid, mods);
+        assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), last_bytes);
+        assert!(copy.join("hdzones.bin").is_file() && copy.join("dark.cfgx").is_file());
+        assert!(act.warnings.iter().any(|w| w.contains("hdworld.pak is in more than one of its add-ons") && w.contains(&first.id)
+            && w.contains(&last.id) && w.contains("Darker Map Tiles")), "{:?}", act.warnings);
+    }
+    // the winner off: the other's file, and no warning
+    let mods = vec![pm(&m, true), pm(first, true), pm(last, false)];
+    let (act, _) = activate_with(&dirs, &g, &pid, mods);
+    assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), first_bytes);
+    assert!(!act.warnings.iter().any(|w| w.contains("more than one")), "{:?}", act.warnings);
+}
+
+#[test]
+fn a_new_version_of_the_addon_is_the_same_entry_with_the_nexus_name_and_version() {
+    let t = tmp("update");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0);
+    let m = import(&dirs, &wmm(&t.0)).imported[0].clone();
+    let v1 = import(&dirs, &addon_named(&t.0, "1.0", b"tiles 1.0")).imported[0].clone();
+    let v2 = import(&dirs, &addon_named(&t.0, "1.1", b"tiles 1.1")).imported[0].clone();
+    assert_eq!(v1.id, v2.id, "the same files by name: the same add-on");
+    assert_eq!((v1.version.as_str(), v2.version.as_str()), ("1.0.0", "1.1.0"), "the version in Nexus' file name");
+    let rec = library::record(&dirs, &v2).unwrap();
+    assert_eq!(rec.name.as_deref(), Some("HD Map and Mini Map - The Worst Addon"));
+    let listed = library::list(&dirs, Some(ModKind::Greeneye)).unwrap();
+    assert_eq!(listed.iter().find(|e| e.id == v2.id).unwrap().name, "HD Map and Mini Map - The Worst Addon");
+    let pid = profile::create(&dirs, "Map", None).unwrap().id;
+    let copy = g.path.join("greeneye/unlock-map-markers");
+    activate_with(&dirs, &g, &pid, vec![pm(&m, true), pm(&v1, true)]);
+    assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), b"tiles 1.0");
+    put(&copy, "minimap_config.ini", b"zoom");
+    let (act, _) = activate_with(&dirs, &g, &pid, vec![pm(&m, true), pm(&v2, true)]);
+    assert!(!act.warnings.iter().any(|w| w.contains(&v2.id)), "{:?}", act.warnings);
+    assert_eq!(std::fs::read(copy.join("hdworld.pak")).unwrap(), b"tiles 1.1");
+    assert_eq!(std::fs::read(copy.join("minimap_config.ini")).unwrap(), b"zoom");
+    assert!(!g.path.join("kiln/kept-mod-files/greeneye/unlock-map-markers/hdworld.pak").exists(), "the old version's file is Kiln's, not kept");
+}
+
+#[test]
+fn copy_mode_with_a_core_that_runs_a_profile_copy_says_the_addon_is_not_in_it() {
+    // no Kiln runtime receipt in this game folder: the core counts as one that cannot read greeneye/<id> from the profile,
+    // so copy mode gives it a copy under kiln/profiles/ with the mod's own files only
+    let t = tmp("copymode");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let mut g = game(&t.0);
+    // no Wine prefix Kiln can name the data folder through: Copy mode
+    g.prefix = None;
+    g.path_mode = PathMode::Copy;
+    let m = import(&dirs, &wmm(&t.0)).imported[0].clone();
+    let a = import(&dirs, &addon(&t.0)).imported[0].clone();
+    let pid = profile::create(&dirs, "Map", None).unwrap().id;
+    let (act, file) = activate_with(&dirs, &g, &pid, vec![pm(&m, true), pm(&a, true)]);
+    assert_eq!(act.path_mode, PathMode::Copy);
+    assert!(file.mods.greeneye[0].path.contains("profiles"), "{}", file.mods.greeneye[0].path);
+    assert!(act.warnings.iter().any(|w| w.contains(&a.id) && w.contains("too old") && w.contains("Runtime page")), "{:?}", act.warnings);
+}
+
+#[cfg(feature = "server")]
+#[test]
+fn the_server_mods_page_leaves_an_addon_out_and_says_why() {
+    use kiln_manage::server::{control, instance::ServerInstance};
+    let t = tmp("server");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let server = t.0.join("server");
+    std::fs::create_dir_all(&server).unwrap();
+    let inst: ServerInstance = serde_json::from_value(serde_json::json!({
+        "id": "srv", "name": "srv", "kind": "local", "dir": server, "port": 27140, "queryPort": 27140,
+        "wine": null, "policy": "any", "source": "launcher", "remote": null
+    })).unwrap();
+    let m = import(&dirs, &wmm(&t.0)).imported[0].clone();
+    let a = import(&dirs, &addon(&t.0)).imported[0].clone();
+    let e = control::sync(&dirs, &inst, &[m, a.clone()], &mut NoProgress).unwrap_err();
+    assert!(e.message.contains(&a.id) && e.message.contains("an add-on for The Worst Map Mod"), "{}", e.message);
+    assert!(server.join("greeneye/unlock-map-markers/mod.json").is_file(), "the mod itself went in");
+    assert!(!server.join(format!("greeneye/{}", a.id)).exists(), "no folder of the add-on's own");
 }
 
 #[test]
@@ -248,7 +405,8 @@ fn a_pack_of_a_profile_with_the_addon_installs_it_as_an_addon_again() {
     let t = tmp("pack");
     let creator = DataDirs::at(t.0.join("creator"));
     let m = import(&creator, &wmm(&t.0)).imported[0].clone();
-    let a = import(&creator, &addon(&t.0)).imported[0].clone();
+    let a = import(&creator, &addon_named(&t.0, "1.0", b"hd world tiles")).imported[0].clone();
+    assert_eq!(a.version, "1.0.0");
     // as the pack tests do: entries a little older than now (a fresh entry may still be being written)
     for r in [&m, &a] {
         let at = library::path_of(&creator, r).unwrap();
@@ -271,4 +429,6 @@ fn a_pack_of_a_profile_with_the_addon_installs_it_as_an_addon_again() {
     assert!(ids.contains(&"unlock-map-markers") && ids.contains(&a.id.as_str()), "{ids:?}");
     let rec = library::record(&friend, &a).unwrap();
     assert_eq!(rec.addon_for.map(|f| f.id), Some("unlock-map-markers".into()), "the friend's entry is the same add-on");
+    assert_eq!(rec.name.as_deref(), Some("HD Map and Mini Map - The Worst Addon"), "with the creator's name and version");
+    assert!(done.profile.mods.greeneye.iter().any(|e| e.id == a.id && e.version == "1.0.0"));
 }

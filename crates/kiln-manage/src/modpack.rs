@@ -1060,7 +1060,10 @@ pub fn install(dirs: &DataDirs, game: &GameInstall, request: &ModpackInstallRequ
     let staging = work.join("staging").join(crate::hash::hex(&crate::util::random_bytes::<6>()?));
     let paths = extract(&zip_file, &manifest, &staging)?;
     progress.report(Some(0.7), "importing into the library");
-    let report = crate::library::import_exact(dirs, &paths, &mut Scaled { inner: progress, from: 0.7, to: 0.85 });
+    let hints = crate::library::ImportHints { entries: manifest.mods.iter().map(|m| (LibraryRef { kind: m.kind, id: m.id.clone(),
+        version: m.version.clone(), hash: m.hash.clone() }, m.name.clone())).collect(), ..Default::default() };
+    let report = crate::library::with_import_hints(hints,
+        || crate::library::import_exact(dirs, &paths, &mut Scaled { inner: progress, from: 0.7, to: 0.85 }));
     let _ = std::fs::remove_dir_all(&staging);
     let report = report?;
     let mut refs: Vec<LibraryRef> = report.imported.iter().chain(&report.existing).cloned().collect();

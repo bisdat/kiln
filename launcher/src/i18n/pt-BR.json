@@ -1525,7 +1525,8 @@
       "save": "Arquivo de save",
       "reshade": "Predefinição do ReShade",
       "cheatTable": "Tabela de cheats",
-      "asi": "Plugin ASI"
+      "asi": "Plugin ASI",
+      "addon": "Complemento"
     },
     "dialogs": {
       "loaded": "{name} está carregado",
@@ -4868,6 +4869,10 @@
       "failedLast": "Falhou no último início",
       "leftInFolder": "Deixado na pasta do jogo",
       "partly": "Roda só em parte",
+      "addonFor": "Complemento para {name}",
+      "addonForTip": "Um complemento: arquivos para {name}, sem mod próprio. Enquanto os dois estiverem ativados, o Kiln os coloca na pasta {folder} do jogo junto com esse mod. Desativar ou remover o complemento tira os arquivos dele de novo; os arquivos do próprio mod, as configurações dele e os arquivos que você adicionou ficam.",
+      "addonNeedsWhy": "é um complemento para {name}, que não está ativado neste perfil",
+      "addonNeedsTip": "Um complemento para {name}: os arquivos dele vão para a pasta desse mod, então ele não faz nada até {name} também estar ativado neste perfil.",
       "changed": "Alterado no disco",
       "changedTip": "Os arquivos dele foram alterados na pasta desde que o Kiln os importou. Use os arquivos alterados para carregá-los, com o nome e as informações que eles dão agora.",
       "olderGame": "Criado antes da atualização do jogo",

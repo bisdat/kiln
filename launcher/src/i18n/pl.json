@@ -2191,7 +2191,8 @@
       "save": "Plik zapisu",
       "reshade": "Preset ReShade",
       "cheatTable": "Tabela cheatów",
-      "asi": "Wtyczka ASI"
+      "asi": "Wtyczka ASI",
+      "addon": "Dodatek"
     },
     "dialogs": {
       "loaded": "Wczytano {name}",
@@ -6304,6 +6305,10 @@
       "failedLast": "Zawiódł przy ostatnim uruchomieniu",
       "leftInFolder": "Zostawiony w folderze gry",
       "partly": "Działa tylko częściowo",
+      "addonFor": "Dodatek do {name}",
+      "addonForTip": "Dodatek: pliki dla {name}, bez własnego moda. Dopóki oba są włączone, Kiln umieszcza je razem z tym modem w folderze {folder} gry. Wyłączenie lub usunięcie dodatku znów usuwa jego pliki; własne pliki moda, jego ustawienia i pliki dodane przez ciebie zostają.",
+      "addonNeedsWhy": "to dodatek do {name}, który nie jest włączony w tym profilu",
+      "addonNeedsTip": "Dodatek do {name}: jego pliki trafiają do folderu tego moda, więc nic nie robi, dopóki {name} też nie jest włączony w tym profilu.",
       "changed": "Zmieniony na dysku",
       "changedTip": "Jego pliki zmieniły się w jego folderze od importu przez Kiln. Użyj zmienionych plików, aby je wczytać, z nazwą i informacjami, które teraz podają.",
       "olderGame": "Zbudowany przed aktualizacją gry",

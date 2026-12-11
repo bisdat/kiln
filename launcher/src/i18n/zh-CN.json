@@ -1514,7 +1514,8 @@
       "save": "存档文件",
       "reshade": "ReShade 预设",
       "cheatTable": "CE 修改表",
-      "asi": "ASI 插件"
+      "asi": "ASI 插件",
+      "addon": "附加组件"
     },
     "dialogs": {
       "loaded": "已加载 {name}",
@@ -5230,6 +5231,10 @@
       "failedLast": "上次启动失败",
       "leftInFolder": "已保留在游戏文件夹",
       "partly": "仅部分功能可用",
+      "addonFor": "{name} 的附加组件",
+      "addonForTip": "附加组件：为 {name} 准备的文件，本身不是模组。两者都启用时，Kiln 会把它们和该模组一起放入游戏的 {folder} 文件夹。关闭或移除附加组件会再次取出它的文件；模组自己的文件、它的设置以及你添加的文件都会保留。",
+      "addonNeedsWhy": "这是 {name} 的附加组件，而 {name} 在此配置中未启用",
+      "addonNeedsTip": "{name} 的附加组件：它的文件会放进该模组的文件夹，所以在此配置中也启用 {name} 之前它不起作用。",
       "changed": "磁盘文件已更改",
       "changedTip": "文件与导入时不同。选择「使用更改后的文件」，将按文件当前提供的名称和信息加载。",
       "olderGame": "在游戏更新前构建",

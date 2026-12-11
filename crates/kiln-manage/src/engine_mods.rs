@@ -2525,8 +2525,16 @@ fn copy_in_many_with(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(
     let receipt = Placement { path: dst.to_path_buf(), marker: m.clone(), files: placement_files(&staged, m.kind)?, extension,
         game_folder: game_folder.is_some(), addons: addons.iter().map(|(a, _)| a.clone()).collect() };
     let mut done = Vec::with_capacity(carries.len());
+    // a file of the player's that an add-on's file of the same name sets aside: said apart, it comes back with the add-on off
+    let addon_files: std::collections::BTreeSet<String> = crate::addons::files_in(addons).into_iter().map(|f| f.to_ascii_lowercase()).collect();
+    let mut for_addons = Vec::new();
     for c in carries {
-        done.push(carry_in(roots.game, m.kind, key, c, &staged)?);
+        let mut one = carry_in(roots.game, m.kind, key, c, &staged)?;
+        let (theirs, rest): (Vec<String>, Vec<String>) = std::mem::take(&mut one.aside).into_iter()
+            .partition(|f| !one.held.contains(f) && addon_files.contains(&f.to_ascii_lowercase()));
+        one.aside = rest;
+        for_addons.extend(theirs);
+        done.push(one);
     }
     for (rel, bytes) in settings {
         crate::bundle::safe_rel_path(rel)?;
@@ -2597,6 +2605,11 @@ fn copy_in_many_with(roots: Roots, src: &Path, dst: &Path, m: &Marker, kept: &[(
         if let Some(s) = carried(roots.game, m.kind, key, c, carried_one, dst)? {
             said.push(s);
         }
+    }
+    if !for_addons.is_empty() {
+        let (files, they) = if for_addons.len() == 1 { ("your file", "it comes") } else { ("your files", "they come") };
+        said.push(format!("{}:{key}: kept {files} ({}) in {KEPT_MOD_FILES}/{}/{key} while an add-on with a file of that name is on; \
+            {they} back when the add-on is off", m.kind.as_str(), some_names(&for_addons), m.kind.as_str()));
     }
     Ok((said, warnings))
 }
@@ -3978,6 +3991,14 @@ fn place_run_folder(dirs: &DataDirs, profile: &crate::profile::Profile, game_dir
                 rep.warnings.push(format!("{}: not placed: it is an add-on for {name} ({}), which Kiln did not place in {} (see that mod's note)",
                     tag(&a.id), m.id, dst.display()));
             }
+            continue;
+        }
+        // two add-ons with the same file: the one that goes in last (Library ids in order) wins, every time
+        for (file, ids) in crate::addons::overlaps(with) {
+            let (last, before) = ids.split_last().expect("two or more");
+            let before = before.iter().map(|id| format!("{} ({id})", addons.name(id))).collect::<Vec<_>>().join(", ");
+            rep.warnings.push(format!("{}: {file} is in more than one of its add-ons: {before} and {} ({last}); the copy has {}'s. \
+                Switch one of them off to choose", tag(&m.id), addons.name(last), addons.name(last)));
         }
     }
     // an add-on switched on while its mod is not: nothing to add it to
@@ -4060,8 +4081,13 @@ fn place_run_folder_one(dirs: &DataDirs, game_dir: &Path, roots: Roots, kind: Mo
         match (&have, &written) {
             (Some(h), _) => {
                 carries.push(Carry { from: dst, entries: h.player.clone(), from_kept: false });
-                if !split.kept.is_empty() {
-                    carries.push(Carry { from: &kept_at, entries: split.kept.clone(), from_kept: true });
+                // files of the player's an add-on's file of the same name set aside (crate::addons), whose add-on is now
+                // off or gone: back into the copy, as they were before it went on
+                let back = addon_set_aside(game_dir, &kept_at, kind, &h.receipt, addons, &src, &h.player)?;
+                let mut kept = split.kept.clone();
+                kept.extend(back.into_iter().filter(|f| !split.kept.contains(f)));
+                if !kept.is_empty() {
+                    carries.push(Carry { from: &kept_at, entries: kept, from_kept: true });
                 }
             }
             // the folder's files join what is kept for this mod already (a kept file of the same name is parked beside
@@ -4119,6 +4145,23 @@ fn place_run_folder_one(dirs: &DataDirs, game_dir: &Path, roots: Roots, kind: Mo
     rep.warnings.append(&mut warned);
     rep.placed.push(tag);
     Ok(())
+}
+
+/// The kept files of a copy (`kept`, [`kept_dir`]) that go back into it now because an add-on whose file of that name
+/// set them aside is off or gone: the files the old copy's receipt (`old`) lists as Kiln's that neither the mod (`src`)
+/// nor the add-ons it gets now (`addons`) have, and that the copy's own player files (`player`) do not hold already.
+/// Empty while the copy's add-ons stay the same.
+fn addon_set_aside(game: &Path, kept: &Path, kind: ModKind, old: &Placement, addons: &[(crate::addons::AddonMark, PathBuf)], src: &Path,
+                   player: &[String]) -> Result<Vec<String>> {
+    if old.addons.is_empty() || old.addons.iter().eq(addons.iter().map(|(a, _)| a)) { return Ok(Vec::new()); }
+    let Some(c) = kept_carry(game, kept, kind)? else { return Ok(Vec::new()) };
+    let now: std::collections::BTreeSet<String> = placement_files(src, kind)?.into_keys().chain(crate::addons::files_in(addons))
+        .map(|f| f.to_ascii_lowercase()).collect();
+    let mine: std::collections::BTreeSet<String> = player.iter().map(|f| f.to_ascii_lowercase()).collect();
+    Ok(c.entries.into_iter().filter(|f| {
+        let low = f.to_ascii_lowercase();
+        old.files.keys().any(|k| k.eq_ignore_ascii_case(f)) && !now.contains(&low) && !mine.contains(&low)
+    }).collect())
 }
 
 fn remove_run_folder_copy(game_dir: &Path, receipts: &mut Vec<Placement>, rep: &mut PlaceReport, receipt: &Placement, route: &Route)

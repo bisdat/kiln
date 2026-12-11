@@ -7,16 +7,22 @@
 //! `Mods/EnshroudedModLoader/<id>/`) make such add-ons possible.
 //!
 //! - Detection ([`detect`]): a folder in an archive or a dropped folder whose parent is one of those engine folders, with
-//!   no manifest, code or Lua anywhere in it ([`crate::library::DetectKind::Addon`]).
+//!   no manifest, code or Lua anywhere in it, and more than what a mod writes itself (settings, saves, logs)
+//!   ([`crate::library::DetectKind::Addon`]).
 //! - Import ([`import`]): the mod it is for must be in the Library (same kind, its Library id or its manifest's id is the
 //!   folder name). The add-on then becomes a Library entry of its own, of that mod's kind, whose import record names the
 //!   mod ([`AddonFor`]). It is switched on and off and removed in a profile like any mod. Without the mod the import
-//!   says which mod to install first (with its Nexus page when Kiln knows it).
+//!   says which mod to install first (with its Nexus page when Kiln knows it); for a folder name Kiln knows no mod of,
+//!   it says what it said before add-ons and asks for that mod first, if they are its files.
+//! - Name and version: a Nexus Mods install's page title and file version, a pack's recorded ones, the version in a
+//!   Nexus download's file name, else the download's name and 0.0.0 ([`crate::library::ImportHints`]).
 //! - Activation (engine_mods::place_run_folder): the profile's enabled add-ons go into the copy Kiln places for their
 //!   mod in `<game>/<engine folder>/<id>/`, as part of that copy: its receipt lists their files and the add-ons
 //!   ([`AddonMark`]). The engine plugin never sees an add-on (profile::render leaves it out of profile.json). Switching an
 //!   add-on off or removing it places the mod again without it, so the copy is exactly the mod's own files again (the
-//!   files the mod wrote there stay, as always).
+//!   files the mod wrote there stay, as always, and a file of the player's an add-on's file set aside comes back).
+//!   Two add-ons with the same file: the one whose Library id sorts last wins, and the activation warns
+//!   ([`overlaps`]).
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::library::{DetectKind, Detected, ImportRecord, ImportReport, ImportSource, LibraryRef, Skipped};
@@ -74,6 +80,10 @@ fn kinds_of_parent(parent: &str, grandparent: Option<&str>) -> Vec<ModKind> {
     {
         return Vec::new();
     }
+    // what Kiln keeps of a mod while it is off (`kiln/kept-mod-files/<kind>/<id>/`): files the mod wrote, no add-on
+    if grandparent.is_some_and(|g| g.eq_ignore_ascii_case(crate::engine_mods::KEPT_MOD_FILES.rsplit('/').next().unwrap_or_default())) {
+        return Vec::new();
+    }
     kinds().filter(|k| folder_name(*k).is_some_and(|f| f.eq_ignore_ascii_case(parent))).collect()
 }
 
@@ -129,10 +139,20 @@ pub(crate) fn detect(dir: &Path) -> Option<Detected> {
     let grandparent = parent.parent().and_then(Path::file_name).and_then(|n| n.to_str());
     let kinds = kinds_of_parent(parent_name, grandparent);
     if kinds.is_empty() || !crate::engine_mods::is_game_folder_name(name) { return None; }
+    // Enshrouded ModLoader's own folder of per-world settings in its mods folder: never a mod's
+    if kinds.contains(&ModKind::Dllmod) && name.eq_ignore_ascii_case(crate::engine_mods::DLLMOD_WORLDS) { return None; }
     let files = files_of(dir)?;
     // documents and logs alone are no add-on: a mod that ran from elsewhere writes its logs and notice into its folder
-    let data = |f: &String| { let name = f.rsplit('/').next().unwrap_or(f); !crate::library::is_docs_file(name) && !name.to_ascii_lowercase().ends_with(".log") };
-    if files.iter().any(|f| is_mod_or_code(f)) || !files.iter().any(data) {
+    let data: Vec<&String> = files.iter().filter(|f| {
+        let name = f.rsplit('/').next().unwrap_or(f);
+        !crate::library::is_docs_file(name) && !name.to_ascii_lowercase().ends_with(".log")
+    }).collect();
+    if files.iter().any(|f| is_mod_or_code(f)) || data.is_empty() {
+        return None;
+    }
+    // only what a mod of that folder writes itself (its settings, saves, caches: a backup of its folder) is no add-on:
+    // as an add-on those files would be Kiln's and replace the mod's own values. Such a folder goes on as before.
+    if data.iter().all(|f| kinds.iter().all(|k| crate::engine_mods::is_settings_file(*k, f))) {
         return None;
     }
     let shown = kinds.iter().map(|k| k.label()).collect::<Vec<_>>().join(" or ");
@@ -165,13 +185,21 @@ fn shown(rec: &ImportRecord) -> String {
     rec.name.clone().filter(|n| !n.trim().is_empty()).or_else(|| rec.manifest_id.clone()).unwrap_or_else(|| rec.id.clone())
 }
 
-/// What the import says when the mod an add-on in `<parent>/<folder>` is for is not in the Library.
-pub fn install_first(kinds: &[ModKind], parent: &str, folder: &str) -> String {
-    if let Some((_, _, name, url)) = KNOWN.iter().find(|(k, f, _, _)| kinds.contains(k) && f.eq_ignore_ascii_case(folder)) {
-        return format!("This is an add-on for {name} ({folder}); install that first: {url}. Then add this add-on again");
-    }
+/// What the import says when the mod an add-on in `<engine folder>/<folder>` is for is not in the Library and is one Kiln
+/// knows add-ons are made for ([`KNOWN`]): which mod, and where to get it.
+fn install_first(kinds: &[ModKind], folder: &str) -> Option<String> {
+    let (_, id, name, url) = KNOWN.iter().find(|(k, f, _, _)| kinds.contains(k) && f.eq_ignore_ascii_case(folder))?;
+    Some(format!("This is an add-on for {name} ({id}); install that first: {url}. Then add this add-on again"))
+}
+
+/// What the import says for files in `<parent>/<folder>` when the Library has no mod of that folder and Kiln knows of
+/// none: they may be an add-on for a mod Kiln has never seen, or a folder of something else entirely (a mod whose code
+/// is elsewhere in the download, a stray folder). It says what Kiln said of such a folder before add-ons (`before`) and
+/// asks for the mod first if they are its files.
+fn unknown_target(kinds: &[ModKind], parent: &str, folder: &str, before: &str) -> String {
     let what = kinds.iter().map(|k| k.label()).collect::<Vec<_>>().join(" or ");
-    format!("This is an add-on for the {what} mod in {parent}/{folder} ({folder}); install that mod first, then add this add-on again")
+    format!("{before}. If these files are an add-on for the {what} mod in {parent}/{folder}, add that mod to the Library first, \
+        then add these files again")
 }
 
 /// The Library id of an add-on for `target` with `files`: the mod's id, `-addon-` and a short hash of the file names,
@@ -183,15 +211,54 @@ fn addon_id(target: &str, files: &[String]) -> String {
     format!("{}-addon-{}", base.trim_end_matches(['-', '.', '_']), &h[..6])
 }
 
-/// The add-on's name: its archive's (or dropped folder's) name without version and download decorations, when that is
-/// words (`HD Map and Mini Map - The Worst Addon`), else "<mod> add-on" (a download named `mcSQfCNa8.zip`, or the
-/// mod's folder `unlock-map-markers` dropped on its own).
-fn addon_name(from: &ImportSource, target: &str, folder: &str) -> String {
+/// The add-on's archive (or dropped folder) name.
+fn source_stem(from: &ImportSource) -> String {
     let p = Path::new(&from.from);
     let stem = if crate::library::is_archive(p) { p.file_stem() } else { p.file_name() };
-    let stem = stem.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    stem.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The add-on's name: a Nexus Mods install's page title, else its archive's (or dropped folder's) name without version
+/// and download decorations, when that is words (`HD Map and Mini Map - The Worst Addon`), else "<mod> add-on" (a
+/// download named `mcSQfCNa8.zip`, or the mod's folder `unlock-map-markers` dropped on its own).
+fn addon_name(from: &ImportSource, title: Option<&str>, target: &str, folder: &str) -> String {
+    if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
+        return t.to_string();
+    }
+    let stem = source_stem(from);
     let stem = crate::library::package_stem(&stem).trim();
     if stem.chars().count() >= 3 && stem.contains([' ', '-', '_']) && !stem.eq_ignore_ascii_case(folder) { stem.to_string() } else { format!("{target} add-on") }
+}
+
+/// The file version in a name Nexus Mods gives a download, `<title>-<mod id>-<version, '-' for '.'>-<upload time>`
+/// with an optional token after it (`HD Map and Mini Map - The Worst Addon-515-1-0-1733912345-AbC123` -> `1.0.0`).
+/// None for any other name (`mcSQfCNa8`).
+fn nexus_file_version(stem: &str) -> Option<String> {
+    let mut parts: Vec<&str> = stem.split('-').collect();
+    let stamp = |p: &str| p.len() == 10 && p.bytes().all(|b| b.is_ascii_digit());
+    if parts.len() >= 2 && !stamp(parts[parts.len() - 1]) && stamp(parts[parts.len() - 2]) {
+        parts.pop();
+    }
+    if !parts.pop().is_some_and(stamp) { return None; }
+    let numeric = |p: &&str| !p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit());
+    let run = parts.iter().rev().take_while(|p| numeric(p)).count();
+    // the mod id, then at least one part of the version, after a title
+    if run < 2 || run == parts.len() { return None; }
+    let version = parts[parts.len() - run + 1..].join(".");
+    crate::semver::SemVersion::try_parse(&version).map(|v| v.to_string())
+}
+
+/// The version and name an add-on entry gets: what a pack recorded for this entry (`id`, `hash`), else a Nexus Mods
+/// install's file version and page title, else the version in a Nexus download's file name, else 0.0.0.
+fn version_and_title(kind: ModKind, id: &str, hash: &str, from: &ImportSource) -> (String, Option<String>) {
+    let hints = crate::library::import_hints();
+    if let Some((r, name)) = hints.entries.iter().find(|(r, _)| r.kind == kind && r.id == id && r.hash == hash) {
+        return (r.version.clone(), name.clone());
+    }
+    let version = hints.version.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(crate::engine_mods::engine_version)
+        .or_else(|| nexus_file_version(&source_stem(from)))
+        .unwrap_or_else(|| crate::engine_mods::engine_version(""));
+    (version, hints.title)
 }
 
 /// Imports the add-on `d` (its files at `src`) as a Library entry of its mod's kind ([`AddonFor`]); without that mod in
@@ -229,11 +296,14 @@ pub(crate) fn import(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSou
         // Kiln's reads that folder for it
         let others: Vec<ModKind> = ModKind::ALL.into_iter().filter(|k| !kinds.contains(k)).collect();
         if parent.eq_ignore_ascii_case("mods") && let Some((k, r)) = target(dirs, &others, &want) {
-            return skip(report, format!("This is an add-on for {} ({want}), a {} mod. Kiln adds an add-on's files only to the mods it \
-                runs from their own folder in the game ({}), so it was not added", shown(&r), k.label(),
-                self::kinds().map(|k| k.label()).collect::<Vec<_>>().join(", ")));
+            let can = self::kinds().map(|k| k.label()).collect::<Vec<_>>();
+            let (last, first) = can.split_last().map(|(l, f)| (*l, f.join(", "))).unwrap_or_default();
+            return skip(report, format!("These files are for {} ({want}), which is in your Library as a mod for {}. Kiln adds \
+                files like these only to mods for {first} or {last}, which run from their own folder in the game, so they were \
+                not added", shown(&r), k.label()));
         }
-        return skip(report, install_first(&kinds, &parent, &want));
+        let why = install_first(&kinds, &want).unwrap_or_else(|| unknown_target(&kinds, &parent, &want, &crate::shroudforge::skip_reason(src)));
+        return skip(report, why);
     };
     let files = files_of(src).ok_or_else(|| Error::new(ErrorCode::Refused, format!("{}: links or unusual files are not imported", src.display())))?;
     commit(dirs, src, from, report, kind, &mod_rec.id, &shown(&mod_rec), mod_rec.side, mod_rec.clients, None, &files)
@@ -245,8 +315,7 @@ fn commit(dirs: &DataDirs, src: &Path, from: &ImportSource, report: &mut ImportR
           side: Option<crate::manifest::Side>, clients: Option<crate::manifest::Clients>, id: Option<String>, files: &[String]) -> Result<()> {
     let folder = src.file_name().and_then(|n| n.to_str()).unwrap_or_default();
     let target_name = mod_name.to_string();
-    // the folder of an add-on's own entry is named by its id: no name in it
-    let name = if id.is_some() { format!("{target_name} add-on") } else { addon_name(from, &target_name, folder) };
+    let own_folder = id.is_some();
     let id = id.unwrap_or_else(|| addon_id(mod_id, files));
     let staging = dirs.library();
     std::fs::create_dir_all(&staging).map_err(|e| Error::new(ErrorCode::Io, format!("creating {}: {e}", staging.display())))?;
@@ -257,13 +326,18 @@ fn commit(dirs: &DataDirs, src: &Path, from: &ImportSource, report: &mut ImportR
         return Err(Error::new(ErrorCode::HashMismatch, format!("{}: changed while it was imported", src.display())));
     }
     let run = crate::engine_mods::run_folder(kind).unwrap_or_default();
+    let hash = crate::hash::dirhash(&work)?;
+    let (version, title) = version_and_title(kind, &id, &hash, from);
+    // the folder of an add-on's own entry (a pack's) is named by its id: no name in it
+    let name = if own_folder { title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| format!("{target_name} add-on")) }
+        else { addon_name(from, title.as_deref(), &target_name, folder) };
     let rec = ImportRecord {
         content_hash: None,
         format: 1,
         kind,
         id,
-        version: crate::engine_mods::engine_version(""),
-        hash: crate::hash::dirhash(&work)?,
+        version,
+        hash,
         imported: crate::util::now_rfc3339(),
         source: Some(from.clone()),
         size,
@@ -294,6 +368,8 @@ pub(crate) struct ListAddons {
     pub all: std::collections::BTreeMap<String, AddonFor>,
     /// The enabled add-ons by the Library id of their mod, each with its Library folder, sorted by id.
     pub on: std::collections::BTreeMap<String, Vec<(AddonMark, PathBuf)>>,
+    /// Every add-on's name by its id (its record's, else its id).
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 impl ListAddons {
@@ -305,6 +381,30 @@ impl ListAddons {
     pub fn of(&self, id: &str) -> &[(AddonMark, PathBuf)] {
         self.on.get(id).map(Vec::as_slice).unwrap_or(&[])
     }
+
+    /// The add-on `id`'s name.
+    pub fn name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.names.get(id).map(String::as_str).unwrap_or(id)
+    }
+}
+
+/// The files several of `list` (one mod's enabled add-ons, in the order they go in) have: each with the add-ons that
+/// have it, the last of which wins (its file goes in last). Folders are compared by name, case ignored, as Windows sees
+/// them.
+pub(crate) fn overlaps(list: &[(AddonMark, PathBuf)]) -> Vec<(String, Vec<String>)> {
+    let mut by_file: std::collections::BTreeMap<String, (String, Vec<String>)> = std::collections::BTreeMap::new();
+    for (a, folder) in list {
+        for f in files_of(folder).unwrap_or_default() {
+            let e = by_file.entry(f.to_ascii_lowercase()).or_insert_with(|| (f.clone(), Vec::new()));
+            if !e.1.contains(&a.id) { e.1.push(a.id.clone()); }
+        }
+    }
+    by_file.into_values().filter(|(_, ids)| ids.len() > 1).collect()
+}
+
+/// The files of the add-ons in `list` (relative, `/`), for the placement that copies them in.
+pub(crate) fn files_in(list: &[(AddonMark, PathBuf)]) -> std::collections::BTreeSet<String> {
+    list.iter().flat_map(|(_, folder)| files_of(folder).unwrap_or_default()).collect()
 }
 
 /// The add-ons in `list` (a profile's mods of `kind`). An enabled one whose Library folder is missing is left out (its
@@ -314,7 +414,9 @@ pub(crate) fn in_list(dirs: &DataDirs, kind: ModKind, list: &[crate::profile::Pr
     if crate::engine_mods::run_folder(kind).is_none() { return out; }
     for m in list {
         let r = LibraryRef { kind, id: m.id.clone(), version: m.version.clone(), hash: m.hash.clone() };
-        let Some(a) = crate::library::record(dirs, &r).ok().and_then(|rec| rec.addon_for) else { continue };
+        let Some(rec) = crate::library::record(dirs, &r).ok() else { continue };
+        let Some(a) = rec.addon_for else { continue };
+        out.names.insert(m.id.clone(), rec.name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| m.id.clone()));
         if m.enabled && let Ok(folder) = crate::library::path_of(dirs, &r) {
             out.on.entry(a.id.clone()).or_default().push((AddonMark { id: m.id.clone(), version: m.version.clone(), hash: m.hash.clone() }, folder));
         }
@@ -352,10 +454,31 @@ mod tests {
     #[test]
     fn an_addon_is_named_after_its_download_when_that_is_words() {
         let src = |p: &str| ImportSource { kind: "file".into(), from: p.into(), packaged_for: None };
-        assert_eq!(addon_name(&src("/dl/mcSQfCNa8.zip"), "The Worst Map Mod", "unlock-map-markers"), "The Worst Map Mod add-on");
-        assert_eq!(addon_name(&src("/dl/HD Map and Mini Map - The Worst Addon-515-1-0-1733912345-AbC123.zip"), "W", "unlock-map-markers"),
+        assert_eq!(addon_name(&src("/dl/mcSQfCNa8.zip"), None, "The Worst Map Mod", "unlock-map-markers"), "The Worst Map Mod add-on");
+        assert_eq!(addon_name(&src("/dl/HD Map and Mini Map - The Worst Addon-515-1-0-1733912345-AbC123.zip"), None, "W", "unlock-map-markers"),
             "HD Map and Mini Map - The Worst Addon");
-        assert_eq!(addon_name(&src("/x/greeneye/unlock-map-markers"), "The Worst Map Mod", "unlock-map-markers"), "The Worst Map Mod add-on");
+        assert_eq!(addon_name(&src("/x/greeneye/unlock-map-markers"), None, "The Worst Map Mod", "unlock-map-markers"), "The Worst Map Mod add-on");
+        // a Nexus Mods install: the page's title, whatever the download is called
+        assert_eq!(addon_name(&src("/dl/mcSQfCNa8.zip"), Some(" HD Map and Mini Map - The Worst Addon "), "W", "unlock-map-markers"),
+            "HD Map and Mini Map - The Worst Addon");
+        assert_eq!(addon_name(&src("/dl/mcSQfCNa8.zip"), Some(" "), "The Worst Map Mod", "unlock-map-markers"), "The Worst Map Mod add-on");
+    }
+
+    #[test]
+    fn the_version_in_a_nexus_download_name() {
+        for (name, want) in [
+            ("HD Map and Mini Map - The Worst Addon-515-1-0-1733912345-AbC123", Some("1.0.0")),
+            ("HD Map and Mini Map - The Worst Addon-515-1-0-1733912345", Some("1.0.0")),
+            ("Tiles-515-2-3-4-1733912345", Some("2.3.4")),
+            ("Tiles 2-515-1-1733912345", Some("1.0.0")),
+            ("mcSQfCNa8", None),
+            ("Tiles-515-1733912345", None),
+            ("515-1-0-1733912345", None),
+            ("Tiles-515-1-0b-1733912345", None),
+            ("Tiles-1-0", None),
+        ] {
+            assert_eq!(nexus_file_version(name).as_deref(), want, "{name}");
+        }
     }
 
     #[test]
@@ -376,19 +499,45 @@ mod tests {
         put("mods/written/notice.txt");
         put("greeneye/manifest/mod.json");
         put("somewhere/else/data.bin");
+        // Enshrouded ModLoader's own per-world folder, what a mod wrote (a backup of its folder), Kiln's kept files
+        put("Mods/EnshroudedModLoader/worlds/world1.bin");
+        put("Mods/EnshroudedModLoader/pak-mod/data.pak");
+        put("greeneye/written/minimap_config.ini");
+        put("greeneye/written/looted_chests.ini");
+        put("greeneye/written/unlock_map_markers.log");
+        put("kiln/kept-mod-files/greeneye/unlock-map-markers/tiles.pak");
         let d = detect(&t.path().join("greeneye/unlock-map-markers")).expect("an add-on");
         assert_eq!((d.kind, d.id.as_deref()), (DetectKind::Addon, Some("unlock-map-markers")));
         assert_eq!(detect(&t.path().join("mods/creative")).map(|d| d.kind), Some(DetectKind::Addon), "Flame's mods/<id>");
-        for no in ["kiln/mods/thing", "mods/written", "greeneye/withdll", "greeneye/docs-only", "greeneye/manifest", "somewhere/else"] {
+        assert_eq!(detect(&t.path().join("Mods/EnshroudedModLoader/pak-mod")).map(|d| d.kind), Some(DetectKind::Addon));
+        for no in ["kiln/mods/thing", "mods/written", "greeneye/withdll", "greeneye/docs-only", "greeneye/manifest", "somewhere/else",
+                   "Mods/EnshroudedModLoader/worlds", "greeneye/written", "kiln/kept-mod-files/greeneye/unlock-map-markers"] {
             assert!(detect(&t.path().join(no)).is_none(), "{no}");
         }
     }
 
     #[test]
     fn the_message_names_a_known_mod_and_where_to_get_it() {
-        assert_eq!(install_first(&[ModKind::Greeneye], "greeneye", "unlock-map-markers"),
-            "This is an add-on for The Worst Map Mod (unlock-map-markers); install that first: https://www.nexusmods.com/enshrouded/mods/220. Then add this add-on again");
-        let other = install_first(&[ModKind::Greeneye], "greeneye", "find");
-        assert!(other.starts_with("This is an add-on for the ") && other.contains("greeneye/find (find); install that mod first"), "{other}");
+        assert_eq!(install_first(&[ModKind::Greeneye], "Unlock-Map-Markers").as_deref(),
+            Some("This is an add-on for The Worst Map Mod (unlock-map-markers); install that first: https://www.nexusmods.com/enshrouded/mods/220. Then add this add-on again"));
+        assert_eq!(install_first(&[ModKind::Flame], "unlock-map-markers"), None, "another engine's folder of that name");
+        assert_eq!(install_first(&[ModKind::Greeneye], "find"), None);
+    }
+
+    #[test]
+    fn a_folder_kiln_knows_no_mod_of_says_what_it_said_before_and_asks_for_the_mod() {
+        let t = crate::library::TempDir::new(&std::env::temp_dir(), "addon-unknown").unwrap();
+        let dirs = DataDirs::at(t.path().join("data"));
+        let src = t.path().join("drop/greeneye/foo-resources");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("atlas.pak"), b"x").unwrap();
+        let d = detect(&src).expect("shaped like an add-on");
+        let from = ImportSource { kind: "folder".into(), from: t.path().join("drop").display().to_string(), packaged_for: None };
+        let mut report = ImportReport::default();
+        import(&dirs, &d, &src, &from, &mut report).unwrap();
+        assert!(report.imported.is_empty(), "{report:?}");
+        let why = &report.skipped[0].reason;
+        assert!(why.starts_with(&crate::shroudforge::skip_reason(&src)), "the reason before add-ons first: {why}");
+        assert!(why.contains("If these files are an add-on for the ") && why.contains("greeneye/foo-resources, add that mod to the Library first"), "{why}");
     }
 }
