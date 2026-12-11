@@ -17,6 +17,7 @@ killing blow, hit reaction, damage number on clients, kill credit / XP for the a
 | Action speed | `kiln.combat.speed` (`kiln_action_speed.h`), `native/services/combat/action_speed.cpp`, `sigdb/symbols/{server,client}.d/combat-speed.json`, `Kiln.ActionSpeed`; evidence `docs/re/action-speed.md` ([below](#action-speed)) |
 | Damage calculation | `kiln.combat.damage` (`kiln_combat_damage.h`), `native/services/combat/damage.cpp` / `damage_core.h`, `sigdb/symbols/server.d/combat-damage.json` (shared with the client), `Combat.OnDamageCalculated`; evidence `docs/re/combat.md` "Damage computation" ([below](#damage-calculation)) |
 | Releases (projectile count and spread) | `kiln.combat.release` (`kiln_combat_release.h`), `native/services/combat/release.cpp` / `release_core.h`, `sigdb/symbols/server.d/combat-release.json` (shared with the client), `Combat.OnRelease`; evidence `docs/re/abilities.md` (actor_spawn_entity) and the fragment's comments ([below](#releases-projectile-count-and-spread)) |
+| Spell cast phases and SpawnImpact releases | `kiln.combat.cast` (`kiln_combat_cast.h`), `native/services/combat/cast.cpp` / `cast_core.h`, `sigdb/symbols/server.d/combat-cast.json` (shared with the client), Kiln.Abilities' `SpellEvents`; evidence `docs/re/abilities.md` (section 16) and the fragment's comments ([below](#spell-cast-phases-kilncombatcast)) |
 | Player against player | `kiln.combat.hostility` (`kiln_combat_hostility.h`), `native/services/combat/hostility.cpp` / `hostility_core.h`, `sigdb/symbols/server.d/combat-pvp.json` (shared with the client), `Kiln.PlayerHostility`; evidence `docs/re/admin-protect.md` ([below](#player-against-player)) |
 
 Fails soft: the service is always published; a part that does not resolve on a build makes its functions return
@@ -1242,6 +1243,37 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   dispatcher sees it, the k-th spawn event, the extras' yaw and consume, other events and loops untouched, one shot per
   worker; ASan/UBSan and TSan). Managed: `managed/tests/Kiln.Contract.Tests/ReleaseTests.cs` (fake table: the event, a
   per-weapon rule, the clamps, the chain, a throwing handler, unload, the joined client, the capability).
+## Spell cast phases (kiln.combat.cast)
+
+Since 0.2.0-dev.32.37. The native half of Kiln.Abilities' `SpellEvents` (guide: [modding/spell-events.md](../modding/spell-events.md)):
+the start and ready of a ranged cast, and the release of a sequence's SpawnImpact events.
+
+- **The state machine's join.** A player's staff, wand or bow runs `keen::ranged_weapon`'s state machine once per step inside
+  `server_player_ranged_weapon` (S `0x214870`, C `0x47e840`; one caller each). Every branch meets at `movzx ecx, [rsi]; cmp al, cl`
+  (S `0x21499e`, C `0x47e96e`) with the new state in `al`. The link there (`combat/CastState`, a modify tap) dispatches the changes
+  into AimAndCharge (start) and AimAndCharge to Fire (ready) of the weapon types in the dispatcher's mask (Kiln.Abilities: Staff), and
+  writes the decision back into `al`: the old state (a refused start, a held charge) or Aim (an aborted ready). A start may also set the
+  charge and fire durations: Kiln writes them into the new parameters (`r14`) and into the machine's latched copy (the game latches the
+  new ones only from Holster or to a lower state), and only the ones a handler changed. The states and fields come from kiln.types by
+  name; the parameters' slot is checked against the game's own store of them (`combat/cast.sm_params`).
+- **SpawnImpact releases.** After `RollCount` in `items/ActorSpawnUpdate`'s SpawnImpact branch (S `0x46ac9`, C `0x22aec9`,
+  `combat/CastImpactCount`): `eax` is the count for the event at `rsi`; the dispatcher may set it (0: nothing spawns). The Actor
+  (trigger context: sequence, used item, ammunition) and the program iterator are in the frame (`combat/cast.actor`,
+  `combat/cast.iter`). SpawnEntityEvent releases are `kiln.combat.release`'s ([above](#releases-projectile-count-and-spread)).
+- **Side and threads.** Both links act only on the server world's run (the row accessor's job storage is the server world's, as
+  `kiln.combat.release` checks); the prediction world and a host's client world run the game's own decision and follow the
+  server's replicated state. Dispatchers run on the job thread inside the step. Links go in with the first dispatcher (checked) and
+  stay; with none they return after one load.
+- **C table** `kiln.combat.cast` v1: `set_phase_dispatcher(fn, user, weapon_mask)`, `set_release_dispatcher(fn, user)`,
+  `status(out)` (availability, counters, the reason when off). Records `KilnCastPhase` (64 bytes: phase, caster, weapon and
+  ammunition ids, weapon type, old and new state, channeling, input bits, decision, now, state start, charge and fire durations) and
+  `KilnCastRelease` (56 bytes: shooter, weapon, ammunition, sequence, event index, game count, count, spawn mode, program GUID).
+- **Capabilities** `combat.cast` and `combat.cast_release` (kiln-combat.dll at its load): off with the reason when the build's
+  sites, the frame slots or the reflected fields do not resolve.
+- **Tests:** `native/services/combat/tests/cast_test.cpp` (the phases, decisions, the latched parameters, the release record; in
+  `run.sh`), `cast_sigdb_test.py` (both exes: the sites, the register contract, no branch into a link, mutations turn the features
+  off), `managed/tests/Kiln.Contract.Tests/SpellsTests.cs`.
+
 ## Usage costs and regeneration rate
 
 Since 0.2.0-dev.32.37. Two generic hooks a mod connects to its own attributes (an "attunement" that makes spells

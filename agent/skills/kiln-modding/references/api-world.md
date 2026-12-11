@@ -126,6 +126,32 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   tick thread. Extras are server entities: every client sees them, vanilla too. A joined client keeps the handler and never calls it;
   a host's client world keeps the game's count. Not seen: events whose skill/chance failed, melee and area SpawnImpact events,
   what a projectile's program spawns. Page: `docs/kiln/services/combat.md` ("Releases: projectile count and spread").
+
+**Spell lifecycle (`SpellEvents`, dev.32.37).** Four cancellable events for staff spells (not wands: a wand's bolt is the wand's
+own attack, no spell item), synchronous on the server's job thread; register on the tick thread; each `On*` returns an
+`IDisposable` (`priority`: higher first). Check `SpellEvents.Status` (`CastPhases`, `ProjectileReleases`, `ImpactReleases`,
+`Impacts`); a part that is off throws `KilnUnavailableException`.
+```csharp
+SpellEvents.OnCastStart((ref SpellCastStartEvent e) => { if (OnCooldown(e.Caster)) e.Cancel(); else e.ChargeTime /= 2; });
+SpellEvents.OnCastReady((ref SpellCastReadyEvent e) => { if (e.Charged < TimeSpan.FromSeconds(3)) e.Cancel(); }); // hold longer
+SpellEvents.OnCast((ref SpellCastEvent e) => { if (e.Kind == SpellReleaseKind.Projectile) e.Count = 3; });         // a fan of three
+SpellEvents.OnImpact((ref SpellImpactEvent e) => { if (e.Kind == SpellImpactKind.Hit && e.Target.IsPlayer) e.Cancel(); });
+```
+- **Start** (`SpellCastStartEvent`): the charge begins, nothing spent. `Caster`, `Staff`, `Spell`, `SpellName`, `IsChanneling`,
+  `IsRepeat`, `ChargeTime`/`FireTime` (settable), `Aim`. `Cancel()` = the game's own "cannot cast" (staff stays aiming, no
+  sequence, no mana), asked again every step while held.
+- **Ready** (`SpellCastReadyEvent`): charged, about to fire. `Charged`, `ChargeTime`. `Cancel()` holds the charge this step;
+  `Abort()` ends the cast (nothing released or spent).
+- **Release** (`SpellCastEvent`): each release event (bolt 1, meteor 10, channel 1 per tick). `Kind` (`Projectile`, `Entity`,
+  `Impact`), `SequenceId`, `EventIndex`, `Program`/`SpawnMode` (impacts), `Count`/`Spread` (settable; runs after every
+  `Combat.OnRelease` handler), `IsNpc`. `Cancel()` = nothing launched; costs already paid stay paid.
+- **Impact** (`SpellImpactEvent`): each `Hit`/`Heal`/`Buff` on a creature and each `Landed` world touch, before the game applies
+  it; many per cast (explosions, beams every 0.25 s, zones). `Target`, `Position`, `Normal`, `Damage`, `AttackCategoryMask`,
+  `Buff`, `Delivery`, `ProgramId`. `Cancel()` = that impact ignored (no damage, buff, follow-up debuff; a world touch passes
+  through); `Apply()` runs it now and returns `SpellImpactOutcome(Ran, Landed, Blocked)`. Damage taken and kills: later in the
+  step, `EntityDamagedEvent`/`EntityDiedEvent` with `Abilities.CauseOf(e).Item` = the spell.
+- **Creatures** raise `OnCast` with a spell item and `OnImpact` for spell items' and Magic hits (`IsNpc`); never start/ready.
+  The caster's own client predicted start and ready and follows the server. Page: `docs/kiln/modding/spell-events.md`.
 **Costs and regeneration (dev.32.37).** Two generic hooks for a mod's own stats (attunement, vigor) or any rule:
 `Combat.OnCost((ref CostEvent e) => ...)` changes a usage cost and `Combat.OnRegen((ref RegenEvent e) => ...)` a regeneration
 rate. Both return an `IDisposable` (they also end at unload; `priority`: higher runs first); ask `Capabilities.Is("combat.cost")`

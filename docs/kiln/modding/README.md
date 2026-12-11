@@ -36,6 +36,7 @@ generated [../status.generated.md](../status.generated.md) (a snapshot of 2026-1
 | [ui-blocks.md](ui-blocks.md) | Windows, HUD lines and key bindings as blocks, in C# or JSON: rows on your config and a few game values, buttons that run a command, set a value, cast an ability or open a window; server validation and the client checklist; `mods/samples/UiBlocks` |
 | [cosmetics.md](cosmetics.md) | Pieces for the vanity slots on models of your own: skinned or on one joint, both bodies from one file, `kiln skeleton player` |
 | [impact.md](impact.md) | Impact programs: tools/impact (dis/asm/lint/clone/cook), Kiln natives, packaging into kiln.assets |
+| [spell-events.md](spell-events.md) | Spell lifecycle events (0.2.0-dev.32.37): `SpellEvents.OnCastStart`, `OnCastReady`, `OnCast`, `OnImpact`; what cancel does at each phase, what counts as a spell, where each runs |
 | [ecs-programs.md](ecs-programs.md) | ECS programs in the game's scheduler (`kiln.programs.json`, `EcsPrograms.Bind`) and hooks on the game's systems |
 | [client-hooks.md](client-hooks.md) | Client hooks for mods (advanced tier, may break on game updates): typed hooks of the game client from a mod's own `sigdb/client.json`, what is allowed, what Kiln refuses; `mods/samples/ClientHookSample` |
 | [../render.md](../render.md) | Client drawing and the world: render events (pixels, markers and labels at world positions, the camera) and `Ui.World.Outline`, an entity's model outlined with the game's own highlight (since 0.2.0-dev.30.3) |

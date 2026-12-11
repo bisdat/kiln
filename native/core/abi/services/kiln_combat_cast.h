@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * kiln.combat.cast v1 (Kiln 0.2.0-dev.32.37): the phases of a ranged cast (start, ready) and the release of a sequence's
  * SpawnImpact events. Published by kiln-combat.dll. Managed face: Kiln.Abilities' Spells (OnCastStart, OnCastReady,
- * OnCast). Usage: docs/kiln/modding/spells.md ("Events"); evidence: dev32/out/spells-events/HOW-SPELLS-WORK.md and the
+ * OnCast). Usage: docs/kiln/modding/spells.md ("Events"); evidence: docs/re/abilities.md (section 16) and the
  * sigdb fragment sigdb/symbols/server.d/combat-cast.json.
  *
  * Phases. A player's staff, wand or bow runs one state machine per step (server_player_ranged_weapon: Holster 0, Aim 1,

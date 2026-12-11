@@ -262,6 +262,30 @@ Kiln.SpellCastStartEvent.SpellName.get -> string!
 Kiln.SpellCastStartEvent.Staff.get -> Kiln.ItemId
 Kiln.SpellCastStartEvent.StaffName.get -> string!
 Kiln.SpellCastStartHandler
+Kiln.SpellEvents
+Kiln.SpellEventsStatus
+Kiln.SpellEventsStatus.<Clone>$() -> Kiln.SpellEventsStatus!
+Kiln.SpellEventsStatus.Canceled.get -> ulong
+Kiln.SpellEventsStatus.Canceled.init -> void
+Kiln.SpellEventsStatus.CastPhases.get -> bool
+Kiln.SpellEventsStatus.CastPhases.init -> void
+Kiln.SpellEventsStatus.Deconstruct(out bool CastPhases, out bool ProjectileReleases, out bool ImpactReleases, out bool Impacts, out string! Detail, out ulong Phases, out ulong Canceled, out ulong ImpactReleaseCount, out ulong Faults) -> void
+Kiln.SpellEventsStatus.Detail.get -> string!
+Kiln.SpellEventsStatus.Detail.init -> void
+Kiln.SpellEventsStatus.Equals(Kiln.SpellEventsStatus? other) -> bool
+Kiln.SpellEventsStatus.Faults.get -> ulong
+Kiln.SpellEventsStatus.Faults.init -> void
+Kiln.SpellEventsStatus.ImpactReleaseCount.get -> ulong
+Kiln.SpellEventsStatus.ImpactReleaseCount.init -> void
+Kiln.SpellEventsStatus.ImpactReleases.get -> bool
+Kiln.SpellEventsStatus.ImpactReleases.init -> void
+Kiln.SpellEventsStatus.Impacts.get -> bool
+Kiln.SpellEventsStatus.Impacts.init -> void
+Kiln.SpellEventsStatus.Phases.get -> ulong
+Kiln.SpellEventsStatus.Phases.init -> void
+Kiln.SpellEventsStatus.ProjectileReleases.get -> bool
+Kiln.SpellEventsStatus.ProjectileReleases.init -> void
+Kiln.SpellEventsStatus.SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, string! Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults) -> void
 Kiln.SpellImpactEvent
 Kiln.SpellImpactEvent.Apply() -> Kiln.SpellImpactOutcome
 Kiln.SpellImpactEvent.AttackCategoryMask.get -> uint
@@ -302,30 +326,6 @@ Kiln.SpellReleaseKind
 Kiln.SpellReleaseKind.Entity = 1 -> Kiln.SpellReleaseKind
 Kiln.SpellReleaseKind.Impact = 2 -> Kiln.SpellReleaseKind
 Kiln.SpellReleaseKind.Projectile = 0 -> Kiln.SpellReleaseKind
-Kiln.Spells
-Kiln.SpellsStatus
-Kiln.SpellsStatus.<Clone>$() -> Kiln.SpellsStatus!
-Kiln.SpellsStatus.Canceled.get -> ulong
-Kiln.SpellsStatus.Canceled.init -> void
-Kiln.SpellsStatus.CastPhases.get -> bool
-Kiln.SpellsStatus.CastPhases.init -> void
-Kiln.SpellsStatus.Deconstruct(out bool CastPhases, out bool ProjectileReleases, out bool ImpactReleases, out bool Impacts, out string! Detail, out ulong Phases, out ulong Canceled, out ulong ImpactReleaseCount, out ulong Faults) -> void
-Kiln.SpellsStatus.Detail.get -> string!
-Kiln.SpellsStatus.Detail.init -> void
-Kiln.SpellsStatus.Equals(Kiln.SpellsStatus? other) -> bool
-Kiln.SpellsStatus.Faults.get -> ulong
-Kiln.SpellsStatus.Faults.init -> void
-Kiln.SpellsStatus.ImpactReleaseCount.get -> ulong
-Kiln.SpellsStatus.ImpactReleaseCount.init -> void
-Kiln.SpellsStatus.ImpactReleases.get -> bool
-Kiln.SpellsStatus.ImpactReleases.init -> void
-Kiln.SpellsStatus.Impacts.get -> bool
-Kiln.SpellsStatus.Impacts.init -> void
-Kiln.SpellsStatus.Phases.get -> ulong
-Kiln.SpellsStatus.Phases.init -> void
-Kiln.SpellsStatus.ProjectileReleases.get -> bool
-Kiln.SpellsStatus.ProjectileReleases.init -> void
-Kiln.SpellsStatus.SpellsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, string! Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults) -> void
 Kiln.TerrainBlast
 Kiln.TerrainBlast.<Clone>$() -> Kiln.TerrainBlast!
 Kiln.TerrainBlast.Deconstruct(out float Radius, out Kiln.TerrainStrength Strength) -> void
@@ -428,11 +428,11 @@ override Kiln.ImpactTracker.ToString() -> string!
 override Kiln.SpellCastEvent.ToString() -> string!
 override Kiln.SpellCastReadyEvent.ToString() -> string!
 override Kiln.SpellCastStartEvent.ToString() -> string!
+override Kiln.SpellEventsStatus.Equals(object? obj) -> bool
+override Kiln.SpellEventsStatus.GetHashCode() -> int
+override Kiln.SpellEventsStatus.ToString() -> string!
 override Kiln.SpellImpactEvent.ToString() -> string!
 override Kiln.SpellImpactOutcome.GetHashCode() -> int
-override Kiln.SpellsStatus.Equals(object? obj) -> bool
-override Kiln.SpellsStatus.GetHashCode() -> int
-override Kiln.SpellsStatus.ToString() -> string!
 override Kiln.TerrainBlast.Equals(object? obj) -> bool
 override Kiln.TerrainBlast.GetHashCode() -> int
 override Kiln.TerrainBlast.ToString() -> string!
@@ -470,16 +470,16 @@ static Kiln.Explosions.CarrierFor(Kiln.ExplosionLook look, float radius) -> (str
 static Kiln.Explosions.Explode(Kiln.WorldPosition at, Kiln.ExplosionSpec! spec) -> System.Threading.Tasks.Task<Kiln.ExplosionResult!>!
 static Kiln.ImpactPool.operator !=(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
 static Kiln.ImpactPool.operator ==(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
+static Kiln.SpellEvents.IsSpell(Kiln.ItemId item) -> bool
+static Kiln.SpellEvents.OnCast(Kiln.SpellCastHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.OnCastReady(Kiln.SpellCastReadyHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.OnCastStart(Kiln.SpellCastStartHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.OnImpact(Kiln.SpellImpactHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.Status.get -> Kiln.SpellEventsStatus!
+static Kiln.SpellEventsStatus.operator !=(Kiln.SpellEventsStatus? left, Kiln.SpellEventsStatus? right) -> bool
+static Kiln.SpellEventsStatus.operator ==(Kiln.SpellEventsStatus? left, Kiln.SpellEventsStatus? right) -> bool
 static Kiln.SpellImpactOutcome.operator !=(Kiln.SpellImpactOutcome left, Kiln.SpellImpactOutcome right) -> bool
 static Kiln.SpellImpactOutcome.operator ==(Kiln.SpellImpactOutcome left, Kiln.SpellImpactOutcome right) -> bool
-static Kiln.Spells.IsSpell(Kiln.ItemId item) -> bool
-static Kiln.Spells.OnCast(Kiln.SpellCastHandler! handler, int priority = 0) -> System.IDisposable!
-static Kiln.Spells.OnCastReady(Kiln.SpellCastReadyHandler! handler, int priority = 0) -> System.IDisposable!
-static Kiln.Spells.OnCastStart(Kiln.SpellCastStartHandler! handler, int priority = 0) -> System.IDisposable!
-static Kiln.Spells.OnImpact(Kiln.SpellImpactHandler! handler, int priority = 0) -> System.IDisposable!
-static Kiln.Spells.Status.get -> Kiln.SpellsStatus!
-static Kiln.SpellsStatus.operator !=(Kiln.SpellsStatus? left, Kiln.SpellsStatus? right) -> bool
-static Kiln.SpellsStatus.operator ==(Kiln.SpellsStatus? left, Kiln.SpellsStatus? right) -> bool
 static Kiln.TerrainBlast.operator !=(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
 static Kiln.TerrainBlast.operator ==(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
 static Kiln.TerrainDamageOptions.operator !=(Kiln.TerrainDamageOptions? left, Kiln.TerrainDamageOptions? right) -> bool

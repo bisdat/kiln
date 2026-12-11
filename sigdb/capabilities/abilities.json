@@ -84,7 +84,7 @@
           "constants": [
             "abilities/impact.pin"
           ],
-          "at": "native/services/abilities/abilities.cpp:992-1002"
+          "at": "native/services/abilities/abilities.cpp:993-1003"
         }
       ],
       "api": [
@@ -186,9 +186,9 @@
             "abilities/inst.flags"
           ],
           "literals": [
-            "native/services/abilities/abilities.cpp:900 iter_ctx+0x110 the native registry pointer (read, not captured)"
+            "native/services/abilities/abilities.cpp:901 iter_ctx+0x110 the native registry pointer (read, not captured)"
           ],
-          "at": "native/services/abilities/abilities.cpp:894-920"
+          "at": "native/services/abilities/abilities.cpp:895-921"
         }
       ],
       "api": [

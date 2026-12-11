@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Spells (0.2.0-dev.32.37) on fake native tables: the start and ready records a handler reads and what its decisions write
+// SpellEvents (0.2.0-dev.32.37) on fake native tables: the start and ready records a handler reads and what its decisions write
 // back (cancel, abort, the charge and fire times), a staff without a spell, the handlers' order and a throwing handler,
 // SpawnImpact releases (cancel, count), a spell's projectile through Combat.OnRelease (after every OnRelease handler, the
 // last word on the count), non-spell ammunition, the handle and the links going when the last handler leaves, and the
@@ -58,7 +58,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
     public SpellsTests()
     {
         Calls.Clear();
-        Spells.ResetForTest();
+        SpellEvents.ResetForTest();
         ReleaseDispatch.Reset();
         var t = Alloc<SpellsNative.Table>();
         t->Header = new ServiceHeader { Size = (uint)sizeof(SpellsNative.Table), Version = 1 };
@@ -71,9 +71,9 @@ public sealed unsafe class SpellsTests : FakeTableTest
         r->SetDispatcher = &FakeOnReleaseSet;
         r->GetStatus = &FakeOnReleaseStatus;
         Serve("kiln.combat.release", r, typeof(ReleaseNative), "_t");
-        Swap(typeof(Spells), nameof(Spells.StaffMaskOf), (Func<uint?>)(() => 1u << 1));
+        Swap(typeof(SpellEvents), nameof(SpellEvents.StaffMaskOf), (Func<uint?>)(() => 1u << 1));
         Swap(typeof(ActionSpeedState), nameof(ActionSpeedState.IsJoinedClient), (Func<bool>)(() => false));
-        Spells.SetCatalogForTest([Fireball], new Dictionary<uint, string>
+        SpellEvents.SetCatalogForTest([Fireball], new Dictionary<uint, string>
         {
             [Fireball] = "Ammo_T1_Spell_Fire_Ball_lvl10", [Staff] = "Weapon_T1_2H_Staff_01", [Arrow] = "Ammo_T1_Arrow_Copper",
         });
@@ -81,7 +81,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
 
     public override void Dispose()
     {
-        Spells.ResetForTest();
+        SpellEvents.ResetForTest();
         ReleaseDispatch.Reset();
         base.Dispose();
     }
@@ -95,14 +95,14 @@ public sealed unsafe class SpellsTests : FakeTableTest
 
     private static void Run(ref SpellsNative.Phase p)
     {
-        fixed (SpellsNative.Phase* q = &p) Spells.RunPhase(q);
+        fixed (SpellsNative.Phase* q = &p) SpellEvents.RunPhase(q);
     }
 
     [Fact]
     public void A_start_handler_reads_the_cast_and_cancels_it()
     {
         var seen = "";
-        using var sub = Spells.OnCastStart((ref SpellCastStartEvent e) =>
+        using var sub = SpellEvents.OnCastStart((ref SpellCastStartEvent e) =>
         {
             Assert.Equal(new EntityId(1), e.Caster);
             Assert.Equal(new ItemId(Staff), e.Staff);
@@ -127,7 +127,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
     [Fact]
     public void A_start_handler_sets_the_charge_and_fire_time()
     {
-        using var sub = Spells.OnCastStart((ref SpellCastStartEvent e) =>
+        using var sub = SpellEvents.OnCastStart((ref SpellCastStartEvent e) =>
         {
             e.ChargeTime = TimeSpan.FromMilliseconds(500);
             e.FireTime = TimeSpan.FromSeconds(-1);  // never negative: 0
@@ -143,7 +143,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
     public void A_staff_with_no_spell_or_another_ammunition_is_not_a_cast()
     {
         var calls = 0;
-        using var sub = Spells.OnCastStart((ref SpellCastStartEvent e) => calls++);
+        using var sub = SpellEvents.OnCastStart((ref SpellCastStartEvent e) => calls++);
         var none = Phase(SpellsNative.PhaseStart, ammo: 0);
         Run(ref none);
         var arrow = Phase(SpellsNative.PhaseStart, ammo: Arrow);
@@ -159,7 +159,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
     {
         var charged = TimeSpan.Zero;
         var mode = 0;
-        using var sub = Spells.OnCastReady((ref SpellCastReadyEvent e) =>
+        using var sub = SpellEvents.OnCastReady((ref SpellCastReadyEvent e) =>
         {
             charged = e.Charged;
             if (mode == 1) e.Cancel();
@@ -183,8 +183,8 @@ public sealed unsafe class SpellsTests : FakeTableTest
     public void Handlers_run_by_priority_and_a_throwing_one_changes_nothing()
     {
         var order = new List<string>();
-        using var low = Spells.OnCastStart((ref SpellCastStartEvent e) => order.Add("low"), priority: -5);
-        using var bad = Spells.OnCastStart((ref SpellCastStartEvent e) =>
+        using var low = SpellEvents.OnCastStart((ref SpellCastStartEvent e) => order.Add("low"), priority: -5);
+        using var bad = SpellEvents.OnCastStart((ref SpellCastStartEvent e) =>
         {
             order.Add("bad");
             e.Cancel();
@@ -215,7 +215,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
     {
         var kind = (SpellReleaseKind)(-1);
         var program = Guid.Empty;
-        using var sub = Spells.OnCast((ref SpellCastEvent e) =>
+        using var sub = SpellEvents.OnCast((ref SpellCastEvent e) =>
         {
             kind = e.Kind;
             program = e.Program;
@@ -231,7 +231,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
         Assert.Contains("release set", Calls);
         Assert.Contains("onrelease set", Calls);
         var r = Impact();
-        Spells.RunCast(new SpellCastEvent(&r));
+        SpellEvents.RunCast(new SpellCastEvent(&r));
         Assert.Equal(SpellReleaseKind.Impact, kind);
         Assert.Equal(new Guid("e28f0d79-e2fe-46ba-8d82-9ba368cb30c7"), program);
         Assert.Equal(0, r.Count);
@@ -240,9 +240,9 @@ public sealed unsafe class SpellsTests : FakeTableTest
     [Fact]
     public void A_release_count_is_kept_to_what_the_event_holds()
     {
-        using var sub = Spells.OnCast((ref SpellCastEvent e) => e.Count = 300);
+        using var sub = SpellEvents.OnCast((ref SpellCastEvent e) => e.Count = 300);
         var r = Impact();
-        Spells.RunCast(new SpellCastEvent(&r));
+        SpellEvents.RunCast(new SpellCastEvent(&r));
         Assert.Equal(255, r.Count);
     }
 
@@ -259,7 +259,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
         var seen = new List<string>();
         // a mod's multishot handler at a high priority: the spell handler runs after it and sees (and can undo) its count
         using var multi = Combat.OnRelease((ref ReleaseEvent e) => { seen.Add("onrelease"); e.Count = 3; }, priority: 100);
-        using var spell = Spells.OnCast((ref SpellCastEvent e) =>
+        using var spell = SpellEvents.OnCast((ref SpellCastEvent e) =>
         {
             seen.Add($"spell {e.Kind} x{e.Count}");
             e.Cancel();
@@ -274,7 +274,7 @@ public sealed unsafe class SpellsTests : FakeTableTest
     public void An_arrow_is_no_spell()
     {
         var calls = 0;
-        using var spell = Spells.OnCast((ref SpellCastEvent e) => calls++);
+        using var spell = SpellEvents.OnCast((ref SpellCastEvent e) => calls++);
         var s = Shot(Arrow);
         ReleaseDispatch.Run(&s);
         Assert.Equal(0, calls);
@@ -284,14 +284,14 @@ public sealed unsafe class SpellsTests : FakeTableTest
     [Fact]
     public void The_links_go_when_the_last_handler_leaves()
     {
-        var a = Spells.OnCastStart((ref SpellCastStartEvent e) => { });
-        var b = Spells.OnCastReady((ref SpellCastReadyEvent e) => { });
+        var a = SpellEvents.OnCastStart((ref SpellCastStartEvent e) => { });
+        var b = SpellEvents.OnCastReady((ref SpellCastReadyEvent e) => { });
         Assert.Equal(["phase mask 2"], Calls);  // one dispatcher for both phases
         a.Dispose();
         Assert.DoesNotContain("phase null", Calls);
         b.Dispose();
         Assert.Contains("phase null", Calls);
-        var c = Spells.OnCast((ref SpellCastEvent e) => { });
+        var c = SpellEvents.OnCast((ref SpellCastEvent e) => { });
         c.Dispose();
         Assert.Contains("release null", Calls);
         Assert.Contains("onrelease null", Calls);
@@ -301,8 +301,8 @@ public sealed unsafe class SpellsTests : FakeTableTest
     public void A_disposed_handler_is_not_called()
     {
         var calls = 0;
-        var sub = Spells.OnCastStart((ref SpellCastStartEvent e) => calls++);
-        using var keep = Spells.OnCastReady((ref SpellCastReadyEvent e) => { });
+        var sub = SpellEvents.OnCastStart((ref SpellCastStartEvent e) => calls++);
+        using var keep = SpellEvents.OnCastReady((ref SpellCastReadyEvent e) => { });
         sub.Dispose();
         var p = Phase(SpellsNative.PhaseStart);
         Run(ref p);
@@ -330,11 +330,11 @@ public sealed unsafe class SpellsTests : FakeTableTest
         BitConverter.TryWriteBytes(b.AsSpan(0), 1f);
         BitConverter.TryWriteBytes(b.AsSpan(4), 2f);
         BitConverter.TryWriteBytes(b.AsSpan(8), 3f);
-        Assert.Equal(new System.Numerics.Vector3(1, 2, 3), Spells.Float3(b));
-        Assert.Null(Spells.Float3(new byte[8]));
-        Assert.Equal(4u, Spells.Mask([4]));
-        Assert.Equal(0x0104u, Spells.Mask([4, 1]));
-        Assert.Equal(0x04030201u, Spells.Mask([1, 2, 3, 4]));
-        Assert.Equal(0u, Spells.Mask([]));
+        Assert.Equal(new System.Numerics.Vector3(1, 2, 3), SpellEvents.Float3(b));
+        Assert.Null(SpellEvents.Float3(new byte[8]));
+        Assert.Equal(4u, SpellEvents.Mask([4]));
+        Assert.Equal(0x0104u, SpellEvents.Mask([4, 1]));
+        Assert.Equal(0x04030201u, SpellEvents.Mask([1, 2, 3, 4]));
+        Assert.Equal(0u, SpellEvents.Mask([]));
     }
 }

@@ -1229,3 +1229,45 @@ notes, `dev32/out/rea-explosions/REPORT.md`) and this lane's own disassembly of 
   `Flatten`, `FlattenHorizontal` and `OvergrowthAdd` run through `Base_Terraform_Explosion` (no root, no `rangeFlatten`)
   at the surface over a crater and 1 m under untouched open ground, whose cells stayed as they were; `DecayAdd` there
   answered 1 (paint: not in the cells' fill or material). `Terrain.Damage`'s `Reason` reports it.
+
+## 16. The spell cast lifecycle (0.2.0-dev.32.37, SpellEvents and kiln.combat.cast; server 27235125, client 27234833) **[dis] [data]**
+
+From lane spells-events' research (capstone over read-only copies of both exes; every staff spell family decoded with
+`tools/kfc` / `tools/impact`; full notes and the census in `dev32/out/spells-events/HOW-SPELLS-WORK.md`). Guide:
+docs/kiln/modding/spell-events.md; native: docs/kiln/services/combat.md ("Spell cast phases").
+
+- **The ranged weapon state machine** (S `0x214870`, C `0x47e840`, instruction for instruction the same; one caller each,
+  `server_player_ranged_weapon`'s update S `0xd9b75` / C `0x2ef225`) takes `(StateMachine* = &RangedWeapon.stateMachine, Input*,
+  new WeaponParameters*, now, blocked, sequencePlaying)`. `keen::ranged_weapon::Input` is `{aim, charge, fire, specialAbility}`,
+  built by the update's input step (S `0x213150`), which also writes `RangedWeapon.currentTrigger`, `triggerWeaponInstance` (the
+  staff) and `triggerAmmunitionInstance` (the spell) and leaves the inputs off for an item that cannot be used (S `0x210840` sets
+  `usageFeedbackMask`: the "not enough mana" feedback). `isFireQueued` (+0x39) is set by a fire press (S `0x2130c0` / `0x210be0`:
+  a staff at once, a bow only in the last 250 ms of its draw). Transitions: Holster/Aim with `charge` -> AimAndCharge; AimAndCharge
+  with fire queued and `elapsed >= chargeDuration` (S `0x214640`) -> Fire; Fire after `fireDuration` -> FireEaseOut for a
+  channelling spell, else AimAndCharge again while held. Every branch meets at S `0x21499e` / C `0x47e96e` (`movzx ecx,[rsi];
+  cmp al,cl`): Kiln's start/ready link. The new parameters are latched only from Holster, to a lower state, or for a special
+  ability (S `0x2149a9..0x2149cc`).
+- **The cast sequence starts in AimAndCharge.** On its initial update the update sets the actor's InRangeCombat (25) and
+  InRangeCombatPreparing (26) bits, clears Shooting (27) and triggers the spell's sequence through the TriggerSequence writer
+  S `0x378b0` with trigger `ExternalAbortAndOverride` (0x18) and the trigger weapon and ammunition as used item and ammunition
+  (S `0xdb130`). So refusing the change into AimAndCharge starts no sequence and spends nothing.
+- **Releases.** `items/ActorSpawnUpdate` rolls a count (`RollCount` S `0x166d90`) per SpawnEntityEvent (S `0x471d7`,
+  Combat.OnRelease's site) and per SpawnImpact (S `0x46ac4`; the count returns at S `0x46ac9`, C `0x22aec9`); the SpawnImpact branch
+  keeps the Actor at `[rbp+0x390]` and reloads the program iterator from `[rbp+0x660]` (the update's first argument's home) for its
+  spawn (S `0x47045`). Of the 26 staff spell families: SpawnEntityEvent own projectile (Fire Bolt, Fireball, Ice Bolt, Lightning
+  Ball), SpawnEntityEvent fixed templates (beams `Attack_Player_*Beam_Follow`, meteors, zones, totems, skeletons, light burst,
+  acid cone, magic shield), SpawnImpact programs (mana drain, lightning, bone and heal channels, chain lightning and chain heal,
+  shock wisp).
+- **Paths.** Bolts: `Projectile` + `Velocity` (the spell item's `placedEntityLocalSpawnVelocity`, z 26 to 42), `Gravity` x
+  `StaticGravityModifier` (0.1, 0.075), continuous spheres; spawn mode `RangedCrosshairOrTowardsCombatTarget`. Beams:
+  `MoveColliderWithRay` (`PlayerCameraDirectionOrTowardsCombatTarget`, picking ray from the crosshair against World/Solid/Fluid,
+  cut-off ray from the hand against World/Fluid, `maxLength` 20 m, `TargetPosition` written), `LifeCondition`
+  InRangeCombatShooting, program ticking every 0.25 s. Ground spells: spawn mode `Cursor`. Channels and chains: `getLockedTarget`
+  and `SetTransform` to the target. No spell program raycasts; the acid cone's `RayCastSpawner` drops pools along its path.
+- **Impacts.** Collisions reach a program's OnCollision stream through `impact_prepare`; `forEachCollisionInStream` gives other
+  entity, root, position, normal, transform, material and a combat-target flag; hits are `applyDamage` (result 1 = landed,
+  `wasBlocked` out) and `applyBuff`. `impact_simulation` declares `ImpactItemConfig` (used item, ammunition) and `ImpactHierarchy`
+  for other entities, which kiln.abilities' `native_ecs_read` reads inside a call: that is how SpellEvents tells a spell's impact
+  (ammunition in the Spell equipment slot) from the rest.
+- **Not traced:** what the prediction world spawns at a release; the spawn parameters' velocity field; whether a terrain
+  collision's other entity is 0 on every surface.

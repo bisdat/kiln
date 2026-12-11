@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The native kiln.combat.cast table (native/core/abi/services/kiln_combat_cast.h, kiln-combat.dll): the start and ready
-// phases of a ranged cast and the release of SpawnImpact events, for Spells (Spells.cs). Field order and types must match
+// phases of a ranged cast and the release of SpawnImpact events, for SpellEvents (SpellEvents.cs). Field order and types must match
 // the header.
 using System.Runtime.InteropServices;
 
