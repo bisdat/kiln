@@ -30,8 +30,9 @@ public sealed partial class BlocksAbilitiesTestMod
 
     private async Task PerkKilnHits()
     {
-        var wearer = await Character(-14, -4);
-        var target = await Enemy(-12, -4);
+        // beside the deliveries' ground (Deliveries: x 30), where zones are seen to land
+        var wearer = await Character(24, 25);
+        var target = await Enemy(26, 25);
         var sword = Blocks.Find("kiln-hits-sword", Me)!;
         var perk = ProgramOf("kiln-hits-perk", ".perk");
         var zone = ProgramOf("kiln-hits-zone", ".delivery");
@@ -55,8 +56,13 @@ public sealed partial class BlocksAbilitiesTestMod
         await Steps(2);
         var before = Combat.GetHealth(wearer)?.Current ?? 0;
         _hits.Clear();
-        var placed = await Abilities.RunImpact(KilnHitsZone, World.Position(target)!.Value, new ImpactOptions { Root = wearer, Tag = Me });
+        var ran = Ran(zone);
+        var at = World.Position(target)!.Value;
+        var placed = await Abilities.RunImpact(KilnHitsZone, at, new ImpactOptions { Root = wearer, Tag = Me });
+        Info($"kiln hits: programs perk 0x{perk:x8}, spell zone 0x{zone:x8}, ability zone 0x{ability:x8}; the zone placed {placed} (alive {World.Exists(placed)}) at {at}; the character at {World.Position(wearer)}, the Vukah at {World.Position(target)}");
         await Steps(60);
+        Info($"kiln hits: the zone's program started {Ran(zone) - ran} time(s); its hits on anyone: {_hits.Count(h => h.Impact.ProgramId == zone)} " +
+             $"({string.Join(", ", _hits.Where(h => h.Impact.ProgramId == zone).Select(h => $"{h.Target}:{h.Damage.Fire}").Take(8))}); every hit seen: {_hits.Count}");
         if (World.Exists(placed)) Spawn.Destroy(placed);
         var after = Combat.GetHealth(wearer)?.Current ?? 0;
         var spell = _hits.Where(h => h.Target == target && h.Impact.ProgramId == zone).ToList();
