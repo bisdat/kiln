@@ -628,7 +628,6 @@ static Kiln.SpellEvents.IsSpell(Kiln.ItemId item) -> bool
 static Kiln.SpellEvents.OnCast(Kiln.SpellCastHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.SpellEvents.OnCastReady(Kiln.SpellCastReadyHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.SpellEvents.OnCastStart(Kiln.SpellCastStartHandler! handler, int priority = 0) -> System.IDisposable!
-static Kiln.SpellEvents.OnImpact(Kiln.SpellImpactHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.SpellEvents.OnImpact(Kiln.SpellImpactHandler! handler, int priority = 0, bool eachPart = false) -> System.IDisposable!
 static Kiln.SpellEvents.Status.get -> Kiln.SpellEventsStatus!
 static Kiln.SpellEventsStatus.operator !=(Kiln.SpellEventsStatus? left, Kiln.SpellEventsStatus? right) -> bool

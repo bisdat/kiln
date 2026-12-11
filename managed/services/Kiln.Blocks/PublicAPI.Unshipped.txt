@@ -133,7 +133,6 @@ Kiln.EternalSpell.Bonus.get -> System.Collections.Generic.IDictionary<Kiln.Equip
 Kiln.EternalSpell.Bonus.init -> void
 Kiln.EternalSpell.Cast.get -> Kiln.EternalCast?
 Kiln.EternalSpell.Cast.init -> void
-Kiln.EternalSpell.Damage.get -> Kiln.DamageBlock?
 Kiln.EternalSpell.Damage.get -> Kiln.EternalDamage?
 Kiln.EternalSpell.Damage.init -> void
 Kiln.EternalSpell.Delivery.get -> System.Collections.Generic.IDictionary<string!, Kiln.EternalValue!>?
@@ -163,7 +162,6 @@ Kiln.EternalSpell.Perks.init -> void
 Kiln.EternalSpell.Rarity.get -> Kiln.Rarity
 Kiln.EternalSpell.Rarity.init -> void
 Kiln.EternalSpell.Recipe.get -> Kiln.EternalRecipe?
-Kiln.EternalSpell.Recipe.get -> Kiln.RecipeBlock?
 Kiln.EternalSpell.Recipe.init -> void
 Kiln.EternalValue
 Kiln.EternalValue.<Clone>$() -> Kiln.EternalValue!
