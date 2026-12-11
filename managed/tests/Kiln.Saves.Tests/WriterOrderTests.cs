@@ -12,7 +12,7 @@ using static Kiln.InstanceHarness;
 namespace Kiln;
 
 [Collection("instance data")]
-public sealed class WriterOrderTests : IDisposable
+public class WriterOrderTests : IDisposable
 {
     private const BindingFlags Hidden = BindingFlags.NonPublic | BindingFlags.Instance;
     private readonly InstanceHarness _h = new();
@@ -21,8 +21,9 @@ public sealed class WriterOrderTests : IDisposable
 
     private readonly List<Freeze> _freezes = [];
 
-    public void Dispose()
+    public virtual void Dispose()
     {
+        GC.SuppressFinalize(this);
         WorldStore.IoHook = _hook;
         foreach (var f in _freezes) f.Release();  // a test that failed while the writer was frozen lets it go on
         _h.Dispose();
@@ -774,6 +775,31 @@ public sealed class WriterOrderTests : IDisposable
         public (LogLevel Level, string Text) Single(string start)
         {
             lock (Lines) return Assert.Single(Lines, l => l.Text.StartsWith(start, StringComparison.Ordinal));
+        }
+    }
+}
+
+/// <summary>Every guarantee above again with Kiln's task pool off for the session (0.2.0-dev.32.37: a core and a Kiln.Host of
+/// two builds, the owner's hosted world): the writer runs on a thread of its own then, and keeps all of them.</summary>
+[Collection("instance data")]
+public sealed class WriterOrderOwnThreadTests : WriterOrderTests
+{
+    public WriterOrderOwnThreadTests()
+    {
+        Assert.True(Store.Writer.Stop("own-thread tests start"), "the writer did not stop");
+        TestPool.Pool.Unavailable = "the core is build 0.2.0-test+1.aaaaaaa, Kiln.Host is build 0.2.0-test+1.bbbbbbb: the task table is only used within one build";
+    }
+
+    public override void Dispose()
+    {
+        try
+        {
+            base.Dispose();
+            Assert.True(Store.Writer.Stop("own-thread tests end"), "the writer's own thread did not stop");
+        }
+        finally
+        {
+            TestPool.Pool.Unavailable = null;
         }
     }
 }

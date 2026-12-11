@@ -101,8 +101,9 @@ public sealed class BridgeTests : AdminTest
         Assert.Equal(0, Bridge.StatePace(0));
         Assert.Equal(0, Bridge.StatePace(Bridge.SlowStateMs - 1));
         Assert.Equal(4 * Bridge.SlowStateMs, Bridge.StatePace(Bridge.SlowStateMs));
-        Assert.Equal(5440, Bridge.StatePace(1360));  // the owner's "writing state.json took 1359 ms"
-        Assert.Equal(8000, Bridge.StatePace(2265));  // at most 8 s: the launcher takes a bridge as served while state.json is under 10 s old
+        Assert.Equal(2000, Bridge.StatePace(500));
+        Assert.Equal(3000, Bridge.StatePace(1360));  // the owner's "writing state.json took 1359 ms": at most 3 s, so Emberwatch (6 s) and
+        Assert.Equal(3000, Bridge.StatePace(2265));  // the launcher (10 s) still take the bridge as served
     }
 
     [Fact]
@@ -113,8 +114,8 @@ public sealed class BridgeTests : AdminTest
         Assert.False(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: long.MinValue / 2), "hosted, no tool: not after 1 s");
         Assert.False(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 7999, lastRequest: long.MinValue / 2));
         Assert.True(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 8000, lastRequest: long.MinValue / 2), "hosted, no tool: every 8 s");
-        Assert.True(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: now - 59_000), "a tool sent a request within the minute: every second");
-        Assert.False(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: now - 61_000));
+        Assert.True(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: now - 89_000), "a tool sent a request within 90 s (Emberwatch: once a minute): every second");
+        Assert.False(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: now - 91_000));
         Assert.True(AdminMod.StateFileDue(hosted: true, now, lastFileState: long.MinValue / 2, lastRequest: long.MinValue / 2), "the first state is written at once");
     }
 

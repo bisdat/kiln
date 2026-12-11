@@ -36,6 +36,7 @@ struct DiskJob {
     std::filesystem::path file;
     std::string text;
     bool remove = false;
+    bool now = false;  // not paced: a world's close, the world's first save (rekey), an explicit save
 };
 // Never destroyed: the thread may still wait on them when the process ends (destroying a condition variable a thread
 // waits on blocks, or worse).
@@ -44,8 +45,11 @@ struct DiskJob {
 // both are done by wineserver, one request at a time, and the world's tick waited for it at its next request of its own
 // (a GC's thread suspension): "kiln console took 1685 ms in Pre" while this thread wrote. A write now comes no sooner
 // than gap after the last one ended (at least min_gap, four times the last write's time on a slow disk, at most 30 s);
-// newer texts replace the waiting one meanwhile. A removal is never held; flush (a world's open, the process exit)
-// ends the wait at once.
+// newer texts replace the waiting one meanwhile. A removal is never held, nor a write marked now (a world's close, the
+// world's first save, save_now); flush (a world's open, the process exit) ends the wait at once.
+// What a crash (or a kill, which runs no on_unload) can lose: the records of the last gap, at most max(2 s, 4 x the last
+// write's time) capped at 30 s, plus the write in flight (before the pace: the write in flight and the one queued
+// behind it). A clean exit and a world's close always write the newest text.
 struct DiskState {
     std::mutex mu;
     std::condition_variable cv, idle;
@@ -102,7 +106,9 @@ void disk_loop() {
             std::unique_lock lock(disk().mu);
             for (;;) {
                 disk().cv.wait(lock, [] { return !disk().q.empty(); });
-                if (disk().q.front().remove || disk().hurry > 0 || std::chrono::steady_clock::now() >= disk().next) break;
+                // a removal or an unpaced write anywhere in the queue takes what is before it along (the order stays)
+                const bool urgent = std::any_of(disk().q.begin(), disk().q.end(), [](const DiskJob& k) { return k.remove || k.now; });
+                if (urgent || disk().hurry > 0 || std::chrono::steady_clock::now() >= disk().next) break;
                 disk().cv.wait_until(lock, disk().next);  // newer texts replace the waiting one (queue_disk)
             }
             j = std::move(disk().q.front());
@@ -129,6 +135,8 @@ void queue_disk(DiskJob j) {
                 if (it->file != j.file) continue;
                 if (it->remove) break;
                 it->text = std::move(j.text);
+                it->now = it->now || j.now;
+                if (it->now) disk().cv.notify_one();  // a paced wait ends for it
                 return;
             }
         disk().q.push_back(std::move(j));
@@ -199,7 +207,7 @@ bool from_json(const json& j, Record* r) {
     }
 }
 
-void write_locked() {
+void write_locked(bool now = false) {
     if (!g_open || g_file.empty()) return;
     json doc;
     doc["format"] = 1;
@@ -211,7 +219,7 @@ void write_locked() {
     json list = json::array();
     for (const Record& r : g_records) list.push_back(to_json(r));
     doc["entities"] = std::move(list);
-    queue_disk({g_file, doc.dump(1, '\t', false, json::error_handler_t::replace) + "\n", false});
+    queue_disk({g_file, doc.dump(1, '\t', false, json::error_handler_t::replace) + "\n", false, now});
 }
 
 }  // namespace
@@ -255,7 +263,7 @@ void rekey(const std::filesystem::path& file, const std::string& world_key, cons
     g_file = file;
     g_key = world_key;
     g_save = save_file;
-    write_locked();
+    write_locked(true);  // not paced: the old sidecar's removal waits behind it
     if (!old.empty() && old != file) queue_disk({old, {}, true});  // after the new sidecar is written
 }
 
@@ -335,7 +343,7 @@ void replace(std::vector<Record>&& list, bool dirty) {
 
 void save_now() {
     std::lock_guard lock(g_mu);
-    write_locked();
+    write_locked(true);
 }
 
 bool flush(uint64_t timeout_ms) {

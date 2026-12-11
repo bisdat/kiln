@@ -98,7 +98,7 @@ server -> {"t":"res","id":8,"ok":false,"op":"heal","ms":0,"error":"entity must b
 ## 5. Subscriptions, pings, bye
 ```
 client -> {"t":"sub","id":9,"topic":"state"}             server -> {"t":"res","id":9,"ok":true,"op":"sub"}
-server -> {"t":"push","topic":"state","seq":1,"data":{...state.json...}}     (every 25 world steps)
+server -> {"t":"push","topic":"state","seq":1,"data":{...state.json...}}     (once a second, by the clock)
 client -> {"t":"unsub","id":10,"topic":"state"}          server -> {"t":"res","id":10,"ok":true,"op":"unsub"}
 either -> {"t":"ping","id":11,"ts":1762257600123}        other  -> {"t":"pong","id":11,"ts":1762257600123}
 either -> {"t":"bye","reason":"unload"}                  then close
@@ -685,8 +685,9 @@ A remote server without KAP (an old Kiln.Admin) is not reachable from the launch
 `mods/Kiln.Admin/Bridge.cs`: the folder `<server>/shroudforge/exports/emberwatch` (or
 `kiln/data/kiln-admin/config.json` `"bridge"`), `requests/<id>.json` (`{"op": ..., ...args}`, id `[A-Za-z0-9-]{1,64}`)
 handled once on the tick thread and deleted, `results/<id>.json` = `{ok, op, ms, data | error}` (and `code: "refused"`
-with an error that changed nothing, since 0.2.0-dev.32.18), `state.json` every 25 world steps, all written through a
-temp file + rename. No push: the client polls `state.json`. External
+with an error that changed nothing, since 0.2.0-dev.32.18), `state.json` once a second by the clock (since 0.2.0-dev.32.37; on a client's hosted world every 8 s while no tool sent
+a request in the last 90 s; after a write of 250 ms or more the next waits four times as long, at most 3 s), all written
+through a temp file + rename. No push: the client polls `state.json`. External
 tools keep using it while the launcher uses TCP.
 
 Since 0.2.0-dev.30.9 the folder is read and written by the bridge's own thread, never by the tick thread: a request

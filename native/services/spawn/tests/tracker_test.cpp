@@ -147,6 +147,17 @@ int main(int argc, char** argv) {
     t0 = std::chrono::steady_clock::now();
     check(tr::flush(2000) && ms_since(t0) < 1000, "flush writes a paced text at once");
     check(read(keyed).find("flushed") != std::string::npos, "the flushed text is on disk");
+
+    // a world's close (save_now) is not paced either: the newest text goes as soon as the disk thread is free, and a paced
+    // text waiting for its gap goes with it
+    tr::add(rec(tr::next_serial(), "before-close"));  // paced: would wait a minute
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(read(keyed).find("before-close") == std::string::npos, "a paced text waits for its gap");
+    tr::save_now();
+    t0 = std::chrono::steady_clock::now();
+    while (read(keyed).find("before-close") == std::string::npos && ms_since(t0) < 2000)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    check(read(keyed).find("before-close") != std::string::npos && ms_since(t0) < 2000, "save_now wrote it without a flush");
     tr::set_write_gap_ms(2000);
     std::filesystem::remove_all(dir.parent_path(), ec);
     std::printf("tracker_test: %d checks, %d failures\n", checks, failures);

@@ -10,7 +10,7 @@ namespace Kiln.Admin;
 /// <para>The file bridge for external admin tools: the tool writes
 /// <c>requests/&lt;id&gt;.json</c> ({"op": ...}); each request runs once on the tick thread, is deleted, and
 /// <c>results/&lt;id&gt;.json</c> gets {ok, op, ms, data | error}; <c>state.json</c> is refreshed about once a second (on a
-/// client's hosted world every 8 s while no tool used the bridge in the last minute, and less often on a slow disk:
+/// client's hosted world every 8 s while no tool used the bridge in the last 90 s, and up to 3 s later on a slow disk:
 /// AdminMod.IdleHostedStateEveryMs, StatePace).
 /// Writes go through a temp file + rename so the dashboard never reads half a file.</para>
 /// <para>KAP/1 (<see cref="TcpAdmin"/>) calls <see cref="Execute"/> with the same request objects, so every op answers
@@ -205,9 +205,15 @@ internal sealed partial class Bridge(string directory, Logger log) : IDisposable
     }
 
     /// <summary>How long after a state.json write that took <paramref name="ms"/> the next one may start (0.2.0-dev.32.37): at
-    /// once after a quick write, four times its time after one of <see cref="SlowStateMs"/> or more, at most 8 s (the launcher's 10 s). A busy disk
-    /// gets fewer creates and renames (under Wine each one holds wineserver, which the world's tick waits for).</summary>
-    internal static long StatePace(long ms) => ms < SlowStateMs ? 0 : Math.Min(ms * 4, 8_000);
+    /// once after a quick write, four times its time after one of <see cref="SlowStateMs"/> or more, at most
+    /// <see cref="MaxStatePaceMs"/>. A busy disk gets fewer creates and renames (under Wine each one holds wineserver, which
+    /// the world's tick waits for).</summary>
+    internal static long StatePace(long ms) => ms < SlowStateMs ? 0 : Math.Min(ms * 4, MaxStatePaceMs);
+
+    /// <summary>The longest pace (review 32.37): the file bridge's readers take a state.json older than a few seconds for a
+    /// server that stopped (Emberwatch: 6 s; the Kiln Launcher: 10 s to connect, 15 s to drop the link). A write of 2 s
+    /// then 3 s of pace and the next state's second keep it at about 6 s on a disk that slow; a quick disk is never paced.</summary>
+    internal const long MaxStatePaceMs = 3_000;
 
     internal const long SlowStateMs = 250;
     private long _stateNotBefore;  // Environment.TickCount64 (Interlocked)

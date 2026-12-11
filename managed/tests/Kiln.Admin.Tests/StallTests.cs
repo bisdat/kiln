@@ -38,7 +38,7 @@ public sealed class StallTests : AdminTest
         // opened here to read: that would wait for a writer)
         bridge.WriteStateText("{\"n\":4}");
         var state = Path.Combine(Dir, "state.json");
-        // (once the pace after the stuck write is over: Bridge.StatePace, at most 8 s)
+        // (once the pace after the stuck write is over: Bridge.StatePace, at most 3 s)
         Assert.True(Eventually(() => new FileInfo(state) is { Exists: true, Length: > 0 } && Read(state) == "{\"n\":4}", 15_000),
             "state.json did not get the newest state");
         Assert.True(bridge.StatesSkipped >= 1);  // at least one state in between was never written
