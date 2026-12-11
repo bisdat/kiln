@@ -26,7 +26,7 @@ public sealed class ModAttributeItemLinesTests : IDisposable
     [Fact]
     public void A_joined_client_shows_its_server_s_bonuses_on_any_item()
     {
-        var echo = Attributes.Define("lines-echo", new() { DisplayName = "Spell Echo", Format = AttributeFormat.Percent });
+        var echo = Attributes.Define("lines-echo", new() { DisplayName = "Line Echo", Format = AttributeFormat.Percent });
         var rage = Attributes.Define("lines-rage", new() { Format = AttributeFormat.Points });
         const uint GameSword = 0x5307d001, Ring = 0x0a1a0001;
         Assert.Same(UiTooltipLines.None, ModAttributeItemLines.LinesFor(new ItemId(GameSword)));   // no table yet: nothing
@@ -35,14 +35,14 @@ public sealed class ModAttributeItemLinesTests : IDisposable
             (GameSword, echo.Id.Value, 0.15f), (GameSword, rage.IdOf(ModAttributeSlot.Multiplier).Value, 0.2f), (Ring, rage.Id.Value, -3f),
         });
         var sword = ModAttributeItemLines.LinesFor(new ItemId(GameSword));
-        Assert.Equal(new[] { "+15% Spell Echo", "+20% Lines Rage (base)" }, sword.Lines.Select(l => l.Text.ToString()));
+        Assert.Equal(new[] { "+15% Line Echo", "+20% Lines Rage (base)" }, sword.Lines.Select(l => l.Text.ToString()));
         Assert.All(sword.Lines, l => Assert.Equal(TooltipColor.Positive, l.Color));
         var ring = ModAttributeItemLines.LinesFor(new ItemId(Ring));
         Assert.Equal(TooltipColor.Negative, Assert.Single(ring.Lines).Color);
         Assert.Same(sword, ModAttributeItemLines.LinesFor(new ItemId(GameSword)));   // the same table: the same lines
         // the server's next table: the lines follow it
         ModAttributeItems.ApplyRemote(2, 1, 0, new (uint, uint, float)[] { (GameSword, echo.Id.Value, 0.05f) });
-        Assert.Equal("+5% Spell Echo", Assert.Single(ModAttributeItemLines.LinesFor(new ItemId(GameSword)).Lines).Text.ToString());
+        Assert.Equal("+5% Line Echo", Assert.Single(ModAttributeItemLines.LinesFor(new ItemId(GameSword)).Lines).Text.ToString());
         Assert.Same(UiTooltipLines.None, ModAttributeItemLines.LinesFor(new ItemId(Ring)));
         Assert.Same(UiTooltipLines.None, ModAttributeItemLines.LinesFor(default));
     }
