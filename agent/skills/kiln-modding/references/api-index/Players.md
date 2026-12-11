@@ -31,6 +31,7 @@ enum: Overview, Basics, Damage, Protection, Other
 - `static Available { get; } -> bool` — True when reads work here now: kiln.attributes is loaded and a server world has read the game's attribute groups...
 - `static Read(EntityId entity, AttributeId attribute) -> AttributeValue?` — One attribute of an entity now; null when the entity does not carry the attribute's group (a creature without mana...
 - `static ReadMany(EntityId entity, ReadOnlySpan<AttributeId> attributes) -> AttributeValue?[]` — Several attributes of one entity in one call: one entry per id, null where `AttributeValues.Read` would give null or...
+- `static ReadMany(EntityId entity, ReadOnlySpan<AttributeId> attributes, Span<AttributeValue?> into) -> int` — `AttributeValues.ReadMany` into `into`: entry i for attribute i, null where it could not be read.
 - `static Status { get; } -> AttributeValuesStatus` — What kiln.attributes says about itself.
 
 ## AttributeValuesStatus `upcoming` — What kiln.attributes says about itself (`AttributeValues.Status`).
@@ -193,7 +194,7 @@ enum: Server, Prediction
 
 ## PlayerAttributeSheet `upcoming` — Everything the game's Attributes screen shows for a player, at one moment (`Player.Attributes`): every row of the left panel and of the Basics, Damage and Protection...
 - `BackstabDamage { get; } -> AttributeRow` — Backstab damage, a factor.
-- `Block { get; } -> AttributeRow` — Block: the Block attribute on the server and a host; not known on a joined client (not in the screen's data).
+- `Block { get; } -> AttributeRow` — Block: the Block attribute (what gear and perks add) on the server and a host; not known on a joined client.
 - `BluntArmor { get; } -> AttributeRow` — Extra armour against blunt damage.
 - `BluntDamage { get; } -> AttributeRow` — Blunt damage, a factor.
 - `BluntResistance { get; } -> AttributeRow` — Blunt resistance: damage taken as a factor.
@@ -234,8 +235,9 @@ enum: Server, Prediction
 - `FireArmor { get; } -> AttributeRow` — Extra armour against fire.
 - `FireDamage { get; } -> AttributeRow` — Fire damage, a factor.
 - `FireResistance { get; } -> AttributeRow` — Fire resistance: damage taken as a factor.
-- `FrostBuildUp { get; } -> AttributeRow` — Frost build-up, how close hypothermia is: Kiln's 1 - body heat / maximum body heat (not in the screen's data).
+- `FrostBuildUp { get; } -> AttributeRow` — Frost build-up, how close hypothermia is (0 to 1; 1 is hypothermia): `1 - bodyHeat / bodyHeatMax`, computed the way...
 - `FrostResistance { get; } -> AttributeRow` — Frost resistance.
+- `FrostResistanceDuration { get; } -> AttributeRow` — Frost Resistance Duration: the seconds of cold left before hypothermia, computed as the game's screen computes it...
 - `GreatswordDamage { get; } -> AttributeRow` — Greatsword damage, a factor.
 - `Healing { get; } -> AttributeRow` — Healing, a factor.
 - `Health { get; } -> AttributeRow` — Health.
@@ -267,6 +269,7 @@ enum: Server, Prediction
 - `OxygenMax { get; } -> AttributeRow` — Maximum oxygen, in seconds.
 - `OxygenMaxReduction { get; } -> AttributeRow` — What lowers the maximum oxygen, in seconds.
 - `ParryPower { get; } -> AttributeRow` — Parry power.
+- `PassageLevel { get; } -> AttributeRow` — Passage Level, the level of the Shroud the player can enter: the world's Flame level (the screen shows the Mother...
 - `PhysicalArmor { get; } -> AttributeRow` — Physical armour (points x the physical armour multiplier).
 - `PhysicalBlowthrough { get; } -> AttributeRow` — The share of physical damage that goes through armour.
 - `PhysicalResistance { get; } -> AttributeRow` — Physical resistance: damage taken as a factor (0.8 shows "20%").
@@ -295,7 +298,7 @@ enum: Server, Prediction
 - `ShroudTimeMax { get; } -> AttributeRow` — The longest time in the Shroud, in seconds.
 - `ShroudTimeReduction { get; } -> AttributeRow` — What lowers the longest time in the Shroud, in seconds.
 - `SkillshotDamage { get; } -> AttributeRow` — Skillshot damage, a factor.
-- `SneakAttackDamage { get; } -> AttributeRow` — Sneak attack damage, a factor.
+- `SneakDamage { get; } -> AttributeRow` — Sneak attack damage, a factor.
 - `SneakSpeed { get; } -> AttributeRow` — Sneak speed, metres per second.
 - `SpecialAbility { get; } -> AttributeRow` — The special ability's charge.
 - `SpecialAbilityMax { get; } -> AttributeRow` — The special ability's full charge.

@@ -87,7 +87,7 @@
 - `Text { get; } -> string` — The line a player reads: "+5 Strength (of the Bear)", "+5% Move Speed (Fleet)".
 - `Tier { get; init; } -> int` — The tier, from 1.
 - `Value { get; init; } -> double` — The value: whole points, or a share (0.05 is 5 %).
-- `ValueText { get; } -> string` — The value alone: "+5", "-3", "+5%".
+- `ValueText { get; } -> string` — The value alone, in its stat's unit (`Stat.DisplayChange`): "+5", "-3", "+5%", "+0.8 m/s".
 
 ## SyncedAffixes `0.2.2` — An item with affixes as a player's game knows it from the server (`Affixes.SyncedItems`).
 - `SyncedAffixes(EntityId Item, ItemId ItemType, EntityId Holder, int FlatSlot, bool Own, IReadOnlyList<RolledAffix> Affixes)`
