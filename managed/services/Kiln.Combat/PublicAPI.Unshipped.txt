@@ -88,6 +88,7 @@ override Kiln.ModAttributeValues.GetHashCode() -> int
 static Kiln.Attributes.Define(string! name, Kiln.ModAttributeOptions? options = null) -> Kiln.ModAttribute!
 static Kiln.Attributes.FindMod(Kiln.AttributeId id) -> Kiln.ModAttribute?
 static Kiln.Attributes.FindMod(string! key) -> Kiln.ModAttribute?
+static Kiln.Attributes.ModValue(Kiln.EntityId entity, Kiln.AttributeId id) -> double?
 static Kiln.Attributes.Mods.get -> System.Collections.Generic.IReadOnlyList<Kiln.ModAttribute!>!
 static Kiln.ModAttribute.implicit operator Kiln.AttributeId(Kiln.ModAttribute! attribute) -> Kiln.AttributeId
 static Kiln.ModAttributeOptions.operator !=(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool

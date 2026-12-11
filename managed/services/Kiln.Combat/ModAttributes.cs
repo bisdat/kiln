@@ -335,6 +335,13 @@ public static partial class Attributes
     /// 0.2.0-dev.32.37.</summary>
     [AnyThread]
     public static ModAttribute? FindMod(AttributeId id) => ModAttributeRegistry.ById(id.Value)?.Attribute;
+
+    /// <summary>The value of a mod attribute's id for <paramref name="entity"/>, as <see cref="ModAttribute.Get(EntityId, ModAttributeSlot)"/>
+    /// reads it (the effective value for its <see cref="ModAttribute.Id"/>, a slot for a slot's id); null when the id is no
+    /// mod attribute's (one of the game's). Any thread, never waits. Since 0.2.0-dev.32.37.</summary>
+    [AnyThread]
+    public static double? ModValue(EntityId entity, AttributeId id) =>
+        ModAttributeRegistry.ById(id.Value) is { } m ? ModAttributeRegistry.Read(m.Attribute, entity, m.Slot) : null;
 }
 
 /// <summary>The registry of mod attributes, the tick pump (native definitions, formulas, changes) and the client

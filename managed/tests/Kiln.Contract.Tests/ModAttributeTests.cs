@@ -220,6 +220,8 @@ public sealed unsafe class ModAttributeTests : FakeTableTest
         Assert.Equal(ModAttributeNative.FlagWhole | ModAttributeNative.FlagFormula | ModAttributeNative.FlagReplicated, d.Flags);
         Values[(1, a.Id.Value)] = 7f;
         Assert.Equal(7, a.Get(Alice));
+        Assert.Equal(7, Attributes.ModValue(Alice, a.Id));        // the unified read's mod half
+        Assert.Null(Attributes.ModValue(Alice, 0xe1b922f1u));     // one of the game's ids: not a mod attribute
         Assert.True(a.Whole);
         var v = a.GetValues(Alice);
         Assert.True(v.Own);

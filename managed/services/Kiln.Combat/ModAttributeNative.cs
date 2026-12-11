@@ -99,3 +99,18 @@ internal static unsafe class ModAttributeNative
 
     public const string Missing = "kiln.combat.modattr is not loaded (a kiln-combat.dll older than 0.2.0-dev.32.37, or none)";
 }
+
+/// <summary>combat.mod_attributes in the capability registry: kiln-combat.dll reports it at its load (on when the game's grant
+/// paths reach mod attributes). Kiln.Combat lowers it only when the table is missing (an older or no kiln-combat.dll), so the
+/// row names the cause instead of not being there.</summary>
+internal static unsafe class ModAttributeCaps
+{
+    internal static readonly ServiceCapRows Rows = new(ModAttributeNative.Name, Report);
+
+    private static void Report()
+    {
+        if (ModAttributeNative.T != null) return;  // the native row stands
+        var (reason, text) = ServiceCaps.Cause(CapabilityReason.ServiceOlder, ModAttributeNative.Missing, CombatNative.Name);
+        ServiceCaps.Lower(ModAttributeNative.Row, reason, text);
+    }
+}

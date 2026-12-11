@@ -39,6 +39,7 @@ Combat.OnDamageCalculated((ref DamageCalculation h) =>
 |---|---|
 | `Attributes.Define(name, options)` | defines (or defines again, same ids) a mod attribute; returns its `ModAttribute` |
 | `Attributes.Mods`, `Attributes.FindMod(key)`, `Attributes.FindMod(AttributeId)` | every mod attribute; one by key (`"mymod:spell-echo"`) or by any of its ids |
+| `Attributes.ModValue(entity, id)` | the value of any mod attribute id (a slot's id: that slot), null for one of the game's ids: the mod half of a unified read |
 | `ModAttribute` | `Key`, `Mod`, `Name`, never-null `DisplayName`, `Description`, `Format`, `Whole`, `Default`, `Min`, `Max`, `HasFormula`, `Replicated`, `Shown`; `Id`/`Guid` (the value), `IdOf(slot)`/`GuidOf(slot)`; `Get(entity)`, `Get(entity, slot)`, `GetValues(entity)`; `Add`, `Set`; `DisplayValue(value)`; converts to `AttributeId` |
 | `ModAttributeOptions` | `DisplayName`, `Description`, `Format` (`AttributeFormat`, default `Number`; `Points` makes it whole), `Default` (0), `Min`/`Max` (no limit), `Formula`, `Replicated` (true), `Shown` (true) |
 | `ModAttributeSlot` | `Value`, `Base`, `Multiplier`, `Adder` |
