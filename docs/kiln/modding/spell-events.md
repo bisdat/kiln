@@ -66,8 +66,9 @@ name: `Crosshair`, `Cursor`, `Spawner`, `RangedCrosshairOrTowardsCombatTarget`, 
   carry them, and `Abilities.CauseOf(e).Item` is the spell.
 - One cast makes many impacts: an explosion hits every creature inside it, a beam hits every 0.25 s while held, a blizzard
   re-hits for 12 s, a channel spawns a new impact every tick.
-- `Landed` is a world touch (terrain, water, a wall) of a player's spell: where a bolt lands, where a beam ends. Cancelling it
-  makes the delivery pass through for that step (a bolt flies on and may touch again).
+- `Landed` is a world touch of a player's spell (terrain, water, a wall, a prop that is no combat target: a collision with no
+  other entity, or one the game marks as no combat target): where a bolt lands, where a beam ends. Cancelling it makes the
+  delivery pass through for that step (a bolt flies on and may touch again). A program that reads neither is not reported.
 
 ## What counts as a spell
 

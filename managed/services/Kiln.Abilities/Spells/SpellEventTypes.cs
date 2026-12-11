@@ -231,8 +231,8 @@ public enum SpellImpactKind
     Heal = 1,
     /// <summary>A buff or debuff given to <see cref="SpellImpactEvent.Target"/> (root, slow, shield; the game's applyBuff).</summary>
     Buff = 2,
-    /// <summary>The spell's delivery touched the world (terrain, water, a wall) with no creature: where a bolt lands, where a
-    /// beam ends.</summary>
+    /// <summary>The spell's delivery touched the world (terrain, water, a wall, a prop the game marks as no combat target): where
+    /// a bolt lands, where a beam ends.</summary>
     Landed = 3,
 }
 
