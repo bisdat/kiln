@@ -2170,7 +2170,8 @@
             "flags": 4,
             "game_count": 28,
             "program": 40,
-            "reserved0": 37,
+            "refund": 37,
+            "reserved0": 38,
             "sequence": 20,
             "shooter": 8,
             "size": 0,
@@ -2182,22 +2183,27 @@
         "KilnCastStatus": {
           "align": 8,
           "fields": {
-            "canceled": 32,
-            "detail": 80,
-            "faults": 64,
-            "other_world": 56,
-            "phases": 24,
+            "canceled": 40,
+            "detail": 112,
+            "faults": 72,
+            "other_world": 64,
+            "payments_skipped": 96,
+            "phases": 32,
             "phases_available": 4,
             "phases_installed": 8,
+            "refunds": 88,
+            "refunds_available": 20,
+            "refunds_installed": 24,
+            "refunds_lost": 104,
             "release_available": 12,
             "release_installed": 16,
-            "releases": 40,
-            "releases_changed": 48,
-            "reserved": 20,
+            "releases": 48,
+            "releases_changed": 56,
+            "reserved": 28,
             "size": 0,
-            "slow": 72
+            "slow": 80
           },
-          "size": 248
+          "size": 280
         },
         "KilnCombatCastApi": {
           "align": 8,
@@ -2210,7 +2216,7 @@
           "size": 32
         }
       },
-      "sha256": "8bf79831cb9b3258f073432370d43e56c4024d113a1bbc4ec96f18e7fda22e0f"
+      "sha256": "28bea8f19db94f2156b89a5c307b3534906de52d13cca0c0c1d03e8f095f25d4"
     },
     "native/core/abi/services/kiln_combat_damage.h": {
       "function_macros": [],
@@ -2432,38 +2438,43 @@
             "chance": 44,
             "consume": 48,
             "count": 36,
+            "direction": 56,
             "event_index": 28,
             "flags": 4,
             "game_count": 32,
+            "refund": 49,
             "required_skill": 24,
-            "reserved": 49,
+            "reserved": 50,
             "sequence": 20,
             "shooter": 8,
             "size": 0,
+            "speed_scale": 68,
             "spread": 40,
             "weapon": 12
           },
-          "size": 56
+          "size": 72
         },
         "KilnReleaseStatus": {
           "align": 8,
           "fields": {
             "available": 4,
             "changed": 24,
-            "detail": 64,
+            "detail": 80,
             "dispatched": 16,
             "dispatcher": 12,
             "extras": 32,
             "faults": 48,
             "installed": 8,
             "other_world": 40,
+            "scaled": 72,
             "size": 0,
-            "slow": 56
+            "slow": 56,
+            "turned": 64
           },
-          "size": 232
+          "size": 248
         }
       },
-      "sha256": "abbf1879f1a0e1be4a2d6e109b8fdfa70b9a6e22c68c488315bdcdd8cc0aad47"
+      "sha256": "d1888dd8253642bfda2fd893636cbfa933530af967fa6609072193404a319234"
     },
     "native/core/abi/services/kiln_combat_resources.h": {
       "function_macros": [],
@@ -15057,7 +15068,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "12028a4495fc0f2ebc9d5ba61266d0905fba1d8a420952549b441e55a95cdc6d",
+    "src/layout.rs": "7f8e074bc5a02f6157b0027d0ad155f31e846f1c6c673a99fea33be7d31bd2ed",
     "src/services/kiln_abilities.rs": "968314dd73a768a34135dcdc14e618bfa0390a963f56e32a3690b349fea54d07",
     "src/services/kiln_action_speed.rs": "b10ac0ea141e80e8e079b1eed349c6740cd0678d3f31545f56914ca56f432b8f",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -15078,11 +15089,11 @@
     "src/services/kiln_client_game_input.rs": "f426c47edd3aab1c3ee8f708a88b7edbf2b291955978c550edfc1743875cd537",
     "src/services/kiln_client_skill_input.rs": "125cc4cba2d3500ec8968e9f439eed401ebafd3f65615b89d5b2a4e95c7e96f5",
     "src/services/kiln_combat.rs": "ea4de4d427ef04e55891d3905602095351800d593e49b731626f150bf9d9877e",
-    "src/services/kiln_combat_cast.rs": "b2784f9a1cd5b7e678353b1019811e1390eab29a66f1417a32ea0900d7b50f4e",
+    "src/services/kiln_combat_cast.rs": "1fcffda66893fb440ba53e05c9836e98d5647219e090beb91d3493a152ec50f9",
     "src/services/kiln_combat_damage.rs": "0f4363399a36a9f191bfa65ce512cd6c22733182f33ecb5bef505d2f3c1ede66",
     "src/services/kiln_combat_hostility.rs": "d8f6cf1dbe9b38b4d8be20738b07c05dee1f3bd4085f1f047eca4f3acb87fa0b",
     "src/services/kiln_combat_modattr.rs": "5711bd96ae4f1ff6a07c04d90c7dadc101084b150381d9f68e0a10f7dcbe9626",
-    "src/services/kiln_combat_release.rs": "e7d476172975852d1a8d14c33042d1727b1039731fecd87eef41c5975ca94e75",
+    "src/services/kiln_combat_release.rs": "6243868a9a611a36435e5901cb2a9b876e4d7f4ce53af3072b2188d61f3faa50",
     "src/services/kiln_combat_resources.rs": "402bec1bd728fa83a461fdac371bf351d1f66b054624929afd4f46d4150da82a",
     "src/services/kiln_combat_shelter.rs": "dcff034c19d3adafcabcd8c60bc8054adaec731df566a0ae6aee1926577b964a",
     "src/services/kiln_component_changes.rs": "91d043f6b4257e141af61bc4659fcb8a5d3be65dbcdfac9d338dc9910f108288",

@@ -3217,6 +3217,12 @@ inline constexpr TapDesc kTaps_Combat_RangedStateMachine[] = {
     {"castState", "combat/CastState", "combat.cast", KILN_GF_TAP_MODIFY, true, KILN_GF_REG_RAX | KILN_GF_REG_RSI | KILN_GF_REG_RDI | KILN_GF_REG_R14 | KILN_GF_REG_RBX | KILN_GF_REG_R12, KILN_GF_REG_RAX},
 };
 
+inline constexpr KilnSigArg kParams_Combat_CostPay[] = {
+    {{"costItem", 8}, KILN_SIG_PTR, 8u},
+    {{"event", 5}, KILN_SIG_PTR, 8u},
+    {{"iterator", 8}, KILN_SIG_PTR, 8u},
+};
+
 inline constexpr TapDesc kTaps_Combat_AnimGraphSlotsUpdate[] = {
     {"handSlots", "speed/HandSlots", "combat.melee_sampling", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_R15 | KILN_GF_REG_RSP, 0ull},
 };
@@ -4010,6 +4016,7 @@ inline constexpr FuncDesc kFunctions[] = {
     {"combat.graphWrap", "Combat: Graph Wrap", "speed/GraphWrap", "", 0x00360200u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_GraphWrap, 1u},
     {"combat.rangedWeaponUpdate", "Combat: Ranged Weapon Update", "speed/BowTiming", "combat.bow_timing", 0x00360201u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_RangedWeaponUpdate, 1u},
     {"combat.rangedStateMachine", "Combat: Ranged State Machine", "combat/CastState", "combat.cast", 0x00360244u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_RangedStateMachine, 1u},
+    {"combat.costPay", "Combat: Usage Cost Payment", "combat/CostPay", "combat.cast_refund", 0x00360245u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, KILN_GF_MODE_BEFORE | KILN_GF_MODE_CANCEL, 3u, 0u, KILN_SIG_VOID, 0u, false, nullptr, 0u},
     {"combat.animGraphSlotsUpdate", "Combat: Anim Graph Slots Update", "speed/HandSlots", "combat.melee_sampling", 0x00360202u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_AnimGraphSlotsUpdate, 1u},
     {"combat.sequenceEventCollider", "Combat: Sequence Event Collider", "speed/ColliderCreate", "combat.melee_sampling", 0x00360203u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_SequenceEventCollider, 2u},
     {"combat.castShapeInner", "Combat: Cast Shape Inner", "speed/ContactWriter", "combat.melee_sampling", 0x00360204u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_CastShapeInner, 1u},
@@ -4595,6 +4602,7 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 3u, kParams_Combat_CostPay, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},

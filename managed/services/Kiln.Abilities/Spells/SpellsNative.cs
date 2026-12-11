@@ -11,7 +11,7 @@ internal static unsafe class SpellsNative
     public const string Name = "kiln.combat.cast";
     public const uint Version = 1;
     /// <summary>The capability rows kiln-combat.dll reports at its load.</summary>
-    public const string RowPhases = "combat.cast", RowRelease = "combat.cast_release";
+    public const string RowPhases = "combat.cast", RowRelease = "combat.cast_release", RowRefund = "combat.cast_refund";
     public const int Ok = 0, ErrUnavailable = 3, ErrWrongThread = 4;
     public const uint PhaseStart = 1, PhaseReady = 2;
     public const uint DecisionGo = 0, DecisionCancel = 1, DecisionAbort = 2;
@@ -36,17 +36,17 @@ internal static unsafe class SpellsNative
     {
         public uint Size, Flags, Shooter, Weapon, Ammo, Sequence;
         public int EventIndex, GameCount, Count;
-        public byte SpawnTransform;
-        public fixed byte Reserved0[3];
+        public byte SpawnTransform, Refund;
+        public fixed byte Reserved0[2];
         public fixed byte Program[16];
     }
 
-    /// <summary>KilnCastStatus (248 bytes).</summary>
+    /// <summary>KilnCastStatus (280 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Status
     {
-        public uint Size, PhasesAvailable, PhasesInstalled, ReleaseAvailable, ReleaseInstalled, Reserved;
-        public ulong Phases, Canceled, Releases, ReleasesChanged, OtherWorld, Faults, Slow;
+        public uint Size, PhasesAvailable, PhasesInstalled, ReleaseAvailable, ReleaseInstalled, RefundsAvailable, RefundsInstalled, Reserved;
+        public ulong Phases, Canceled, Releases, ReleasesChanged, OtherWorld, Faults, Slow, Refunds, PaymentsSkipped, RefundsLost;
         public fixed byte Detail[DetailSize];
     }
 
@@ -66,7 +66,7 @@ internal static unsafe class SpellsNative
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_cast.h static_asserts)
         if (sizeof(Release) != 56) throw new InvalidOperationException($"Kiln.Abilities: cast release is {sizeof(Release)} bytes, expected 56");
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_cast.h static_asserts)
-        if (sizeof(Status) != 248) throw new InvalidOperationException($"Kiln.Abilities: cast status is {sizeof(Status)} bytes, expected 248");
+        if (sizeof(Status) != 280) throw new InvalidOperationException($"Kiln.Abilities: cast status is {sizeof(Status)} bytes, expected 280");
     }
 
     private static Table* _t;

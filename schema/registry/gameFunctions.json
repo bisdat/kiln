@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -19842,6 +19842,39 @@
           "notes": "Spells.OnCastStart / OnCastReady (kiln.combat.cast): before movzx ecx, [rsi]; cmp al, cl. al = the state the machine decided (keen::ranged_weapon::State), rsi = the StateMachine (RangedWeapon +0), rdi = the Input, r14 = the new WeaponParameters (the caller's stack), rbx = now, r12 = the update's row accessor (the caller's; the function never writes it). Rewrites al with the dispatcher's decision (the old state to refuse a start or keep a charge; Aim to abort); on a start it writes the decided charge and fire durations into the new parameters and the machine's latched copy. Installed checked with the first dispatcher."
         }
       ]
+    },
+    {
+      "id": "combat.costPay",
+      "displayName": "Combat: Usage Cost Payment",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "combat/CostPay",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "before",
+        "cancel"
+      ],
+      "capability": "combat.cast_refund",
+      "doc": "The payer of one PayUsageCost sequence event (actor_pay_usage_cost calls it for each one in the step's window, its only caller, and does not read a result): reads the event's costs (its own impactValues, else the trigger's cost item's) through the usage-cost reader, lowers the actor's stamina, mana, fuel and special ability by them and uses up the item when the event consumes. kiln.combat.cast cancels it for an actor whose release a handler refused with refund in the same step (SpellEvents, Combat.OnRelease).",
+      "params": [
+        {
+          "name": "costItem",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "event",
+          "type": "opaquePtr",
+          "reg": "rdx"
+        },
+        {
+          "name": "iterator",
+          "type": "opaquePtr",
+          "reg": "r8"
+        }
+      ],
+      "returns": "void"
     },
     {
       "id": "combat.animGraphSlotsUpdate",

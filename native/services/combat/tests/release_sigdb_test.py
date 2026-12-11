@@ -36,7 +36,8 @@ PINNED = {
     "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3": ("server 27235125", 0x46310, 0x471DC, 0x47292, 0x431C0),
     "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6": ("client 27234833", 0x22A710, 0x22B5DC, 0x22B692, 0x2275C0),
 }
-CONSTANTS = {"combat/release.actor": 0x390, "combat/release.params_consume": 0xE0, "combat/release.params_rot": 0x30}
+CONSTANTS = {"combat/release.actor": 0x390, "combat/release.params_consume": 0xE0, "combat/release.params_rot": 0x30,
+             "combat/release.params_velocity": 0x80}
 LINK_BYTES = 14  # the most a kiln.hooks mid link replaces (an absolute jump when no near trampoline is found)
 
 
@@ -167,6 +168,18 @@ def cases(path, label, fn, count_site, spawn_site, spawn_fn):
             at = self.image.img.find(bytes.fromhex("4138be"), spawn_fn, spawn_fn + 0x400)
             self.assertGreater(at, 0)
             self.off_after(at, bytes.fromhex("4138be"), bytes.fromhex("4138bf"))
+
+        def test_velocity_read_after_the_rotation(self):
+            # the launch velocity (+0x80, 3 floats) is read right after the rotation and turned by it: movsd xmm1, [r14 +
+            # velocity]; its z at +8; then v' = v + 2 q x (q x v + w v) with q at params_rot
+            at = self.image.img.find(bytes.fromhex("f2410f108e80000000"), spawn_fn, spawn_fn + 16000)
+            self.assertGreater(at, 0, f"{label}: the velocity read")
+            ins = disasm(self.image, at, at + 0x80)
+            ops = [(i.mnemonic, i.op_str) for i in ins]
+            self.assertEqual(ops[0], ("movsd", "xmm1, qword ptr [r14 + 0x80]"))
+            self.assertIn(("movss", "xmm11, dword ptr [r14 + 0x88]"), ops, f"{label}: the velocity's z")
+            # the same pattern turned to another register: the velocity would not be read off the params
+            self.off_after(at, bytes.fromhex("f2410f108e"), bytes.fromhex("f2410f108f"))
 
     ReleaseSigdbTest.__name__ = ReleaseSigdbTest.__qualname__ = "ReleaseSigdb_" + label.replace(" ", "_")
     return ReleaseSigdbTest

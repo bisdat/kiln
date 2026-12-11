@@ -2,8 +2,8 @@
 // SpellEvents (0.2.0-dev.32.37): the lifecycle of a staff spell as four synchronous, cancellable events. Start and ready come
 // from kiln.combat.cast's link at the ranged weapon state machine; releases from Combat.OnRelease (a spell's projectile
 // and fixed entities) and kiln.combat.cast's SpawnImpact link; impacts from kiln.abilities' native attachments
-// (applyDamage, applyBuff, forEachCollisionInStream) inside the delivery's program. Evidence and the kinds of spell:
-// dev32/out/spells-events/HOW-SPELLS-WORK.md; guide docs/kiln/modding/spells.md ("Events").
+// (applyDamage, applyBuff, forEachCollisionInStream) inside the delivery's program; refunds through kiln.combat.cast's
+// payment link. Evidence: docs/re/abilities.md section 16; guide docs/kiln/modding/spell-events.md.
 using System.Collections.Frozen;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -19,26 +19,32 @@ namespace Kiln;
 /// <param name="ProjectileReleases">Releases of projectiles and entities (<c>Combat.OnRelease</c>).</param>
 /// <param name="ImpactReleases">Releases of SpawnImpact events (kiln.combat.cast).</param>
 /// <param name="Impacts">Impacts (kiln.abilities' native attachments).</param>
+/// <param name="Refunds">A cancelled release's costs can be given back (<see cref="SpellCastEvent.Refund"/>; capability
+/// <c>combat.cast_refund</c>, its payment link goes in with the first <see cref="SpellEvents.OnCast"/> handler).</param>
 /// <param name="Detail">Why a part is off ("" when everything is on).</param>
 /// <param name="Phases">Start and ready changes the game made while a handler listened.</param>
 /// <param name="Canceled">Of them refused, held or aborted.</param>
 /// <param name="ImpactReleaseCount">SpawnImpact releases seen.</param>
 /// <param name="Faults">Handler calls that faulted natively (the game's decision stood).</param>
-public sealed record SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, string Detail,
-    ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults);
+/// <param name="Refunded">Cancelled releases whose costs of the step were given back.</param>
+/// <param name="PaymentsSkipped">The cost payments those refunds skipped (a cast pays mana and its charge separately).</param>
+public sealed record SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, bool Refunds,
+    string Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults, ulong Refunded, ulong PaymentsSkipped);
 
 /// <summary>
 /// A staff spell's lifecycle as four cancellable events: <see cref="OnCastStart"/> (the charge begins),
 /// <see cref="OnCastReady"/> (charged, the release follows), <see cref="OnCast"/> (each release: a projectile, a beam, an
 /// entity at the cursor, a channel tick) and <see cref="OnImpact"/> (each hit, heal, buff or world touch of what it
-/// delivered). Handlers run synchronously on the game's job thread, inside the server world's step: read and decide, do not
-/// block, and queue other work with <c>Context.Scheduler.Post</c>. Since 0.2.0-dev.32.37.
+/// delivered). Handlers run synchronously on the game's job threads, inside the server world's step, possibly on several at
+/// once (each player's cast, each delivery's program): read and decide, keep shared state thread-safe, do not block, and
+/// queue other work with <c>Context.Scheduler.Post</c>. Since 0.2.0-dev.32.37.
 /// </summary>
 /// <remarks>
 /// <para>Staff spells only: a wand's bolt is the wand's own attack (no spell item) and raises none of these. A creature
 /// raises <see cref="OnCast"/> when it releases with a spell item and <see cref="OnImpact"/> for its spell items' and its
 /// Magic hits; creatures have no charge, so never start or ready.</para>
-/// <para>Cost: nothing is hooked until the first handler of a kind; with none left, each link returns after one load.</para>
+/// <para>Cost: nothing is hooked until the first handler of a kind; with none left, each link returns after one load. The
+/// events are stack records: raising one allocates nothing (a blizzard's 90 impacts in 8 s are 90 calls, no garbage).</para>
 /// </remarks>
 /// <example>
 /// <code>
@@ -186,11 +192,9 @@ public static unsafe class SpellEvents
             _impactReleaseSet = true;
         try
         {
-            // Kiln's own handler (no mod owns it), after every mod's OnRelease handler: a spell's cancel is the last word
-            var outer = ModContext.CurrentMod;
-            ModContext.CurrentMod = null;
-            try { _onRelease = Combat.OnRelease(OnReleaseBridge, int.MinValue); }
-            finally { ModContext.CurrentMod = outer; }
+            // Kiln's own handler (no mod owns it), after every mod's OnRelease handler whatever its priority: a spell's
+            // decision is the last word
+            _onRelease = Combat.OnReleaseLast(OnReleaseBridge);
             _releaseDetail = "";
         }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
@@ -259,9 +263,9 @@ public static unsafe class SpellEvents
             else if (s == null) detail.Append(SpellsNative.Why());
             foreach (var x in new[] { _releaseDetail, _impactDetail })
                 if (x.Length > 0) detail.Append(detail.Length > 0 ? "; " : "").Append(x);
-            return new SpellEventsStatus(s?.PhasesAvailable != 0, _releaseDetail.Length == 0 && Capabilities.Is("combat.release"),
-                s?.ReleaseAvailable != 0, AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeDetach)) != null, detail.ToString(),
-                s?.Phases ?? 0, s?.Canceled ?? 0, s?.Releases ?? 0, s?.Faults ?? 0);
+            return new SpellEventsStatus(s?.PhasesAvailable == 1, _releaseDetail.Length == 0 && Capabilities.Is("combat.release"),
+                s?.ReleaseAvailable == 1, AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeDetach)) != null, s?.RefundsAvailable == 1,
+                detail.ToString(), s?.Phases ?? 0, s?.Canceled ?? 0, s?.Releases ?? 0, s?.Faults ?? 0, s?.Refunds ?? 0, s?.PaymentsSkipped ?? 0);
         }
     }
 
@@ -291,6 +295,8 @@ public static unsafe class SpellEvents
 
     private static void RefreshCatalog()
     {
+        RefreshStates();
+        RefreshSpawnModes();
         var now = Environment.TickCount64;
         if (_catalog.ItemCount != 0 && now - _catalogAt < 30_000) return;
         _catalogAt = now;
@@ -315,25 +321,37 @@ public static unsafe class SpellEvents
     internal static Func<uint?> StaffMaskOf = DefaultStaffMask;
     private static uint? DefaultStaffMask() => SlotValue("keen::ranged_weapon::WeaponType", "Staff") is { } v and >= 0 and < 8 ? 1u << (int)v : null;
 
-    private static byte _stHolster = byte.MaxValue, _stAim = byte.MaxValue;
+    // keen::ranged_weapon::State's Holster and Aim (byte.MaxValue: not known yet); looked up on the tick thread with the
+    // catalog, read on the job threads
+    private static volatile int _stHolster = byte.MaxValue, _stAim = byte.MaxValue;
     // a start whose old state is neither Holster nor Aim follows a fire (the button held for the next cast)
     internal static bool IsFiringState(byte old)
     {
-        if (_stHolster == byte.MaxValue && SlotValue("keen::ranged_weapon::State", "Holster") is { } h &&
-            SlotValue("keen::ranged_weapon::State", "Aim") is { } a)
-        {
-            _stHolster = (byte)h;
-            _stAim = (byte)a;
-        }
-        return _stHolster != byte.MaxValue && old != _stHolster && old != _stAim;
+        var (h, a) = (_stHolster, _stAim);
+        return h != byte.MaxValue && old != h && old != a;
     }
 
-    private static FrozenDictionary<byte, string>? _spawnModes;
-    internal static string SpawnModeName(byte value)
+    private static void RefreshStates()
     {
-        _spawnModes ??= GameTypes.Find("keen::actor::SpawnEntityTransform")?.EnumValues
-            .Where(v => v.Value is >= 0 and <= 255).GroupBy(v => (byte)v.Value).ToFrozenDictionary(g => g.Key, g => g.First().Name);
-        return _spawnModes?.GetValueOrDefault(value) ?? value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (_stHolster != byte.MaxValue) return;
+        if (SlotValue("keen::ranged_weapon::State", "Holster") is { } h and >= 0 and < byte.MaxValue &&
+            SlotValue("keen::ranged_weapon::State", "Aim") is { } a and >= 0 and < byte.MaxValue)
+        {
+            _stAim = (int)a;
+            _stHolster = (int)h;
+        }
+    }
+
+    // keen::actor::SpawnEntityTransform's names by value (built on the tick thread with the catalog; empty until then)
+    private static FrozenDictionary<byte, string> _spawnModes = FrozenDictionary<byte, string>.Empty;
+    internal static string SpawnModeName(byte value) =>
+        _spawnModes.GetValueOrDefault(value) ?? value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static void RefreshSpawnModes()
+    {
+        if (_spawnModes.Count != 0 || GameTypes.Find("keen::actor::SpawnEntityTransform") is not { } t) return;
+        _spawnModes = t.EnumValues.Where(v => v.Value is >= 0 and <= 255).GroupBy(v => (byte)v.Value)
+            .ToFrozenDictionary(g => g.Key, g => g.First().Name);
     }
 
     private static uint _magicBit;
@@ -348,26 +366,35 @@ public static unsafe class SpellEvents
     }
 
     // ----------------------------------------------------------------------------------------------- the aim ----
-    // The players' cameras read in Pre (PlayerStates.AimOf is tick-only): the events' Aim is the one of the step's start.
+    // The players' cameras read on the tick thread (PlayerStates.AimOf is tick-only): the events' Aim is the one of the
+    // step's start. A small array (one entry per player, searched in order) replaced whole each step; the job threads read
+    // the one published last.
 
-    private static FrozenDictionary<uint, PlayerAim> _aims = FrozenDictionary<uint, PlayerAim>.Empty;
+    private static (uint Player, PlayerAim Aim)[] _aims = [];
     private static bool _aimOff;
 
-    internal static PlayerAim? AimOf(EntityId player) => _aims.GetValueOrDefault(player.Value);
+    internal static PlayerAim? AimOf(EntityId player)
+    {
+        foreach (var (id, aim) in _aims)
+            if (id == player.Value) return aim;
+        return null;
+    }
 
     private static void RefreshAims()
     {
         if (_aimOff || (Starts.Items.Length == 0 && Readies.Items.Length == 0 && Casts.Items.Length == 0))
         {
-            if (_aims.Count != 0) _aims = FrozenDictionary<uint, PlayerAim>.Empty;
+            if (_aims.Length != 0) _aims = [];
             return;
         }
         try
         {
-            var d = new Dictionary<uint, PlayerAim>();
-            foreach (var p in Players.All)
-                if (PlayerStates.AimOf(p.Entity) is { } a) d[p.Entity.Value] = a;
-            _aims = d.ToFrozenDictionary();
+            var all = Players.All;
+            var next = new (uint, PlayerAim)[all.Count];
+            var n = 0;
+            foreach (var p in all)
+                if (PlayerStates.AimOf(p.Entity) is { } a) next[n++] = (p.Entity.Value, a);
+            _aims = n == next.Length ? next : next[..n];
         }
         catch (KilnUnavailableException)
         {
@@ -480,6 +507,9 @@ public static unsafe class SpellEvents
 
     internal static void RunCast(SpellCastEvent ev)
     {
+        // a cancelled spell gives its costs of the step back unless a handler says otherwise; a release a Combat.OnRelease
+        // handler already refused keeps that handler's choice
+        if (!ev.IsCanceled) ev.Refund = true;
         var outer = ModContext.CurrentMod;
         try
         {
@@ -487,15 +517,14 @@ public static unsafe class SpellEvents
             {
                 if (!e.Active || e.Mod is { Alive: false }) continue;
                 ModContext.CurrentMod = e.Mod;
-                var (count, spread) = (ev.Count, ev.Spread);
+                var (count, spread, direction, speed, refund) = (ev.Count, ev.Spread, ev.Direction, ev.SpeedScale, ev.Refund);
                 try
                 {
                     e.Handler(ref ev);
                 }
                 catch (Exception ex)
                 {
-                    ev.Count = count;
-                    ev.Spread = spread;
+                    (ev.Count, ev.Spread, ev.Direction, ev.SpeedScale, ev.Refund) = (count, spread, direction, speed, refund);
                     Fault(e, "OnCast", ex);
                 }
             }
@@ -598,7 +627,7 @@ public static unsafe class SpellEvents
         if (canceled) call.Return(0);  // the program's loop ends here for this step: the delivery passes through
     }
 
-    private static bool RunImpact(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff)
+    internal static bool RunImpact(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff)
     {
         var canceled = false;
         var outer = ModContext.CurrentMod;
@@ -629,7 +658,7 @@ public static unsafe class SpellEvents
     private static void Fault<T>(Entry<T> e, string what, Exception ex) where T : Delegate
     {
         if (Interlocked.Increment(ref e.Faults) > 3) return;
-        var text = $"spells: an {what} handler threw: {ex.GetType().Name}: {ex.Message}";
+        var text = $"SpellEvents: an {what} handler threw: {ex.GetType().Name}: {ex.Message}";
         if (e.Mod != null) e.Mod.Log.Error(text);
         else Backend.Current.Log(0, LogLevel.Error, text);
     }
@@ -650,6 +679,7 @@ public static unsafe class SpellEvents
             _phasesSet = _impactReleaseSet = false;
             _onRelease = null;
             _attachments = null;
+            _aims = [];
             _catalog = new(FrozenSet<uint>.Empty, FrozenDictionary<uint, string>.Empty, 0);
         }
     }

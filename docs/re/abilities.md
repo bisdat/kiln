@@ -1244,9 +1244,11 @@ docs/kiln/modding/spell-events.md; native: docs/kiln/services/combat.md ("Spell 
   `usageFeedbackMask`: the "not enough mana" feedback). `isFireQueued` (+0x39) is set by a fire press (S `0x2130c0` / `0x210be0`:
   a staff at once, a bow only in the last 250 ms of its draw). Transitions: Holster/Aim with `charge` -> AimAndCharge; AimAndCharge
   with fire queued and `elapsed >= chargeDuration` (S `0x214640`) -> Fire; Fire after `fireDuration` -> FireEaseOut for a
-  channelling spell, else AimAndCharge again while held. Every branch meets at S `0x21499e` / C `0x47e96e` (`movzx ecx,[rsi];
-  cmp al,cl`): Kiln's start/ready link. The new parameters are latched only from Holster, to a lower state, or for a special
-  ability (S `0x2149a9..0x2149cc`).
+  channelling spell, else AimAndCharge again while held, else Aim or Holster by `aim`. Every branch meets at S `0x21499e` /
+  C `0x47e96e` (`movzx ecx,[rsi]; cmp al,cl`): Kiln's start/ready link. The new parameters are latched only from Holster, to a
+  lower state, or for a special ability (S `0x2149a9..0x2149cc`). A cast the game refuses (no mana) has `charge` and `fire` off,
+  so from every state it goes to Aim or Holster by `aim`: kiln.combat.cast sends a refused start and an aborted ready there too
+  (from Fire it would otherwise sit in Fire, Shooting set, step after step).
 - **The cast sequence starts in AimAndCharge.** On its initial update the update sets the actor's InRangeCombat (25) and
   InRangeCombatPreparing (26) bits, clears Shooting (27) and triggers the spell's sequence through the TriggerSequence writer
   S `0x378b0` with trigger `ExternalAbortAndOverride` (0x18) and the trigger weapon and ammunition as used item and ammunition
@@ -1258,6 +1260,24 @@ docs/kiln/modding/spell-events.md; native: docs/kiln/services/combat.md ("Spell 
   Ball), SpawnEntityEvent fixed templates (beams `Attack_Player_*Beam_Follow`, meteors, zones, totems, skeletons, light burst,
   acid cone, magic shield), SpawnImpact programs (mana drain, lightning, bone and heal channels, chain lightning and chain heal,
   shock wisp).
+- **The spawn parameters** (`ActorSpawnParams`, built per spawn by `visuals/ResolveSpawnEntity` S `0x404d0` at `rbp-0x60` of
+  `items/ActorSpawnUpdate`, read by `spawn/ActorSpawnEntity` S `0x431c0`): `+0x8` the template reference (the item's
+  `placedEntity` for an empty event template), `+0x30` the spawn rotation (quaternion x, y, z, w; local +z forward, +y up),
+  `+0x80` the launch velocity in the spawn's frame (x, y, z: the item's `placedEntityLocalSpawnVelocity` `+0x434`, the
+  ammunition's when not zero, or the event's `spawnVelocity` `+0x130` with `ignoreSpawnVelocity` `+0x12f`), `+0xe0` consume.
+  ActorSpawnEntity turns the velocity by the rotation (S `0x45219..0x45343`: `v' = v + 2 q x (q x v + w v)`) and adds it to the
+  spawn command as the entity's Velocity (component hash `0xfb332100`, 12 bytes). So a spawn's direction is its rotation and
+  its speed the velocity's length: kiln.combat.release writes both at the spawn call (`combat/release.params_rot`,
+  `params_velocity`) for a handler's `direction` and `speed_scale`. The SpawnImpact branch builds the same parameters and calls
+  the same function (S `0x47045`): not steered by Kiln (its impact appears where its program aims).
+- **Payments after releases.** `actor_pay_usage_cost` (#262, update S `0x46180`) runs after `actor_spawn_entity` (#261) in a
+  step: both touch `Actor` (spawn writes it, pay reads it), so the scheduler orders them by registration. Per actor it walks the
+  step's window and calls the payer `combat/CostPay` (S `0x41b30`, C `0x225f30`; its only caller, S `0x46289`, which reads no
+  result) for each PayUsageCost event with `rcx` = a copy of the trigger's cost item, `rdx` = the event, `r8` = the program
+  iterator (the Actor at `[r8+8]`, `combat/cast.pay_actor`); the game skips the call when there is no cost item and the event has
+  no costs of its own. A staff spell's costs sit at its release's time (Fireball: SpawnEntityEvent, PayUsageCost mana and
+  PayUsageCost consume at 0.65 s), so they are paid in the release's step, after it: kiln.combat.cast's refund cancels those
+  calls for a refused release's Actor.
 - **Paths.** Bolts: `Projectile` + `Velocity` (the spell item's `placedEntityLocalSpawnVelocity`, z 26 to 42), `Gravity` x
   `StaticGravityModifier` (0.1, 0.075), continuous spheres; spawn mode `RangedCrosshairOrTowardsCombatTarget`. Beams:
   `MoveColliderWithRay` (`PlayerCameraDirectionOrTowardsCombatTarget`, picking ray from the crosshair against World/Solid/Fluid,
@@ -1269,5 +1289,11 @@ docs/kiln/modding/spell-events.md; native: docs/kiln/services/combat.md ("Spell 
   `wasBlocked` out) and `applyBuff`. `impact_simulation` declares `ImpactItemConfig` (used item, ammunition) and `ImpactHierarchy`
   for other entities, which kiln.abilities' `native_ecs_read` reads inside a call: that is how SpellEvents tells a spell's impact
   (ammunition in the Spell equipment slot) from the rest.
-- **Not traced:** what the prediction world spawns at a release; the spawn parameters' velocity field; whether a terrain
-  collision's other entity is 0 on every surface.
+- **Every spell delivery has a lifetime** [data]: of the spell items' `placedEntity` templates in the census, every projectile
+  carries `LifeTime` (bolts 4 to 8 s, Lightning Ball 6 to 8 s) and every zone too (4.5 to 12 s; Magic Shield 45 to 60 s). So a
+  delivery whose world touches are all passed through (SpellEvents' cancelled `Landed`) still ends.
+- **The beam's length** (`MoveColliderWithRay.maxLength`) is a template component, read from the template each step for every
+  beam of it: no per-entity copy, so no per-cast length (a clone template with another length, as Kiln.Blocks' held beam
+  `Range`, is per spell).
+- **Not traced:** what the prediction world spawns at a release; whether a terrain collision's other entity is 0 on every
+  surface.

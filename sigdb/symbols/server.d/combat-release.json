@@ -42,7 +42,7 @@
       ]
     },
     "@combat/ReleaseParams": {
-      "comment": "ActorSpawnParams fields inside spawn/ActorSpawnEntity: consume (+0xe0, the removal of the used item when set) and the spawn transform's rotation quaternion x, y, z, w (+0x30; the launch velocity is turned by it).",
+      "comment": "ActorSpawnParams fields inside spawn/ActorSpawnEntity: consume (+0xe0, the removal of the used item when set), the spawn transform's rotation quaternion x, y, z, w (+0x30) and the launch velocity x, y, z in the spawn's frame (+0x80, written by visuals/ResolveSpawnEntity from the item's placedEntityLocalSpawnVelocity or the event's spawnVelocity; read right after the rotation and turned by it: v' = q v q*, then added as the entity's Velocity). Since 0.2.0-dev.32.37 (SpellEvents) the velocity is captured too: a handler's speed_scale multiplies it.",
       "find": [
         {
           "scope": {
@@ -56,7 +56,7 @@
             "symbol": "spawn/ActorSpawnEntity",
             "size": 16000
           },
-          "pattern": "F3 41 0F 10 6E ?? F3 41 0F 10 66 ?? 0F 28 C5 F3 45 0F 10 46 {combat/release.params_rot:d8} 0F 28 FD"
+          "pattern": "F3 41 0F 10 6E ?? F3 41 0F 10 66 ?? 0F 28 C5 F3 45 0F 10 46 {combat/release.params_rot:d8} 0F 28 FD F2 41 0F 10 8E {combat/release.params_velocity:d32}"
         }
       ]
     }
@@ -64,11 +64,12 @@
   "constants": {
     "combat/release.actor": {},
     "combat/release.params_consume": {},
-    "combat/release.params_rot": {}
+    "combat/release.params_rot": {},
+    "combat/release.params_velocity": {}
   },
   "features": {
     "combat.release": {
-      "comment": "Combat.OnRelease: the count tap (modify eax), the spawn tap (observe; writes the params' rotation and consume byte for the extra projectiles), the frame's Actor slot, the params' fields; the server-world check reads the program's job storage (items/JobStorage, world.storage, storage.kind) and the shooter its current entity (world/CurrentEntityId).",
+      "comment": "Combat.OnRelease: the count tap (modify eax), the spawn tap (observe; writes the params' rotation and consume byte for the extra projectiles, and every spawn's rotation and launch velocity for a handler's direction and speed), the frame's Actor slot, the params' fields; the server-world check reads the program's job storage (items/JobStorage, world.storage, storage.kind) and the shooter its current entity (world/CurrentEntityId).",
       "symbols": [
         "items/ActorSpawnUpdate",
         "spawn/ActorSpawnEntity",
@@ -83,6 +84,7 @@
         "combat/release.actor",
         "combat/release.params_consume",
         "combat/release.params_rot",
+        "combat/release.params_velocity",
         "world.storage",
         "storage.kind"
       ]

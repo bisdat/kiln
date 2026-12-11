@@ -38,7 +38,7 @@ PINNED = {
     "41bef0566eefafc2c40e44d40d3c95249c718958f11a4677980a063e9fa35ea3": ("server 27235125", 0x214870, 0x21499E, 0xD9B75, 0x46310, 0x46AC9, 0x47045),
     "598f0973a2bc5752f0e9ce1f70a5fccbe1387f9b9a0a19100b8aa80dabdf21d6": ("client 27234833", 0x47E840, 0x47E96E, 0x2EF225, 0x22A710, 0x22AEC9, 0x22B445),
 }
-CONSTANTS = {"combat/cast.sm_params": 0x18, "combat/cast.actor": 0x390, "combat/cast.iter": 0x660}
+CONSTANTS = {"combat/cast.sm_params": 0x18, "combat/cast.actor": 0x390, "combat/cast.iter": 0x660, "combat/cast.pay_actor": 8}
 LINK_BYTES = 14  # the most a kiln.hooks mid link replaces (an absolute jump when no near trampoline is found)
 
 
@@ -73,7 +73,7 @@ def cases(path, label, machine, join, caller, spawner, count_site, impact_spawn)
             cls.symbols, cls.constants, cls.features = Resolver(cls.image, cls.doc).run()
 
         def test_features_and_sites(self):
-            for feature in ("combat.cast", "combat.cast_release"):
+            for feature in ("combat.cast", "combat.cast_release", "combat.cast_refund"):
                 self.assertTrue(self.features.get(feature), f"{label}: {feature} off")
             for name, rva in (("combat/CastState", join), ("combat/CastImpactCount", count_site),
                               ("items/ActorSpawnUpdate", spawner)):
@@ -81,7 +81,7 @@ def cases(path, label, machine, join, caller, spawner, count_site, impact_spawn)
                     r = self.symbols.get(name, {})
                     self.assertTrue(r.get("ok"), f"{label} {name}: {r}")
                     self.assertEqual(r["rva"], rva, f"{label} {name}")
-            for probe in ("@combat/CastImpactActor", "@combat/CastImpactIter"):
+            for probe in ("@combat/CastImpactActor", "@combat/CastImpactIter", "@combat/CastPayActor"):
                 self.assertTrue(self.symbols.get(probe, {}).get("ok"), f"{label} {probe}")
 
         def test_constants(self):
@@ -178,6 +178,39 @@ def cases(path, label, machine, join, caller, spawner, count_site, impact_spawn)
             # the branch's spawn loads rcx from another register: the iterator slot is not the frame's
             at = impact_spawn - 19
             self.off_after("combat.cast_release", at, bytes.fromhex("488b8d"), bytes.fromhex("488b8c"))
+
+        def pay_site(self):
+            at = self.image.img.find(bytes.fromhex("4c8b4d08498b0cd8813937095c4e75"))
+            self.assertGreater(at, 0, f"{label}: actor_pay_usage_cost's cost loop")
+            return at
+
+        def test_payer_has_one_caller_that_reads_no_result(self):
+            import struct
+            img = self.image.img
+            payer = self.symbols["combat/CostPay"]["rva"]
+            calls = []
+            i = img.find(b"\xe8")
+            while 0 <= i < len(img) - 5:
+                if i + 5 + struct.unpack_from("<i", img, i + 1)[0] == payer:
+                    calls.append(i)
+                i = img.find(b"\xe8", i + 1)
+            self.assertEqual(len(calls), 1, f"{label}: callers of the payer {[hex(c) for c in calls]}")
+            call = calls[0]
+            self.assertGreater(call, self.pay_site(), f"{label}: the call is the cost loop's")
+            # after it the loop reloads its registers and goes on: rax (the payer's result) is never read
+            after = disasm(self.image, call + 5, call + 0x20)
+            for x in after[:4]:
+                regs_read, _ = x.regs_access()
+                self.assertNotIn("rax", {x.reg_name(r) for r in regs_read}, f"{label}: {x.address:#x} {x.mnemonic} {x.op_str}")
+                self.assertNotIn("eax", {x.reg_name(r) for r in regs_read}, f"{label}: {x.address:#x} {x.mnemonic} {x.op_str}")
+            # r8 (the payer's third argument) is rbp, the iterator the Actor is loaded from
+            setup = [(x.mnemonic, x.op_str) for x in disasm(self.image, call - 0x1b, call)]
+            self.assertIn(("lea", "r8, [rbp]"), setup, f"{label}: the payer's iterator")
+            self.assertIn(("mov", "r9, qword ptr [rbp + 8]"), [(x.mnemonic, x.op_str) for x in disasm(self.image, self.pay_site(), self.pay_site() + 4)])
+
+        def test_pay_actor_slot_changed(self):
+            # mov r9, [rbp + 8] -> mov r9, [rsi + 8]: the Actor would not be the iterator's slot
+            self.off_after("combat.cast_refund", self.pay_site(), bytes.fromhex("4c8b4d"), bytes.fromhex("4c8b4e"))
 
     CastSigdbTest.__name__ = CastSigdbTest.__qualname__ = "CastSigdb_" + label.replace(" ", "_")
     return CastSigdbTest

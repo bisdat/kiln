@@ -1649,12 +1649,12 @@
         {
           "symbol": "combat/ReleaseSpawn",
           "mode": "steer",
-          "at": "native/services/combat/release.cpp:249"
+          "at": "native/services/combat/release.cpp:260"
         },
         {
           "symbol": "combat/ReleaseCount",
           "mode": "steer",
-          "at": "native/services/combat/release.cpp:251"
+          "at": "native/services/combat/release.cpp:262"
         }
       ],
       "writes": [
@@ -1663,7 +1663,7 @@
           "via": [
             "combat/ReleaseCount"
           ],
-          "at": "native/services/combat/release.cpp:172"
+          "at": "native/services/combat/release.cpp:179"
         },
         {
           "what": "an extra projectile's spawn rotation (turned about its own up axis) and its consume byte (cleared unless the dispatcher kept it)",
@@ -1674,14 +1674,26 @@
             "combat/release.params_rot",
             "combat/release.params_consume"
           ],
-          "at": "native/services/combat/release_core.h:221-222"
+          "at": "native/services/combat/release_core.h:297-300"
+        },
+        {
+          "what": "every spawn's rotation (a handler's direction: forward along it with no roll) and launch velocity (times a handler's speed_scale; a result that is not finite is not written)",
+          "via": [
+            "combat/ReleaseSpawn"
+          ],
+          "constants": [
+            "combat/release.params_rot",
+            "combat/release.params_velocity"
+          ],
+          "at": "native/services/combat/release_core.h:288-300"
         }
       ],
       "api": [
-        "Combat.OnRelease"
+        "Combat.OnRelease",
+        "SpellEvents.OnCast"
       ],
       "evidence": [
-        "native/services/combat/release.cpp:296",
+        "native/services/combat/release.cpp:312",
         "sigdb/symbols/server.d/combat-release.json:1"
       ],
       "confidence": "checked"
@@ -1700,23 +1712,59 @@
       },
       "writes": [
         {
-          "what": "combat.release: a shot's projectile count, the extra projectiles' rotation and consume byte (release.cpp's two mid links)",
+          "what": "combat.release: a shot's projectile count, the extra projectiles' rotation and consume byte, every spawn's direction and launch velocity (release.cpp's two mid links)",
           "via": [
             "combat/ReleaseCount",
             "combat/ReleaseSpawn"
           ],
           "constants": [
             "combat/release.params_rot",
-            "combat/release.params_consume"
+            "combat/release.params_consume",
+            "combat/release.params_velocity"
           ],
-          "at": "native/services/combat/release_core.h:221-222"
+          "at": "native/services/combat/release_core.h:297-300"
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_combat_release.h:56"
+        "native/core/abi/services/kiln_combat_release.h:75"
       ],
       "confidence": "checked",
       "note": "highest class of its table: combat.release"
+    },
+    "kiln.combat.cast": {
+      "kind": "service",
+      "sides": [
+        "server"
+      ],
+      "producer": "kiln.combat.cast",
+      "class": 4,
+      "inputs": {
+        "capabilities": [
+          "combat.cast",
+          "combat.cast_release",
+          "combat.cast_refund"
+        ]
+      },
+      "writes": [
+        {
+          "what": "combat.cast, combat.cast_release, combat.cast_refund: a ranged cast's start and ready (the state machine's new state, a start's charge and fire durations), a SpawnImpact release's count, a refused release's payments of the step (cast.cpp's links)",
+          "via": [
+            "combat/CastState",
+            "combat/CastImpactCount",
+            "combat/CostPay"
+          ],
+          "constants": [
+            "combat/cast.sm_params",
+            "combat/cast.pay_actor"
+          ],
+          "at": "native/services/combat/cast.cpp:232"
+        }
+      ],
+      "evidence": [
+        "native/core/abi/services/kiln_combat_cast.h:59"
+      ],
+      "confidence": "checked",
+      "note": "highest class of its table: combat.cast, combat.cast_release, combat.cast_refund"
     },
     "combat.cast": {
       "kind": "sigdb-feature",
@@ -1762,16 +1810,16 @@
         {
           "symbol": "combat/CastState",
           "mode": "steer",
-          "at": "native/services/combat/cast.cpp:373"
+          "at": "native/services/combat/cast.cpp:399"
         }
       ],
       "writes": [
         {
-          "what": "the ranged weapon state machine's new state (al at its join) as the phase dispatcher decided: the old state, or Aim",
+          "what": "the ranged weapon state machine's new state (al at its join) as the phase dispatcher decided: the refused state (Aim, or Holster when the player does not aim) or AimAndCharge held",
           "via": [
             "combat/CastState"
           ],
-          "at": "native/services/combat/cast.cpp:221"
+          "at": "native/services/combat/cast.cpp:232"
         },
         {
           "what": "a start's charge and fire durations, in the new parameters and the machine's latched copy, when a handler changed them",
@@ -1781,7 +1829,7 @@
           "constants": [
             "combat/cast.sm_params"
           ],
-          "at": "native/services/combat/cast_core.h:160-166"
+          "at": "native/services/combat/cast_core.h:166-172"
         }
       ],
       "api": [
@@ -1789,7 +1837,7 @@
         "SpellEvents.OnCastReady"
       ],
       "evidence": [
-        "native/services/combat/cast.cpp:529",
+        "native/services/combat/cast.cpp:598",
         "sigdb/symbols/server.d/combat-cast.json:1"
       ],
       "confidence": "checked"
@@ -1833,7 +1881,7 @@
         {
           "symbol": "combat/CastImpactCount",
           "mode": "steer",
-          "at": "native/services/combat/cast.cpp:388"
+          "at": "native/services/combat/cast.cpp:430"
         }
       ],
       "writes": [
@@ -1842,9 +1890,9 @@
           "via": [
             "combat/CastImpactCount"
           ],
-          "at": "native/services/combat/cast.cpp:252",
+          "at": "native/services/combat/cast.cpp:264",
           "literals": [
-            "native/services/combat/cast_core.h:84 kMaxCount 255: the SpawnImpact event's own 8-bit count fields"
+            "native/services/combat/cast_core.h:85 kMaxCount 255: the SpawnImpact event's own 8-bit count fields"
           ]
         }
       ],
@@ -1852,7 +1900,52 @@
         "SpellEvents.OnCast"
       ],
       "evidence": [
-        "native/services/combat/cast.cpp:529",
+        "native/services/combat/cast.cpp:598",
+        "sigdb/symbols/server.d/combat-cast.json:1"
+      ],
+      "confidence": "checked"
+    },
+    "combat.cast_refund": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.combat.cast",
+      "class": 4,
+      "inputs": {
+        "constants": [
+          "combat/cast.pay_actor"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "combat/CostPay",
+          "mode": "steer",
+          "at": "native/services/combat/cast.cpp:415"
+        }
+      ],
+      "writes": [
+        {
+          "what": "a PayUsageCost payment cancelled (the payer is not called) for an Actor whose release a handler refused with refund earlier in the same step",
+          "via": [
+            "combat/CostPay"
+          ],
+          "constants": [
+            "combat/cast.pay_actor"
+          ],
+          "at": "native/services/combat/cast.cpp:276",
+          "literals": [
+            "native/services/combat/cast_core.h:189 kWaivers 256: a buffer bound (distinct refused shooters in one step), past it the costs are paid"
+          ]
+        }
+      ],
+      "api": [
+        "SpellEvents.OnCast",
+        "Combat.OnRelease"
+      ],
+      "evidence": [
+        "native/services/combat/cast.cpp:546",
         "sigdb/symbols/server.d/combat-cast.json:1"
       ],
       "confidence": "checked"

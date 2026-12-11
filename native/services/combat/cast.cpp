@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: MIT
 // gate: binder creatureState (kiln.combat.cast, 0.2.0-dev.32.37: two mid links, the ranged weapon state machine's join and
-// the SpawnImpact count in the actor sequence spawner; the state and the count are decided by Kiln.Abilities' Spells
-// handlers, behaviour hooks D7, not game data a mod writes)
-// kiln.combat.cast (native/core/abi/services/kiln_combat_cast.h; Kiln.Abilities' Spells): the start and ready phases of a
-// ranged cast and the release of SpawnImpact events. Published by kiln-combat.dll next to kiln.combat.
+// the SpawnImpact count in the actor sequence spawner, and a before link on the cost payer; the state, the count and a
+// skipped payment are decided by Kiln.Abilities' SpellEvents handlers (and Combat.OnRelease's for a refund), behaviour
+// hooks D7, not game data a mod writes)
+// kiln.combat.cast (native/core/abi/services/kiln_combat_cast.h; Kiln.Abilities' SpellEvents): the start and ready phases
+// of a ranged cast, the release of SpawnImpact events and the refund of a refused release's costs. Published by
+// kiln-combat.dll next to kiln.combat.
 //
-// sigdb features combat.cast and combat.cast_release (sigdb/symbols/server.d/combat-cast.json) give the sites and the
-// spawner's frame slots; kiln.types gives the ranged weapon's, the trigger context's and the event's fields (read when the
-// first dispatcher is set: kiln.types loads after this plugin). cast_core.h is what the links do (host-tested). Each link
-// goes in through kiln.gate.functions the first time its dispatcher is set (checked), never before, and stays for the
-// process; with no dispatcher it returns after one atomic load.
+// sigdb features combat.cast, combat.cast_release and combat.cast_refund (sigdb/symbols/server.d/combat-cast.json) give
+// the sites, the spawner's frame slots and the payer's Actor slot; kiln.types gives the ranged weapon's, the trigger
+// context's and the event's fields (read when the first dispatcher is set: kiln.types loads after this plugin).
+// cast_core.h is what the links do (host-tested). Each link goes in through kiln.gate.functions the first time its
+// dispatcher is set (checked), never before, and stays for the process; with no dispatcher it returns after one atomic
+// load (the payment link: with nothing waived this step).
 #include <windows.h>
 
 #include <atomic>
@@ -30,6 +33,8 @@
 
 namespace kc::cast {
 void boot(const KilnApi* api, KilnOwner owner);
+bool install_refunds();
+void waive(const void* actor);
 }  // namespace kc::cast
 
 namespace {
@@ -37,6 +42,7 @@ using namespace kc::cast;
 namespace gf = kiln::gate::functions;
 namespace rsm = gf::combat::rangedStateMachine;
 namespace asu = gf::items::actorSpawnUpdate;
+namespace pay = gf::combat::costPay;
 
 struct PhaseDispatch {
     KilnCastPhaseFn fn = nullptr;
@@ -52,18 +58,22 @@ const KilnApi* g_api = nullptr;
 KilnOwner g_owner = 0;
 Layout g_L;
 int64_t g_world_storage = 0, g_storage_kind = 0, g_sm_params = 0;
-bool g_phases_available = false, g_release_available = false;
+bool g_phases_available = false, g_release_available = false, g_refunds_available = false;
 bool g_phases_reflected = false, g_release_reflected = false;
-std::atomic<bool> g_phases_installed{false}, g_release_installed{false};
+std::atomic<bool> g_phases_installed{false}, g_release_installed{false}, g_refunds_installed{false};
+int64_t g_pay_actor = 0;  // the payer's program iterator: its Actor slot (sigdb combat/cast.pay_actor)
+Waivers g_waivers;
 std::atomic<const PhaseDispatch*> g_phase{nullptr};
 std::atomic<const ReleaseDispatch*> g_release{nullptr};
 std::atomic<uint64_t> c_phases{0}, c_canceled{0}, c_releases{0}, c_rel_changed{0}, c_other{0}, c_faults{0}, c_slow{0};
+std::atomic<uint64_t> c_refunds{0}, c_skipped{0}, c_refunds_lost{0};
 std::mutex g_mu;  // installation, the detail text
-std::string g_phase_detail, g_release_detail;
+std::string g_phase_detail, g_release_detail, g_refund_detail;
 LARGE_INTEGER g_freq{};
 
 constexpr char kRowPhases[] = "combat.cast";
 constexpr char kRowRelease[] = "combat.cast_release";
+constexpr char kRowRefund[] = "combat.cast_refund";
 
 void logf(int32_t level, const char* fmt, ...) {
     char buf[512];
@@ -135,10 +145,11 @@ bool seh_decide(const KilnCastPhase* e, uint8_t new_state, uint8_t* machine, uin
 }
 
 bool seh_describe_release(const uint8_t* frame, const uint8_t* event, const uint8_t* sub, uint32_t shooter, int32_t game_count,
-                          KilnCastRelease* out) {
+                          KilnCastRelease* out, const void** actor_out) {
     __try {
         const uint8_t* actor = *reinterpret_cast<const uint8_t* const*>(frame + g_L.frame_actor);
         *out = describe_release(g_L, actor, event, sub, shooter, game_count);
+        *actor_out = actor;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -233,8 +244,9 @@ void on_impact_count(asu::tap_castImpactCount::ModifyEvent& ev) {
         return;
     }
     KilnCastRelease r;
+    const void* actor = nullptr;
     if (!seh_describe_release(frame, static_cast<const uint8_t*>(ev.event), static_cast<const uint8_t*>(ev.subSequence),
-                              entity_of(iter), ev.count, &r)) {
+                              entity_of(iter), ev.count, &r, &actor)) {
         if (c_faults.fetch_add(1, std::memory_order_relaxed) < 3) LOGW("a SpawnImpact event could not be read: the game's count stood");
         return;
     }
@@ -251,7 +263,21 @@ void on_impact_count(asu::tap_castImpactCount::ModifyEvent& ev) {
         c_rel_changed.fetch_add(1, std::memory_order_relaxed);
         ev.count = count;
     }
+    if (refunds(r, count)) kc::cast::waive(actor);
 }
+
+// The payer of one PayUsageCost event (actor_pay_usage_cost, after actor_spawn_entity in the same step): a payment of an
+// Actor whose release was refused with refund this step does not happen. The Actor is the program iterator's slot; a
+// client world's Actor (a host) is another object, so only the server world's waived shooters match.
+void on_cost_pay(pay::BeforeEvent& ev) {
+    if (g_waivers.n.load(std::memory_order_acquire) == 0) return;
+    const void* actor = seh_ptr(static_cast<const uint8_t*>(ev.iterator) + g_pay_actor);
+    if (!actor || !g_waivers.has(actor)) return;
+    ev.cancel();
+    c_skipped.fetch_add(1, std::memory_order_relaxed);
+}
+
+void KILN_CALL on_server_pre(const KilnTickInfo*, void*) { g_waivers.clear(); }
 
 // ---- installation (tick thread, under g_mu) ----
 
@@ -383,6 +409,22 @@ bool install_phases() {
     return true;
 }
 
+bool install_refunds_locked() {
+    if (g_refunds_installed.load()) return true;
+    if (!g_refunds_available) return false;
+    gf::Subscription s = pay::before<&on_cost_pay>(g_owner, 0, KILN_GF_SUB_CHECKED, "combat/CostPay");
+    if (!s) {
+        LOGW("link combat/CostPay failed (status %d): refused releases are paid", static_cast<int>(s.status()));
+        g_refund_detail = "the payment link could not be installed (kiln.log): refused releases are paid";
+        return false;
+    }
+    (void)s.detach();
+    g_refund_detail.clear();
+    g_refunds_installed.store(true);
+    LOGI("payment link in at %p (refunds)", reinterpret_cast<void*>(pay::address()));
+    return true;
+}
+
 bool install_release() {
     if (g_release_installed.load()) return true;
     gf::Subscription s = asu::tap_castImpactCount::modify<&on_impact_count>(g_owner, 0, KILN_GF_SUB_CHECKED, "combat/CastImpactCount");
@@ -423,6 +465,7 @@ KilnResult KILN_CALL t_set_release_dispatcher(KilnCastReleaseFn fn, void* user) 
     std::lock_guard lock(g_mu);
     if (!reflect_release() || !install_release()) return KILN_ERR_UNAVAILABLE;
     g_release.store(new ReleaseDispatch{fn, user}, std::memory_order_release);
+    (void)install_refunds_locked();  // off: the status says why; the releases work, a refused one is paid
     return KILN_OK;
 }
 
@@ -434,12 +477,16 @@ KilnResult KILN_CALL t_status(KilnCastStatus* out) {
     out->phases_installed = g_phases_installed.load();
     out->release_available = g_release_available;
     out->release_installed = g_release_installed.load();
+    out->refunds_available = g_refunds_available;
+    out->refunds_installed = g_refunds_installed.load();
     out->phases = c_phases.load(), out->canceled = c_canceled.load(), out->releases = c_releases.load();
     out->releases_changed = c_rel_changed.load(), out->other_world = c_other.load(), out->faults = c_faults.load();
     out->slow = c_slow.load();
+    out->refunds = c_refunds.load(), out->payments_skipped = c_skipped.load(), out->refunds_lost = c_refunds_lost.load();
     std::lock_guard lock(g_mu);
     std::string d = g_phase_detail;
-    if (!g_release_detail.empty()) d += (d.empty() ? "" : "; ") + g_release_detail;
+    for (const std::string* x : {&g_release_detail, &g_refund_detail})
+        if (!x->empty()) d += (d.empty() ? "" : "; ") + *x;
     std::snprintf(out->detail, sizeof out->detail, "%s", d.c_str());
     return KILN_OK;
 }
@@ -496,6 +543,22 @@ bool resolve_release() {
     return resolve_common(&g_release_detail);
 }
 
+bool resolve_refunds() {
+    if (!g_api->feature(KilnStr{kRowRefund, sizeof kRowRefund - 1})) {
+        g_refund_detail = "sigdb combat.cast_refund did not resolve on this build (the cost payer's call): refused releases are paid";
+        return false;
+    }
+    if (!cst("combat/cast.pay_actor", &g_pay_actor) || g_pay_actor < 0 || g_pay_actor > 0x138) {
+        g_refund_detail = "sigdb constant combat/cast.pay_actor is missing: refused releases are paid";
+        return false;
+    }
+    if (!pay::is_resolved()) {
+        g_refund_detail = "the cost payer (combat/CostPay) is missing: refused releases are paid";
+        return false;
+    }
+    return true;
+}
+
 void report(const char* row, size_t n, bool ok, const std::string& detail, const char* text_ok) {
     const auto* caps = static_cast<const KilnCapsApi*>(g_api->service(KilnStr{KILN_CAPS_SERVICE, std::strlen(KILN_CAPS_SERVICE)}, 1));
     if (!caps || !caps->report) return;
@@ -517,7 +580,11 @@ void boot(const KilnApi* api, KilnOwner owner) {
         std::lock_guard lock(g_mu);
         g_phases_available = resolve_phases();
         g_release_available = resolve_release();
+        g_refunds_available = resolve_refunds();
     }
+    // the waivers live for one server step: Pre (no job runs) starts the next one empty
+    KilnHandle h = 0;
+    if (g_refunds_available) api->subscribe_tick(owner, KILN_TICK_PRE, &on_server_pre, nullptr, &h);
     LOGI("phases %s%s%s; SpawnImpact releases %s%s%s; links go in with the first handler", g_phases_available ? "resolved" : "off",
          g_phases_available ? "" : ": ", g_phase_detail.c_str(), g_release_available ? "resolved" : "off",
          g_release_available ? "" : ": ", g_release_detail.c_str());
@@ -525,8 +592,31 @@ void boot(const KilnApi* api, KilnOwner owner) {
            "a ranged cast's start and ready can be refused or retimed (the server world's ranged weapon state machine)");
     report(kRowRelease, sizeof kRowRelease - 1, g_release_available, g_release_detail,
            "a sequence's SpawnImpact releases can be refused (the server world's actor sequence spawner)");
+    report(kRowRefund, sizeof kRowRefund - 1, g_refunds_available, g_refund_detail,
+           "a refused release's costs of the same step can be given back (the server world's cost payer)");
     // published even when off: set_* answer UNAVAILABLE and status says why
     api->register_service(owner, KilnStr{KILN_COMBAT_CAST_SERVICE, std::strlen(KILN_COMBAT_CAST_SERVICE)}, &kTable);
+}
+
+}  // namespace kc::cast
+
+namespace kc::cast {
+
+// kiln.combat.release's and this service's release dispatchers: the payment link, once (tick thread).
+bool install_refunds() {
+    std::lock_guard lock(g_mu);
+    return install_refunds_locked();
+}
+
+// A refused release with refund (the workers that run actor_spawn_entity): the Actor's payments of this step are skipped.
+void waive(const void* actor) {
+    if (!actor || !g_refunds_installed.load(std::memory_order_acquire)) return;
+    const int r = g_waivers.add(actor);
+    if (r > 0) {
+        c_refunds.fetch_add(1, std::memory_order_relaxed);
+    } else if (r < 0 && c_refunds_lost.fetch_add(1, std::memory_order_relaxed) < 3) {
+        LOGW("more than %u shooters refused with refund in one step: the rest are paid", kWaivers);
+    }
 }
 
 }  // namespace kc::cast

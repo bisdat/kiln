@@ -28,7 +28,10 @@ pub struct KilnReleaseEvent {
     pub spread: f32,
     pub chance: f32,
     pub consume: u8,
-    pub reserved: [u8; 7],
+    pub refund: u8,
+    pub reserved: [u8; 6],
+    pub direction: [f32; 3],
+    pub speed_scale: f32,
 }
 
 #[repr(C)]
@@ -44,6 +47,8 @@ pub struct KilnReleaseStatus {
     pub other_world: u64,
     pub faults: u64,
     pub slow: u64,
+    pub turned: u64,
+    pub scaled: u64,
     pub detail: [core::ffi::c_char; 168],
 }
 

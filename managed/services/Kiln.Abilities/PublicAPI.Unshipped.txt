@@ -214,20 +214,27 @@ Kiln.SpellCastEvent.Cancel() -> void
 Kiln.SpellCastEvent.Caster.get -> Kiln.EntityId
 Kiln.SpellCastEvent.Count.get -> int
 Kiln.SpellCastEvent.Count.set -> void
+Kiln.SpellCastEvent.Direction.get -> System.Numerics.Vector3?
+Kiln.SpellCastEvent.Direction.set -> void
 Kiln.SpellCastEvent.EventIndex.get -> int
 Kiln.SpellCastEvent.GameCount.get -> int
 Kiln.SpellCastEvent.IsCanceled.get -> bool
 Kiln.SpellCastEvent.IsNpc.get -> bool
 Kiln.SpellCastEvent.Kind.get -> Kiln.SpellReleaseKind
 Kiln.SpellCastEvent.Program.get -> System.Guid
+Kiln.SpellCastEvent.Refund.get -> bool
+Kiln.SpellCastEvent.Refund.set -> void
 Kiln.SpellCastEvent.SequenceId.get -> uint
 Kiln.SpellCastEvent.SpawnMode.get -> string!
+Kiln.SpellCastEvent.SpeedScale.get -> float
+Kiln.SpellCastEvent.SpeedScale.set -> void
 Kiln.SpellCastEvent.Spell.get -> Kiln.ItemId
 Kiln.SpellCastEvent.SpellCastEvent() -> void
 Kiln.SpellCastEvent.SpellName.get -> string!
 Kiln.SpellCastEvent.Spread.get -> float
 Kiln.SpellCastEvent.Spread.set -> void
 Kiln.SpellCastEvent.Staff.get -> Kiln.ItemId
+Kiln.SpellCastEvent.StaffName.get -> string!
 Kiln.SpellCastHandler
 Kiln.SpellCastReadyEvent
 Kiln.SpellCastReadyEvent.Abort() -> void
@@ -269,7 +276,7 @@ Kiln.SpellEventsStatus.Canceled.get -> ulong
 Kiln.SpellEventsStatus.Canceled.init -> void
 Kiln.SpellEventsStatus.CastPhases.get -> bool
 Kiln.SpellEventsStatus.CastPhases.init -> void
-Kiln.SpellEventsStatus.Deconstruct(out bool CastPhases, out bool ProjectileReleases, out bool ImpactReleases, out bool Impacts, out string! Detail, out ulong Phases, out ulong Canceled, out ulong ImpactReleaseCount, out ulong Faults) -> void
+Kiln.SpellEventsStatus.Deconstruct(out bool CastPhases, out bool ProjectileReleases, out bool ImpactReleases, out bool Impacts, out bool Refunds, out string! Detail, out ulong Phases, out ulong Canceled, out ulong ImpactReleaseCount, out ulong Faults, out ulong Refunded, out ulong PaymentsSkipped) -> void
 Kiln.SpellEventsStatus.Detail.get -> string!
 Kiln.SpellEventsStatus.Detail.init -> void
 Kiln.SpellEventsStatus.Equals(Kiln.SpellEventsStatus? other) -> bool
@@ -281,11 +288,17 @@ Kiln.SpellEventsStatus.ImpactReleases.get -> bool
 Kiln.SpellEventsStatus.ImpactReleases.init -> void
 Kiln.SpellEventsStatus.Impacts.get -> bool
 Kiln.SpellEventsStatus.Impacts.init -> void
+Kiln.SpellEventsStatus.PaymentsSkipped.get -> ulong
+Kiln.SpellEventsStatus.PaymentsSkipped.init -> void
 Kiln.SpellEventsStatus.Phases.get -> ulong
 Kiln.SpellEventsStatus.Phases.init -> void
 Kiln.SpellEventsStatus.ProjectileReleases.get -> bool
 Kiln.SpellEventsStatus.ProjectileReleases.init -> void
-Kiln.SpellEventsStatus.SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, string! Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults) -> void
+Kiln.SpellEventsStatus.Refunded.get -> ulong
+Kiln.SpellEventsStatus.Refunded.init -> void
+Kiln.SpellEventsStatus.Refunds.get -> bool
+Kiln.SpellEventsStatus.Refunds.init -> void
+Kiln.SpellEventsStatus.SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, bool Refunds, string! Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults, ulong Refunded, ulong PaymentsSkipped) -> void
 Kiln.SpellImpactEvent
 Kiln.SpellImpactEvent.Apply() -> Kiln.SpellImpactOutcome
 Kiln.SpellImpactEvent.AttackCategoryMask.get -> uint
@@ -304,6 +317,7 @@ Kiln.SpellImpactEvent.Spell.get -> Kiln.ItemId
 Kiln.SpellImpactEvent.SpellImpactEvent() -> void
 Kiln.SpellImpactEvent.SpellName.get -> string!
 Kiln.SpellImpactEvent.Staff.get -> Kiln.ItemId
+Kiln.SpellImpactEvent.StaffName.get -> string!
 Kiln.SpellImpactEvent.Target.get -> Kiln.EntityId
 Kiln.SpellImpactHandler
 Kiln.SpellImpactKind

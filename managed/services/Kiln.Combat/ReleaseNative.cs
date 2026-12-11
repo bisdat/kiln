@@ -20,23 +20,24 @@ internal static unsafe class ReleaseNative
     public const uint FlagOwnProjectile = 1u << 0, FlagEventConsumes = 1u << 1, FlagProjectile = 1u << 2, FlagIndexKnown = 1u << 3;
     public const int DetailSize = 168;
 
-    /// <summary>KilnReleaseEvent (56 bytes).</summary>
+    /// <summary>KilnReleaseEvent (72 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Event
     {
         public uint Size, Flags, Shooter, Weapon, Ammo, Sequence, RequiredSkill;
         public int EventIndex, GameCount, Count;
         public float Spread, Chance;
-        public byte Consume;
-        public fixed byte Reserved[7];
+        public byte Consume, Refund;
+        public fixed byte Reserved[6];
+        public float DirectionX, DirectionY, DirectionZ, SpeedScale;
     }
 
-    /// <summary>KilnReleaseStatus (232 bytes).</summary>
+    /// <summary>KilnReleaseStatus (248 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Status
     {
         public uint Size, Available, Installed, Dispatcher;
-        public ulong Dispatched, Changed, Extras, OtherWorld, Faults, Slow;
+        public ulong Dispatched, Changed, Extras, OtherWorld, Faults, Slow, Turned, Scaled;
         public fixed byte Detail[DetailSize];
     }
 
@@ -51,9 +52,9 @@ internal static unsafe class ReleaseNative
     static ReleaseNative()
     {
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_release.h static_asserts)
-        if (sizeof(Event) != 56) throw new InvalidOperationException($"Kiln.Combat: release event is {sizeof(Event)} bytes, expected 56");
+        if (sizeof(Event) != 72) throw new InvalidOperationException($"Kiln.Combat: release event is {sizeof(Event)} bytes, expected 72");
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_release.h static_asserts)
-        if (sizeof(Status) != 232) throw new InvalidOperationException($"Kiln.Combat: release status is {sizeof(Status)} bytes, expected 232");
+        if (sizeof(Status) != 248) throw new InvalidOperationException($"Kiln.Combat: release status is {sizeof(Status)} bytes, expected 248");
     }
 
     private static Table* _t;
@@ -97,6 +98,7 @@ internal static unsafe class ReleaseDispatch
         public required int Priority;
         public required long Order;
         public required ModContext? Mod;
+        public bool Last;  // Kiln's own last word (SpellEvents' bridge): after every other handler, whatever its priority
         public int Faults;
         public volatile bool Active = true;
 
@@ -126,11 +128,11 @@ internal static unsafe class ReleaseDispatch
     internal static delegate* unmanaged[Cdecl]<ReleaseNative.Event*, void*, void> Dispatcher => &Dispatch;
 
     // tick thread
-    internal static Entry Add(ReleaseHandler handler, int priority, ModContext? mod)
+    internal static Entry Add(ReleaseHandler handler, int priority, ModContext? mod, bool last = false)
     {
         var t = ReleaseNative.T;
         if (t == null || t->SetDispatcher == null) throw CombatCaps.Off(ReleaseNative.Row, "Combat.OnRelease: " + ReleaseNative.Why());
-        var e = new Entry { Handler = handler, Priority = priority, Order = Interlocked.Increment(ref _order), Mod = mod };
+        var e = new Entry { Handler = handler, Priority = priority, Order = Interlocked.Increment(ref _order), Mod = mod, Last = last };
         lock (Gate)
         {
             // a joined client runs no server world: the handler is kept, the links are not installed there
@@ -142,7 +144,8 @@ internal static unsafe class ReleaseDispatch
                 _nativeSet = true;
             }
             var list = new List<Entry>(_handlers) { e };
-            list.Sort((a, b) => a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority) : a.Order.CompareTo(b.Order));
+            list.Sort((a, b) => a.Last != b.Last ? a.Last.CompareTo(b.Last)
+                : a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority) : a.Order.CompareTo(b.Order));
             Volatile.Write(ref _handlers, list.ToArray());
             if (mod != null && Watched.Add(mod)) mod.Retiring += () => RemoveMod(mod);
         }
@@ -192,9 +195,7 @@ internal static unsafe class ReleaseDispatch
             {
                 if (!e.Active || e.Mod is { Alive: false }) continue;
                 ModContext.CurrentMod = e.Mod;
-                var count = ev->Count;
-                var spread = ev->Spread;
-                var consume = ev->Consume;
+                var saved = Save(ev);
                 try
                 {
                     var release = new ReleaseEvent(ev);
@@ -202,9 +203,7 @@ internal static unsafe class ReleaseDispatch
                 }
                 catch (Exception ex)
                 {
-                    ev->Count = count;
-                    ev->Spread = spread;
-                    ev->Consume = consume;
+                    Restore(ev, saved);
                     if (Interlocked.Increment(ref e.Faults) <= 3)
                     {
                         var text = $"combat: an OnRelease handler threw: {ex.GetType().Name}: {ex.Message}";
@@ -218,6 +217,21 @@ internal static unsafe class ReleaseDispatch
         {
             ModContext.CurrentMod = outer;
         }
+    }
+
+    // what a handler may write (a throwing one's writes are undone)
+    private static ReleaseNative.Event Save(ReleaseNative.Event* ev) => *ev;
+
+    private static void Restore(ReleaseNative.Event* ev, in ReleaseNative.Event saved)
+    {
+        ev->Count = saved.Count;
+        ev->Spread = saved.Spread;
+        ev->Consume = saved.Consume;
+        ev->Refund = saved.Refund;
+        ev->DirectionX = saved.DirectionX;
+        ev->DirectionY = saved.DirectionY;
+        ev->DirectionZ = saved.DirectionZ;
+        ev->SpeedScale = saved.SpeedScale;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

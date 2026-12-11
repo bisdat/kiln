@@ -55,7 +55,8 @@ pub struct KilnCastRelease {
     pub game_count: i32,
     pub count: i32,
     pub spawn_transform: u8,
-    pub reserved0: [u8; 3],
+    pub refund: u8,
+    pub reserved0: [u8; 2],
     pub program: [u8; 16],
 }
 
@@ -67,6 +68,8 @@ pub struct KilnCastStatus {
     pub phases_installed: u32,
     pub release_available: u32,
     pub release_installed: u32,
+    pub refunds_available: u32,
+    pub refunds_installed: u32,
     pub reserved: u32,
     pub phases: u64,
     pub canceled: u64,
@@ -75,6 +78,9 @@ pub struct KilnCastStatus {
     pub other_world: u64,
     pub faults: u64,
     pub slow: u64,
+    pub refunds: u64,
+    pub payments_skipped: u64,
+    pub refunds_lost: u64,
     pub detail: [core::ffi::c_char; 168],
 }
 

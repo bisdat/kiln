@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // gate: binder creatureState (kiln.combat.cast: what cast.cpp's two mid links read and write: the ranged state machine's new
-// state and the charge parameters, and a SpawnImpact event's rolled count; decided by Kiln.Abilities' Spells handlers, not
-// game data a mod writes)
-// kiln.combat.cast (native/core/abi/services/kiln_combat_cast.h; Kiln.Abilities' Spells.OnCastStart / OnCastReady /
+// state and the charge parameters, and a SpawnImpact event's rolled count; and the payments its payment link skips; decided
+// by Kiln.Abilities' SpellEvents handlers, not game data a mod writes)
+// kiln.combat.cast (native/core/abi/services/kiln_combat_cast.h; Kiln.Abilities' SpellEvents.OnCastStart / OnCastReady /
 // OnCast): pure logic, host-tested by tests/cast_test.cpp over fake memory, no game. The game side (sigdb, the links, the
 // table, SEH) is cast.cpp. Sites (sigdb/symbols/server.d/combat-cast.json):
 //   state  the join of the ranged weapon state machine (keen::ranged_weapon, S 0x21499e / C 0x47e96e), before
@@ -11,6 +11,7 @@
 //   impact the return of RollCount in items/ActorSpawnUpdate's SpawnImpact branch: eax = the count, rsi = the event's
 //          data, rdi = the playing sub-sequence, rbp = the frame (the Actor and the program iterator in its slots).
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -145,6 +146,11 @@ inline KilnCastPhase describe(const Layout& L, uint32_t phase, uint8_t new_state
     return e;
 }
 
+// Where the game goes when it refuses a cast's input (it cannot be paid for: the charge and fire inputs are off): Aim while
+// the player aims, else Holster. From Aim or Holster that is (nearly always) where the machine was; after a cast (Fire,
+// FireEaseOut) it is where the button let go leads. A refused start and an aborted ready go there.
+inline uint8_t refused_state(const Layout& L, const KilnCastPhase& e) { return (e.input & KILN_CAST_INPUT_AIM) ? L.st_aim : L.st_holster; }
+
 // After the dispatcher: the state for al. A START that goes ahead writes changed durations into both the new parameters
 // and the latched copy (the game latches the new ones only from Holster or to a lower state; from Aim it keeps its copy),
 // never a negative one. True in *wrote when a duration was written.
@@ -152,7 +158,7 @@ inline uint8_t decide(const Layout& L, const KilnCastPhase& e, uint8_t new_state
     *wrote = false;
     const uint8_t old_state = machine[L.sm_state];
     if (e.phase == KILN_CAST_START) {
-        if (e.decision == KILN_CAST_CANCEL) return old_state;
+        if (e.decision == KILN_CAST_CANCEL) return refused_state(L, e);
         // only what a handler changed is written, into both copies (the game reads whichever it latches)
         const int64_t charge = e.charge_ns < 0 ? 0 : e.charge_ns, fire = e.fire_ns < 0 ? 0 : e.fire_ns;
         const uint8_t* p = effective_params(L, e.phase, old_state, new_state, machine, params);
@@ -170,10 +176,49 @@ inline uint8_t decide(const Layout& L, const KilnCastPhase& e, uint8_t new_state
     }
     if (e.phase == KILN_CAST_READY) {
         if (e.decision == KILN_CAST_CANCEL) return old_state;
-        if (e.decision == KILN_CAST_ABORT) return L.st_aim;
+        if (e.decision == KILN_CAST_ABORT) return refused_state(L, e);
     }
     return new_state;
 }
+
+// The refused releases of one server step whose shooters' payments the payment link skips (cast.cpp): Actor pointers,
+// added on the workers that run actor_spawn_entity, read on those that run actor_pay_usage_cost after it, cleared in Pre
+// (no job runs then). `n` counts the slots taken this step; a slot is written after it is taken, and every add of a step
+// happens before every read of it (the two programs are ordered). kWaivers is a buffer bound, not a rule: distinct
+// shooters refused with refund in one step (a waiver past it is counted in refunds_lost and paid).
+constexpr uint32_t kWaivers = 256;
+struct Waivers {
+    std::atomic<uint32_t> n{0};
+    std::atomic<const void*> actor[kWaivers] = {};
+
+    // true when actor is waived this step (the payment link's question): one load while nothing is waived
+    bool has(const void* a) const {
+        const uint32_t k = n.load(std::memory_order_acquire);
+        if (k == 0 || !a) return false;
+        const uint32_t m = k < kWaivers ? k : kWaivers;
+        for (uint32_t i = 0; i < m; ++i)
+            if (actor[i].load(std::memory_order_acquire) == a) return true;
+        return false;
+    }
+    // 1: waived now, 0: already waived this step, -1: the table is full (paid)
+    int add(const void* a) {
+        if (!a) return 0;
+        if (has(a)) return 0;
+        const uint32_t i = n.fetch_add(1, std::memory_order_acq_rel);
+        if (i >= kWaivers) return -1;
+        actor[i].store(a, std::memory_order_release);
+        return 1;
+    }
+    // Pre: a new step
+    void clear() {
+        const uint32_t k = n.exchange(0, std::memory_order_acq_rel);
+        const uint32_t m = k < kWaivers ? k : kWaivers;
+        for (uint32_t i = 0; i < m; ++i) actor[i].store(nullptr, std::memory_order_relaxed);
+    }
+};
+
+// Whether the handlers refused a SpawnImpact release that would have spawned and asked for its costs back.
+inline bool refunds(const KilnCastRelease& r, int32_t decided_count) { return r.refund != 0 && decided_count == 0 && r.game_count > 0; }
 
 // The k-th of its kind: the index of `event` (its data) among the sub-sequence's events of the same type, in the list's
 // order. The sub-sequence starts with its SequenceEvents, a BlobArray {i32 offset from itself, u32 count} of BlobVariant

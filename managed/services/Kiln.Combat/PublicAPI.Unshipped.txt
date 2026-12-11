@@ -140,6 +140,8 @@ Kiln.ReleaseEvent.Consume.get -> bool
 Kiln.ReleaseEvent.Consume.set -> void
 Kiln.ReleaseEvent.Count.get -> int
 Kiln.ReleaseEvent.Count.set -> void
+Kiln.ReleaseEvent.Direction.get -> System.Numerics.Vector3?
+Kiln.ReleaseEvent.Direction.set -> void
 Kiln.ReleaseEvent.EventConsumes.get -> bool
 Kiln.ReleaseEvent.EventIndex.get -> int
 Kiln.ReleaseEvent.GameCount.get -> int
@@ -147,11 +149,15 @@ Kiln.ReleaseEvent.IsOwnProjectile.get -> bool
 Kiln.ReleaseEvent.IsProjectile.get -> bool
 Kiln.ReleaseEvent.IsSequence(System.Guid sequence) -> bool
 Kiln.ReleaseEvent.IsSkillGated.get -> bool
+Kiln.ReleaseEvent.Refund.get -> bool
+Kiln.ReleaseEvent.Refund.set -> void
 Kiln.ReleaseEvent.ReleaseEvent() -> void
 Kiln.ReleaseEvent.RequiredSkill.get -> uint
 Kiln.ReleaseEvent.SequenceId.get -> uint
 Kiln.ReleaseEvent.Shooter.get -> Kiln.EntityId
 Kiln.ReleaseEvent.ShotItem.get -> Kiln.ItemId
+Kiln.ReleaseEvent.SpeedScale.get -> float
+Kiln.ReleaseEvent.SpeedScale.set -> void
 Kiln.ReleaseEvent.Spread.get -> float
 Kiln.ReleaseEvent.Spread.set -> void
 Kiln.ReleaseEvent.Weapon.get -> Kiln.ItemId

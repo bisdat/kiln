@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.13",
+      "version": "0.1.14",
       "since": "0.1.0",
       "history": [
         {
@@ -8690,6 +8690,9 @@
         },
         {
           "version": "0.1.13"
+        },
+        {
+          "version": "0.1.14"
         }
       ],
       "fields": {
@@ -24237,6 +24240,29 @@
               ]
             }
           ]
+        },
+        "combat.costPay": {
+          "id": 581,
+          "since": "0.1.14",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/CostPay",
+          "modes": [
+            "before",
+            "cancel"
+          ],
+          "taps": [],
+          "thread": "jobWorker",
+          "params": [
+            "costItem:opaquePtr@rcx",
+            "event:opaquePtr@rdx",
+            "iterator:opaquePtr@r8"
+          ],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": []
         }
       },
       "retired": {},

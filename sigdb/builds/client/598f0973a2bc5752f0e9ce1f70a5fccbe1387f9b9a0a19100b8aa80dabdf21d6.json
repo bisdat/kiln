@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2106,
-    "constants": 2221,
-    "features": 453
+    "symbols": 2107,
+    "constants": 2223,
+    "features": 454
   },
   "features": {
     "abilities.attributes": true,
@@ -83,6 +83,7 @@
     "combat.attr_heals": true,
     "combat.bow_timing": true,
     "combat.cast": true,
+    "combat.cast_refund": true,
     "combat.cast_release": true,
     "combat.cost": true,
     "combat.damage_calc": true,
@@ -2126,6 +2127,7 @@
     "combat/attr.storage": "0x4",
     "combat/cast.actor": "0x390",
     "combat/cast.iter": "0x660",
+    "combat/cast.pay_actor": "0x8",
     "combat/cast.sm_params": "0x18",
     "combat/cost.config": "0x77",
     "combat/cost.config_home": "0x20",
@@ -2187,6 +2189,7 @@
     "combat/release.actor": "0x390",
     "combat/release.params_consume": "0xe0",
     "combat/release.params_rot": "0x30",
+    "combat/release.params_velocity": "0x80",
     "combat/shelter.applied": "0x1",
     "combat/shelter.ctx_data": "0x10",
     "combat/shelter.ctx_iter": "0x30",
@@ -5300,16 +5303,19 @@
       "symbols": {
         "@combat/CastImpactActor": "static",
         "@combat/CastImpactIter": "static",
+        "@combat/CastPayActor": "static",
         "combat/CastImpactCount": "static",
         "combat/CastState": "static"
       },
       "constants": {
         "combat/cast.actor": "static",
         "combat/cast.iter": "static",
+        "combat/cast.pay_actor": "static",
         "combat/cast.sm_params": "static"
       },
       "features": {
         "combat.cast": "static",
+        "combat.cast_refund": "static",
         "combat.cast_release": "static"
       }
     },
@@ -5482,7 +5488,8 @@
       "constants": {
         "combat/release.actor": "static",
         "combat/release.params_consume": "static",
-        "combat/release.params_rot": "static"
+        "combat/release.params_rot": "static",
+        "combat/release.params_velocity": "static"
       },
       "features": {
         "combat.release": "static"

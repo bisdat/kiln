@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The four spell lifecycle events (0.2.0-dev.32.37): a staff spell's start, ready, release and every impact. Each is a ref
 // struct handed to synchronous handlers on the game's job thread (SpellEvents.OnCastStart / OnCastReady / OnCast / OnImpact),
-// valid only inside the handler. docs/kiln/modding/spells.md ("Events").
+// valid only inside the handler: no event allocates. docs/kiln/modding/spell-events.md.
 using System.Numerics;
 
 namespace Kiln;
@@ -22,9 +22,10 @@ public delegate void SpellImpactHandler(ref SpellImpactEvent impact);
 /// the staff and the staff's state machine is about to enter its charge. Nothing is spent yet and the spell's sequence has
 /// not started. Valid only inside the handler. Since 0.2.0-dev.32.37.</summary>
 /// <remarks>
-/// <para><see cref="Cancel"/> refuses the start the way the game refuses a cast it cannot pay for: the staff stays where it
-/// was (aiming or holstered), no sequence starts, no mana goes. The game tries again in the next step while the button is
-/// held, so the event comes again then: a cooldown keeps cancelling until it is over and the held button then casts.</para>
+/// <para><see cref="Cancel"/> refuses the start the way the game refuses a cast it cannot pay for: the staff goes back to
+/// aiming (holstered when the player no longer aims), no sequence starts, no mana goes. The game tries again in the next
+/// step while the button is held, so the event comes again then: a cooldown keeps cancelling until it is over and the held
+/// button then casts.</para>
 /// <para>Server world only (a dedicated server or a host). The caster's own client predicted the start and shows the charge
 /// beginning; the server's state, which every client follows, brings it back.</para>
 /// </remarks>
@@ -82,10 +83,11 @@ public readonly unsafe ref struct SpellCastStartEvent
 /// passed and the staff goes to fire; the spell's sequence then plays its release (the projectile, beam or effect a moment
 /// later, <see cref="SpellEvents.OnCast"/>). Valid only inside the handler. Since 0.2.0-dev.32.37.</summary>
 /// <remarks><see cref="Cancel"/> holds the charge for this step: the staff stays charged and is asked again in the next
-/// step (hold a spell longer than its charge time, wait for a condition). <see cref="Abort"/> ends the cast instead: the
-/// staff goes back to aiming and the spell's sequence ends at its next gate without releasing or spending anything; a held
-/// button then starts a new cast (a new <see cref="SpellCastStartEvent"/>). Server world only; the caster's client predicted
-/// the release and is brought back by the server's state.</remarks>
+/// step (hold a spell longer than its charge time, wait for a condition); letting go of the button still ends the charge
+/// (Kiln never holds a staff the player puts away). <see cref="Abort"/> ends the cast instead: the staff goes back to
+/// aiming (holstered when the player no longer aims) and the spell's sequence ends at its next gate without releasing or
+/// spending anything; a held button then starts a new cast (a new <see cref="SpellCastStartEvent"/>). Server world only;
+/// the caster's client predicted the release and is brought back by the server's state.</remarks>
 public readonly unsafe ref struct SpellCastReadyEvent
 {
     private readonly SpellsNative.Phase* _p;
@@ -138,12 +140,18 @@ public enum SpellReleaseKind
 /// anything is spawned. A bolt is one release; a meteor is ten; a channel releases every tick while it is held. Valid only
 /// inside the handler. Since 0.2.0-dev.32.37.</summary>
 /// <remarks>
-/// <para><see cref="Cancel"/> launches nothing for this release. What the sequence paid at or before this moment stays paid
-/// (the game's own rule for a cast interrupted after its cost); to refuse a spell before anything is spent, cancel its
-/// start or ready. A channel's next tick comes as its own event.</para>
+/// <para><see cref="Cancel"/> launches nothing for this release, and with <see cref="Refund"/> (the default) the costs the
+/// sequence pays in this same step are not paid: the mana, the stamina and the spell's consumed charge, which a cast pays
+/// at the moment of its release (a bolt's, a meteor's). A cancelled cast feels like it never happened. Costs at another
+/// moment are paid either way (a channel's later ticks, a cost before the release); to refuse a channel, or any spell before
+/// anything is spent, cancel its start or ready. A channel's next tick comes as its own event.</para>
+/// <para><see cref="Direction"/> and <see cref="SpeedScale"/> steer what the release launches: the spell's own projectile
+/// and fixed entities (<see cref="SpellReleaseKind.Projectile"/>, <see cref="SpellReleaseKind.Entity"/>); an
+/// <see cref="SpellReleaseKind.Impact"/> appears where its program aims (null and 1, setting them does nothing).</para>
 /// <para>Releases of the spell's own projectile and of fixed entities are <c>Combat.OnRelease</c>'s events: the spell
-/// handlers run after every <c>Combat.OnRelease</c> handler, so <see cref="Count"/> and <see cref="Spread"/> show (and
-/// have the last word over) what they decided. Server world only: what it spawns replicates to every client.</para>
+/// handlers run after every <c>Combat.OnRelease</c> handler, so <see cref="Count"/>, <see cref="Spread"/>,
+/// <see cref="Direction"/> and <see cref="SpeedScale"/> show (and have the last word over) what they decided. Server world
+/// only: what it spawns replicates to every client.</para>
 /// </remarks>
 public readonly unsafe ref struct SpellCastEvent
 {
@@ -157,14 +165,16 @@ public readonly unsafe ref struct SpellCastEvent
 
     /// <summary>The actor whose sequence releases the spell: the player, or a creature casting with a spell item.</summary>
     public EntityId Caster => IsImpact ? new EntityId(_impact->Shooter) : _release.Shooter;
-    /// <summary>True when the caster is not a player.</summary>
-    public bool IsNpc => !Caster.IsPlayer;
+    /// <summary>True when the caster is a creature (not a player; false when the caster is not known).</summary>
+    public bool IsNpc => !Caster.IsPlayer && !Caster.IsNone;
     /// <summary>The staff (the sequence's used item; <see cref="ItemId.None"/> when it has none).</summary>
     public ItemId Staff => IsImpact ? new ItemId(_impact->Weapon) : _release.Weapon;
     /// <summary>The spell (the sequence's ammunition).</summary>
     public ItemId Spell => IsImpact ? new ItemId(_impact->Ammo) : _release.Ammo;
     /// <summary>The spell's name (never null).</summary>
     public string SpellName => SpellEvents.NameOf(Spell);
+    /// <summary>The staff's name (never null; "Nothing" when the sequence has no used item).</summary>
+    public string StaffName => SpellEvents.NameOf(Staff);
     /// <summary>What the release spawns.</summary>
     public SpellReleaseKind Kind => IsImpact ? SpellReleaseKind.Impact : _release.IsOwnProjectile ? SpellReleaseKind.Projectile : SpellReleaseKind.Entity;
     /// <summary>The playing sequence: FNV-1a-32 of its ActorSequenceResource GUID (<see cref="Abilities.IdOf"/>).</summary>
@@ -210,10 +220,60 @@ public readonly unsafe ref struct SpellCastEvent
         }
     }
 
+    /// <summary>The world direction what the release launches flies along (any length; null: the game's aim, toward the
+    /// crosshair, the cursor or the combat target). Its forward points along it with no roll and its launch velocity turns
+    /// with it; extra projectiles fan out from it by <see cref="Spread"/>. A vector that is not finite or is shorter than
+    /// 1e-6 sets null. <see cref="SpellReleaseKind.Impact"/> releases: always null, setting it does nothing (they appear
+    /// where their program aims). Aim at a point with <c>Direction = target - origin</c> (the caster's
+    /// <see cref="Aim"/> gives the camera's origin; the spell leaves from the hand).</summary>
+    public Vector3? Direction
+    {
+        get => IsImpact ? null : _release.Direction;
+        set
+        {
+            if (IsImpact) return;
+            var r = _release;
+            r.Direction = value;
+        }
+    }
+
+    /// <summary>The factor of the launch velocity: 1 (the game's speed), 2 twice as fast, 0 dropped where it spawns,
+    /// below 0 backwards; not a finite number counts as 1. The projectile's gravity and lifetime stay its own (a faster bolt
+    /// also reaches further). <see cref="SpellReleaseKind.Impact"/> releases: always 1, setting it does nothing.</summary>
+    public float SpeedScale
+    {
+        get => IsImpact ? 1f : _release.SpeedScale;
+        set
+        {
+            if (IsImpact) return;
+            var r = _release;
+            r.SpeedScale = value;
+        }
+    }
+
+    /// <summary>When the release is cancelled: true (the default) skips the costs the sequence pays in this same step
+    /// (mana, stamina, the consumed charge), false leaves them paid. A release a <c>Combat.OnRelease</c> handler already
+    /// cancelled keeps that handler's choice (its default: paid). Off on a build where capability
+    /// <c>combat.cast_refund</c> is (<see cref="SpellEvents.Status"/>): the costs are paid.</summary>
+    public bool Refund
+    {
+        get => IsImpact ? _impact->Refund != 0 : _release.Refund;
+        set
+        {
+            if (IsImpact) _impact->Refund = value ? (byte)1 : (byte)0;
+            else
+            {
+                var r = _release;
+                r.Refund = value;
+            }
+        }
+    }
+
     /// <summary>Where the caster looked at the start of this step (players; null when unknown).</summary>
     public PlayerAim? Aim => SpellEvents.AimOf(Caster);
 
-    /// <summary>Launches nothing for this release (<see cref="Count"/> 0; see the remarks).</summary>
+    /// <summary>Launches nothing for this release (<see cref="Count"/> 0; with <see cref="Refund"/> its costs of this step
+    /// are not paid; see the remarks).</summary>
     public void Cancel() => Count = 0;
     /// <summary>Nothing is launched (the count is 0).</summary>
     public bool IsCanceled => Count == 0;
@@ -248,8 +308,11 @@ public readonly record struct SpellImpactOutcome(bool Ran, bool Landed, bool Blo
 /// 0.2.0-dev.32.37.</summary>
 /// <remarks>
 /// <para><see cref="Cancel"/> ignores this impact: a hit deals no damage or healing and the program's follow-ups for a
-/// landed hit (its debuffs) do not happen; a buff is not given; a world touch is passed through for this step (a bolt flies
-/// on, it may touch again next step). Other impacts of the same cast go on.</para>
+/// landed hit (its debuffs) do not happen; a buff is not given. Other impacts of the same cast go on. A world touch
+/// (<see cref="SpellImpactKind.Landed"/>) is passed through: the delivery's collision loop ends for this step (the game's
+/// collision stream gives one collision per call), so a bolt flies on and may touch again next step, and a collision
+/// later in the same step's stream (a creature the bolt reached in the same step) is not handled; every game spell's
+/// delivery still ends by its lifetime (4 to 12 s), so one whose touches are all cancelled cannot fly forever.</para>
 /// <para><see cref="Apply"/> runs the game's effect now and tells whether it landed or was blocked. The damage the target
 /// takes and a kill are decided later in the same step: <c>EntityDamagedEvent</c> and <c>EntityDiedEvent</c> carry them,
 /// with <c>Abilities.CauseOf(e).Item</c> the spell.</para>
@@ -287,6 +350,8 @@ public readonly unsafe ref struct SpellImpactEvent
     public ItemId Staff => new(_staff);
     /// <summary>The spell's name (never null: "Magic" for a creature's hit with no spell item).</summary>
     public string SpellName => _spell != 0 ? SpellEvents.NameOf(Spell) : SpellEvents.NpcMagicName;
+    /// <summary>The staff's name (never null; "Nothing" when the delivery has none).</summary>
+    public string StaffName => SpellEvents.NameOf(Staff);
     /// <summary>The entity whose program makes the impact: the bolt, the explosion, the beam, the zone.</summary>
     public EntityId Delivery => _call.Self;
     /// <summary>That program's id (FNV-1a-32 of its GUID).</summary>

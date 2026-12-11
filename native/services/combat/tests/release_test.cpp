@@ -3,7 +3,9 @@
 // dispatcher sets and its clamp, the event as the dispatcher sees it (shooter, items, sequence, the k-th SpawnEntityEvent,
 // own projectile, consume), the shot armed for the loop, and each spawn of the loop: the game's own untouched, the extra
 // ones turned about their own up axis by +1, -1, +2, -2 steps and freed unless the handler kept consume; another
-// event's spawns and a second loop untouched. Threads: each worker's shot is its own (run under TSan too).
+// event's spawns and a second loop untouched. A direction (every spawn's forward along it, no roll, the game's heading kept
+// straight up; the extras fan out from it), a launch speed (the velocity scaled, never to a non-finite one) and the
+// refund decision. Threads: each worker's shot is its own (run under TSan too).
 //   g++ -std=c++20 -fsanitize=address,undefined -I native/core/abi native/services/combat/tests/release_test.cpp
 #include <cfloat>
 #include <cmath>
@@ -44,6 +46,7 @@ static Layout layout() {
     L.variant_size = 12;
     L.params_consume = 0xe0;
     L.params_rot = 0x30;
+    L.params_vel = 0x80;
     return L;
 }
 
@@ -224,12 +227,22 @@ struct Params {
     Params() {
         const float q[4] = {0, 0, 0, 1};
         std::memcpy(b + 0x30, q, sizeof q);
+        const float v[3] = {0, 0, 30};  // a fireball's placedEntityLocalSpawnVelocity
+        std::memcpy(b + 0x80, v, sizeof v);
         b[0xe0] = 1;
     }
     float yaw() const {
         float q[4];
         std::memcpy(q, b + 0x30, sizeof q);
         return yaw_of(q);
+    }
+    void rot(float q[4]) const { std::memcpy(q, b + 0x30, 16); }
+    void vel(float v[3]) const { std::memcpy(v, b + 0x80, 12); }
+    void forward(float out[3]) const {
+        float q[4];
+        rot(q);
+        const float f[3] = {0, 0, 1};
+        rotate(q, f, out);
     }
 };
 
@@ -303,6 +316,151 @@ static void test_loop() {
     // unchanged count: nothing armed
     e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
     CHECK(decide(e, f.event, &shot) == 1 && shot.event == nullptr);
+}
+
+static bool near3(const float a[3], float x, float y, float z, float eps = 1e-4f) {
+    return near(a[0], x, eps) && near(a[1], y, eps) && near(a[2], z, eps);
+}
+
+static void test_direction_and_speed() {
+    const Layout L = layout();
+    Fake f;
+    Shot shot;
+    // the describe start: no direction, speed 1, paid
+    KilnReleaseEvent e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    CHECK(e.direction[0] == 0.f && e.direction[1] == 0.f && e.direction[2] == 0.f && e.speed_scale == 1.f && e.refund == 0);
+    CHECK(sizeof(KilnReleaseEvent) == 72);
+
+    // the game's own projectile steered east (any length): armed with no extra; forward east, up the world's up
+    e.direction[0] = 5.f;
+    CHECK(decide(e, f.event, &shot) == 1 && shot.event == f.event && shot.steer);
+    Params p;
+    CHECK(spawn(&shot, f.event, p.b, L) == kSpawnTurned);
+    float fw[3], q[4], v[3];
+    p.forward(fw);
+    CHECK(near3(fw, 1, 0, 0));
+    p.rot(q);
+    CHECK(near(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3], 1.f));
+    const float right[3] = {1, 0, 0}, up[3] = {0, 1, 0};
+    float r[3], u[3];
+    rotate(q, right, r);
+    rotate(q, up, u);
+    CHECK(near(r[1], 0.f) && near3(u, 0, 1, 0));  // no roll
+    p.vel(v);
+    CHECK(near3(v, 0, 0, 30));                     // the local velocity: the game turns it by the rotation
+    CHECK(p.b[0xe0] == 1);                         // the game's own: still spends its item
+    CHECK(shot.event == nullptr);
+
+    // straight up keeps the game's heading (30 degrees): forward up, local up pointing back along the heading
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    e.direction[1] = 1.f;
+    CHECK(decide(e, f.event, &shot) == 1);
+    Params g;
+    g.rot(q);
+    turn_local_yaw(q, 30.f);
+    std::memcpy(g.b + 0x30, q, sizeof q);
+    CHECK(spawn(&shot, f.event, g.b, L) == kSpawnTurned);
+    g.forward(fw);
+    CHECK(near3(fw, 0, 1, 0));
+    g.rot(q);
+    rotate(q, up, u);
+    CHECK(near(std::atan2(u[0], u[2]) * 180.f / 3.14159265f, -150.f, 1e-2f));
+
+    // aimed down and back, with two extras 10 degrees apart: they fan out about the new aim's own up
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    e.direction[1] = -1.f;
+    e.direction[2] = -1.f;
+    e.count = 3;
+    e.spread = 10.f;
+    CHECK(decide(e, f.event, &shot) == 3);
+    Params a[3];
+    CHECK(spawn(&shot, f.event, a[0].b, L) == kSpawnTurned);
+    CHECK(spawn(&shot, f.event, a[1].b, L) == (kSpawnTurned | kSpawnExtra));
+    CHECK(spawn(&shot, f.event, a[2].b, L) == (kSpawnTurned | kSpawnExtra));
+    a[0].forward(fw);
+    const float h = std::sqrt(0.5f);
+    CHECK(near3(fw, 0, -h, -h));
+    float f1[3], f2[3];
+    a[1].forward(f1);
+    a[2].forward(f2);
+    const float d1 = fw[0] * f1[0] + fw[1] * f1[1] + fw[2] * f1[2], d2 = fw[0] * f2[0] + fw[1] * f2[1] + fw[2] * f2[2];
+    CHECK(near(std::acos(std::fmin(1.f, d1)) * 180.f / 3.14159265f, 10.f, 1e-2f));
+    CHECK(near(std::acos(std::fmin(1.f, d2)) * 180.f / 3.14159265f, 10.f, 1e-2f));
+    CHECK(near(f1[1], f2[1]) && near(f1[0], -f2[0]));  // one each side, at the same height
+    CHECK(a[1].b[0xe0] == 0 && a[0].b[0xe0] == 1);
+
+    // twice as fast: the velocity doubles, the aim stays the game's
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    e.speed_scale = 2.f;
+    CHECK(decide(e, f.event, &shot) == 1 && !shot.steer && shot.speed == 2.f);
+    Params s2;
+    CHECK(spawn(&shot, f.event, s2.b, L) == kSpawnScaled);
+    s2.vel(v);
+    CHECK(near3(v, 0, 0, 60) && near(s2.yaw(), 0.f));
+    // backwards and stopped are values, not errors
+    for (float k : {-1.f, 0.f}) {
+        e.speed_scale = k;
+        CHECK(decide(e, f.event, &shot) == 1);
+        Params b;
+        CHECK(spawn(&shot, f.event, b.b, L) == kSpawnScaled);
+        b.vel(v);
+        CHECK(near3(v, 0, 0, 30 * k));
+    }
+    // a factor whose velocity would not be finite keeps the game's; a factor that is not a number is 1 (nothing armed)
+    e.speed_scale = FLT_MAX;
+    CHECK(decide(e, f.event, &shot) == 1);
+    Params big;
+    CHECK(spawn(&shot, f.event, big.b, L) == 0);
+    big.vel(v);
+    CHECK(near3(v, 0, 0, 30));
+    e.speed_scale = NAN;
+    CHECK(decide(e, f.event, &shot) == 1 && shot.event == nullptr);
+    // a direction that is not finite or has no length is the game's aim (nothing armed)
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    for (float invalid : {NAN, INFINITY}) {
+        e.direction[0] = invalid;
+        CHECK(decide(e, f.event, &shot) == 1 && shot.event == nullptr);
+    }
+    e.direction[0] = 1e-9f;
+    CHECK(decide(e, f.event, &shot) == 1 && shot.event == nullptr);
+    float unit[3];
+    const float huge[3] = {FLT_MAX, FLT_MAX, 0};
+    CHECK(clean_direction(huge, unit) && near3(unit, h, h, 0));  // no overflow on the way to a unit
+    // nothing fires: nothing to steer
+    e.direction[0] = 1.f;
+    e.count = 0;
+    CHECK(decide(e, f.event, &shot) == 0 && shot.event == nullptr);
+
+    // every direction: forward along it, a unit rotation, no roll
+    int bad = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const float d[3] = {std::sin(i * 0.37f) * (i % 7), std::cos(i * 1.3f) * 3.f - 1.f, std::sin(i * 2.1f) * (i % 5 - 2)};
+        float n[3];
+        if (!clean_direction(d, n)) continue;
+        const float keep[4] = {0, 0, 0, 1};
+        float o[4], fo[3], ro[3];
+        look_rotation(n, keep, o);
+        const float z[3] = {0, 0, 1};
+        rotate(o, z, fo);
+        rotate(o, right, ro);
+        const float norm = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] + o[3] * o[3];
+        if (!near3(fo, n[0], n[1], n[2], 1e-3f) || !near(norm, 1.f, 1e-3f) || !near(ro[1], 0.f, 1e-3f)) ++bad;
+    }
+    CHECK(bad == 0);
+}
+
+static void test_refund_decision() {
+    const Layout L = layout();
+    Fake f;
+    KilnReleaseEvent e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    e.refund = 1;
+    CHECK(refunds(e, 0));    // refused with refund: the shooter's payments of the step are skipped
+    CHECK(!refunds(e, 1));   // it fired: paid
+    e.refund = 0;
+    CHECK(!refunds(e, 0));   // refused, paid (Combat.OnRelease's start)
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 0);
+    e.refund = 1;
+    CHECK(!refunds(e, 0));   // the game rolled none: nothing was refused
 }
 
 // One shot per worker (release.cpp's thread_local): two workers firing the same event (the same sequence data) at once
@@ -398,6 +556,8 @@ int main() {
     test_index();
     test_describe();
     test_loop();
+    test_direction_and_speed();
+    test_refund_decision();
     test_threads();
     std::printf("release: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

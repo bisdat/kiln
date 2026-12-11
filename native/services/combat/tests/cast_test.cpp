@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 // kiln.combat.cast's pure logic (cast_core.h) over fake memory: which state changes are phases, what a phase record holds,
-// what each decision does to the state the game gets and to the charge parameters, and the SpawnImpact release record.
-// No game. Build and run: native/services/combat/tests/run.sh.
+// what each decision does to the state the game gets and to the charge parameters (a refused start or an aborted ready
+// goes where the game's own refusal goes, never stuck in a firing state), the SpawnImpact release record, and the refund
+// waivers (one step, many workers). No game. Build and run: native/services/combat/tests/run.sh (also under TSan).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <thread>
+#include <vector>
 
 #include "../cast_core.h"
 
@@ -126,19 +129,32 @@ static void test_start_go_keeps_parameters() {
     CHECK(get64(f.params + L.p_charge) == 2400000000);
 }
 
-static void test_start_cancel_keeps_old_state() {
+// A refused start goes where the game goes when it refuses the input (the charge and fire inputs off): Aim while the
+// player aims, else Holster. From Aim that is where it was; after a cast (Fire, FireEaseOut: the button held for the next
+// one) it is where letting go leads, so a refused repeat never keeps the staff in Fire (Shooting set) step after step.
+static void test_start_cancel_goes_where_a_refusal_goes() {
     const Layout L = layout();
-    for (uint8_t old : {Holster, Aim, Fire, FireEaseOut}) {
-        Fake f = staff(old, 2500000000, 2500000000);
-        KilnCastPhase e = describe(L, KILN_CAST_START, AimAndCharge, f.rw, f.params, f.input, 0, 1);
-        e.decision = KILN_CAST_CANCEL;
-        e.charge_ns = 1;  // ignored: the cast does not start
-        bool wrote = true;
-        CHECK(decide(L, e, AimAndCharge, f.rw, f.params, &wrote) == old);
-        CHECK(!wrote);
-        CHECK(get64(f.params + L.p_charge) == 2500000000);
-        CHECK(get64(f.rw + L.sm_params + L.p_charge) == 2500000000);
-    }
+    for (bool aiming : {true, false})
+        for (uint8_t old : {Holster, Aim, Fire, FireEaseOut}) {
+            Fake f = staff(old, 2500000000, 2500000000);
+            f.input[L.in_aim] = aiming ? 1 : 0;
+            KilnCastPhase e = describe(L, KILN_CAST_START, AimAndCharge, f.rw, f.params, f.input, 0, 1);
+            e.decision = KILN_CAST_CANCEL;
+            e.charge_ns = 1;  // ignored: the cast does not start
+            bool wrote = true;
+            const uint8_t got = decide(L, e, AimAndCharge, f.rw, f.params, &wrote);
+            CHECK(got == (aiming ? Aim : Holster));
+            CHECK(got != Fire && got != FireEaseOut && got != AimAndCharge);
+            CHECK(!wrote);
+            CHECK(get64(f.params + L.p_charge) == 2500000000);
+            CHECK(get64(f.rw + L.sm_params + L.p_charge) == 2500000000);
+        }
+    // asked again next step and refused again: the machine settles where it is (no change, no new start time)
+    Fake f = staff(Aim, 2500000000, 2500000000);
+    KilnCastPhase e = describe(L, KILN_CAST_START, AimAndCharge, f.rw, f.params, f.input, 0, 1);
+    e.decision = KILN_CAST_CANCEL;
+    bool wrote = false;
+    CHECK(decide(L, e, AimAndCharge, f.rw, f.params, &wrote) == f.rw[L.sm_state]);
 }
 
 static void test_start_charge_written_to_both_copies() {
@@ -181,6 +197,15 @@ static void test_ready_decisions() {
     e.decision = KILN_CAST_ABORT;
     CHECK(decide(L, e, Fire, f.rw, f.params, &wrote) == Aim);
     CHECK(!wrote);
+    // an abort while the player no longer aims (the fire button alone held): Holster, as the game's refusal
+    Fake g = staff(AimAndCharge, 2500000000, 2500000000);
+    g.input[L.in_aim] = 0;
+    KilnCastPhase a = describe(L, KILN_CAST_READY, Fire, g.rw, g.params, g.input, 0, 1);
+    a.decision = KILN_CAST_ABORT;
+    CHECK(decide(L, a, Fire, g.rw, g.params, &wrote) == Holster);
+    // a held charge (cancel at ready, step after step) never blocks the way out: AimAndCharge -> Aim/Holster (the button
+    // let go, the staff put away or swapped) is no phase, so nothing is dispatched or refused there
+    CHECK(phase_of(L, AimAndCharge, Aim) == 0 && phase_of(L, AimAndCharge, Holster) == 0);
     // a ready never writes the durations, whatever the record says
     e.decision = KILN_CAST_GO;
     e.charge_ns = 1;
@@ -227,9 +252,61 @@ static void test_event_index_and_release() {
     CHECK(r.flags & KILN_CAST_RELEASE_TARGETING);
     CHECK(r.spawn_transform == 2);
     CHECK(r.program[0] == 0xa0 && r.program[15] == 0xaf);
+    CHECK(r.refund == 0);  // the record starts paid: the managed side sets a spell's default
     r = describe_release(L, nullptr, ev, nullptr, 0x77, 1);  // no actor, no sub-sequence: zeros and -1
     CHECK(r.sequence == 0 && r.weapon == 0 && r.event_index == -1 && !(r.flags & KILN_CAST_RELEASE_INDEX_KNOWN));
     CHECK(clamp_count(-3) == 0 && clamp_count(300) == 255 && clamp_count(4) == 4);
+    // a refund only for a release the handlers took to 0 from a count the game rolled
+    r.game_count = 1;
+    r.refund = 1;
+    CHECK(refunds(r, 0) && !refunds(r, 1));
+    r.refund = 0;
+    CHECK(!refunds(r, 0));
+    r.refund = 1;
+    r.game_count = 0;
+    CHECK(!refunds(r, 0));
+}
+
+// The refund waivers: one step's refused shooters (Actor pointers), added on the workers that run actor_spawn_entity,
+// asked on those that run actor_pay_usage_cost after it, cleared in Pre.
+static void test_waivers() {
+    static Waivers w;
+    int a = 0, b = 0, c = 0;
+    CHECK(!w.has(&a) && w.n.load() == 0);
+    CHECK(w.add(&a) == 1);
+    CHECK(w.add(&a) == 0);  // the same shooter twice in a step: one waiver
+    CHECK(w.add(&b) == 1);
+    CHECK(w.has(&a) && w.has(&b) && !w.has(&c) && !w.has(nullptr));
+    CHECK(w.add(nullptr) == 0);
+    w.clear();  // Pre: the next step pays again
+    CHECK(!w.has(&a) && !w.has(&b) && w.n.load() == 0);
+    // a full table (a buffer bound): the ones past it are paid, the ones in it stay waived
+    static int many[kWaivers + 3];
+    int full = 0;
+    for (uint32_t i = 0; i < kWaivers + 3; ++i) full += w.add(&many[i]) < 0;
+    CHECK(full == 3 && w.has(&many[0]) && w.has(&many[kWaivers - 1]) && !w.has(&many[kWaivers]));
+    w.clear();
+    // one step: 8 workers add their shooters, then (the next program) 8 workers ask; every shooter is found, no other is
+    static int shooters[8][16];
+    std::vector<std::thread> ts;
+    for (int t = 0; t < 8; ++t)
+        ts.emplace_back([t] {
+            for (int i = 0; i < 16; ++i) w.add(&shooters[t][i]);
+        });
+    for (auto& t : ts) t.join();
+    ts.clear();
+    int missing[8] = {}, wrong[8] = {};
+    for (int t = 0; t < 8; ++t)
+        ts.emplace_back([t, &missing, &wrong] {
+            static int other;
+            for (int i = 0; i < 16; ++i) missing[t] += !w.has(&shooters[t][i]);
+            wrong[t] += w.has(&other);
+        });
+    for (auto& t : ts) t.join();
+    int m = 0, x = 0;
+    for (int t = 0; t < 8; ++t) m += missing[t], x += wrong[t];
+    CHECK(m == 0 && x == 0 && w.n.load() == 128);
+    w.clear();
 }
 
 int main() {
@@ -237,10 +314,11 @@ int main() {
     test_describe_start();
     test_describe_ready();
     test_start_go_keeps_parameters();
-    test_start_cancel_keeps_old_state();
+    test_start_cancel_goes_where_a_refusal_goes();
     test_start_charge_written_to_both_copies();
     test_ready_decisions();
     test_event_index_and_release();
+    test_waivers();
     if (g_failed) {
         std::printf("cast_test: %d FAILED\n", g_failed);
         return 1;

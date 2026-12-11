@@ -121,7 +121,10 @@ Combat.OnRelease((ref ReleaseEvent e) =>
 - **Write:** `Count` (0 = none; safety limit 0..255, the game event's 8-bit range), `Spread` (degrees between extras, default 5;
   extra j turns +1, -1, +2, -2 ... x Spread about the shot's up axis, modulo 360; not finite = 0; the game's own projectiles keep the
   aim), `Consume` (default false: extras are free; true spends one each through the game's removal only where the event consumes,
-  and an extra with no arrow left does not fire). A per-weapon value or a mod attribute ("extra arrows") is one line in the handler.
+  and an extra with no arrow left does not fire), `Direction` (`Vector3?`, null = the game's aim; every projectile of the event
+  points along it, no roll, extras fan out from it), `SpeedScale` (launch velocity factor, default 1; not finite = 1), `Refund`
+  (default false; true with `Count` 0 skips the shooter's cost payments of the same step: mana, stamina, a consumed charge). A
+  per-weapon value or a mod attribute ("extra arrows") is one line in the handler.
 - **Thread and side:** the handler runs on the server world's worker thread (keep it short, no tick-thread API); registering needs the
   tick thread. Extras are server entities: every client sees them, vanilla too. A joined client keeps the handler and never calls it;
   a host's client world keeps the game's count. Not seen: events whose skill/chance failed, melee and area SpawnImpact events,
@@ -129,26 +132,31 @@ Combat.OnRelease((ref ReleaseEvent e) =>
 
 **Spell lifecycle (`SpellEvents`, dev.32.37).** Four cancellable events for staff spells (not wands: a wand's bolt is the wand's
 own attack, no spell item), synchronous on the server's job thread; register on the tick thread; each `On*` returns an
-`IDisposable` (`priority`: higher first). Check `SpellEvents.Status` (`CastPhases`, `ProjectileReleases`, `ImpactReleases`,
-`Impacts`); a part that is off throws `KilnUnavailableException`.
+`IDisposable` (`priority`: higher first). Handlers may run on several job threads at once: keep shared state thread-safe.
+Check `SpellEvents.Status` (`CastPhases`, `ProjectileReleases`, `ImpactReleases`, `Impacts`, `Refunds`); a part that is off
+throws `KilnUnavailableException`. The events are stack records: raising one allocates nothing.
 ```csharp
 SpellEvents.OnCastStart((ref SpellCastStartEvent e) => { if (OnCooldown(e.Caster)) e.Cancel(); else e.ChargeTime /= 2; });
 SpellEvents.OnCastReady((ref SpellCastReadyEvent e) => { if (e.Charged < TimeSpan.FromSeconds(3)) e.Cancel(); }); // hold longer
 SpellEvents.OnCast((ref SpellCastEvent e) => { if (e.Kind == SpellReleaseKind.Projectile) e.Count = 3; });         // a fan of three
+SpellEvents.OnCast((ref SpellCastEvent e) => { e.SpeedScale = 2f; e.Direction = Vector3.UnitY; });                // up, twice as fast
 SpellEvents.OnImpact((ref SpellImpactEvent e) => { if (e.Kind == SpellImpactKind.Hit && e.Target.IsPlayer) e.Cancel(); });
 ```
 - **Start** (`SpellCastStartEvent`): the charge begins, nothing spent. `Caster`, `Staff`, `Spell`, `SpellName`, `IsChanneling`,
-  `IsRepeat`, `ChargeTime`/`FireTime` (settable), `Aim`. `Cancel()` = the game's own "cannot cast" (staff stays aiming, no
-  sequence, no mana), asked again every step while held.
+  `IsRepeat`, `ChargeTime`/`FireTime` (settable), `Aim`. `Cancel()` = the game's own "cannot cast" (staff back to aiming, or
+  holstered when not aiming; no sequence, no mana), asked again every step while held.
 - **Ready** (`SpellCastReadyEvent`): charged, about to fire. `Charged`, `ChargeTime`. `Cancel()` holds the charge this step;
-  `Abort()` ends the cast (nothing released or spent).
+  `Abort()` ends the cast (nothing released or spent). Kiln never blocks the way out of a charge (button let go, staff put away).
 - **Release** (`SpellCastEvent`): each release event (bolt 1, meteor 10, channel 1 per tick). `Kind` (`Projectile`, `Entity`,
-  `Impact`), `SequenceId`, `EventIndex`, `Program`/`SpawnMode` (impacts), `Count`/`Spread` (settable; runs after every
-  `Combat.OnRelease` handler), `IsNpc`. `Cancel()` = nothing launched; costs already paid stay paid.
+  `Impact`), `SequenceId`, `EventIndex`, `Program`/`SpawnMode` (impacts), settable `Count`/`Spread`/`Direction`/`SpeedScale`
+  (projectiles and entities; an `Impact` appears where its program aims) and `Refund`; runs after every `Combat.OnRelease`
+  handler, `IsNpc`. `Cancel()` = nothing launched, and with `Refund` (default true) the cast's costs of that step (mana, the
+  spell's charge) are not paid; a channel's later ticks still pay (cancel start or ready to stop one). A beam's length is data.
 - **Impact** (`SpellImpactEvent`): each `Hit`/`Heal`/`Buff` on a creature and each `Landed` world touch, before the game applies
   it; many per cast (explosions, beams every 0.25 s, zones). `Target`, `Position`, `Normal`, `Damage`, `AttackCategoryMask`,
-  `Buff`, `Delivery`, `ProgramId`. `Cancel()` = that impact ignored (no damage, buff, follow-up debuff; a world touch passes
-  through); `Apply()` runs it now and returns `SpellImpactOutcome(Ran, Landed, Blocked)`. Damage taken and kills: later in the
+  `Buff`, `Delivery`, `ProgramId`, `SpellName`/`StaffName`. `Cancel()` = that impact ignored (no damage, buff, follow-up
+  debuff; a world touch passes through for the step and ends that step's collision loop); `Apply()` runs it now and returns
+  `SpellImpactOutcome(Ran, Landed, Blocked)`. Damage taken and kills: later in the
   step, `EntityDamagedEvent`/`EntityDiedEvent` with `Abilities.CauseOf(e).Item` = the spell.
 - **Creatures** raise `OnCast` with a spell item and `OnImpact` for spell items' and Magic hits (`IsNpc`); never start/ready.
   The caster's own client predicted start and ready and follows the server. Page: `docs/kiln/modding/spell-events.md`.
