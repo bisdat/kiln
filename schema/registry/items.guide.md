@@ -108,7 +108,7 @@ cross-registry references, so a cloned spell can use cloned parts:
 |---|---|---|
 | `placedTemplate` | what the item places, casts or throws: a `templates` id, a game template or a mod's own (an `impacts` or `creatures` entry the mod added, a block's or kiln.gamedata's clone). Read-only up to items 0.1.10 | at each spawn: a cast's, a shot's, a throw's, a placement's |
 | `ability` | the ability (an `abilities` id: a timed sequence) its first use entry plays: a spell's cast, a weapon's first attack | at each use |
-| `debuff`, `debuffDuration` | the status (a `buffs` id) and its time that the hits made with the item apply, for programs that read them from the item; added to an item without them. `debuff` is unproven: a lab hit through a spell's projectile explosion applied no status | at each hit's start |
+| `debuff`, `debuffDuration` | the status (a `buffs` id) and its time that the hits made with the item apply, for the game's hit programs that read them (Fireball's, Ice Bolt's, Acid Cone's and Shroud Meteor's explosion, Fire Bolt's projectile; not the zones); added to an item without them, the template's own replaced | at each hit's start |
 
 ```json
 { "registry": "impacts", "entry": "add", "id": "my-mod:lance-bolt", "like": "game:projectile_player_staff_icebolt_1", "fields": { "lifetime": 2 } },
@@ -123,6 +123,15 @@ and then, in `alter`:
 { "registry": "items", "select": "my-mod:lance", "field": "ability", "op": "my-mod:lance-cast" },
 { "registry": "items", "select": "my-mod:lance", "field": "debuff", "op": "game:buff_5f425faf" }
 ```
+
+A spell's status is applied by the program of the template that deals its hit, from its configs: the game's spells keep theirs
+on that template (Ice Bolt's explosion its Frost Slow), and an item's `debuff` replaces it at each hit, a projectile's
+explosion included. `debuff` and `debuffDuration` are the BuffType and DebuffDuration configs, which the game's generic explosion
+(Fireball, Ice Bolt, Acid Cone, Shroud Meteor) reads; Fire Bolt's, the totems' and the wisps' projectiles read `debuff` and take
+their time elsewhere; the zones (Blizzard, Fire Pillar, Root, Ice Bolt's slowing ground) and Ice Bolt I's own projectile read
+another config and do not take it. So a cloned Fireball with `debuff` Burning burns what its blast hits
+(docs/re/abilities.md, "What a hit applies"). The Shroud Beam's and Shroud Meteor's Shroud debuff is not a hit's: their cast puts
+it on the caster.
 
 An id that names no entry (or an entry another edit refused) refuses the edit with the cause; reverting the edit puts the game's
 reference back (`ability` keeps the entry's 32-bit sequence id in step with its reference). The spell builder
@@ -234,10 +243,9 @@ texts in its own language; a vanilla client has no definition of an added item a
   vanilla client keeps the game's values in its prediction, so its glide stutters toward the server's; Kiln clients get the edit.
   The drags are never negative (a negative drag grows the speed at every step without end). `altarSlot` is read at each
   placement: altars already placed keep counting as they did.
-- `placedTemplate`, `ability`, `debuffDuration` and `bonus.shroudTime` (items 0.1.11) are proven on server 27235125 and client
-  27234833 (a lab round trip of each write); on an older build an edit of them is refused with "no lab round trip of its write on
-  this build yet". `debuff` is unproven on every build so far, so its edits are refused there too: the proof's producer cannot
-  sample a config that holds a reference yet. A new template or ability (a clone) needs Kiln on a joined client to be drawn and played;
+- `placedTemplate`, `ability`, `debuff`, `debuffDuration` and `bonus.shroudTime` (items 0.1.11) are proven on server 27235125
+  and client 27234833 (a lab round trip of each write; `debuff` since 0.2.0-dev.32.37: a buff written and read back through its
+  reference); on an older build an edit of them is refused with "no lab round trip of its write on this build yet". A new template or ability (a clone) needs Kiln on a joined client to be drawn and played;
   a vanilla client predicts its own spell's cast and charge time (docs/re/abilities.md). `debuff` matters only for programs that
   read it from the item: a Kiln block's own program applies the statuses its effects name. `ability` names the item's first use
   entry; an item without one refuses it. Null writes a zero reference and id into the entry: what the game does when such an item

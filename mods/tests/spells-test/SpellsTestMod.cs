@@ -269,10 +269,10 @@ public sealed class SpellsTestMod : Mod
             var ember = Items.Search("Kiln_Registry_items_", 8).FirstOrDefault(i => i.Name.StartsWith("Kiln_Registry_items_", StringComparison.Ordinal) && IsFire(Content.ItemData.Get(i.Name)));
             if (Check(ember != null, $"the registry's ember is an item: {ember?.Id}"))
             {
-                var at = World.Position(vukah);
+                var where = World.Position(vukah);
                 Spawn.Destroy(vukah);
                 await Steps(5);
-                var foe = await Spawn.Entity("Enemy_Vukah_Melee", at ?? new WorldPosition(p.X, p.Y, p.Z + 6), 180, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
+                var foe = await Spawn.Entity("Enemy_Vukah_Melee", where ?? new WorldPosition(p.X, p.Y, p.Z + 6), 180, new SpawnOptions { Tag = "spells-test", Flags = SpawnFlags.Transient });
                 await Steps(3);
                 var (r5, _, _, t5, h5) = await Cast(id, bot, ember!.Id, 3, foe);
                 var burning = Abilities.BuffsOf(foe).FirstOrDefault(b => b.Id == BurningId);
