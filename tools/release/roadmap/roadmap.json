@@ -6482,6 +6482,12 @@
           "gamePending": true
         },
         {
+          "title": "Eternal spells can be stronger and different",
+          "text": "A spell's eternal twin can have its own damage, delivery numbers, cast cost and extra effects, keeps the spell's multishot, and its recipe can add extra ingredients.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Attack kinds, next-hit statuses, buff tags and healing received",
           "text": "Damage events say what kind of attack a hit was; statuses can act on the holder's next hits; buffs have tags that cleanses take off; and any perk, status, talent, affix or armour can change the healing its holder receives.",
           "area": "api",
