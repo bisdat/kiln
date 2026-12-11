@@ -9,7 +9,7 @@
 //  - Classes (3, since 0.2.0-dev.32.9): the game's weapon classes the server read (id, category, name) and each classified
 //    item's class, with Items. A client of an older Kiln has no handler for 3 and drops it (kiln.net ignores unknown ids).
 //  - ClassRates (4, since 0.2.0-dev.32.9): the class layers of the effective view (by class name), with every Rates.
-//  - ItemRates (5, since 0.2.0-dev.32.37): the effective item factors (every mod's SetItem and the items registry's
+//  - ItemRates (6, since 0.2.0-dev.32.37; 5 is the same release's KindRates, Staff and Wand): the effective item factors (every mod's SetItem and the items registry's
 //    attackSpeed, multiplied), with every Rates and again when the registry's factors change. A client of an older Kiln
 //    drops it and predicts without item factors; the server stays in charge.
 // The server sends both when a client's Kiln handshake is done, and again once that client has a player (in game): a
@@ -24,7 +24,7 @@ internal static unsafe class ActionSpeedRelay
     public const string ChannelName = "kiln:speed";
     public const string ChannelVersion = "1";
     public const byte WireVersion = 1;
-    private const ushort MsgRates = 1, MsgItems = 2, MsgClasses = 3, MsgClassRates = 4, MsgItemRates = 5;
+    private const ushort MsgRates = 1, MsgItems = 2, MsgClasses = 3, MsgClassRates = 4, MsgItemRates = 6;
     private const int MaxPlayers = 64, MaxItems = 8192;
 
     internal sealed record RatesMsg(byte Version, float[] Defaults, (uint Entity, float[] Rates)[] Players);

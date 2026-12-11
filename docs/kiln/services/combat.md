@@ -619,10 +619,10 @@ double r = ActionSpeed.GetEffectiveForItem(player, ActionKind.Melee, sword);   /
   joined client; `ArgumentOutOfRangeException` outside [0.5, 10], NaN or infinity; `ArgumentException` for
   `ItemId.None`; a mod's values go when it unloads). No per-player item values in this version: use `Set` or `SetCategory`
   for one player. `Changed` reports the kinds only, not item factors.
-- **Multiplayer:** `kiln:speed` message 5 (`ItemRates`) sends the effective item factors (mods and registry, at most 8192)
+- **Multiplayer:** `kiln:speed` message 6 (`ItemRates`) sends the effective item factors (mods and registry, at most 8192)
   with every rates message, to each client on join, and again when the registry's factors change. A joined client runs
   them as they came and leaves its own items registry's factors out (kiln.client's session REMOTE), so its prediction runs
-  the server's rates. A client of an older Kiln drops message 5 and predicts without item factors; the server stays in
+  the server's rates. A client of an older Kiln drops message 6 and predicts without item factors; the server stays in
   charge. Disconnecting clears them.
 - **Native:** `set_item_rates(rows, count)` replaces the mods' layer (`KilnActionItemRate {item, rate}`, at most
   `KILN_ACTION_ITEM_RATES_MAX` 8192 rows, item non-zero and once each; rows at 1 are dropped); `registry_item_rates(out,
