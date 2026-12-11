@@ -1350,7 +1350,9 @@ reach the charge only as the player's attributes, which the server replicates. T
 item entity seen on these paths goes through the world's entity map (`0x9b9880` → `0x9b9920`), which answers null for an
 entity it does not hold, 0 included, and its callers test that (the lookup itself does at `0x389f5d`). pide 0 is also
 what every plain stack of these slots has. State: after the lookup, `EquippedInstance` sets or clears bit 0 of the state
-for slots 12 and 13 from `SlotSelection +0xc4` (bits 0x20000 / 0x10000) when `[context]+0xa1 == 1`; the fill keeps it.
+for slots 12 and 13 from `SlotSelection.cspItemIsBrokenHelper` (+0xc4, bits 0x20000 / 0x10000) when `[context]+0xa1 == 1`;
+the fill keeps it. `ImpactItemConfig` and `ItemImpact` carry the ammunition's `ItemInstanceInfo` and perk entities: a
+projectile the player's game predicts from a filled answer has no perk entities, the server's own impact does.
 
 **Not shown:** a run in a real client (no lab client); the HUD's own use of the same lookup for a storage-selected
 item (it now sees the item too: 64 call sites read `EquippedInstance`, of which only the ranged trigger path above was

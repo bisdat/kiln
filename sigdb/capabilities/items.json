@@ -2812,6 +2812,82 @@
       "confidence": "guess",
       "note": "large service; the resolve lines name every layout; the guard (items/guard.*) and persistence paths were not walked"
     },
+    "items.storage.ammo_lookup": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.items",
+      "class": 4,
+      "inputs": {
+        "capabilities": [
+          "kiln.types"
+        ],
+        "layouts": [
+          "keen::ItemInstanceInfo@size",
+          "keen::ItemInstanceInfo.slotId",
+          "keen::ItemInstanceInfo.itemId",
+          "keen::ItemInstanceInfo.pide",
+          "keen::ecs::SlotSelection.equipment",
+          "keen::ecs::EquipmentSlotData.rangedWeapon",
+          "keen::ecs::EquipmentSlotData.arrow",
+          "keen::ecs::EquipmentSlotData.spell",
+          "keen::ecs::EquipmentSlotData.fishingBait"
+        ],
+        "enums": [
+          "keen::EquipmentSlot.RangedWeapon",
+          "keen::EquipmentSlot.Arrow",
+          "keen::EquipmentSlot.Spell",
+          "keen::EquipmentSlot.FishingBait"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "items/EquippedInstance",
+          "mode": "steer",
+          "at": "native/services/items/storage_ammo.cpp:92"
+        }
+      ],
+      "writes": [
+        {
+          "what": "on a game client only: the ItemInstanceInfo items/EquippedInstance returns for equipment slot 12, 14, 15 or 16, when the calling world holds no page of the selected cell (cell, item and pide 0) and its SlotSelection names exactly a storage cell the server announced (kiln:storage message 4): the cell and the item written, pide and state left as the game wrote them",
+          "via": [
+            "items/EquippedInstance"
+          ],
+          "layouts": [
+            "keen::ItemInstanceInfo@size",
+            "keen::ItemInstanceInfo.slotId",
+            "keen::ItemInstanceInfo.itemId",
+            "keen::ItemInstanceInfo.pide",
+            "keen::ecs::SlotSelection.equipment",
+            "keen::ecs::EquipmentSlotData.rangedWeapon",
+            "keen::ecs::EquipmentSlotData.arrow",
+            "keen::ecs::EquipmentSlotData.spell",
+            "keen::ecs::EquipmentSlotData.fishingBait"
+          ],
+          "enums": [
+            "keen::EquipmentSlot.RangedWeapon",
+            "keen::EquipmentSlot.Arrow",
+            "keen::EquipmentSlot.Spell",
+            "keen::EquipmentSlot.FishingBait"
+          ],
+          "at": "native/services/items/storage_ammo_logic.h:96-108"
+        }
+      ],
+      "api": [
+        "KilnItemsClientApi.storage_cells",
+        "Items.Equip"
+      ],
+      "evidence": [
+        "sigdb/symbols/server.d/storage-ammo-lookup.json:2",
+        "native/services/items/storage_ammo.cpp:77-102",
+        "native/services/items/storage_ammo_logic.h:50-62",
+        "native/services/items/storage_ammo_logic.h:96-108"
+      ],
+      "confidence": "checked",
+      "note": "GitHub #186. Static: the entry and the +0x74 lookup call match once on all nine pinned builds, and the lookup callee writes the cell only when it finds the page's Inventory (same shape on all nine). The layouts and the four EquipmentSlot values are checked against kiln.types before the hook is placed (layout_ok; host test storage_ammo_test). Declared in the shared server.d, placed on a game client only (a hosting game's server world holds the page and answers itself). Not run in a game client yet."
+    },
     "items.storage.client": {
       "kind": "managed-row",
       "sides": [

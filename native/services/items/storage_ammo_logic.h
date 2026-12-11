@@ -91,8 +91,8 @@ inline bool cells_ok(const KilnItemsClientStorageCell* cells, uint32_t count, co
 // Written: the cell as the game writes it (the selection's 8 bytes, as 0x389e90 on client 27234833 copies them) and the
 // item. pide stays 0: the item entity is not on the player's game, and 0 is what a plain stack of the same slots has
 // (every read of an item entity on these paths goes through the world's entity map, which answers null for it). The
-// state stays as the game left it: for slot 12 the game sets its bit 0 from SlotSelection +0xc4 after the lookup, and
-// an item without an entity has no other state bits.
+// state stays as the game left it: for slot 12 the game sets its bit 0 from SlotSelection.cspItemIsBrokenHelper (+0xc4)
+// after the lookup, and an item without an entity has no other state bits.
 inline bool fill(uint8_t game_slot, uint64_t selected, InstanceInfo* out, const KilnItemsClientStorageCell* cells,
                  uint32_t count) {
     if (!out || out->slot != 0 || out->item != 0 || out->pide != 0 || !in_place_slot(game_slot) || !page_of(selected))
