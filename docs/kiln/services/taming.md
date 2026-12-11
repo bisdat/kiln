@@ -305,6 +305,7 @@ Kiln has no speed factor of its own (owner 12-11: the API, not features); a spee
 readonly Dictionary<EntityId, TimeSpan> lastLeft = new();
 void Look()   // from a tick handler, every few steps (every step for cycles of a few seconds)
 {
+    if (!AnimalProduce.Available || !Bases.Available) return;   // a server world
     foreach (var a in AnimalProduce.All())
     {
         var last = lastLeft.GetValueOrDefault(a.Entity, TimeSpan.MaxValue);

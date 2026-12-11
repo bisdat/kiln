@@ -22,7 +22,7 @@ public static partial class Bases
     public const string Capability = Stations.ReadCapability;
 
     /// <summary>True when kiln.stations reads here (a server world, stations.read on).</summary>
-    [AnyThread]
+    [AnyThread, CapabilityGuard(Stations.ReadCapability)]
     public static bool Available => StationsCore.Backend.Status() is { Read: true };
 
     /// <summary>Every base now, in the game's record order.</summary>
@@ -208,7 +208,7 @@ public static partial class Stations
     public const string EventsCapability = "stations.events";
 
     /// <summary>True when kiln.stations reads here (a server world, stations.read on).</summary>
-    [AnyThread]
+    [AnyThread, CapabilityGuard(Stations.ReadCapability)]
     public static bool Available => StationsCore.Backend.Status() is { Read: true };
 
     /// <summary>True once Kiln's first scan of the world's stations is done: <see cref="All"/> is complete from then on (a
