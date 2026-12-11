@@ -289,7 +289,7 @@ public sealed unsafe class ModAttributeItemTests : FakeTableTest
         foreach (var v in new[] { 0.1, 0.3, 0.15, 2.0, -0.05, 12.5, 0.333, 1e-3, 123456.789 })
             Assert.Equal(v, ModAttributeItems.Tidy(Step(v)));
         Assert.Equal(0.15, ModAttributeItems.Tidy(Step(0.1 + 0.05)));              // two owners' values: summed as written, one step
-        Assert.Equal(0.150000003, ModAttributeItems.Tidy(Step(0.1) + Step(0.05)));  // a sum of two steps is its own step, shown as it is
+        Assert.Equal(0.150000002, ModAttributeItems.Tidy(Step(0.1) + Step(0.05)));  // a sum of two steps is its own step (0.15000000224), shown as it is
         Assert.Equal(Step(0.1), Step(ModAttributeItems.Tidy(Step(0.1))));            // the same step: what is applied does not change
         Assert.Equal(double.PositiveInfinity, ModAttributeItems.Tidy(double.PositiveInfinity));
         var echo = Attributes.Define("tidy-echo", new() { DisplayName = "Echo", Format = AttributeFormat.Percent });
