@@ -107,6 +107,24 @@ var zone = Gameplay.Protect(new ProtectionZone
   stops natural spawns inside for everyone.
 - Building, dismantling, prop pick-up and terraforming: checked synchronously inside the game's building core / the
   terraforming impact on the worker thread; reported afterwards as `BuildEvent` with `Outcome = DeniedByZone`.
+- **Terraforming by explosions and creatures (since 0.2.0-dev.32.37).** The terraforming check finds whose call it is as
+  the game does: a player's tool (the native's root argument), else the running impact's `ImpactHierarchy` (its root,
+  else its `permissionCheckId`, the first that is a player: a thrown TNT's crater names its thrower), else nobody. A
+  call for nobody (a creature's terrain damage, a barrel, a mine, a meteor, an explosion or `Terrain.Damage` without an
+  owner) is **unowned**: no zone allows it, so every zone that denies `Terraform` refuses it (counted for the zone's
+  owner; no `BuildEvent`, it has no player). And the zones are asked about the call's whole sphere (its position plus
+  its largest range), not its point: a pickaxe hit or a blast next to a zone no longer reaches into it. Before
+  0.2.0-dev.32.37 such calls passed every zone and a hit was judged by its centre. This enforces only zones a mod or
+  the server set; no zone, no change. sigdb feature `gameplay.terraform_owner` (the owner's place in the impact's
+  context, read from the game's own check); off on a build where it does not resolve, and then unowned calls pass as
+  before. A mod's own terraform impact may be let through for a few steps (`terraform_exempt`, used by
+  `Terrain.Damage` and `Explosions.Explode` with `RespectKilnZones = false`). Lab (`mods/tests/explosions-test`, server
+  27235125): an unowned vanilla TNT blast inside a `Gameplay.Protect` zone dug nothing while the same blast outside dug;
+  a crater 7.5 m from a 6 m zone's centre (its 2.5 m sphere reaching in) was refused and one 9.5 m out dug; a crater
+  impact rooted at a lab bot the zone does not allow was refused and reported as that bot's `BuildEvent` `DeniedByZone`.
+- `Gameplay.Unowned` (since 0.2.0-dev.32.37) is that unowned actor: `Gameplay.IsDenied(Gameplay.Unowned, ...)` asks
+  what a zone does to an explosion. `Gameplay.IsDeniedInSphere(actor, center, radius, action, out zoneId)` asks over a sphere
+  (the check the terraforming hook and Kiln.Rules' tool radius make).
 - Interaction, loot, craft: checked in Pre against the host's / station's position; the event arrives canceled.
 - `Gameplay.IsDenied(player, position, action, out zoneId)` asks the table directly.
 

@@ -390,6 +390,7 @@ internal static partial class KilnApis
         "M:Kiln.EntityRef.get_IsAlive", // EntityRef.IsAlive.get: Game.AssertTickThread
         "M:Kiln.EntitySet.Refresh", // EntitySet.Refresh(): via EntitySet.Table()
         "M:Kiln.Events.Post``1(``0)", // Events.Post<T>(T): Game.AssertTickThread
+        "M:Kiln.Explosions.Explode(Kiln.WorldPosition,Kiln.ExplosionSpec)", // Explosions.Explode(WorldPosition, ExplosionSpec): via Explosions.RequireService(string)
         "M:Kiln.Factions.Between(Kiln.EntityId,Kiln.EntityId)", // Factions.Between(EntityId, EntityId): via Factions.RequireTick(string)
         "M:Kiln.Factions.Relate(Kiln.Faction,Kiln.Faction,Kiln.Relation,System.Boolean)", // Factions.Relate(Faction, Faction, Relation, bool): via Factions.Set(Faction, Faction, Relation)
         "M:Kiln.Factions.Reset", // Factions.Reset(): via Factions.RequireTick(string)

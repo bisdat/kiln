@@ -104,7 +104,21 @@ descriptor, **[dis]** disassembly, **[dec]** decompile, **[cap]** typed-hole cap
 | `BuildFinish` | `0x22a5f0` | `0x224d7c`-area | `(op, InventoryTx*, u32 material, bool success)`: success → commit; failure → inventory rollback **and pending undo-record discard, never voxel rollback**; always UiBuildingEvent {player, material, secondary, **isUndoAction**, success}; op+0x151 is undo, not replay (corrected dev.28 [static] [refl]) |
 | `TerraformImpact` | `0x18e0b0` | `0x1888f0` | impact function `Result* (Result* out, args**, ImpactContext* ctx)`; arg i = `ctx[2] + *(u16*)(ctx[0] + 0xe + (handle_i & 0xffff)*0x18)`; arg0 player u32, arg1 WorldTransform (i64 32.32), arg2 u8 TerraformingType; its own early exit for a missing argument writes `{u8 0x18 @0, u32 0 @4, u8 0 @8}` **[dec] [cap]** |
 
-- The positions passed to the building core are world-space float metres (`(float)fixed * 2^-32` in the callers).
+- **Terraforming: whose call it is (since 0.2.0-dev.32.37; server 27235125 S `0x1918e0`, client 27234833 C `0x3f2840`,
+  the same bytes) [dis].** `mov r13, [r8 + 0x30]` (S `0x191908`): the impact's iterator context (NativeCtx+0x30). With
+  argument 0 (root) bound the call takes the player-tool path (permission flags, BuildAreaIntersects, cursor and undo).
+  Unbound (every explosion program, a meteor, creatures' terrain damage, Base_Terraform_Explosion `ea4abbf1`), S
+  `0x192331`: `r = ImpactRootId(iter)` (S `0x9a5030` / C `0x126ba90`: `[iter+0x20]` = the current entity's
+  ImpactHierarchy, `.rootImpactId` +4, else `CurrentEntityId(*iter)`: the impact itself), `p = ImpactPermissionId(iter)`
+  (S `0x9a4fc0` / C `0x126ba20`: `.permissionCheckId` +0xc, else the invalid id); `who = r if 1 <= r <= 1023, else p if a
+  player, else none` (`lea ecx,[rbx-1]; cmp ecx,0x3fe; ja`); none = no check at all; else
+  `EntityCheckPermissionsCall(who)` (`0x166270`): `!(flags & 8)` → error 6, `!(flags & 4) && BuildAreaIntersects(box)`
+  (`0x95c770`) → error 6. `SpawnFromImpact` with breakImpactHierarchy clears parent, root and weaponPide only:
+  `permissionCheckId` survives, so a thrown TNT's crater child is checked against the thrower. sigdb feature
+  `gameplay.terraform_owner` captures the getters and `ctx_iter` (0x30), `iter_hier` (0x20, both getters agree),
+  `hier_root` (4), `hier_perm` (0xc); `terra_owner.h` reads them as the game does. Before 32.37 kiln.gameplay's hook
+  returned on an unbound root (`if (!a0 || !a1) return;`), so explosions and creatures passed every Kiln zone, and it
+  judged a call by its point; it now asks the zones about position ± the largest bound range (args 5, 6, 7).
 - A zone refusal returns `false` without running the core: the caller passes it to BuildFinish (rollback, nothing
   consumed, `UiBuildingEvent.isSuccessful = 0`). Terraforming returns the 0x18 result before any voxel/inventory work.
 - PlaceProp's inside (since 0.2.0-dev.32.12, Kiln hooks it there, not at its entry; **[dis]** on client 26430625 /

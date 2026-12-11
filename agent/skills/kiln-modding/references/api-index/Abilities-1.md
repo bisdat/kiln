@@ -289,6 +289,59 @@ enum: Key, Command, Server
 - `Slot { get; init; } -> GemImpactSlot` — The equipment impact slot the gem's item is in.
 - `Socket { get; init; } -> SocketedGem` — The gem in its socket, with the item that carries it.
 
+## ExplosionLook `upcoming` — What an explosion looks and sounds like: the game's own explosion it borrows.
+enum: Tnt, Barrel, BombCrate, Fireball, IceBolt, Meteor, Mine, None
+
+## ExplosionLooks `upcoming` — Names of `ExplosionLook` for players.
+- `static DisplayName(this ExplosionLook look) -> string` — The look's name for players, in English, never null or empty ("TNT blast", "Fireball").
+
+## ExplosionPath `upcoming` — Which way an explosion was made (`ExplosionResult.Path`).
+enum: Carrier, Exact
+
+## ExplosionResult `upcoming` — What `Explosions.Explode` did.
+- `ExplosionResult(bool Exploded, ExplosionPath Path)`
+- `Carrier { get; init; } -> string` — The game's explosion template it used, by its debug name ("Explosion_Player_Tool_TNT_T1"); empty for...
+- `DisplayName { get; init; } -> string` — The look's name for players (`ExplosionLooks.DisplayName`), never null.
+- `Entity { get; init; } -> EntityId` — The blast's entity: the game's explosion (`ExplosionPath.Carrier`) or Kiln's program (`ExplosionPath.Exact`); none...
+- `Exploded { get; init; } -> bool` — The blast was started.
+- `HitRadius { get; init; } -> float` — The radius the blast hits within, in metres.
+- `LookEntity { get; init; } -> EntityId` — The look's entity for an `ExplosionPath.Exact` blast (a show only), else none.
+- `Path { get; init; } -> ExplosionPath` — How it was made.
+- `Reason { get; init; } -> string` — What happened, in plain words, never null.
+- `Refusal { get; init; } -> TerrainRefusal` — Why it did not start (`TerrainRefusal.Budget`, `TerrainRefusal.Failed`), else `TerrainRefusal.None`.
+- `Terrain { get; init; } -> TerrainDamageResult?` — The crater's result, or null when none was asked for.
+
+## Explosions `upcoming` — Explosions at any position: the game's own blast with your damage, push, reaction, debuff and owner, an optional crater, and what it looks like.
+- `static CarrierFor(ExplosionLook look, float radius) -> (string Template, float HitRadius)?` — The game's explosion `Explosions.Explode` uses for `look` and `radius` (the one closest in size): its template's...
+- `static Explode(WorldPosition at, ExplosionSpec spec) -> Task<ExplosionResult>` — An explosion at `at`.
+- `const ExplosionsPerTick = 16 -> int` — Explosions one mod starts in one server step; more wait for the next steps.
+- `const LargeRadiusLimit = 16 -> float` — The largest radius with `ExplosionSpec.AllowLargeRadius`, in metres.
+- `const MaxRadius = 8 -> float` — The largest radius by default, in metres (a crater of 8 m is about 17,000 cells).
+- `const MinRadius = 0.5 -> float` — The smallest explosion radius, in metres.
+- `const MinTerrainRadius = 0.25 -> float` — The smallest crater radius, in metres.
+- `const QueueLimit = 256 -> int` — Explosions (and, apart, blasts) of one mod that may wait at once; one more is refused (`TerrainRefusal.Budget`).
+- `const TerrainBlastsPerTick = 8 -> int` — Craters (and `Terrain.Damage` blasts) one mod starts in one server step; more wait.
+
+## ExplosionSpec `upcoming` — An explosion for `Explosions.Explode`.
+- `AllowLargeRadius { get; init; } -> bool` — Lets `ExplosionSpec.Radius` (and the crater's) go up to `Explosions.LargeRadiusLimit`.
+- `Damage { get; init; } -> DamageSetup` — The damage of each hit (`ExplosionSpec.DefaultDamage` by default).
+- `Debuff { get; init; } -> Guid?` — A buff each landed hit also applies (a buff GUID, as `Abilities.ApplyBuff` takes), or null.
+- `DebuffDuration { get; init; } -> TimeSpan` — How long `ExplosionSpec.Debuff` lasts; zero = the game's 12 seconds.
+- `static readonly DefaultDamage -> DamageSetup` — The damage a blast deals when the spec gives none: 150 explosion and 40 fire, about a first-tier bomb's hit.
+- `ExactRadius { get; init; } -> bool` — Hit exactly within `ExplosionSpec.Radius` with Kiln's program instead of the game's explosion closest in size...
+- `HitsOwner { get; init; } -> bool` — The owner is hit too.
+- `Look { get; init; } -> ExplosionLook` — What it looks and sounds like.
+- `NoiseRange { get; init; } -> float` — How far creatures hear it, in metres (the game's explosions: 35).
+- `Owner { get; init; } -> EntityId` — Who caused it: kill credit, the friends it spares, and (for the crater) the base permissions it obeys.
+- `PushBack { get; init; } -> PushBack` — How hard a hit pushes.
+- `Radius { get; init; } -> float` — How far the blast reaches, in metres (0.5 to `Explosions.MaxRadius`, 2.5 by default).
+- `Reaction { get; init; } -> HitReaction` — How a hit creature staggers.
+- `Targets { get; init; } -> ExplosionTargets` — Whom it hits.
+- `Terrain { get; init; } -> TerrainBlast?` — A crater at the centre, or null for none (the default).
+
+## ExplosionTargets `upcoming` — Whom an explosion hits.
+enum: NotFriends, Everyone
+
 ## GemAttribution `0.2.51` — Provenance tying a damage hit, buff, or entity back to the player and socketed gem that caused it.
 - `DisplayName { get; } -> string` — Readable display name of the gem (never null).
 - `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.

@@ -2587,7 +2587,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayStatus, build_hook_mask) == 132);
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayStatus, build_hook_reason) == 136);
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayStatus, hook_groups) == 648);
-    assert!(core::mem::size_of::<crate::services::kiln_gameplay::KilnGameplayApi>() == 152);
+    assert!(core::mem::size_of::<crate::services::kiln_gameplay::KilnGameplayApi>() == 160);
     assert!(core::mem::align_of::<crate::services::kiln_gameplay::KilnGameplayApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayApi, subscribe) == 8);
@@ -2608,6 +2608,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayApi, request_build) == 128);
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayApi, request_hooks) == 136);
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayApi, zone_denies_sphere) == 144);
+    assert!(core::mem::offset_of!(crate::services::kiln_gameplay::KilnGameplayApi, terraform_exempt) == 152);
     assert!(core::mem::size_of::<crate::services::kiln_gameplay_hammer::KilnGameplayHammerStatus>() == 24);
     assert!(core::mem::align_of::<crate::services::kiln_gameplay_hammer::KilnGameplayHammerStatus>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_gameplay_hammer::KilnGameplayHammerStatus, size) == 0);

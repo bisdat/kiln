@@ -1,0 +1,419 @@
+// SPDX-License-Identifier: MIT
+// Explosions.Explode and Terrain.Damage (since 0.2.0-dev.32.37): the engine, on a world behind IExplosionWorld (the real
+// one: ExplosionWorld.cs; the unit tests': a fake). It composes the game's own templates and natives and never writes a
+// voxel or a health value itself (docs/re/abilities.md "Explosions"; the REA report of 12-11, client 27234833 / server
+// 27235125):
+//  - Carrier path: RunImpact of the vanilla Explosion_* template of the look whose collider is closest to the radius, with
+//    Kiln's values (Damage1 always: an impact without an item deals none; push-back, reaction, noise, the debuff, the
+//    friend filter) and the template's own crater child switched off (SpawnTemplate_Pre = no template, as the Fireball's).
+//    Only vanilla templates: colliders are shared, and a cloned template would crash a vanilla client.
+//  - Exact path: Kiln's program (programs/explosion_area.kimp) hits every entity within the radius through the game's
+//    applyDamage; the look plays as the carrier with a WaitTime past its life, so it never reaches its own hits.
+//  - Terrain: RunImpact of Base_Terraform_Explosion (program ea4abbf1: getSelf, getTransform, terraforming once) with the
+//    radius, the strength and the kind written in, rooted at the owner (its ImpactHierarchy root and permissionCheckId),
+//    so the game applies its own permission check, hardness, loot and replication; Kiln's zones are asked over the
+//    sphere first (and again by kiln.gameplay inside the game's call), the ground is loaded first, Keep adds a save
+//    region. The game's answer (the terraforming call's error byte) comes back through kiln.abilities' native events.
+//  - Budget: per mod and tick at most ExplosionsPerTick explosions and TerrainBlastsPerTick blasts start; the rest wait
+//    in order (QueueLimit each, then TerrainRefusal.Budget).
+namespace Kiln;
+
+/// <summary>A terraforming call's answer as the game gave it: its error byte (0 ran, 6 refused by permission, 0x18 an
+/// argument missing, which is also what a Kiln zone answers) and its value byte.</summary>
+internal readonly record struct TerrainAnswer(byte Error, byte Value);
+
+/// <summary>What Explode and Damage need of the game. The real one is <see cref="ExplosionWorld"/>.</summary>
+internal interface IExplosionWorld
+{
+    /// <summary>Null when explosions can run here (a server world with kiln.abilities), else why not.</summary>
+    string? Unavailable();
+    /// <summary>The server step.</summary>
+    ulong Step { get; }
+    /// <summary>Continues at the next step (the calling mod's scheduler, else Kiln's service tick).</summary>
+    Task NextTick();
+    /// <summary>A template's GUID by its debug name; null when the game has none.</summary>
+    Guid? Template(string name);
+    /// <summary>Kiln's exact-radius program is in this world's ImpactRegistry: null, else why not.</summary>
+    string? EnsureProgram();
+    /// <summary>Spawns an impact template bound to <paramref name="root"/> (none: no hierarchy) with these configs.</summary>
+    (EntityId Entity, string? Error) RunImpact(Guid template, WorldPosition at, EntityId root, ImpactConfigs configs);
+    /// <summary>Runs a program on the generic impact entity bound to <paramref name="root"/>.</summary>
+    (EntityId Entity, string? Error) RunProgram(Guid program, WorldPosition at, EntityId root, ImpactConfigs configs);
+    /// <summary>The game's number of a push-back (keen::impact::PushBackForce by name); null when it cannot be named here.</summary>
+    uint? PushBackRaw(PushBack value);
+    /// <summary>The game's number of a hit reaction (keen::impact::HitReactionType by name).</summary>
+    uint? ReactionRaw(HitReaction value);
+    /// <summary>The game's number of a terraforming kind (keen::TerraformingType by name).</summary>
+    uint? EditRaw(TerrainEdit value);
+    /// <summary>Kiln's zones can be asked (kiln.gameplay is here).</summary>
+    bool ZonesHere { get; }
+    /// <summary>The first Kiln zone that denies terraforming to <paramref name="actor"/> (a player, or
+    /// <see cref="ExplosionCore.Unowned"/>) anywhere in the sphere; 0 none.</summary>
+    uint ZoneDenies(EntityId actor, WorldPosition center, double radius);
+    /// <summary>Kiln's zones let impact <paramref name="impact"/> terraform for <paramref name="steps"/> steps: null, else why not.</summary>
+    string? Exempt(EntityId impact, int steps);
+    /// <summary>Waits for the ground under the sphere to load: true loaded, false not in time, null kiln.build is not here.</summary>
+    Task<bool?> Load(WorldPosition center, double radius, TimeSpan timeout);
+    /// <summary>Keeps the sphere's box over restarts: null, else why not.</summary>
+    string? Keep(WorldPosition center, double radius);
+    /// <summary>Asks for the game's answers of the next blasts: true when they are seen from the coming step on, false
+    /// when a blast started now would go unseen (wait a step first).</summary>
+    bool ArmAnswers();
+    /// <summary>The game's answer to the terraforming call of <paramref name="impact"/>; null when it was not seen in time.</summary>
+    Task<TerrainAnswer?> Answer(EntityId impact, TimeSpan timeout);
+}
+
+/// <summary>A vanilla explosion template Explode can borrow.</summary>
+/// <param name="Look">The look it belongs to.</param>
+/// <param name="Name">The template's debug name.</param>
+/// <param name="Radius">Its collider's radius in metres, as the game ships it.</param>
+/// <param name="Crater">Its own child (SpawnTemplate) is a Terraform_* crater, which Kiln switches off.</param>
+/// <param name="HitsFriends">Its own data turns the friend filter off (barrels, mines, the bomb crate).</param>
+internal sealed record ExplosionCarrier(ExplosionLook Look, string Name, float Radius, bool Crater, bool HitsFriends);
+
+/// <summary>Admission in order, per mod and kind: at most <c>limit</c> starts a step, the rest wait their turn.</summary>
+internal sealed class ExplosionBudget
+{
+    private sealed class Lane
+    {
+        public ulong Step = ulong.MaxValue;
+        public int Used;
+        public long Issued;  // tickets handed out
+        public long Head;    // the next ticket to admit
+    }
+
+    private readonly Dictionary<(object Owner, int Kind), Lane> _lanes = [];
+    private readonly object _gate = new();
+
+    /// <summary>Takes a ticket; false (no ticket) when <paramref name="queueLimit"/> are waiting already.</summary>
+    public bool TryEnter(object owner, int kind, int queueLimit, out long ticket)
+    {
+        lock (_gate)
+        {
+            var lane = LaneOf(owner, kind);
+            if (lane.Issued - lane.Head >= queueLimit)
+            {
+                ticket = -1;
+                return false;
+            }
+            ticket = lane.Issued++;
+            return true;
+        }
+    }
+
+    /// <summary>True when <paramref name="ticket"/> is next and this step has room (it is then used); false: wait.</summary>
+    public bool TryAdmit(object owner, int kind, long ticket, ulong step, int limit)
+    {
+        lock (_gate)
+        {
+            var lane = LaneOf(owner, kind);
+            if (ticket != lane.Head) return false;
+            if (lane.Step != step)
+            {
+                lane.Step = step;
+                lane.Used = 0;
+            }
+            if (lane.Used >= limit) return false;
+            lane.Used++;
+            lane.Head++;
+            return true;
+        }
+    }
+
+    /// <summary>How many of the owner's tickets of this kind wait.</summary>
+    public long Waiting(object owner, int kind)
+    {
+        lock (_gate) return _lanes.TryGetValue((owner, kind), out var l) ? l.Issued - l.Head : 0;
+    }
+
+    /// <summary>Drops an owner's lanes (a mod unloading: its waiting work is gone with its scheduler).</summary>
+    public void Forget(object owner)
+    {
+        lock (_gate)
+            foreach (var k in _lanes.Keys.Where(k => ReferenceEquals(k.Owner, owner) || Equals(k.Owner, owner)).ToArray())
+                _lanes.Remove(k);
+    }
+
+    private Lane LaneOf(object owner, int kind)
+    {
+        if (!_lanes.TryGetValue((owner, kind), out var lane)) _lanes[(owner, kind)] = lane = new Lane();
+        return lane;
+    }
+}
+
+/// <summary>The engine of <see cref="Explosions.Explode"/> and Terrain.Damage over an <see cref="IExplosionWorld"/>.</summary>
+internal sealed class ExplosionCore(IExplosionWorld world)
+{
+    /// <summary>Kiln's exact-radius program (programs/explosion_area.kimp; fixed forever).</summary>
+    internal static readonly Guid Program = new("6b696c6e-6578-706c-8000-000000000001");
+
+    /// <summary>The vanilla terraform impact a terrain blast runs (program ea4abbf1: terraforming at its own position).</summary>
+    internal const string TerraformTemplate = "Base_Terraform_Explosion";
+
+    /// <summary>The actor of something no player did (kiln.gameplay's KILN_GAMEPLAY_UNOWNED; <see cref="Gameplay.Unowned"/>).</summary>
+    internal static readonly EntityId Unowned = new(uint.MaxValue);
+
+    // the config the game's explosions (program 80a2448f) turn their friend filter off with (no alias: data of the barrels,
+    // the mines and the bomb crate; its variable is impact_nodes.BoolValueNode::value, true by default)
+    internal const string FriendFilterKey = "0x5bc6cb10";
+    internal const int KindExplosion = 0, KindTerrain = 1;
+
+    // How long the look of an exact blast waits before its own hits: far past any carrier's life (1 to 3 s), so the
+    // template only shows itself. Kiln's own number.
+    internal static readonly TimeSpan LookOnlyWait = TimeSpan.FromSeconds(60);
+    // A Kiln zone exemption lasts this many steps: the blast's impact calls the game's terraforming in its first step.
+    internal const int ExemptSteps = 300;
+    internal static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(5);
+
+    // kiln-game-value: kept: the vanilla explosion templates' collider radii (REA 12-11 on server 27235125 / client
+    // 27234833, docs/re/abilities.md "Explosions"), used only to pick the closest carrier and to report HitRadius; the
+    // game hits with the template's own collider (an impacts-registry radius edit changes it). Reviewed by the
+    // explosions-api lane.
+    internal static readonly ExplosionCarrier[] Carriers =
+    [
+        new(ExplosionLook.Tnt, "Explosion_Player_Tool_TNT_T1", 2.5f, true, false),
+        new(ExplosionLook.Tnt, "Explosion_Player_Tool_TNT_T3", 3.0f, true, false),
+        new(ExplosionLook.Tnt, "Explosion_Player_Tool_TNT_T4", 3.5f, true, false),
+        new(ExplosionLook.Barrel, "Explosion_Prop_Explosive_Barrel_Explosion", 5.0f, true, true),
+        new(ExplosionLook.BombCrate, "Explosion_Player_SmallBombCrate_StartcaveOnly", 8.0f, true, true),
+        new(ExplosionLook.Fireball, "Explosion_Player_Spell_Fireball_1", 2.6f, false, false),
+        new(ExplosionLook.Fireball, "Explosion_Player_Spell_Fireball_2", 3.2f, false, false),
+        new(ExplosionLook.Fireball, "Explosion_Player_Spell_Fireball_3", 3.8f, false, false),
+        new(ExplosionLook.Fireball, "Explosion_Player_Spell_Fireball_4", 4.4f, false, false),
+        new(ExplosionLook.Fireball, "Explosion_Player_Spell_Fireball_5", 5.0f, false, false),
+        new(ExplosionLook.Fireball, "Explosion_Player_Spell_Fireball_6", 5.6f, false, false),
+        new(ExplosionLook.Fireball, "Explosion_Player_Spell_Fireball_7", 6.2f, false, false),
+        new(ExplosionLook.IceBolt, "Explosion_Player_Spell_IceBolt_1", 1.0f, false, false),
+        new(ExplosionLook.IceBolt, "Explosion_Player_Spell_IceBolt_2", 1.3f, false, false),
+        new(ExplosionLook.IceBolt, "Explosion_Player_Spell_IceBolt_3", 1.6f, false, false),
+        new(ExplosionLook.IceBolt, "Explosion_Player_Spell_IceBolt_4", 1.9f, false, false),
+        new(ExplosionLook.IceBolt, "Explosion_Player_Spell_IceBolt_5", 2.2f, false, false),
+        new(ExplosionLook.IceBolt, "Explosion_Player_Spell_IceBolt_6", 2.5f, false, false),
+        new(ExplosionLook.IceBolt, "Explosion_Player_Spell_IceBolt_7", 2.8f, false, false),
+        new(ExplosionLook.Meteor, "Explosion_Player_Spell_Meteor_Explosion", 3.0f, true, false),
+        new(ExplosionLook.Mine, "Explosion_Enemy_Scavenger_ProximityMine", 4.0f, true, true),
+    ];
+
+    private static readonly ExplosionBudget SharedBudget = new();
+    internal ExplosionBudget Budget { get; init; } = SharedBudget;
+
+    /// <summary>The look's carrier whose radius is closest to <paramref name="radius"/> (the smaller one on a tie); null for
+    /// <see cref="ExplosionLook.None"/>.</summary>
+    internal static ExplosionCarrier? Pick(ExplosionLook look, float radius)
+    {
+        ExplosionCarrier? best = null;
+        foreach (var c in Carriers)
+        {
+            if (c.Look != look) continue;
+            if (best is null || Math.Abs(c.Radius - radius) < Math.Abs(best.Radius - radius)) best = c;
+        }
+        return best;
+    }
+
+    /// <summary>The path a spec takes.</summary>
+    internal static ExplosionPath PathOf(ExplosionSpec s) =>
+        s.ExactRadius || s.HitsOwner || s.Look == ExplosionLook.None ? ExplosionPath.Exact : ExplosionPath.Carrier;
+
+    /// <summary>The configs of a carrier that does the hits (<see cref="ExplosionPath.Carrier"/>).</summary>
+    internal ImpactConfigs CarrierConfigs(ExplosionSpec s, ExplosionCarrier c)
+    {
+        var cfg = new ImpactConfigs { ["Damage1"] = s.Damage, ["NoiseRange"] = s.NoiseRange };
+        if (world.PushBackRaw(s.PushBack) is { } push) cfg["PushBackStrength"] = (int)push;
+        if (world.ReactionRaw(s.Reaction) is { } reaction) cfg["hitReactionType"] = (int)reaction;
+        if (c.Crater) cfg["SpawnTemplate_Pre"] = Guid.Empty;  // Kiln digs its own crater (Terrain), or none
+        // the friend filter: an impact with no owner has no faction, and the game's filter then lets nothing through
+        // (lab 12-11: an unowned TNT carrier hit nothing, an owned one both Vukahs), which is why the game's own
+        // unowned blasts (barrels, mines) turn it off; so do unowned NotFriends blasts here: no owner, no friends
+        if (s.Targets == ExplosionTargets.Everyone || s.Owner.IsNone) cfg[FriendFilterKey] = false;
+        else if (c.HitsFriends) cfg[FriendFilterKey] = true;
+        if (s.Debuff is { } buff)
+        {
+            cfg["DebuffType"] = buff;
+            if (s.DebuffDuration > TimeSpan.Zero) cfg["DebuffDuration"] = s.DebuffDuration;
+        }
+        return cfg;
+    }
+
+    /// <summary>The configs of a carrier that only shows itself (<see cref="ExplosionPath.Exact"/>): no damage, push or
+    /// noise, its crater off, and a wait past its life before its own hits.</summary>
+    internal ImpactConfigs LookConfigs(ExplosionCarrier c)
+    {
+        var cfg = new ImpactConfigs { ["Damage1"] = default(DamageSetup), ["NoiseRange"] = 0f, ["WaitTime"] = LookOnlyWait };
+        if (world.PushBackRaw(PushBack.None) is { } push) cfg["PushBackStrength"] = (int)push;
+        if (world.ReactionRaw(HitReaction.None) is { } reaction) cfg["hitReactionType"] = (int)reaction;
+        if (c.Crater) cfg["SpawnTemplate_Pre"] = Guid.Empty;
+        return cfg;
+    }
+
+    /// <summary>The configs of Kiln's exact program (the variables of programs/explosion_area.kimp, by name).</summary>
+    internal ImpactConfigs ProgramConfigs(ExplosionSpec s)
+    {
+        var cfg = new ImpactConfigs
+        {
+            ["Radius"] = s.Radius,
+            ["Damage1"] = s.Damage,
+            ["NoiseRange"] = s.NoiseRange,
+            ["HasOwner"] = !s.Owner.IsNone,
+            ["SkipFriends"] = s.Targets == ExplosionTargets.NotFriends,
+            ["HitsOwner"] = s.HitsOwner,
+            ["HasDebuff"] = s.Debuff is not null,
+        };
+        if (world.PushBackRaw(s.PushBack) is { } push) cfg["PushBackStrength"] = (int)push;
+        if (world.ReactionRaw(s.Reaction) is { } reaction) cfg["hitReactionType"] = (int)reaction;
+        if (s.Debuff is { } buff)
+        {
+            cfg["DebuffType"] = buff;
+            if (s.DebuffDuration > TimeSpan.Zero) cfg["DebuffDuration"] = s.DebuffDuration;
+        }
+        return cfg;
+    }
+
+    /// <summary>The configs of a terrain blast (Base_Terraform_Explosion's variables).</summary>
+    internal static ImpactConfigs TerrainConfigs(float radius, TerrainStrength strength, uint edit) => new()
+    {
+        ["RangeTerraforming"] = radius,
+        ["DamageTerraformingSetup"] = strength.ToBytes(),
+        ["TerraformingType"] = (int)edit,
+    };
+
+    /// <summary>Checks a spec's values; throws <see cref="ArgumentException"/> naming the first wrong one.</summary>
+    internal static void Validate(ExplosionSpec s)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        var limit = s.AllowLargeRadius ? Explosions.LargeRadiusLimit : Explosions.MaxRadius;
+        if (!float.IsFinite(s.Radius) || s.Radius < Explosions.MinRadius || s.Radius > limit)
+            throw new ArgumentException($"Radius {s.Radius} is outside {Explosions.MinRadius}..{limit} m" +
+                (s.AllowLargeRadius ? "" : $" (AllowLargeRadius lifts it to {Explosions.LargeRadiusLimit})"), nameof(s));
+        if (!float.IsFinite(s.NoiseRange) || s.NoiseRange < 0) throw new ArgumentException("NoiseRange must be 0 or more", nameof(s));
+        if (s.DebuffDuration < TimeSpan.Zero) throw new ArgumentException("DebuffDuration must not be negative", nameof(s));
+        if (!Enum.IsDefined(s.Look)) throw new ArgumentException($"Look {(int)s.Look} is not an ExplosionLook", nameof(s));
+        if (!Enum.IsDefined(s.Targets)) throw new ArgumentException($"Targets {(int)s.Targets} is not an ExplosionTargets", nameof(s));
+        if (!Enum.IsDefined(s.PushBack)) throw new ArgumentException($"PushBack {(int)s.PushBack} is not a PushBack", nameof(s));
+        if (s.Terrain is { } t) ValidateTerrain(t.Radius, t.Strength, s.AllowLargeRadius);
+    }
+
+    internal static void ValidateTerrain(float radius, TerrainStrength strength, bool large)
+    {
+        var limit = large ? Explosions.LargeRadiusLimit : Explosions.MaxRadius;
+        if (!float.IsFinite(radius) || radius < Explosions.MinTerrainRadius || radius > limit)
+            throw new ArgumentException($"terrain radius {radius} is outside {Explosions.MinTerrainRadius}..{limit} m" +
+                (large ? "" : $" (AllowLargeRadius lifts it to {Explosions.LargeRadiusLimit})"), nameof(radius));
+        if (!strength.IsValid) throw new ArgumentException("a terrain strength has no negative damage", nameof(strength));
+    }
+
+    // ------------------------------------------------------------------------------------------ admission ------------
+
+    /// <summary>Waits for a turn of <paramref name="owner"/>'s lane: false when its queue is full.</summary>
+    private async Task<bool> Admit(object owner, int kind, int limit)
+    {
+        if (!Budget.TryEnter(owner, kind, Explosions.QueueLimit, out var ticket)) return false;
+        while (!Budget.TryAdmit(owner, kind, ticket, world.Step, limit)) await world.NextTick();
+        return true;
+    }
+
+    // ------------------------------------------------------------------------------------------ explode --------------
+
+    internal async Task<ExplosionResult> Explode(object owner, WorldPosition at, ExplosionSpec s)
+    {
+        var path = PathOf(s);
+        var carrier = s.Look == ExplosionLook.None ? null : Pick(s.Look, s.Radius);
+        var display = s.Look.DisplayName();
+        ExplosionResult Fail(TerrainRefusal why, string reason) => new(false, path)
+        {
+            Refusal = why, Reason = reason, DisplayName = display, Carrier = carrier?.Name ?? "",
+        };
+        if (world.Unavailable() is { } off) return Fail(TerrainRefusal.Failed, off);
+        if (!await Admit(owner, KindExplosion, Explosions.ExplosionsPerTick))
+            return Fail(TerrainRefusal.Budget, $"{Explosions.QueueLimit} explosions of this mod are waiting already");
+        if (world.Unavailable() is { } gone) return Fail(TerrainRefusal.Failed, gone);
+        EntityId entity, look = EntityId.None;
+        float hitRadius;
+        if (path == ExplosionPath.Carrier)
+        {
+            if (world.Template(carrier!.Name) is not { } template)
+                return Fail(TerrainRefusal.Failed, $"the game has no template {carrier.Name}");
+            var (e, err) = world.RunImpact(template, at, s.Owner, CarrierConfigs(s, carrier));
+            if (err is not null) return Fail(TerrainRefusal.Failed, $"{carrier.Name} did not start: {err}");
+            entity = e;
+            hitRadius = carrier.Radius;
+        }
+        else
+        {
+            if (world.EnsureProgram() is { } why) return Fail(TerrainRefusal.Failed, why);
+            var (e, err) = world.RunProgram(Program, at, s.Owner, ProgramConfigs(s));
+            if (err is not null) return Fail(TerrainRefusal.Failed, $"Kiln's explosion program did not start: {err}");
+            entity = e;
+            hitRadius = s.Radius;
+            if (carrier is not null && world.Template(carrier.Name) is { } template)
+            {
+                var (l, lookErr) = world.RunImpact(template, at, s.Owner, LookConfigs(carrier));
+                if (lookErr is null) look = l;
+            }
+        }
+        TerrainDamageResult? terrain = null;
+        if (s.Terrain is { } blast)
+            terrain = await Damage(owner, at, blast.Radius, blast.Strength, new TerrainDamageOptions
+            {
+                Owner = s.Owner, RespectKilnZones = blast.RespectKilnZones, Keep = blast.Keep, AllowLargeRadius = s.AllowLargeRadius,
+            });
+        var reason = path == ExplosionPath.Carrier
+            ? $"{carrier!.Name} at {at}, hitting within {hitRadius} m"
+            : $"exact blast at {at}, hitting within {hitRadius} m" + (carrier is null ? "" : $", looking like {carrier.Name}");
+        if (terrain is not null) reason += $"; crater: {terrain.Reason}";
+        return new ExplosionResult(true, path)
+        {
+            Entity = entity, LookEntity = look, Carrier = carrier?.Name ?? "", DisplayName = display, HitRadius = hitRadius,
+            Terrain = terrain, Reason = reason,
+        };
+    }
+
+    // ------------------------------------------------------------------------------------------ terrain --------------
+
+    internal async Task<TerrainDamageResult> Damage(object owner, WorldPosition center, float radius, TerrainStrength strength,
+        TerrainDamageOptions o)
+    {
+        if (world.Unavailable() is { } off) return new(false, TerrainRefusal.Failed) { Reason = off };
+        if (!await Admit(owner, KindTerrain, Explosions.TerrainBlastsPerTick))
+            return new(false, TerrainRefusal.Budget) { Reason = $"{Explosions.QueueLimit} terrain blasts of this mod are waiting already" };
+        if (world.Unavailable() is { } gone) return new(false, TerrainRefusal.Failed) { Reason = gone };
+        var actor = o.Owner.IsPlayer ? o.Owner : Unowned;
+        if (o.RespectKilnZones && world.ZonesHere && world.ZoneDenies(actor, center, radius) is var zone and not 0)
+            return new(false, TerrainRefusal.KilnZone)
+            {
+                ZoneId = zone, Reason = $"Kiln zone {zone} denies terraforming within {radius} m of {center}",
+            };
+        if (await world.Load(center, radius, o.LoadTimeout) == false)
+            return new(false, TerrainRefusal.NotLoaded) { Reason = $"the ground around {center} did not load within {o.LoadTimeout.TotalSeconds:0.#} s" };
+        if (world.EditRaw(o.Edit) is not { } edit)
+            return new(false, TerrainRefusal.Failed) { Reason = $"this game build has no terraforming kind {o.Edit}" };
+        if (world.Template(TerraformTemplate) is not { } template)
+            return new(false, TerrainRefusal.Failed) { Reason = $"the game has no template {TerraformTemplate}" };
+        if (!world.ArmAnswers())
+        {
+            await world.NextTick();  // the answer of a blast started before native events are on would go unseen
+            if (world.Unavailable() is { } gone2) return new(false, TerrainRefusal.Failed) { Reason = gone2 };
+        }
+        var (impact, err) = world.RunImpact(template, center, o.Owner, TerrainConfigs(radius, strength, edit));
+        if (err is not null) return new(false, TerrainRefusal.Failed) { Reason = $"the terrain blast did not start: {err}" };
+        var notes = "";
+        if (!o.RespectKilnZones && world.ZonesHere && world.Exempt(impact, ExemptSteps) is { } exemptWhy)
+            notes += $" (Kiln's zones could not be told to let it through: {exemptWhy})";
+        if (o.Keep && world.Keep(center, radius) is { } keepWhy) notes += $" (not kept: {keepWhy})";
+        var answer = await world.Answer(impact, AnswerTimeout);
+        if (answer is not { } a)
+            return new(true, TerrainRefusal.None) { Impact = impact, Reason = $"started at {center}, {radius} m; the game's answer was not seen" + notes };
+        return a.Error switch
+        {
+            0 => new(true, TerrainRefusal.None) { Impact = impact, Confirmed = true, Reason = $"dug at {center}, {radius} m" + notes },
+            6 => new(false, TerrainRefusal.GamePermission)
+            {
+                Impact = impact, Confirmed = true, Reason = $"the game refused it: {o.Owner} may not terraform there (a base, or no permission)" + notes,
+            },
+            0x18 => new(false, TerrainRefusal.KilnZone)
+            {
+                Impact = impact, Confirmed = true, Reason = "a Kiln zone refused it inside the game's call" + notes,
+            },
+            _ => new(false, TerrainRefusal.Failed) { Impact = impact, Confirmed = true, Reason = $"the game's terraforming answered error {a.Error}" + notes },
+        };
+    }
+}

@@ -13,6 +13,7 @@
 #include "game_functions/world.g.h"
 #include "gate_fields.h"
 #include "internal.h"
+#include "terra_owner.h"
 #include "nlohmann/json.hpp"
 #include "services/kiln_ui.h"
 #include "../../core/src/gate_events.h"
@@ -234,7 +235,10 @@ KilnResult KILN_CALL t_unsubscribe(KilnHandle h) {
 // list's thread sweeps before it calls any subscriber (sweep_retired), so none of the owner's runs after this returns,
 // and its later subscribe answers KILN_ERR_REVOKED. The sweep itself (switching them off as unsubscribe does, and the
 // worker hooks' mask) runs on the list's thread: here when this is the tick thread, else from a task posted there.
-void subs_owner_retired(KilnOwner) { sweep_retired(); }
+void subs_owner_retired(KilnOwner owner) {
+    sweep_retired();
+    hooks_terraform_exempt_clear(owner);  // its terraform exemptions end with it (they also end by themselves)
+}
 void KILN_CALL subs_owner_retiring(KilnOwner owner, void*) {
     kiln::retire::mark(owner);
     kiln::retire::on_tick<&subs_owner_retired>(g_api, g_owner, owner);
@@ -378,8 +382,19 @@ KilnResult KILN_CALL t_request_build(KilnOwner owner) { return build_request(own
 static_assert(offsetof(KilnGameplayApi, request_build) == 8 + 15 * sizeof(void*) &&
                   offsetof(KilnGameplayApi, request_hooks) == offsetof(KilnGameplayApi, request_build) + sizeof(void*),
               "request_build remains the 16th member; request_hooks follows it");
-static_assert(sizeof(KilnGameplayApi) == offsetof(KilnGameplayApi, zone_denies_sphere) + sizeof(void*),
-              "zone_denies_sphere (since 0.2.0-dev.32.16) is appended last");
+static_assert(offsetof(KilnGameplayApi, terraform_exempt) == offsetof(KilnGameplayApi, zone_denies_sphere) + sizeof(void*) &&
+                  sizeof(KilnGameplayApi) == offsetof(KilnGameplayApi, terraform_exempt) + sizeof(void*),
+              "terraform_exempt (since 0.2.0-dev.32.37) is appended last, after zone_denies_sphere (0.2.0-dev.32.16)");
+
+// since 0.2.0-dev.32.37 (Kiln.Terrain's Damage and Kiln.Abilities' Explosions with RespectKilnZones false)
+KilnResult KILN_CALL t_terraform_exempt(KilnOwner owner, KilnEntity entity, uint32_t steps) {
+    if (!tick_ok()) return KILN_ERR_WRONG_THREAD;
+    const KilnResult rc = hooks_terraform_exempt(owner, entity, steps);
+    if (rc == KILN_OK && steps)
+        gate_noted(owner, "zone", {{"op", "exempt"}, {"entity", "e:" + std::to_string(entity)}, {"steps", steps}},
+                   nlohmann::json::object(), "Terrain.Damage / Explosions.Explode (RespectKilnZones false)");
+    return rc;
+}
 
 KilnResult KILN_CALL t_request_hooks(KilnOwner owner,uint32_t groups) {
     if(groups & ~KILN_GAMEPLAY_HOOK_ALL) return KILN_ERR_INVALID_ARGUMENT;
@@ -406,6 +421,7 @@ const KilnGameplayApi kTable = {
     &t_request_build,
     &t_request_hooks,
     &t_zone_denies_sphere,
+    &t_terraform_exempt,
 };
 
 KilnHandle g_pre = 0, g_post = 0, g_late_pre = 0, g_build_world = 0;
@@ -560,6 +576,21 @@ void resolve() {
     if (feat("gameplay.terraform")) {
         F.terraform = gf::gameplay::terraformImpact::is_resolved() && cst("gameplay/impact.arg_offset", &L.arg_offset) &&
                       cst("gameplay/impact.arg_base", &L.arg_base) && cst("gameplay/impact.arg_stride", &L.arg_stride);
+    }
+    // since 0.2.0-dev.32.37: whose terraforming call it is when its root argument is unconnected (explosions, enemies;
+    // terra_owner.h). Without it such calls pass Kiln's zones as before.
+    if (F.terraform && feat("gameplay.terraform_owner")) {
+        terra::Layout tl;
+        const bool got = cst("gameplay/impact.ctx_iter", &L.terra_ctx_iter) && cst("gameplay/impact.iter_hier", &L.terra_iter_hier) &&
+                         cst("gameplay/impact.hier_root", &L.terra_hier_root) && cst("gameplay/impact.hier_perm", &L.terra_hier_perm);
+        tl.ctx_iter = L.terra_ctx_iter, tl.iter_hier = L.terra_iter_hier, tl.hier_root = L.terra_hier_root,
+        tl.hier_perm = L.terra_hier_perm;
+        F.terraform_owner = got && terra::owner_layout_ok(tl);
+        if (!F.terraform_owner)
+            KG_W("terraforming owner layout unexpected (ctx_iter %lld, iter_hier %lld, root %lld, perm %lld): explosions and "
+                 "creatures' terrain damage pass Kiln's zones on this build",
+                 static_cast<long long>(L.terra_ctx_iter), static_cast<long long>(L.terra_iter_hier),
+                 static_cast<long long>(L.terra_hier_root), static_cast<long long>(L.terra_hier_perm));
     }
     if (feat("gameplay.spawn"))
         F.spawn = gf::gameplay::queueSpawn::is_resolved() && sym("gameplay/RandomSpawnerSpawnRet", &fn.spawner_ret);

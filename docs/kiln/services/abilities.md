@@ -411,6 +411,123 @@ local server simulation, so `Abilities.OwnerPlayerOf` returns `EntityId.None` an
   attribute code (AttrFind/AttrAdd, formulas re-run; Mana `0x4d7229a8`/`0x6aa2574e`, max `0x17536777`; Stamina
   `0x92410664`/`0x04b6aa8b`, max `0xf443c410`; SpecialAbility `0x9aec7fc4`/`0x046f1fb4`, max `0x9573465b`).
 
+## Explosions (since 0.2.0-dev.32.37)
+
+`Explosions.Explode(at, spec)` makes an explosion at any position: the game's own blast with your damage, owner, push,
+reaction, debuff and look, and a crater if you ask for one. Server side, tick thread. Vanilla clients see and hear it
+like the game's own, because it is made of the game's own templates and natives; Kiln never writes a voxel or a health
+value itself. Evidence: [docs/re/abilities.md](../../re/abilities.md) "Explosions".
+
+```csharp
+// a 3 m bomb of the player's, with a crater that obeys their base rights
+ExplosionResult r = await Explosions.Explode(pos, new ExplosionSpec
+{
+    Radius = 3f,
+    Owner = player,                                       // kill credit, friends spared, the crater's base rights
+    Damage = new DamageSetup { Explosion = 200, Fire = 50 },
+    Look = ExplosionLook.Tnt,
+    Terrain = new TerrainBlast(3f, TerrainStrength.TntT3),
+});
+if (!r.Exploded) Log.Warn($"no blast: {r.Refusal}, {r.Reason}");
+
+// exactly 6 m, hits everyone (the owner too), looks like a barrel, no crater
+await Explosions.Explode(pos, new ExplosionSpec
+{
+    Radius = 6f, ExactRadius = true, Targets = ExplosionTargets.Everyone, HitsOwner = true,
+    Owner = player, Look = ExplosionLook.Barrel, PushBack = PushBack.Big, Reaction = HitReaction.Heavy,
+});
+```
+
+**What the game does.** There is no explosion system: an explosion is a short-lived entity whose Impact program
+damages what touches its sphere. 98 of the game's 164 `Explosion_*` templates share program `80a2448f`: it waits
+`WaitTime`, spawns its `SpawnTemplate` child (a `Terraform_*` crater for TNT, barrels, meteors and mines, placed 1.2 m
+up), runs `applyDamage` (plus up to two debuffs) on every non-friend that collides with its sphere in one step, waits
+`PostWaitTime`, spawns `SpawnTemplate_Post` and deletes itself. A crater is a separate impact that calls the game's one
+terrain native, `terraforming(Remove, radius, damage per hardness)`, once.
+
+**Two ways** (`ExplosionResult.Path`):
+
+| Path | How | Hits within |
+|---|---|---|
+| `Carrier` (default) | `RunImpact` of the look's vanilla `Explosion_*` template whose size is closest to `Radius`, with Kiln's values written in before its first run | the template's own radius (`ExplosionResult.HitRadius`; `Explosions.CarrierFor(look, radius)` says it beforehand) |
+| `Exact` (`ExactRadius`, `HitsOwner`, or `Look = None`) | Kiln's program `explosion_area` (`6b696c6e-6578-706c-8000-000000000001`, `Explosions/programs/explosion_area.kimp`) on the generic impact entity: the game's range query (`forEachEntityWithFactionInRange`, every faction), then `applyDamage` and the debuff per target; the look plays alongside as the carrier with a `WaitTime` past its life, so it never reaches its own hits | exactly `Radius` |
+
+The carriers (only vanilla templates: colliders are shared resources, and a cloned template would crash a vanilla
+client):
+
+| `ExplosionLook` | Templates (radius m) | Its own crater (Kiln turns it off) |
+|---|---|---|
+| `Tnt` | `Explosion_Player_Tool_TNT_T1` (2.5), `_T3` (3), `_T4` (3.5) | yes |
+| `Barrel` | `Explosion_Prop_Explosive_Barrel_Explosion` (5) | yes |
+| `BombCrate` | `Explosion_Player_SmallBombCrate_StartcaveOnly` (8) | yes |
+| `Fireball` | `Explosion_Player_Spell_Fireball_1` .. `_7` (2.6, 3.2, 3.8, 4.4, 5, 5.6, 6.2) | no |
+| `IceBolt` | `Explosion_Player_Spell_IceBolt_1` .. `_7` (1 to 2.8 by 0.3; keeps its frost zone) | no |
+| `Meteor` | `Explosion_Player_Spell_Meteor_Explosion` (3, lands after 0.5 s) | yes |
+| `Mine` | `Explosion_Enemy_Scavenger_ProximityMine` (4) | yes |
+| `None` | none: an exact blast with nothing to see or hear | |
+
+`ExplosionLooks.DisplayName(look)` is the look's name for players ("TNT blast").
+
+**What Kiln writes into the carrier** (configs by the program's own variable names, `ImpactConfigs`):
+- `Damage1` = `spec.Damage`, **always**. An impact Kiln runs has no used item, and the game's TNT template has no damage
+  of its own, so `RunImpact` of a TNT explosion alone hits for 0. The default `ExplosionSpec.DefaultDamage` is 150
+  explosion and 40 fire (about a first-tier bomb); set `Damage = default` for a harmless blast. Explosion damage is
+  multiplied by the target's `DamageSusceptibility_Explosion` (1.0 for 424 of 435 enemies, up to 6).
+- **`DamageSetup`'s last four fields are whole numbers** (since 0.2.0-dev.32.37). The game's `keen::impact::DamageSetup`
+  holds nine float32 (cut to poison) and then `woodDamage`, `stoneDamage`, `metalDamage` and `explosionDamage` as
+  sint32. Kiln used to write all thirteen as floats, so `Explosion = 20` reached the game as 1,101,004,800 and killed
+  in one hit (found by this lab); now `Wood`, `Stone`, `Metal` and `Explosion` are rounded to whole numbers on the way in
+  (`RunImpact` configs, `ImpactStartingEvent.Set`, `DamageCall.Damage`) and read back as such
+  (`ImpactDamageEvent.Damage`, `ImpactInstance.GetDamage`).
+- `PushBackStrength` (`PushBack`, default `Small`), `hitReactionType` (`HitReaction`, default `Medium`), both by the
+  game's enum names through kiln.types; `NoiseRange` (default 35, as the game's bombs).
+- `DebuffType` / `DebuffDuration` when `Debuff` is set (a buff GUID; zero duration = the program's 12 s).
+- `SpawnTemplate_Pre` = no template when the carrier's own child is a crater: Kiln digs its own (`Terrain`), or none.
+- The friend filter (config `0x5bc6cb10`, the program's `impact_nodes.BoolValueNode::value`): off for
+  `ExplosionTargets.Everyone` and for every unowned blast, back on for an owner's `NotFriends` on the carriers whose data
+  turns it off (barrel, mine, crate). An impact without an owner has no faction, and the game's filter then lets
+  nothing through (lab: an unowned TNT carrier hit neither Vukah, the same blast owned by a player hit both); that is
+  why the game's own unowned blasts, barrels and mines, switch it off. So an unowned blast has no friends: it hits
+  everything in reach.
+- `Owner` becomes the impact's `ImpactHierarchy` root, parent and permission check (kill credit, faction, the game's
+  same-root filter: the game's explosions never hit their own caster, so `HitsOwner` makes the blast exact). The exact
+  program with an owner and `NotFriends` hits the owner's enemies (the game's `isEnemy`); without an owner, everyone.
+
+**No falloff, no line of sight, no physics push.** Everything in reach takes the full hit, through walls, as with the
+game's own bombs: the program deals one `Damage1` per target, and there is no raycast native (lab: two Vukahs 0.3 m and
+2.0 m from a 3 m TNT blast's centre took the same hit). Knockback is the hit's
+push-back; props and terrain get no impulse. Camera shake comes from the hit's weapon category and the caster's
+sequence, not the explosion.
+
+**The crater** (`spec.Terrain = new TerrainBlast(radius, strength)`) is a terrain blast at the centre, exactly
+[`Terrain.Damage`](terrain.md#terrain-damage-since-020-dev3237) with the explosion's owner: Kiln's protection zones over its sphere
+(`RespectKilnZones`, default true), `Build.Load` of the ground first, the game's `Base_Terraform_Explosion` impact with
+the radius, the strength (`TerrainStrength`: `Tnt`, `TntT3`, `TntT4`, `Barrel`, `Meteor`, `Mine`, `SoftOnly`, or your own
+five numbers) and the kind written in, and `Build.Keep` when `Keep`. `ExplosionResult.Terrain` is its result. A player
+owner's crater obeys that player's base rights (the game's own check); an unowned crater digs through bases, as a
+barrel's does, but no Kiln zone lets it in.
+
+**Limits.** `Radius` 0.5 to `Explosions.MaxRadius` (8 m; up to `LargeRadiusLimit`, 16, with `AllowLargeRadius`).
+Per mod and server step, `ExplosionsPerTick` (16) explosions and `TerrainBlastsPerTick` (8) craters start; the rest wait
+their turn in order, `QueueLimit` (256) each, then `TerrainRefusal.Budget`. A crater costs about r³ cells at 0.5 m
+(2.5 m: about 520 cells, 8 m: about 17,000). Each blast is one impact entity (never saved, gone after 1 to 3 s).
+
+**Lab** (`mods/tests/explosions-test`, `run.sh`: a lab bot as the anchor, server 27235125, 23 PASS): a 3 m `Tnt` blast
+used `Explosion_Player_Tool_TNT_T3` (the game's program `80a2448f` ran), hit two Vukahs 0.3 m and 2.0 m from its centre
+for 20 each (`Damage = { Explosion = 20 }`; owned by the bot, the hits were credited to it), and its crater dug;
+a 2.5 m carrier missed a Vukah 4 m away that an exact 5.5 m blast hit; `Terrain.Damage` dug with the game's answer seen;
+Kiln's zones refused unowned blasts (below and [gameplay.md](gameplay.md)).
+
+**The low-level way** (what Explode builds on; any mod API since 0.2.0-dev.27):
+```csharp
+EntityId boom = await Abilities.RunImpact("Explosion_Player_Tool_TNT_T1", pos, new ImpactOptions
+{
+    Root = player,                                                          // EntityId.None = unowned
+    Configs = new ImpactConfigs { ["Damage1"] = new DamageSetup { Fire = 40, Explosion = 150 }, ["NoiseRange"] = 35f },
+});
+```
+Without `Damage1` it hits for 0; it digs the template's own crater (TNT T1: 2.5 m, unowned without `Root`).
+
 ## Harvesting (since 0.2.0-dev.32.17)
 
 `Harvesting.Hit(entity, player)` gives one plant, bush, tree, rock or ore vein a harvesting hit credited to a player, so

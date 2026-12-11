@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: MIT
+// Explosions.Explode and Terrain.Damage (0.2.0-dev.32.37) on a fake game (IExplosionWorld): the carrier chosen for a look
+// and a radius, the configs written (Damage1 always: the no-item trap; the vanilla crater off; the friend filter; the
+// look-only wait), the exact program's variables, the per-mod per-step budget and its queue, the zone check over the
+// crater's sphere (the actor a player or unowned), and the game's answers mapped to refusals.
+using Kiln;
+using Xunit;
+
+namespace Kiln.AbilitiesTests;
+
+public sealed class ExplosionTests
+{
+    private sealed class FakeWorld : IExplosionWorld
+    {
+        public ulong StepNow = 100;
+        public string? Off;
+        public readonly List<TaskCompletionSource> Ticks = [];
+        public readonly Dictionary<string, Guid> Templates = new(StringComparer.Ordinal);
+        public readonly List<(Guid Template, WorldPosition At, EntityId Root, ImpactConfigs Configs)> Impacts = [];
+        public readonly List<(Guid Program, WorldPosition At, EntityId Root, ImpactConfigs Configs)> Programs = [];
+        public readonly List<(EntityId Actor, WorldPosition Center, double Radius)> ZoneAsks = [];
+        public readonly List<(EntityId Impact, int Steps)> Exempts = [];
+        public readonly List<(WorldPosition Center, double Radius)> Kept = [];
+        public readonly List<(WorldPosition Center, double Radius)> Loads = [];
+        public uint DenyingZone;
+        public bool ZonesOn = true;
+        public bool? Loaded = true;
+        public TerrainAnswer? Answer = new(0, 1);
+        public string? ProgramMissing;
+        public bool MapsEnums = true;
+        private uint _next = 5000;
+
+        public FakeWorld()
+        {
+            foreach (var c in ExplosionCore.Carriers) Templates[c.Name] = Guid.NewGuid();
+            Templates[ExplosionCore.TerraformTemplate] = Guid.NewGuid();
+        }
+
+        public string? Unavailable() => Off;
+        public ulong Step => StepNow;
+
+        public Task NextTick()
+        {
+            var t = new TaskCompletionSource(TaskCreationOptions.None);
+            Ticks.Add(t);
+            return t.Task;
+        }
+
+        /// <summary>The next server step: every waiter continues (synchronously, in order).</summary>
+        public void Advance()
+        {
+            StepNow++;
+            var ticks = Ticks.ToArray();
+            Ticks.Clear();
+            foreach (var t in ticks) t.SetResult();
+        }
+
+        public Guid? Template(string name) => Templates.TryGetValue(name, out var g) ? g : null;
+        public string? EnsureProgram() => ProgramMissing;
+
+        public (EntityId Entity, string? Error) RunImpact(Guid template, WorldPosition at, EntityId root, ImpactConfigs configs)
+        {
+            Impacts.Add((template, at, root, configs));
+            return (new EntityId(_next++), null);
+        }
+
+        public (EntityId Entity, string? Error) RunProgram(Guid program, WorldPosition at, EntityId root, ImpactConfigs configs)
+        {
+            Programs.Add((program, at, root, configs));
+            return (new EntityId(_next++), null);
+        }
+
+        // invented numbers: the engine must write what the world maps, never its own
+        public uint? PushBackRaw(PushBack value) => MapsEnums ? 40u + (uint)value : null;
+        public uint? ReactionRaw(HitReaction value) => MapsEnums ? 60u + (uint)value : null;
+        public uint? EditRaw(TerrainEdit value) => MapsEnums ? 80u + (uint)value : null;
+
+        public bool ZonesHere => ZonesOn;
+
+        public uint ZoneDenies(EntityId actor, WorldPosition center, double radius)
+        {
+            ZoneAsks.Add((actor, center, radius));
+            return DenyingZone;
+        }
+
+        public string? Exempt(EntityId impact, int steps)
+        {
+            Exempts.Add((impact, steps));
+            return null;
+        }
+
+        public Task<bool?> Load(WorldPosition center, double radius, TimeSpan timeout)
+        {
+            Loads.Add((center, radius));
+            return Task.FromResult(Loaded);
+        }
+
+        public string? Keep(WorldPosition center, double radius)
+        {
+            Kept.Add((center, radius));
+            return null;
+        }
+
+        public bool AnswersOn = true;
+        public bool ArmAnswers()
+        {
+            var was = AnswersOn;
+            AnswersOn = true;
+            return was;
+        }
+
+        Task<TerrainAnswer?> IExplosionWorld.Answer(EntityId impact, TimeSpan timeout) => Task.FromResult(Answer);
+    }
+
+    private static readonly WorldPosition At = new(100, 50, -20);
+    private readonly FakeWorld _w = new();
+    private ExplosionCore Core() => new(_w) { Budget = new ExplosionBudget() };
+
+    // ------------------------------------------------------------------------------------ carriers and paths --------
+
+    [Fact]
+    public void EveryLookButNoneHasACarrierAndAName()
+    {
+        foreach (var look in Enum.GetValues<ExplosionLook>())
+        {
+            Assert.False(string.IsNullOrWhiteSpace(look.DisplayName()));
+            if (look == ExplosionLook.None) Assert.Null(ExplosionCore.Pick(look, 3f));
+            else Assert.NotNull(ExplosionCore.Pick(look, 3f));
+        }
+        Assert.All(ExplosionCore.Carriers, c => Assert.StartsWith("Explosion_", c.Name));
+    }
+
+    [Theory]
+    [InlineData(ExplosionLook.Tnt, 0.5f, "Explosion_Player_Tool_TNT_T1", 2.5f)]
+    [InlineData(ExplosionLook.Tnt, 2.9f, "Explosion_Player_Tool_TNT_T3", 3.0f)]
+    [InlineData(ExplosionLook.Tnt, 8f, "Explosion_Player_Tool_TNT_T4", 3.5f)]
+    [InlineData(ExplosionLook.Fireball, 4.0f, "Explosion_Player_Spell_Fireball_3", 3.8f)]
+    [InlineData(ExplosionLook.Fireball, 6f, "Explosion_Player_Spell_Fireball_7", 6.2f)]
+    [InlineData(ExplosionLook.IceBolt, 2.0f, "Explosion_Player_Spell_IceBolt_4", 1.9f)]
+    [InlineData(ExplosionLook.Barrel, 1f, "Explosion_Prop_Explosive_Barrel_Explosion", 5f)]
+    [InlineData(ExplosionLook.BombCrate, 8f, "Explosion_Player_SmallBombCrate_StartcaveOnly", 8f)]
+    public void TheClosestCarrierOfTheLookIsPicked(ExplosionLook look, float radius, string template, float hit)
+    {
+        var c = ExplosionCore.Pick(look, radius)!;
+        Assert.Equal(template, c.Name);
+        Assert.Equal(hit, c.Radius);
+        Assert.Equal((template, hit), Explosions.CarrierFor(look, radius));
+    }
+
+    [Fact]
+    public void ExactRadiusHittingTheOwnerOrNoLookMakeAnExactBlast()
+    {
+        Assert.Equal(ExplosionPath.Carrier, ExplosionCore.PathOf(new ExplosionSpec()));
+        Assert.Equal(ExplosionPath.Exact, ExplosionCore.PathOf(new ExplosionSpec { ExactRadius = true }));
+        Assert.Equal(ExplosionPath.Exact, ExplosionCore.PathOf(new ExplosionSpec { HitsOwner = true }));
+        Assert.Equal(ExplosionPath.Exact, ExplosionCore.PathOf(new ExplosionSpec { Look = ExplosionLook.None }));
+    }
+
+    // ------------------------------------------------------------------------------------ configs -------------------
+
+    [Fact]
+    public void ACarrierAlwaysGetsDamageAndLosesItsOwnCrater()
+    {
+        var core = Core();
+        var tnt = ExplosionCore.Pick(ExplosionLook.Tnt, 2.5f)!;
+        var cfg = core.CarrierConfigs(new ExplosionSpec(), tnt);
+        // the no-item trap: the game's TNT template has no damage of its own, so Kiln always writes one
+        Assert.Equal(ExplosionSpec.DefaultDamage, Assert.IsType<DamageSetup>(cfg["Damage1"]));
+        Assert.True(ExplosionSpec.DefaultDamage.Total > 0);
+        Assert.Equal(Guid.Empty, cfg["SpawnTemplate_Pre"]);
+        Assert.Equal(35f, cfg["NoiseRange"]);
+        Assert.Equal(40 + (int)PushBack.Small, cfg["PushBackStrength"]);
+        Assert.Equal(60 + (int)HitReaction.Medium, cfg["hitReactionType"]);
+        // no owner, no faction: the game's friend filter would let nothing through (lab 12-11), so it is off
+        Assert.Equal(false, cfg[ExplosionCore.FriendFilterKey]);
+        // with an owner, TNT spares the owner's friends by itself
+        Assert.False(core.CarrierConfigs(new ExplosionSpec { Owner = new EntityId(3) }, tnt).ContainsKey(ExplosionCore.FriendFilterKey));
+        Assert.False(cfg.ContainsKey("DebuffType"));
+        // a harmless blast is said explicitly
+        var none = core.CarrierConfigs(new ExplosionSpec { Damage = default }, tnt);
+        Assert.Equal(default(DamageSetup), none["Damage1"]);
+        // a Fireball has no crater child to switch off
+        Assert.False(core.CarrierConfigs(new ExplosionSpec(), ExplosionCore.Pick(ExplosionLook.Fireball, 3f)!).ContainsKey("SpawnTemplate_Pre"));
+    }
+
+    [Fact]
+    public void TheFriendFilterFollowsTargets()
+    {
+        var core = Core();
+        var tnt = ExplosionCore.Pick(ExplosionLook.Tnt, 2.5f)!;
+        var barrel = ExplosionCore.Pick(ExplosionLook.Barrel, 5f)!;
+        var owner = new EntityId(3);
+        Assert.Equal(false, core.CarrierConfigs(new ExplosionSpec { Owner = owner, Targets = ExplosionTargets.Everyone }, tnt)[ExplosionCore.FriendFilterKey]);
+        // a barrel's own data hits friends: an owner's NotFriends turns the filter back on
+        Assert.Equal(true, core.CarrierConfigs(new ExplosionSpec { Owner = owner }, barrel)[ExplosionCore.FriendFilterKey]);
+        Assert.Equal(false, core.CarrierConfigs(new ExplosionSpec { Owner = owner, Targets = ExplosionTargets.Everyone }, barrel)[ExplosionCore.FriendFilterKey]);
+        Assert.Equal(false, core.CarrierConfigs(new ExplosionSpec(), barrel)[ExplosionCore.FriendFilterKey]);  // unowned: no friends
+    }
+
+    [Fact]
+    public void DebuffAndUnmappedEnums()
+    {
+        var buff = Guid.NewGuid();
+        var tnt = ExplosionCore.Pick(ExplosionLook.Tnt, 2.5f)!;
+        var cfg = Core().CarrierConfigs(new ExplosionSpec { Debuff = buff, DebuffDuration = TimeSpan.FromSeconds(4) }, tnt);
+        Assert.Equal(buff, cfg["DebuffType"]);
+        Assert.Equal(TimeSpan.FromSeconds(4), cfg["DebuffDuration"]);
+        Assert.False(Core().CarrierConfigs(new ExplosionSpec { Debuff = buff }, tnt).ContainsKey("DebuffDuration"));
+        _w.MapsEnums = false;  // a build whose kiln.types cannot name them: the template's own values stay
+        var kept = Core().CarrierConfigs(new ExplosionSpec(), tnt);
+        Assert.False(kept.ContainsKey("PushBackStrength"));
+        Assert.False(kept.ContainsKey("hitReactionType"));
+    }
+
+    [Fact]
+    public void ALookOnlyCarrierNeverReachesItsHits()
+    {
+        var cfg = Core().LookConfigs(ExplosionCore.Pick(ExplosionLook.Barrel, 5f)!);
+        Assert.Equal(ExplosionCore.LookOnlyWait, cfg["WaitTime"]);
+        Assert.True(ExplosionCore.LookOnlyWait > TimeSpan.FromSeconds(3));  // past every carrier's life
+        Assert.Equal(default(DamageSetup), cfg["Damage1"]);
+        Assert.Equal(0f, cfg["NoiseRange"]);
+        Assert.Equal(40 + (int)PushBack.None, cfg["PushBackStrength"]);
+        Assert.Equal(Guid.Empty, cfg["SpawnTemplate_Pre"]);
+    }
+
+    [Fact]
+    public void TheExactProgramGetsEveryValueByName()
+    {
+        var owner = new EntityId(3);
+        var cfg = Core().ProgramConfigs(new ExplosionSpec { Radius = 4.25f, Owner = owner, Targets = ExplosionTargets.Everyone, HitsOwner = true });
+        Assert.Equal(4.25f, cfg["Radius"]);
+        Assert.Equal(true, cfg["HasOwner"]);
+        Assert.Equal(false, cfg["SkipFriends"]);
+        Assert.Equal(true, cfg["HitsOwner"]);
+        Assert.Equal(false, cfg["HasDebuff"]);
+        Assert.Equal(ExplosionSpec.DefaultDamage, cfg["Damage1"]);
+        var unowned = Core().ProgramConfigs(new ExplosionSpec());
+        Assert.Equal(false, unowned["HasOwner"]);
+        Assert.Equal(true, unowned["SkipFriends"]);
+    }
+
+    [Fact]
+    public void TheTerrainBlastWritesRadiusStrengthAndKind()
+    {
+        var cfg = ExplosionCore.TerrainConfigs(3.5f, TerrainStrength.Barrel, 81);
+        Assert.Equal(3.5f, cfg["RangeTerraforming"]);
+        Assert.Equal(81, cfg["TerraformingType"]);
+        var bytes = Assert.IsType<byte[]>(cfg["DamageTerraformingSetup"]);
+        Assert.Equal(20, bytes.Length);
+        Assert.Equal(6000, BitConverter.ToInt32(bytes, 0));
+        Assert.Equal(5500, BitConverter.ToInt32(bytes, 4));
+        Assert.Equal(5000, BitConverter.ToInt32(bytes, 8));
+        Assert.Equal(4500, BitConverter.ToInt32(bytes, 12));
+        Assert.Equal(100, BitConverter.ToInt32(bytes, 16));
+        Assert.Equal(new TerrainStrength(1500, 1250, 1000, 750, 13), TerrainStrength.Tnt.Scaled(0.5));
+        Assert.False(new TerrainStrength(1, 1, 1, 1, -1).IsValid);
+    }
+
+    [Fact]
+    public void DamageSetupWritesTheGamesWholeNumbers()
+    {
+        // keen::impact::DamageSetup: nine float32, then wood, stone, metal and explosion as sint32 (lab 12-11: written as
+        // floats, an Explosion of 20 reached the game as 1101004800 and killed every Vukah in one hit)
+        var d = new DamageSetup { Fire = 40.5f, Wood = 7, Stone = 8.4f, Metal = -2, Explosion = 20 };
+        var b = d.ToBytes();
+        Assert.Equal(52, b.Length);
+        Assert.Equal(40.5f, BitConverter.ToSingle(b, 12));
+        Assert.Equal(7, BitConverter.ToInt32(b, 36));
+        Assert.Equal(8, BitConverter.ToInt32(b, 40));
+        Assert.Equal(-2, BitConverter.ToInt32(b, 44));
+        Assert.Equal(20, BitConverter.ToInt32(b, 48));
+        Assert.Equal(d with { Stone = 8 }, DamageSetup.From(b));
+        Assert.Equal(150, BitConverter.ToInt32(ExplosionSpec.DefaultDamage.ToBytes(), 48));
+    }
+
+    // ------------------------------------------------------------------------------------ validation ----------------
+
+    [Fact]
+    public void TheRadiusIsHeldToItsLimits()
+    {
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Radius = 8.5f }));
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Radius = 0.2f }));
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Radius = float.NaN }));
+        ExplosionCore.Validate(new ExplosionSpec { Radius = 12f, AllowLargeRadius = true });
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Radius = 16.5f, AllowLargeRadius = true }));
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Terrain = new TerrainBlast(9f, TerrainStrength.Tnt) }));
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Terrain = new TerrainBlast(2f, new TerrainStrength(-1, 0, 0, 0, 0)) }));
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { NoiseRange = -1 }));
+        Assert.Throws<ArgumentException>(() => ExplosionCore.Validate(new ExplosionSpec { Look = (ExplosionLook)99 }));
+        Assert.Throws<ArgumentNullException>(() => ExplosionCore.Validate(null!));
+    }
+
+    [Fact]
+    public async Task ExplodeThroughTheFacadeValidatesFirst()
+    {
+        Explosions.WorldOverride = _w;
+        try
+        {
+            // thrown at the call, before any task: a wrong value is the caller's mistake, not a refusal
+            Assert.Throws<ArgumentException>(() => { _ = Explosions.Explode(At, new ExplosionSpec { Radius = 20f }); });
+            Assert.Throws<ArgumentException>(() => { _ = Explosions.Explode(new WorldPosition(double.NaN, 0, 0), new ExplosionSpec()); });
+            Assert.Throws<ArgumentException>(() => { _ = Explosions.Damage(At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions { Edit = (TerrainEdit)42 }); });
+            var r = await Explosions.Explode(At, new ExplosionSpec());
+            Assert.True(r.Exploded);
+        }
+        finally
+        {
+            Explosions.WorldOverride = null;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------ explode -------------------
+
+    [Fact]
+    public async Task ACarrierBlastRunsTheVanillaTemplateBoundToTheOwner()
+    {
+        var owner = new EntityId(2);
+        var r = await Core().Explode("mod", At, new ExplosionSpec { Radius = 3f, Owner = owner });
+        Assert.True(r.Exploded);
+        Assert.Equal(ExplosionPath.Carrier, r.Path);
+        Assert.Equal("Explosion_Player_Tool_TNT_T3", r.Carrier);
+        Assert.Equal(3f, r.HitRadius);
+        Assert.Equal("TNT blast", r.DisplayName);
+        Assert.Null(r.Terrain);
+        var call = Assert.Single(_w.Impacts);
+        Assert.Equal(_w.Templates["Explosion_Player_Tool_TNT_T3"], call.Template);
+        Assert.Equal(owner, call.Root);
+        Assert.Equal(At, call.At);
+        Assert.Equal(r.Entity, new EntityId(5000));
+        Assert.Empty(_w.Programs);
+    }
+
+    [Fact]
+    public async Task AnExactBlastRunsKilnsProgramAndTheLookAsAShow()
+    {
+        var r = await Core().Explode("mod", At, new ExplosionSpec { Radius = 4f, Look = ExplosionLook.Barrel, ExactRadius = true });
+        Assert.Equal(ExplosionPath.Exact, r.Path);
+        Assert.Equal(4f, r.HitRadius);
+        var p = Assert.Single(_w.Programs);
+        Assert.Equal(ExplosionCore.Program, p.Program);
+        Assert.Equal(4f, p.Configs["Radius"]);
+        var look = Assert.Single(_w.Impacts);
+        Assert.Equal(ExplosionCore.LookOnlyWait, look.Configs["WaitTime"]);
+        Assert.NotEqual(EntityId.None, r.LookEntity);
+        // no look: only the program
+        _w.Impacts.Clear();
+        var bare = await Core().Explode("mod", At, new ExplosionSpec { Look = ExplosionLook.None });
+        Assert.Equal(ExplosionPath.Exact, bare.Path);
+        Assert.Empty(_w.Impacts);
+        Assert.Equal("", bare.Carrier);
+    }
+
+    [Fact]
+    public async Task ARefusedOrMissingPieceIsAResultNotAnException()
+    {
+        _w.Off = "kiln.abilities is not loaded";
+        var off = await Core().Explode("mod", At, new ExplosionSpec());
+        Assert.False(off.Exploded);
+        Assert.Equal(TerrainRefusal.Failed, off.Refusal);
+        Assert.Contains("kiln.abilities", off.Reason);
+        _w.Off = null;
+        _w.ProgramMissing = "the game's ImpactRegistry is not loaded yet";
+        var exact = await Core().Explode("mod", At, new ExplosionSpec { ExactRadius = true });
+        Assert.False(exact.Exploded);
+        Assert.Contains("ImpactRegistry", exact.Reason);
+        _w.Templates.Remove("Explosion_Player_Tool_TNT_T1");
+        var missing = await Core().Explode("mod", At, new ExplosionSpec());
+        Assert.False(missing.Exploded);
+        Assert.Contains("Explosion_Player_Tool_TNT_T1", missing.Reason);
+    }
+
+    [Fact]
+    public async Task AnExplosionWithACraterDigsAtItsCentreForItsOwner()
+    {
+        var owner = new EntityId(4);
+        var r = await Core().Explode("mod", At, new ExplosionSpec
+        {
+            Owner = owner, Terrain = new TerrainBlast(3f, TerrainStrength.TntT3) { Keep = true },
+        });
+        Assert.True(r.Exploded);
+        Assert.NotNull(r.Terrain);
+        Assert.True(r.Terrain!.Ran);
+        Assert.True(r.Terrain.Confirmed);
+        Assert.Equal(2, _w.Impacts.Count);
+        var crater = _w.Impacts[1];
+        Assert.Equal(_w.Templates[ExplosionCore.TerraformTemplate], crater.Template);
+        Assert.Equal(owner, crater.Root);  // the game checks the owner's base rights through the impact's hierarchy
+        Assert.Equal(3f, crater.Configs["RangeTerraforming"]);
+        Assert.Equal((owner, At, 3.0), Assert.Single(_w.ZoneAsks));
+        Assert.Equal((At, 3.0), Assert.Single(_w.Kept));
+        Assert.Equal((At, 3.0), Assert.Single(_w.Loads));
+    }
+
+    // ------------------------------------------------------------------------------------ budget --------------------
+
+    [Fact]
+    public void TheBudgetAdmitsInOrderAndPerStep()
+    {
+        var b = new ExplosionBudget();
+        var tickets = new List<long>();
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.True(b.TryEnter("a", 0, 4, out var t));
+            tickets.Add(t);
+        }
+        Assert.False(b.TryEnter("a", 0, 4, out _));          // the queue is full
+        Assert.True(b.TryEnter("b", 0, 4, out var other));   // another mod's lane is its own
+        Assert.False(b.TryAdmit("a", 0, tickets[1], 1, 2));  // not its turn
+        Assert.True(b.TryAdmit("a", 0, tickets[0], 1, 2));
+        Assert.True(b.TryAdmit("a", 0, tickets[1], 1, 2));
+        Assert.False(b.TryAdmit("a", 0, tickets[2], 1, 2));  // this step's two are used
+        Assert.True(b.TryAdmit("a", 0, tickets[2], 2, 2));   // the next step
+        Assert.True(b.TryAdmit("b", 0, other, 2, 2));
+        Assert.Equal(1, b.Waiting("a", 0));
+        b.Forget("a");
+        Assert.Equal(0, b.Waiting("a", 0));
+    }
+
+    [Fact]
+    public async Task OverTheStepsBudgetExplosionsWaitTheirTurn()
+    {
+        var core = Core();
+        var tasks = new List<Task<ExplosionResult>>();
+        for (var i = 0; i < Explosions.ExplosionsPerTick + 4; i++) tasks.Add(core.Explode("mod", At, new ExplosionSpec { Look = ExplosionLook.Fireball }));
+        Assert.Equal(Explosions.ExplosionsPerTick, _w.Impacts.Count);  // this step
+        Assert.Equal(Explosions.ExplosionsPerTick, tasks.Count(t => t.IsCompleted));
+        // another mod is not held up by this one's queue
+        Assert.True((await core.Explode("other", At, new ExplosionSpec { Look = ExplosionLook.Fireball })).Exploded);
+        _w.Advance();
+        Assert.Equal(Explosions.ExplosionsPerTick + 5, _w.Impacts.Count);
+        Assert.All(await Task.WhenAll(tasks), r => Assert.True(r.Exploded));
+    }
+
+    [Fact]
+    public async Task AFullQueueIsRefusedAsBudget()
+    {
+        var core = Core();
+        var tasks = new List<Task<ExplosionResult>>();
+        for (var i = 0; i < Explosions.ExplosionsPerTick + Explosions.QueueLimit + 1; i++)
+            tasks.Add(core.Explode("mod", At, new ExplosionSpec { Look = ExplosionLook.Fireball }));
+        var refused = tasks.Where(t => t.IsCompleted && !t.Result.Exploded).ToArray();
+        Assert.Single(refused);
+        Assert.Equal(TerrainRefusal.Budget, refused[0].Result.Refusal);
+    }
+
+    // ------------------------------------------------------------------------------------ terrain -------------------
+
+    [Fact]
+    public async Task TheZonesAreAskedOverTheWholeSphereForAPlayerOrAnUnownedActor()
+    {
+        var player = new EntityId(9);
+        await Core().Damage("mod", At, 2.5f, TerrainStrength.Tnt, new TerrainDamageOptions { Owner = player });
+        await Core().Damage("mod", At, 2.5f, TerrainStrength.Tnt, new TerrainDamageOptions());
+        await Core().Damage("mod", At, 2.5f, TerrainStrength.Tnt, new TerrainDamageOptions { Owner = new EntityId(70000) });  // a creature
+        Assert.Equal([(player, At, 2.5), (ExplosionCore.Unowned, At, 2.5), (ExplosionCore.Unowned, At, 2.5)], _w.ZoneAsks);
+        Assert.Equal(Gameplay.Unowned, ExplosionCore.Unowned);
+    }
+
+    [Fact]
+    public async Task AZoneRefusesBeforeAnythingSpawns()
+    {
+        _w.DenyingZone = 12;
+        var r = await Core().Damage("mod", At, 3f, TerrainStrength.Tnt, new TerrainDamageOptions());
+        Assert.False(r.Ran);
+        Assert.Equal(TerrainRefusal.KilnZone, r.Refusal);
+        Assert.Equal(12u, r.ZoneId);
+        Assert.Empty(_w.Impacts);
+        Assert.Empty(_w.Loads);
+        // RespectKilnZones off: not asked, and the impact is let through kiln.gameplay's own check
+        var through = await Core().Damage("mod", At, 3f, TerrainStrength.Tnt, new TerrainDamageOptions { RespectKilnZones = false });
+        Assert.True(through.Ran);
+        Assert.Single(_w.ZoneAsks);
+        Assert.Equal((through.Impact, ExplosionCore.ExemptSteps), Assert.Single(_w.Exempts));
+        // no kiln.gameplay: no zones to ask
+        _w.ZonesOn = false;
+        Assert.True((await Core().Damage("mod", At, 3f, TerrainStrength.Tnt, new TerrainDamageOptions())).Ran);
+        Assert.Single(_w.ZoneAsks);
+    }
+
+    [Theory]
+    [InlineData((byte)0, true, TerrainRefusal.None)]
+    [InlineData((byte)6, false, TerrainRefusal.GamePermission)]
+    [InlineData((byte)0x18, false, TerrainRefusal.KilnZone)]
+    [InlineData((byte)3, false, TerrainRefusal.Failed)]
+    public async Task TheGamesAnswerDecides(byte error, bool ran, TerrainRefusal refusal)
+    {
+        _w.Answer = new TerrainAnswer(error, 0);
+        var r = await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions { Owner = new EntityId(1) });
+        Assert.Equal(ran, r.Ran);
+        Assert.Equal(refusal, r.Refusal);
+        Assert.True(r.Confirmed);
+        Assert.False(string.IsNullOrEmpty(r.Reason));
+    }
+
+    [Fact]
+    public async Task UnloadedGroundUnseenAnswersAndKeep()
+    {
+        _w.Loaded = false;
+        var r = await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions());
+        Assert.Equal(TerrainRefusal.NotLoaded, r.Refusal);
+        Assert.Empty(_w.Impacts);
+        _w.Loaded = null;  // no kiln.build: nothing to wait for
+        _w.Answer = null;  // the answer was not seen in time
+        var unseen = await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions { Keep = true, Edit = TerrainEdit.Flatten });
+        Assert.True(unseen.Ran);
+        Assert.False(unseen.Confirmed);
+        Assert.Equal(80 + (int)TerrainEdit.Flatten, _w.Impacts[^1].Configs["TerraformingType"]);
+        Assert.Single(_w.Kept);
+    }
+
+    [Fact]
+    public async Task ABlastWaitsAStepWhenTheGamesAnswersAreNotOnYet()
+    {
+        // kiln.abilities records native calls only in steps whose interest asked for them before the step
+        _w.AnswersOn = false;
+        var task = Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions());
+        Assert.False(task.IsCompleted);
+        Assert.Empty(_w.Impacts);
+        _w.Advance();
+        Assert.True((await task).Ran);
+        Assert.Single(_w.Impacts);
+        // on from then: the next blast starts at once
+        Assert.True((await Core().Damage("mod", At, 2f, TerrainStrength.Tnt, new TerrainDamageOptions())).Ran);
+        Assert.Equal(2, _w.Impacts.Count);
+    }
+
+    [Fact]
+    public async Task TerrainBlastsHaveTheirOwnBudget()
+    {
+        _w.Answer = null;
+        var core = Core();
+        var tasks = new List<Task<TerrainDamageResult>>();
+        for (var i = 0; i < Explosions.TerrainBlastsPerTick + 2; i++) tasks.Add(core.Damage("mod", At, 1f, TerrainStrength.Tnt, new TerrainDamageOptions()));
+        Assert.Equal(Explosions.TerrainBlastsPerTick, _w.Impacts.Count);
+        _w.Advance();
+        Assert.Equal(Explosions.TerrainBlastsPerTick + 2, _w.Impacts.Count);
+        Assert.All(await Task.WhenAll(tasks), r => Assert.True(r.Ran));
+    }
+}

@@ -28,6 +28,13 @@ world, `Apply` reads the cells first (`Adopted`, `NeedsAdoption` with `TerrainAp
 `InstalledWithoutProof`). All mods share 4,096 written and 32,768 read cells a step. Removing a mod leaves its ground.
 `Build.WriteIfUnchanged` writes only if the cells are still what you read. Page `docs/kiln/services/terrain.md`; sample
 `OreVein`.
+dev.32.37+: `await Terrain.Damage(center, radius, TerrainStrength.Barrel, new TerrainDamageOptions { Owner, Edit,
+RespectKilnZones, Keep })` → `TerrainDamageResult` (`Ran`, `Refusal`: None, KilnZone, GamePermission, NotLoaded, Budget,
+Failed; `ZoneId`, `Confirmed`): one blast of the game's own terraforming (hardness, drops, replication as a bomb's). A
+player `Owner` obeys that player's base rights; unowned digs through bases but no Kiln zone lets it in. Craters outside
+bases regrow at restart unless `Keep`. Kiln's zones (`Gameplay.Protect`, `RuleZones` `NoTerraforming`) now also stop
+explosions and creatures' terrain damage, over the whole sphere (`Gameplay.Unowned`, `Gameplay.IsDeniedInSphere(actor,
+center, radius, action, out zone)`). Page `docs/kiln/services/terrain.md` "Terrain damage".
 
 ## Creature control (Kiln.CreatureControl, dev.28+)
 `CreatureControl.Acquire(body, role, CreatureControl.NewRequestId())` takes a lease: the game's AI is off while it

@@ -280,6 +280,47 @@ public static unsafe partial class Gameplay
         return denied;
     }
 
+    /// <summary>The actor of something no player did: an explosion without an owner, a creature's terrain damage, a
+    /// barrel, a meteor. No zone allows it, so every zone that denies the action refuses it. Pass it to
+    /// <see cref="IsDenied(EntityId, WorldPosition, GameplayActions, out uint)"/> or <see cref="IsDeniedInSphere"/>
+    /// (<see cref="EntityId.None"/> and other entities that are no player are never refused). Since 0.2.0-dev.32.37,
+    /// when kiln.gameplay's own terraforming check began to refuse such terraforming too.</summary>
+    public static readonly EntityId Unowned = new(uint.MaxValue);
+
+    /// <summary>Would <paramref name="action"/> by <paramref name="actor"/> be denied anywhere in the sphere of
+    /// <paramref name="radius"/> metres around <paramref name="center"/>? The first zone that denies it there (touching
+    /// counts) is <paramref name="zoneId"/>; a radius that is not a positive number cannot be checked: true, zone 0.
+    /// "Smallest wins" zones lift a deny only when the whole sphere lies inside the smaller zone. The actor is a player
+    /// or <see cref="Unowned"/>. Kiln's own terraforming check (an explosion's crater, Terrain.Damage) asks exactly this.
+    /// Tick thread. Since 0.2.0-dev.32.37.</summary>
+    [TickThreadOnly]
+    [RequiresCapability("kiln.gameplay")]
+    public static bool IsDeniedInSphere(EntityId actor, WorldPosition center, double radius, GameplayActions action, out uint zoneId)
+    {
+        var t = Require();
+        var sphere = GameplayNative.ZoneDeniesSphere(t);
+        if (sphere == null) throw ServiceCaps.Unavailable(Caps.Service, "this kiln.gameplay predates the sphere zone check (0.2.0-dev.32.16)");
+        uint z = 0;
+        var denied = sphere(actor.Value, GameplayNative.Vec3.From(center), radius, (uint)action, &z) != 0;
+        zoneId = z;
+        return denied;
+    }
+
+    /// <summary>Kiln's zones let impact entity <paramref name="impact"/> terraform for <paramref name="steps"/> steps (0
+    /// ends it): Terrain.Damage and Explosions with RespectKilnZones false. Null, else why not. Tick thread.</summary>
+    internal static string? ExemptTerraform(EntityId impact, int steps)
+    {
+        var t = Require();
+        var exempt = GameplayNative.TerraformExempt(t);
+        if (exempt == null) return "this kiln.gameplay predates terraform exemptions (0.2.0-dev.32.37)";
+        var rc = exempt(Services.CallerOwner, impact.Value, (uint)Math.Max(0, steps));
+        return rc == Ok ? null : rc switch
+        {
+            3 => "this game build's terraforming owner is not resolved (unowned blasts pass Kiln's zones anyway)",
+            _ => $"kiln error {rc}",
+        };
+    }
+
     internal static string ZoneName(uint id)
     {
         lock (Gate) return ZonesById.TryGetValue(id, out var h) ? h.Zone.Name : "";

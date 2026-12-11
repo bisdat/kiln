@@ -486,6 +486,9 @@ enum: None, NotMapped, NotApplicable
 - `Value { get; init; } -> double?` — The number; null when `Gap` says why not.
 - `Why { get; init; } -> string?` — The reason in words; null when there is a number.
 
+## PushBack `upcoming` — How hard a hit pushes what it hits back.
+enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
+
 ## RawAttribute `0.2.4` — On a `uint` parameter of an `ImpactNativeAttribute` method: the program may pass a raw integer (a literal) as well as a variable.
 
 ## SequenceEndedEvent — An actor's sequence ended (replaced by none or by another sequence).
@@ -554,3 +557,51 @@ enum: Neutral
 - `SpellTargetProfile(SpellTargetKind Kind)`
 - `Kind { get; init; } -> SpellTargetKind` — The kind of target.
 - `static Neutral { get; } -> SpellTargetProfile` — One eligible, dry, neutral target (no armour, no susceptibility).
+
+## TerrainBlast `upcoming` — A crater for `ExplosionSpec.Terrain`: a terrain blast at the explosion's centre.
+- `TerrainBlast(float Radius, TerrainStrength Strength)`
+- `Keep { get; init; } -> bool` — As `TerrainDamageOptions.Keep`.
+- `Radius { get; init; } -> float` — The crater's radius in metres (0.25 to `Explosions.MaxRadius`).
+- `RespectKilnZones { get; init; } -> bool` — As `TerrainDamageOptions.RespectKilnZones`.
+- `Strength { get; init; } -> TerrainStrength` — How hard it hits each hardness of material (`TerrainStrength.Tnt` ...).
+
+## TerrainDamageOptions `upcoming` — Options of `Terrain.Damage` (Kiln.Terrain).
+- `AllowLargeRadius { get; init; } -> bool` — Lets the radius go past `Explosions.MaxRadius` up to `Explosions.LargeRadiusLimit`.
+- `Edit { get; init; } -> TerrainEdit` — What the blast does.
+- `Keep { get; init; } -> bool` — Keep the crater over restarts (`Build.Keep` over the sphere's box).
+- `LoadTimeout { get; init; } -> TimeSpan` — How long to wait for the ground under the sphere to load before giving up (`TerrainRefusal.NotLoaded`).
+- `Owner { get; init; } -> EntityId` — Who the blast is for.
+- `RespectKilnZones { get; init; } -> bool` — Kiln's protection zones that deny terraforming refuse the blast when they reach into its sphere (true, the default...
+
+## TerrainDamageResult `upcoming` — What a terrain blast did.
+- `TerrainDamageResult(bool Ran, TerrainRefusal Refusal)`
+- `Confirmed { get; init; } -> bool` — True when Kiln saw the game's answer (the terraforming call of the blast's impact).
+- `Impact { get; init; } -> EntityId` — The blast's impact entity (it removes itself after two seconds); none when nothing was spawned.
+- `Ran { get; init; } -> bool` — The game's terraforming ran on the sphere.
+- `Reason { get; init; } -> string` — What happened, in plain words, never null.
+- `Refusal { get; init; } -> TerrainRefusal` — Why it did not, or `TerrainRefusal.None`.
+- `ZoneId { get; init; } -> uint` — The zone that refused it (`TerrainRefusal.KilnZone`), else 0.
+
+## TerrainEdit `upcoming` — What a terrain blast does to the ground (the game's terraforming kinds).
+enum: Remove, Flatten, FlattenHorizontal, OvergrowthAdd, OvergrowthRemove, DecayAdd, DecayRemove
+
+## TerrainRefusal `upcoming` — Why an explosion or a terrain blast did not happen, or did only in part.
+enum: None, KilnZone, GamePermission, NotLoaded, Budget, Failed
+
+## TerrainStrength `upcoming` — How hard a terrain blast hits each hardness of material: the damage it deals to one cell of that hardness (the game's `DamageTerraformingSetup`).
+- `TerrainStrength()`
+- `TerrainStrength(int Soft, int SlightlyHard, int ModeratelyHard, int Hard, int VeryHard)`
+- `static readonly Barrel -> TerrainStrength` — An explosive barrel: 6000, 5500, 5000, 4500, 100.
+- `Hard { get; init; } -> int` — Damage to hard material.
+- `IsValid { get; } -> bool` — True when every damage is 0 or more.
+- `static readonly Meteor -> TerrainStrength` — A meteor (and an explosive arrow): 3000, 2500, 2000, 1500, 100.
+- `static readonly Mine -> TerrainStrength` — A scavenger mine: 4000, 3500, 3000, 2500, 100.
+- `ModeratelyHard { get; init; } -> int` — Damage to moderately hard material (rough stone).
+- `Scaled(double factor) -> TerrainStrength` — The same strength with every damage multiplied by `factor` (rounded half away from zero, at least 0).
+- `SlightlyHard { get; init; } -> int` — Damage to slightly hard material (rough wood).
+- `Soft { get; init; } -> int` — Damage to soft material (dirt, sand, snow).
+- `static readonly SoftOnly -> TerrainStrength` — Soft ground only (a creature's small blast): 200, 100, 0, 0, 0.
+- `static readonly Tnt -> TerrainStrength` — A first-tier bomb (TNT T1): 3000, 2500, 2000, 1500, 25.
+- `static readonly TntT3 -> TerrainStrength` — A third-tier bomb (TNT T3): 3000, 2500, 2000, 1500, 50.
+- `static readonly TntT4 -> TerrainStrength` — A fourth-tier bomb (TNT T4): 3000, 2500, 2000, 1500, 75.
+- `VeryHard { get; init; } -> int` — Damage to very hard material (granite, iron, gold).

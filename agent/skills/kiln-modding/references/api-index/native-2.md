@@ -54,7 +54,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_gamedata.h `KilnGamedataApi.buff_registration` @152 `0.2.4` — The answer for registration_id now (what became of the definition since: registered, superseded by a later...
 
 ## services/kiln_gameplay.h — service `kiln.gameplay`
-### KilnGameplayApi — 152 bytes
+### KilnGameplayApi — 160 bytes
 - kiln_gameplay.h `KilnGameplayApi.subscribe` @8 — kinds_mask: bit (1 \<\< KILN_GAMEPLAY_*).
 - kiln_gameplay.h `KilnGameplayApi.unsubscribe` @16
 - kiln_gameplay.h `KilnGameplayApi.zone_add` @24 — Zones. *out_id never 0.
@@ -73,6 +73,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_gameplay.h `KilnGameplayApi.request_build` @128 `0.2.4` — First-use build interest, AnyThread.
 - kiln_gameplay.h `KilnGameplayApi.request_hooks` @136 `0.2.4` — AnyThread.
 - kiln_gameplay.h `KilnGameplayApi.zone_denies_sphere` @144 `0.2.44` — --- added later in v1 (since 0.2.0-dev.32.16): check header.size --- Would 'action' (one...
+- kiln_gameplay.h `KilnGameplayApi.terraform_exempt` @152 `upcoming` — --- added later in v1 (since 0.2.0-dev.32.37): check header.size --- Kiln's zones do not refuse the...
 
 ## services/kiln_gameplay_hammer.h — service `kiln.gameplay.hammer`
 ### KilnGameplayHammerApi — 40 bytes

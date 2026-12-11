@@ -66,6 +66,8 @@ struct Layout {
     int64_t queues = -1, ev_cap = -1, ev_count = -1, ev_bits = -1, ev_keys = -1, ev_values = -1;
     int64_t op_player = -1;
     int64_t arg_offset = -1, arg_base = -1, arg_stride = 24;
+    // the terraforming call's owner (sigdb gameplay.terraform_owner, since 0.2.0-dev.32.37; terra_owner.h)
+    int64_t terra_ctx_iter = -1, terra_iter_hier = -1, terra_hier_root = -1, terra_hier_perm = -1;
     int64_t tp_applied = 72, tp_find_ground = 73, tp_target_entity = 56;
     // discard actions (PlayerInput / ServerConsumedPlayerInput, captured in inventory_actions)
     int64_t pi_item_version = -1, pi_item_type = -1, pi_item_slot = -1, scpi_item = -1;
@@ -87,6 +89,7 @@ extern Fns fn;
 struct Features {
     bool intercept = false, queues = false, emit = false, craft = false, build = false, terraform = false,
          spawn = false, components = false, transforms = false, discard = false;
+    bool terraform_owner = false;  // since 0.2.0-dev.32.37: unowned and explosion terraforming is checked too
 };
 extern Features F;
 
@@ -213,6 +216,11 @@ void hooks_post();        // report what the hooks recorded this step
 void hooks_set_spawn_service(const void* spawn_api);
 KilnResult hooks_spawn_replace(KilnOwner owner, const uint8_t* from, const uint8_t* to, float chance);
 uint32_t hooks_spawn_replace_clear(KilnOwner owner);
+// since 0.2.0-dev.32.37: Kiln zones do not refuse the terraforming of impact entity `entity` for `steps` steps (0 ends
+// it). Tick thread. UNAVAILABLE without gameplay.terraform_owner, BUFFER_TOO_SMALL past 256 at once.
+KilnResult hooks_terraform_exempt(KilnOwner owner, KilnEntity entity, uint32_t steps);
+uint32_t hooks_terraform_exempt_clear(KilnOwner owner);
+void hooks_set_impact_entity_for_test(uint32_t (*fn)(uintptr_t accessor));
 
 // ---- every entity created / destroyed (entities.cpp) ----
 bool entities_install();

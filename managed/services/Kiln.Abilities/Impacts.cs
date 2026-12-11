@@ -94,7 +94,10 @@ internal static class ImpactTypes
 }
 
 /// <summary>Damage per type, the engine's DamageSetup variable (52 bytes). The game's damage formula multiplies the
-/// weapon/spell base by these factors (docs/re/abilities.md §2).</summary>
+/// weapon/spell base by these factors (docs/re/abilities.md §2). <see cref="Wood"/>, <see cref="Stone"/>,
+/// <see cref="Metal"/> and <see cref="Explosion"/> are the game's whole numbers (sint32, absolute damage): they are
+/// written rounded to whole numbers. Before 0.2.0-dev.32.37 Kiln wrote them as floats, which the game read as huge
+/// integers (an Explosion of 20 hit for over a billion).</summary>
 /// <param name="Cut">The factor for cut damage.</param>
 /// <param name="Pierce">The factor for pierce damage.</param>
 /// <param name="Blunt">The factor for blunt damage.</param>
@@ -124,14 +127,30 @@ public record struct DamageSetup(float Cut, float Pierce, float Blunt, float Fir
     /// <summary>The sum of all factors.</summary>
     public float Total => Cut + Pierce + Blunt + Fire + Ice + Fog + Lightning + Healing + Poison + Wood + Stone + Metal + Explosion;
 
-    internal static unsafe DamageSetup From(ReadOnlySpan<byte> b) => b.Length >= 52 ? MemoryMarshal.Read<DamageSetup>(b) : default;
+    // keen::impact::DamageSetup: nine float32 (cut .. poison) then four sint32 (wood, stone, metal, explosion); kiln.types
+    // names them (sigdb/types: woodDamage +36 .. explosionDamage +48, keen::sint32). A record of floats, so the four are
+    // converted on the way in and out.
+    internal static DamageSetup From(ReadOnlySpan<byte> b)
+    {
+        if (b.Length < 52) return default;
+        var f = new float[13];
+        for (var i = 0; i < 9; i++) f[i] = BitConverter.ToSingle(b[(i * 4)..]);
+        for (var i = 9; i < 13; i++) f[i] = BitConverter.ToInt32(b[(i * 4)..]);  // kiln-game-value: kiln.types keen::impact::DamageSetup
+        return new DamageSetup(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], f[10], f[11], f[12]);
+    }
 
     internal byte[] ToBytes()
     {
         var b = new byte[52];
-        MemoryMarshal.Write(b, in this);
+        float[] floats = [Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison];
+        for (var i = 0; i < floats.Length; i++) BitConverter.TryWriteBytes(b.AsSpan(i * 4), floats[i]);
+        float[] whole = [Wood, Stone, Metal, Explosion];
+        for (var i = 0; i < whole.Length; i++) BitConverter.TryWriteBytes(b.AsSpan(36 + i * 4), Whole(whole[i]));  // kiln-game-value: kiln.types keen::impact::DamageSetup
         return b;
     }
+
+    private static int Whole(float v) =>
+        float.IsNaN(v) ? 0 : (int)Math.Clamp(Math.Round((double)v, MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);
 }
 
 /// <summary>A live instance (tick thread: Pre/Post, handlers, OnLoad). Reads and writes its variables: a write is what

@@ -13,6 +13,7 @@ enum: Default, Grassland, Desert, Wetland, Steppes, Deepforest, ColdHeights, Tal
 - `static Applied { get; } -> IReadOnlyList<TerrainPlanInfo>` — The calling mod's kept plans in this world.
 - `static Apply(TerrainPatch patch, TerrainApplyOptions? options = null) -> Task<TerrainResult>` — Applies `patch`: waits for the world to run, then writes one batch per tick.
 - `static Changed -> Action<TerrainChangedEvent>?` — One batch of an overlay reached the world.
+- `static Damage(WorldPosition center, float radius, TerrainStrength strength, TerrainDamageOptions? options = null) -> Task<TerrainDamageResult>` `upcoming` — A blast of the ground at `center`: the game's own terraforming (its explosions' crater impact...
 - `static Forget(string id) -> bool` — Drops the calling mod's record of plan `id` in this world: the plan no longer owns its blocks, and the next...
 - `static Forget(string id, bool restoreTerrain) -> TerrainResult` `0.2.4` — Forget ownership, or explicitly refuse terrain restoration (original cells are not stored).
 - `static Inspect(TerrainPatch patch, TerrainApplyOptions? options = null) -> Task<TerrainPlanReport>` — A dry run of `patch`: its size, what an `Terrain.Apply` would do now and the blocks it would leave alone.

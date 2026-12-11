@@ -6,7 +6,8 @@
     <RootNamespace>Kiln</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+    <NoWarn>$(NoWarn);CS1591;CS1573;CS0436</NoWarn>
+    <!-- CS0436: the linked ReflectedShape/ReflectedEnum sources are also internal in Kiln.Abilities (its internals: Explosions.Damage); the local copy is the same source -->
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Kiln.Creatures/ReflectedEnum.cs" Link="ReflectedEnum.cs" />
@@ -16,6 +17,8 @@
     <ProjectReference Include="../Kiln.Spawn/Kiln.Spawn.csproj" Private="false" />
     <!-- Biomes.At reads the game's biome map through kiln.assets (since 0.2.0-dev.31.33) -->
     <ProjectReference Include="../Kiln.Assets/Kiln.Assets.csproj" Private="false" />
+    <!-- Terrain.Damage (since 0.2.0-dev.32.37) is Explosions' terrain blast: the game's terraform impact through Kiln.Abilities -->
+    <ProjectReference Include="../Kiln.Abilities/Kiln.Abilities.csproj" Private="false" />
     <InternalsVisibleTo Include="Kiln.Terrain.Tests" />
     <InternalsVisibleTo Include="Kiln.TestKit" />
     <InternalsVisibleTo Include="Kiln.Contract.Tests" />

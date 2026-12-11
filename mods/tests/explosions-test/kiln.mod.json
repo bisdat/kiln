@@ -1,0 +1,10 @@
+{
+  "id": "explosions-test",
+  "name": "Explosions.Explode, Terrain.Damage and the zone fix lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "ExplosionsTest.dll",
+  "side": "server",
+  "clients": "none",
+  "description": "Lab only (0.2.0-dev.32.37): once a lab bot is in the world, explodes and digs next to it and prints 'explosions-test: PASS|FAIL|INFO ...' lines and 'explosions-test: done' to kiln.log."
+}

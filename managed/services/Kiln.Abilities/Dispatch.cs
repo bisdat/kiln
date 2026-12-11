@@ -149,11 +149,13 @@ internal static unsafe class AbilitiesDispatch
         if (HitCauseTracker.IsActive || Events.HasSubscribers<ImpactStartedEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvImpactStarted);
         if (Events.HasSubscribers<ImpactStartingEvent>()) m |= AbilitiesNative.InterestHold;
         if (Events.HasSubscribers<ImpactEndedEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvImpactEnded);
-        if (HitCauseTracker.IsActive || Events.HasSubscribers<ImpactNativeEvent>() || Events.HasSubscribers<GemTriggeredEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvNative);
+        if (HitCauseTracker.IsActive || Events.HasSubscribers<ImpactNativeEvent>() || Events.HasSubscribers<GemTriggeredEvent>() ||
+            TerrainAnswers.Wants) m |= AbilitiesNative.Bit(AbilitiesNative.EvNative);
         if (GemDamageTracker.NeedImpactEvents)
             m |= AbilitiesNative.Bit(AbilitiesNative.EvImpactStarted) | AbilitiesNative.Bit(AbilitiesNative.EvImpactEnded) | AbilitiesNative.Bit(AbilitiesNative.EvNative);
         if (Events.HasSubscribers<ImpactSignalEvent>()) m |= AbilitiesNative.Bit(AbilitiesNative.EvSignal);
         if (!Abilities.Natives.ManagedNatives.IsEmpty) m |= AbilitiesNative.Bit(AbilitiesNative.EvManagedCall);
+        TerrainAnswers.NoteInterest((m & AbilitiesNative.Bit(AbilitiesNative.EvNative)) != 0);
         return m;
     }
 
@@ -225,6 +227,8 @@ internal static unsafe class AbilitiesDispatch
                     if (Events.HasSubscribers<ImpactEndedEvent>()) Events.Post(new ImpactEndedEvent(impact, ev.Step));
                     break;
                 case AbilitiesNative.EvNative:
+                    // Explosions / Terrain.Damage (0.2.0-dev.32.37): the game's answer to a terrain blast's terraforming call
+                    if (TerrainAnswers.Wants && ev.NativeHash == TerrainAnswers.Hash) TerrainAnswers.Deliver(impact.Self, ev.Error, ev.Result);
                     var wantNative = Events.HasSubscribers<ImpactNativeEvent>();
                     var wantGem = Events.HasSubscribers<GemTriggeredEvent>();  // gem wave G1: the same call, as the gem's
                     var wantAttrib = GemDamageTracker.NeedImpactEvents;

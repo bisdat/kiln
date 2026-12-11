@@ -104,6 +104,16 @@ Sequences enter them: a weapon's `Moves` or a cast's `Animation` names them ([bl
 `All`, `GuidOf(mod, name)`, `IdOf(guid)`; `Define(state)` is refused in this release. The player graph's key cannot be
 overridden (`Assets.Override`/`Register` throw). Page: `docs/kiln/modding/animations.md` "Player states". A Kiln impact has no used item: give it
 its own `Damage1` config or it hits for 0.
+dev.32.37+: **explosions at a position.** `await Explosions.Explode(pos, new ExplosionSpec { Radius, Damage, Owner, Targets,
+HitsOwner, PushBack, Reaction, NoiseRange, Debuff, DebuffDuration, Look, ExactRadius, Terrain })` → `ExplosionResult`
+(`Exploded`, `Path`, `Entity`, `Carrier`, `HitRadius`, `DisplayName`, `Terrain`, `Refusal`, `Reason`). By default the
+game's own `Explosion_*` of the `ExplosionLook` (Tnt, Barrel, BombCrate, Fireball, IceBolt, Meteor, Mine, None) closest in
+size does the hits within its own radius (`Explosions.CarrierFor(look, r)`); `ExactRadius` (or `HitsOwner`, `Look = None`)
+hits exactly `Radius` with Kiln's program and the look only shows. `Damage` is always written (default 150 explosion + 40
+fire); no falloff, no line of sight. `Terrain = new TerrainBlast(r, TerrainStrength.Tnt)` digs a crater (zones over the
+sphere, `Build.Load` first, `Keep`). Radius ≤ `Explosions.MaxRadius` (8; 16 with `AllowLargeRadius`); per mod and step 16
+explosions and 8 craters start, the rest wait (256, then `TerrainRefusal.Budget`). Vanilla clients see it. Server, tick
+thread. Page `docs/kiln/services/abilities.md` "Explosions"; the ground alone: `Terrain.Damage` ([gameplay.md](gameplay.md#terrain-overlays-kilnterrain-dev28)).
 
 **Impact natives in the same step (dev.29+; server only; not confirmed in a real game).** `Abilities.Natives.RegisterSync(name, argc, handler)`
 answers inside the program's call (the older `Register` suspends the program for one step). `Abilities.Natives.Attach(program, native,

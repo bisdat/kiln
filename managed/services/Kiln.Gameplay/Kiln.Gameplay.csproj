@@ -17,6 +17,9 @@
     <!-- 0.2.0-dev.32.17: Kiln.Blocks refuses station buttons through kiln.gameplay.protect (HostDenied, ProtectionDenies) -->
     <InternalsVisibleTo Include="Kiln.Blocks" />
     <InternalsVisibleTo Include="Kiln.Blocks.Tests" />
+    <!-- 0.2.0-dev.32.37: Explosions and Terrain.Damage let their own terraform impact through Kiln's zones on request
+         (ExemptTerraform, kiln.gameplay's terraform_exempt) -->
+    <InternalsVisibleTo Include="Kiln.Abilities" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Kiln.Creatures/ReflectedShape.cs" Link="ReflectedShape.cs" />

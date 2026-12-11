@@ -282,6 +282,12 @@ enum {
     KILN_GAMEPLAY_DENY_ALL3 = 0x3FFu,     /* every action a zone or a protected object can deny (since 0.2.0-dev.32.17) */
 };
 
+/* The actor of zone_denies / zone_denies_sphere (and of kiln.gameplay's own terraforming check) for something no player
+ * did: an explosion without an owner, a creature's terrain damage, a barrel, a meteor. No zone allows it, so every zone
+ * that denies the action refuses it (any other entity that is no player is never refused, as before). Since
+ * 0.2.0-dev.32.37. */
+#define KILN_GAMEPLAY_UNOWNED 0xFFFFFFFFu
+
 enum {
     KILN_GAMEPLAY_ZONE_SPHERE = 0,   /* center + radius */
     KILN_GAMEPLAY_ZONE_CYLINDER = 1, /* center x/z + radius, from min.y to max.y */
@@ -402,7 +408,8 @@ typedef struct KilnGameplayApi {
     KilnResult(KILN_CALL* zone_update)(uint32_t id, const KilnGameplayZone* zone);
     KilnResult(KILN_CALL* zone_remove)(uint32_t id);
     /* Would `action` (one KILN_GAMEPLAY_DENY_* bit) by `player` at `position` be denied? *out_zone = the zone.
-     * Uses the player list of the last Pre. Tick thread. */
+     * Uses the player list of the last Pre. `player` KILN_GAMEPLAY_UNOWNED (since 0.2.0-dev.32.37): something no player
+     * did, which every zone denying the action refuses. Tick thread. */
     bool(KILN_CALL* zone_denies)(KilnEntity player, KilnVec3 position, uint32_t action, uint32_t* out_zone);
 
     /* Queues one request event; Kiln's program sends it in the next step, so it is seen (and may be canceled) in the
@@ -470,6 +477,16 @@ typedef struct KilnGameplayApi {
      * reaches into a zone the hit's point is outside of. */
     bool(KILN_CALL* zone_denies_sphere)(KilnEntity player, KilnVec3 center, double radius, uint32_t action,
                                         uint32_t* out_zone);
+
+    /* --- added later in v1 (since 0.2.0-dev.32.37): check header.size --- */
+    /* Kiln's zones do not refuse the terraforming of impact entity `entity` (the entity whose program calls the game's
+     * terraforming native) for the next `steps` server steps; 0 ends an exemption now. For a mod's own terraform impact
+     * that asked to ignore Kiln's zones (Kiln.Terrain's Damage, Kiln.Abilities' Explosions with RespectKilnZones false).
+     * The game's own permission check still runs. One exemption per entity (a new call replaces it); they end by
+     * themselves, and with their owner. Tick thread. INVALID_ARGUMENT: entity 0. UNAVAILABLE: this build's terraforming
+     * owner is not resolved (sigdb gameplay.terraform_owner), so unowned calls pass the zones anyway. BUFFER_TOO_SMALL:
+     * 256 exemptions at once. */
+    KilnResult(KILN_CALL* terraform_exempt)(KilnOwner owner, KilnEntity entity, uint32_t steps);
 } KilnGameplayApi;
 #ifdef __cplusplus
 static_assert(sizeof(KilnGameplayEvent) == 0xC8 && offsetof(KilnGameplayEvent, host_kind) == 0xC0);
@@ -477,7 +494,8 @@ static_assert(KILN_GAMEPLAY_HOOK_HOST_READY==0u);
 static_assert(offsetof(KilnGameplayApi, request_build)==128);
 static_assert(offsetof(KilnGameplayApi, request_hooks)==136);
 static_assert(offsetof(KilnGameplayApi, zone_denies_sphere)==144);
-static_assert(sizeof(KilnGameplayApi)==152);
+static_assert(offsetof(KilnGameplayApi, terraform_exempt)==152);
+static_assert(sizeof(KilnGameplayApi)==160);
 static_assert(sizeof(KilnGameplayHookStatus)==520);
 static_assert(offsetof(KilnGameplayStatus, hook_groups)==648);
 static_assert(sizeof(KilnGameplayStatus)==2728);
