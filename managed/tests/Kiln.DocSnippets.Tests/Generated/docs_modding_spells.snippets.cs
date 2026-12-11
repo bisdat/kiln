@@ -28,3 +28,35 @@ var ember = Spells.Define("ember", new SpellBlock
         }
     }
 }
+
+namespace DocSnippets.docs_modding_spells_2
+{
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 185 "docs/kiln/modding/spells.md"
+Spells.Define("storm", new SpellBlock
+{
+    Name = "Storm", Level = 20,
+    Cast = new CastBlock { ManaCost = 20, Animation = CastAnimation.Lob },
+    Delivery = new ZoneBlock
+    {
+        Radius = 3, Seconds = 4, At = PlaceAt.Aim,
+        OnStart = [new EffectBlock { Damage = Damage.Lightning(40) }],
+        Effects = [new EffectBlock { Damage = Damage.Lightning(5) }],
+    },
+    Eternal = new EternalSpell
+    {
+        Level = 45,
+        Damage = EternalDamage.Times(1.5),
+        Cast = new EternalCast { ManaCost = EternalValue.Times(0.75), ChargeSeconds = 1.5 },
+        Delivery = new Dictionary<string, EternalValue> { ["radius"] = EternalValue.Times(1.5), ["seconds"] = 6 },
+        OnCast = [new EffectBlock { On = EffectOn.Caster, Restores = new RestoreBlock { Mana = 10 } }],
+        OnHit = [new EffectBlock { Damage = Damage.Lightning(10) }],
+    },
+});
+#line default
+        }
+    }
+}

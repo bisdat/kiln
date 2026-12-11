@@ -1,0 +1,38 @@
+{
+  "catalog": true,
+  "description": "Eternal recipes (32.37): an eternal twin's recipe names its spell by block name (no finding), and its extra items are items too; the \"<mod>.<block>\" item form (a block's game name, as the default eternal recipe names the spell) and \"<mod>.<spell>-eternal\" of a spell with an eternal twin are the mod's own items (no KL314; a spell without one has no twin item), another \"<mod>.<x>\" is still checked (with the catalog); a block's own recipe that needs the block itself (by name or \"<mod>:<name>\") is KL315; a dig's strength (\"soft\") is no strength block (no KL314).",
+  "diagnostics": [
+    {
+      "code": "KL315",
+      "col": 30,
+      "file": "blocks/spells.json",
+      "line": 7,
+      "message": "block \"ember\": its recipe.needs names the block itself, which is what the recipe makes: Kiln.Blocks refuses the block (\"refers back to itself\"); for the eternal twin's recipe, put it under \"eternal\": { \"recipe\": { \"needs\": { \"ember\": 20 } } }, where the spell's name is its item (or leave the twin's recipe out: the default is 20 of the spell)",
+      "severity": "error"
+    },
+    {
+      "code": "KL314",
+      "col": 106,
+      "file": "blocks/spells.json",
+      "line": 19,
+      "message": "no item \"fixture-eternal-recipe.nothing\": not a block in this mod's blocks/*.json or code, and not an item of the game (the definition that names it is refused when content is ready)",
+      "severity": "warning"
+    },
+    {
+      "code": "KL315",
+      "col": 30,
+      "file": "blocks/spells.json",
+      "line": 23,
+      "message": "block \"ring\": its recipe.needs names the block itself, which is what the recipe makes: Kiln.Blocks refuses the block (\"refers back to itself\")",
+      "severity": "error"
+    },
+    {
+      "code": "KL314",
+      "col": 64,
+      "file": "blocks/spells.json",
+      "line": 23,
+      "message": "no item \"fixture-eternal-recipe.ember-eternal\": not a block in this mod's blocks/*.json or code, and not an item of the game (the definition that names it is refused when content is ready)",
+      "severity": "warning"
+    }
+  ]
+}

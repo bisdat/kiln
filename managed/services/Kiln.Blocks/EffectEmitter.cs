@@ -61,7 +61,26 @@ internal sealed partial class EffectEmitter
     /// <summary>The scale of the delivery being lowered now (DeliveryPrograms' placed delivery takes it too).</summary>
     internal static HitScale DeliveryScale => DeliveryHits;
     /// <summary>What every hit of this program deals beyond its numbers.</summary>
-    internal HitScale Scale { get => _hits; init => _hits = value; }
+    internal HitScale Scale { get => _hits; init { _hits = value; _delivery = true; _mainAt = _ambientMainAt; } }
+    // this program is a delivery's own (it takes the delivery's scale)
+    private bool _delivery;
+    // where the main hit is, when it is known before (an eternal twin's own delivery: the spell's main hit, not an extra effect before it)
+    private string? _mainAt;
+    [ThreadStatic] private static string? _ambientMainAt;
+    /// <summary>The delivery programs made until the scope ends take as their main hit only the damage at this path (null: the first damage),
+    /// as <see cref="PrimaryPath"/> said it (Compiler.LowerDelivery, for an eternal twin whose extra effects run before the spell's main hit).</summary>
+    internal static IDisposable MainAt(string? path)
+    {
+        var was = _ambientMainAt;
+        _ambientMainAt = path;
+        return new MainScope(was);
+    }
+    private sealed class MainScope(string? was) : IDisposable { public void Dispose() => _ambientMainAt = was; }
+    /// <summary>Where the main hit (<see cref="PrimaryDamage"/>) is in the block: its effect's path.</summary>
+    public string? PrimaryPath { get; private set; }
+    /// <summary>How many damages of the delivery's own programs are not the main hit bound to the used item's power (a flat main hit, any other
+    /// hit): what an eternal twin's damage factor reaches only through a delivery of its own.</summary>
+    public int Unbound { get; private set; }
     private sealed class HitsScope(HitScale? was) : IDisposable { public void Dispose() => _ambientHits = was; }
     /// <summary>The delivery programs made until the scope ends scale every hit so (Compiler.LowerDelivery).</summary>
     internal static IDisposable Hits(HitScale hits)
@@ -75,13 +94,14 @@ internal sealed partial class EffectEmitter
     private const byte OpAdd = 0;   // ValuesMathOperator Add (OpMul and OpSub: DeliveryPrograms.cs)
 
     // The hit's attack modifier with the share and the overcharge roll: share x (1 + random[0,1) x overcharge) x the Run native's, if any.
-    private int HitAttackMod(int id, int one)
+    private int HitAttackMod(int id, int one, bool primary)
     {
-        if (!_hits.Any) return one;
+        var hitShare = primary && _hits.SparesMain ? 1f : _hits.Share;
+        if (hitShare == 1f && !_hits.Overcharge) return one;
         var am = one;
-        if (_hits.Share != 1f)
+        if (hitShare != 1f)
         {
-            var share = _b.VFloat("hitShare", _hits.Share);
+            var share = _b.VFloat("hitShare", hitShare);
             if (_attackMods.ContainsKey(id))
             {
                 var t = _b.V($"hitMod{id}", ImpactType.Float);
@@ -227,7 +247,7 @@ internal sealed partial class EffectEmitter
         {
             if (target is not { } t)
                 throw new BlockError(_ctx.Block, path, "this place has no target of its own: put damage, heal, restores, removes, cleanses, applies and casts inside an Area, say On = EffectOn.Caster, or use a trigger that has a target");
-            if (hits) Hit(e, t, id);
+            if (hits) Hit(e, t, id, path);
             if (e.Heal is { } heal) Change("Health", Health, heal, t, id);
             if (e.Restores is { } r)
             {
@@ -302,11 +322,11 @@ internal sealed partial class EffectEmitter
         _b.Pop();
     }
 
-    private void Hit(EffectBlock e, int target, int id)
+    private void Hit(EffectBlock e, int target, int id, string path)
     {
-        var (damage, category, physical, primary) = DamagePart(e, id);
+        var (damage, category, physical, primary) = DamagePart(e, id, path);
         var pos = PositionOf(target, id);
-        var one = HitAttackMod(id, _attackMods.TryGetValue(id, out var am) ? am : _b.VFloat("one", 1));  // a Run native's attackMod, or 1; a share and overcharge
+        var one = HitAttackMod(id, _attackMods.TryGetValue(id, out var am) ? am : _b.VFloat("one", 1), primary);  // a Run native's attackMod, or 1; a share and overcharge
         var zero = _b.VFloat("zero", 0);
         var yes = _b.VBool("yes", true);
         var no = _b.VBool("no", false);
@@ -326,12 +346,12 @@ internal sealed partial class EffectEmitter
     private readonly Dictionary<int, (int Damage, byte Category, bool Physical, bool Primary)> _damages = new();
     private readonly Dictionary<int, int> _attackMods = new();
 
-    private (int Damage, byte Category, bool Physical, bool Primary) DamagePart(EffectBlock e, int id)
+    private (int Damage, byte Category, bool Physical, bool Primary) DamagePart(EffectBlock e, int id, string path)
     {
         if (_damages.TryGetValue(id, out var have)) return have;
         var d = e.Damage ?? new DamageBlock();
-        var main = Primary && e.Damage != null && PrimaryDamage == null;
-        if (main) PrimaryDamage = d;
+        var main = Primary && e.Damage != null && PrimaryDamage == null && (_mainAt == null || _mainAt == path);
+        if (main) (PrimaryDamage, PrimaryPath) = (d, path);
         var primary = main && !d.Flat;
         var setup = new[] { d.Cut, d.Pierce, d.Blunt, d.Fire, d.Ice, d.Shroud, d.Lightning, 0f, d.Poison };
         var bytes = new byte[52];
@@ -348,6 +368,7 @@ internal sealed partial class EffectEmitter
         var damage = _b.V("itemDamage", ImpactType.Damage);
         if (primary) _b.SetVar(damage, bytes, CfgDamage);
         else damage = _b.V($"damage{id}", ImpactType.Damage, bytes);
+        if (!primary && _delivery) Unbound++;
         return _damages[id] = (damage, category, physical, primary);
     }
 
@@ -425,7 +446,8 @@ internal sealed partial class EffectEmitter
     /// <summary>What a tooltip shows, from another program of the same block.</summary>
     public void Adopt(EffectEmitter other)
     {
-        PrimaryDamage ??= other.PrimaryDamage;
+        if (PrimaryDamage == null) (PrimaryDamage, PrimaryPath) = (other.PrimaryDamage, other.PrimaryPath);
+        Unbound += other.Unbound;
         FirstRadius ??= other.FirstRadius;
         FirstStatusSeconds ??= other.FirstStatusSeconds;
     }

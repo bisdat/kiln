@@ -837,22 +837,40 @@ A gear bonus (EquipBonus): every config the game's equipment program reads, by i
 
 Type: `"health"` \| `"stamina"` \| `"mana"` \| `"health-regen"` \| `"stamina-regen"` \| `"mana-regen"` \| `"melee-damage"` \| `"ranged-damage"` \| `"magic-damage"` \| `"crit-chance"` \| `"crit-damage"` \| `"frost-resist"` \| `"sprint-speed"` \| `"magical-armor"` \| `"physical-armor"` \| `"magical-blowthrough"` \| `"magical-armor-mod"` \| `"physical-blowthrough"` \| `"physical-armor-mod"` \| `"block"` \| `"constitution"` \| `"crit-chance-magic"` \| `"crit-chance-melee"` \| `"crit-chance-ranged"` \| `"crit-chance-vs-soaked"` \| `"crit-damage-vs-soaked"` \| `"damage-vs-ancients"` \| `"damage-vs-drak"` \| `"damage-vs-fell"` \| `"damage-vs-scavenger"` \| `"damage-vs-vukah"` \| `"damage-vs-wildlife"` \| `"damage-vs-flying"` \| `"damage-vs-magical"` \| `"damage-vs-melee"` \| `"damage-vs-ranged"` \| `"backstab-damage"` \| `"merciless-damage"` \| `"skillshot-damage"` \| `"sneak-damage"` \| `"resist-blunt"` \| `"resist-cut"` \| `"resist-fire"` \| `"resist-shroud"` \| `"resist-ice"` \| `"resist-lightning"` \| `"resist-magical"` \| `"resist-physical"` \| `"resist-pierce"` \| `"resist-poison"` \| `"dexterity"` \| `"endurance"` \| `"shroud-time"` \| `"healing"` \| `"health-regen-delay"` \| `"intelligence"` \| `"magic-fire-damage"` \| `"magic-shroud-damage"` \| `"magic-ice-damage"` \| `"magic-lightning-damage"` \| `"magic-blunt-damage"` \| `"magic-cut-damage"` \| `"magic-pierce-damage"` \| `"mana-regen-delay"` \| `"melee-fire-damage"` \| `"fire-damage"` \| `"melee-shroud-damage"` \| `"shroud-damage"` \| `"melee-ice-damage"` \| `"ice-damage"` \| `"melee-lightning-damage"` \| `"lightning-damage"` \| `"melee-blunt-damage"` \| `"blunt-damage"` \| `"melee-cut-damage"` \| `"cut-damage"` \| `"melee-pierce-damage"` \| `"pierce-damage"` \| `"sneak-speed"` \| `"swim-sprint-speed"` \| `"max-oxygen"` \| `"parry-base"` \| `"draw-time"` \| `"arrow-fire-time"` \| `"ranged-fire-damage"` \| `"ranged-shroud-damage"` \| `"ranged-ice-damage"` \| `"ranged-lightning-damage"` \| `"ranged-blunt-damage"` \| `"ranged-cut-damage"` \| `"ranged-pierce-damage"` \| `"rested-min-duration"` \| `"revive-time"` \| `"revive-healing"` \| `"spirit"` \| `"stagger-magic"` \| `"stagger-melee"` \| `"stagger-ranged"` \| `"stamina-use-climb"` \| `"stamina-use-glide"` \| `"stamina-use-sprint"` \| `"stamina-use-swim-sprint"` \| `"stamina-regen-delay"` \| `"strength"` \| `"metal-mining"` \| `"stone-mining"` \| `"wood-chopping"` \| `"bow-damage"` \| `"dagger-damage"` \| `"greatsword-damage"` \| `"one-handed-damage"` \| `"staff-damage"` \| `"throwing-damage"` \| `"two-handed-damage"` \| `"unarmed-damage"` \| `"wand-damage"` \| `"wet-time-reduction"`
 
+## eternalMul
+
+| Key | Type | Required | Notes |
+|---|---|---|---|
+| `mul` | number | yes | The spell's value times this. |
+
 ## eternalSpell
 
-The spell's eternal twin, <name>-eternal: never used up, an item of its own (rolled attributes, upgrades and perks stay with it), one level and the numbers given here; it casts what the spell casts.
+The spell's eternal twin, <name>-eternal: never used up, an item of its own (rolled attributes, upgrades and perks stay with it), one level and the numbers given here; it casts what the spell casts, with its overrides (damage, cast, delivery and extra effects; a changed delivery is one of its own).
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
 | `bonus` | object |  | Default: the spell's. |
-| `damage` | [damage](#damage) |  | Its main damage at its own level. Default: the spell's. |
+| `cast` | object |  | Its cast's numbers, each its own or the spell's times a factor. Since 0.2.0-dev.32.37. |
+| `damage` | [damage](#damage) or number or [eternalMul](#eternalmul) |  | Its own main damage at its own level ({ "fire": 60 }); the spell's main damage at another amount (a number: the same kinds and shares); or the spell's damage times a factor ({ "mul": 1.5 }): every hit of its delivery, the main one included (statuses it applies keep their own numbers). Default: the spell's. |
+| `delivery` | object |  | The numbers of its delivery by the spell's delivery's field name (radius, seconds, tickEvery, speed, range, count, pierce, spread, jumps, ...), a nested block's by its path (moves.speed, homing.turnSpeed, style.scale), each its own or the spell's times a factor. The twin gets a delivery of its own. Since 0.2.0-dev.32.37. |
 | `description` | string |  |  |
 | `level` | integer |  | Its one level. Default: the spell's. min 1 max 55 |
 | `like` | string |  | The game's eternal spell it starts from (an Ammo_..._Eternal item). Required when the spell keeps its game spell's cast or delivery. Default: Ammo_T7_Spell_Fire_Ball_lvl45_Eternal. min length 1 |
-| `manaCost` | integer |  | Default: the spell's. min 0 |
+| `manaCost` | integer |  | Default: the spell's (or cast.manaCost; give one of the two). min 0 |
 | `name` | string |  | Default: Eternal and the spell's name. min length 1 |
+| `onCast` | [effects](#effects) |  | More effects on the caster as it leaves the staff, after the spell's onCast. Since 0.2.0-dev.32.37. |
+| `onHit` | [effects](#effects) |  | More effects on each one its delivery reaches, after the spell's: a projectile's onHit, or the effects of a self, around, cone, beam, zone or chain. Since 0.2.0-dev.32.37. |
+| `onImpact` | [effects](#effects) |  | More effects where its projectile stops, after the spell's onImpact. A projectile only. Since 0.2.0-dev.32.37. |
+| `onStart` | [effects](#effects) |  | More effects at its zone's first hit, after the spell's onStart. A zone only. Since 0.2.0-dev.32.37. |
 | `perks` | [perks](#perks) |  | Default: the starter's. |
 | `rarity` | [rarity](#rarity) |  | Default legendary, as the game's eternals; a lower one leaves rarity upgrades for players to make. |
-| `recipe` | [recipe](#recipe) |  | Default: 20 of the spell at its recipe's station (none when the spell has no recipe). |
+| `recipe` | object |  | Default: 20 of the spell at its recipe's station (none when the spell has no recipe). In needs and extra the spell's own block name is the spell's item. |
+
+## eternalValue
+
+A number of the eternal twin's own, or { "mul": factor }: the spell's times a factor.
+
+Type: number or [eternalMul](#eternalmul)
 
 ## fitName
 

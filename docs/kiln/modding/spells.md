@@ -10,7 +10,7 @@ This page covers:
 - [the spell builder](#the-spell-builder): `Spells.Define` in C# and the `spells` section of `blocks/*.json`, one definition that
   makes all the parts;
 - [spells like a game spell](#a-spell-like-a-game-spell);
-- [eternal spells](#eternal-spells);
+- [eternal spells](#eternal-spells) and their [overrides](#eternal-overrides) (stronger, different twins);
 - [bonuses](#bonuses), [cooldowns](#cooldowns), [VFX and tint](#vfx-and-tint), [events](#events), [multiplayer](#in-multiplayer) and
   [known limits](#known-limits).
 
@@ -137,10 +137,95 @@ numbers. `Eternal` makes the twin `<name>-eternal` from one definition:
   its own and the flags of an eternal. A twin of a spell that keeps a game spell's cast or delivery must name the game's eternal
   of that kind (`Ammo_T7_Spell_Fog_Beam_Channel_lvl45_Eternal` for a beam), whose cast and delivery it keeps.
 - It casts what the spell casts: the spell's cast and what it launches, with the twin's `ManaCost`, `Damage` (at its own level),
-  `Bonus`, `Perks`, `Rarity` (default legendary) and `Level` (default the spell's). Its stack is one.
+  `Bonus`, `Perks`, `Rarity` (default legendary) and `Level` (default the spell's). Its stack is one. A projectile's `Count` and
+  `Spread` are the twin's too. [Overrides](#eternal-overrides) make it stronger and different.
 - `Perks`: the game unlocks them with upgrades, as on its own eternals; null keeps the starter's five. A rarity below legendary
   leaves rarity steps for players (an anvil, a [`RarityUpgradeBlock`](item-blocks.md)): give that many perk slots.
-- `Recipe`: default the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none without one).
+- `Recipe` (`EternalRecipe`): default the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none
+  without one). `needs` replaces the 20, `extra` adds to them (`"recipe": { "extra": { "Material_T4_Shroud_Liquid": 5 } }`), and
+  `station`, `makes`, `seconds`, `sheltered`, `comfort` are a recipe's. In `needs` and `extra` the spell's own block name (or
+  `"<mod>:<name>"`) is the spell's item: `"eternal": { "recipe": { "needs": { "ember": 20, "Material_T1_Twigs": 4 } } }`. (The spell's
+  own `recipe` can't need the spell: lint [KL315](lint.md#kl315-recipe-self-reference).) A block that is wrong is refused alone, with
+  its error in the mod's report; the mod's other blocks load.
+
+## Eternal overrides
+
+Since 0.2.0-dev.32.37 a twin can do more than the spell: hit harder, reach wider, cost less, and do things the spell does not.
+Each number is the twin's own, or the spell's times a factor (`{ "mul": 1.5 }`, C# `EternalValue.Times(1.5)`).
+
+| Field | What it changes |
+|---|---|
+| `damage` | A damage object (`{ "fire": 60 }`): its own main damage, at its own level. A number (`60`): the spell's main damage at that amount, in the same kinds and shares. `{ "mul": 1.5 }` (C# `EternalDamage.Times(1.5)`): the spell's damage times 1.5, the main hit and every other hit of its delivery, flat ones too (statuses it applies keep their own numbers) |
+| `cast` | `manaCost`, `chargeSeconds`, `staminaCost`, each a number or `{ "mul": ... }` (C# `EternalCast`). `manaCost` is the same as the twin's `manaCost`: give one of them |
+| `delivery` | Any number of the spell's delivery, by its field name: a zone's `radius`, `seconds`, `tickEvery`, `ahead`; a projectile's `speed`, `range`, `gravity`, `pierce`, `count`, `spread`; a beam's `range`, `width`; a chain's `jumps`, `jumpRange`; a summon's `count`, `seconds`. A nested block's by its path: `moves.speed`, `homing.turnSpeed`, `style.scale`. Whole numbers (`count`, `jumps`, `pierce`) round a factor's result |
+| `onCast` | more effects on the caster as it leaves the staff, after the spell's `onCast` |
+| `onHit` | more effects on each one the delivery reaches, after the spell's: a projectile's `onHit`, or the `effects` of a self, around, cone, beam, zone or chain delivery |
+| `onImpact` | more effects where its projectile stops, after the spell's `onImpact` (a projectile only) |
+| `onStart` | more effects at its zone's first hit, after the spell's `onStart` (a zone only) |
+
+```json
+"storm": {
+  "name": "Storm", "level": 20, "cast": { "manaCost": 20, "animation": "lob" },
+  "delivery": { "type": "zone", "radius": 3, "seconds": 4, "at": "aim",
+                "onStart": [ { "damage": { "lightning": 40 } } ], "effects": [ { "damage": { "lightning": 5 } } ] },
+  "eternal": {
+    "level": 45,
+    "damage": { "mul": 1.5 },
+    "cast": { "manaCost": { "mul": 0.75 }, "chargeSeconds": 1.5 },
+    "delivery": { "radius": { "mul": 1.5 }, "seconds": 6 },
+    "onCast": [ { "on": "caster", "restores": { "mana": 10 } } ],
+    "onHit": [ { "damage": { "lightning": 10 } } ]
+  }
+}
+```
+
+In C#:
+
+```csharp
+Spells.Define("storm", new SpellBlock
+{
+    Name = "Storm", Level = 20,
+    Cast = new CastBlock { ManaCost = 20, Animation = CastAnimation.Lob },
+    Delivery = new ZoneBlock
+    {
+        Radius = 3, Seconds = 4, At = PlaceAt.Aim,
+        OnStart = [new EffectBlock { Damage = Damage.Lightning(40) }],
+        Effects = [new EffectBlock { Damage = Damage.Lightning(5) }],
+    },
+    Eternal = new EternalSpell
+    {
+        Level = 45,
+        Damage = EternalDamage.Times(1.5),
+        Cast = new EternalCast { ManaCost = EternalValue.Times(0.75), ChargeSeconds = 1.5 },
+        Delivery = new Dictionary<string, EternalValue> { ["radius"] = EternalValue.Times(1.5), ["seconds"] = 6 },
+        OnCast = [new EffectBlock { On = EffectOn.Caster, Restores = new RestoreBlock { Mana = 10 } }],
+        OnHit = [new EffectBlock { Damage = Damage.Lightning(10) }],
+    },
+});
+```
+
+- **Its own delivery, only when needed.** A twin that changes its delivery (`delivery`, an extra effect, or a damage factor that reaches
+  a hit other than the main one), or whose spell takes more than one charge (`cast.charges`), gets a delivery of its own: the spell's
+  built again as `<name>-eternal`, with its own templates and programs. A twin that changes none (only `level`, `damage` on the main hit,
+  `cast`, perks, rarity, bonus) shares the spell's. The spell itself is the same either way, and so are the twin's item and its id: adding
+  or removing an override later changes what the twin places, not the items players have.
+- **The main hit stays the spell's.** The twin's main hit, the one the staff's power raises, is the spell's main hit, even when an extra
+  effect deals damage before it (an `onStart` damage on a zone whose main hit is in its `effects`, an `onImpact` damage on a projectile
+  whose main hit is in its `onHit`). Extra damage deals the numbers written, as every other hit does.
+- **How the factor reaches each hit.** The main hit takes the used item's power, so the twin's item carries the spell's main damage
+  times the factor. Every other hit of the delivery (and a flat main hit) is multiplied in the twin's own delivery, the twin's extra
+  effects' too. What the delivery spawns or casts (a summon's creature, another ability) and statuses keep their own numbers.
+- **Volleys.** A projectile's `count` and `spread` are the twin's too (the game fires the twin's shot with the twin's item), and
+  `delivery.count` replaces them for the twin. A count of 1 is the game's own single shot.
+- **Not used up.** A spell that takes more than one charge (`cast.charges` above 1) takes the rest in its delivery; the twin's own
+  delivery leaves that out, so casting the twin never uses up the spell's charges.
+- **Refused, with the field named:** a field the delivery does not have or that is no number (`eternal.delivery.radiuss`); the
+  same field twice (`radius` and `Radius`: names are case-insensitive); a factor of 0 or less; a whole number given a fraction; `onImpact` on a delivery that is no projectile and `onStart` on one that
+  is no zone; `onHit` on a summon; `manaCost` and `cast.manaCost` together; a factor of a number the spell does not set (a
+  `Like` spell's own charge time, a summon's `seconds` left out). An error in an extra effect names the twin's list
+  (`eternal.onHit[0].applies`). A spell that keeps its game spell's delivery (`{ "type": "game" }`) takes `damage` (a factor
+  needs its `damage` kinds) and `cast`, not `delivery` or extra effects: Kiln does not build that delivery. A held cast has no
+  twin yet ([known limits](#known-limits)).
 
 ## Bonuses
 

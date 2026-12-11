@@ -6,6 +6,10 @@
   "affixes": {
     "spell-wit": { "name": "of Wit", "stat": "intelligence", "tiers": [ { "min": 2, "max": 4 } ] }
   },
+  // eternal overrides (32.37): what the twin's extra onCast puts on its caster
+  "statuses": {
+    "eternal-mark": { "name": "Eternal Mark", "kind": "buff", "seconds": 60 }
+  },
   "spells": {
     "zap": {
       "name": "Zap", "level": 10, "maxCharges": 10,
@@ -22,6 +26,39 @@
       "cast": { "manaCost": 5, "releaseAt": 0.1 },
       "delivery": { "type": "projectile", "speed": 40, "onHit": [ { "damage": { "ice": 5 } } ] },
       "bonus": { "health": 40 }
+    },
+    // eternal overrides: a zone at the hand (main hit ice 30, a flat fire 4 beside it); the twin hits 1.5 x as hard (its item's power,
+    // and the flat hit in its own delivery), twice as wide, and marks its caster as it casts. It reaches friends: the lab's targets are
+    // invulnerable player characters (a prop is no one's enemy for a zone, lab r1; a Vukah's attacks abort the bot's casts)
+    "burst": {
+      "name": "Burst", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1 },
+      "delivery": { "type": "zone", "radius": 3, "seconds": 1.2, "tickEvery": 1, "affects": "friends",
+                    "effects": [ { "damage": { "ice": 30 } }, { "damage": { "fire": 4, "flat": true } } ] },
+      "eternal": { "damage": { "mul": 1.5 }, "delivery": { "radius": { "mul": 2 } }, "onCast": [ { "applies": "eternal-mark" } ] }
+    },
+    // a volley of 3: the twin fires the spell's 3 (shared delivery), fan5's twin its own 5
+    "fan": {
+      "name": "Fan", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1 },
+      "delivery": { "type": "projectile", "speed": 40, "count": 3, "spread": 10, "onHit": [ { "damage": { "ice": 5 } } ] },
+      "eternal": {}
+    },
+    // review (32.37): a spell of 3 charges (the game takes one, its delivery the other two) whose main hit is in its effects; the twin's
+    // extra onStart damage runs before that main hit. The twin takes none of the spell's charges (a delivery of its own), and its main
+    // hit is still the spell's (ice 30 x2 as its item's power), the extra one its written 7 x2 by attack modifier
+    "surge": {
+      "name": "Surge", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1, "charges": 3 },
+      "delivery": { "type": "zone", "radius": 3, "seconds": 1.2, "tickEvery": 1, "affects": "friends",
+                    "effects": [ { "damage": { "ice": 30 } } ] },
+      "eternal": { "damage": { "mul": 2 }, "onStart": [ { "damage": { "fire": 7 } } ] }
+    },
+    "fan5": {
+      "name": "Fan Five", "level": 10, "maxCharges": 10,
+      "cast": { "manaCost": 5, "releaseAt": 0.1 },
+      "delivery": { "type": "projectile", "speed": 40, "count": 3, "spread": 10, "onHit": [ { "damage": { "ice": 5 } } ] },
+      "eternal": { "delivery": { "count": 5 } }
     }
   }
 }

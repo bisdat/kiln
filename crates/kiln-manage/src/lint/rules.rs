@@ -2486,6 +2486,13 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
             }
         }
     }
+    // the spells with an eternal twin: "<mod>.<spell>-eternal" is an item only for them
+    let eternal: HashSet<String> = files
+        .iter()
+        .flat_map(|f| f.root.as_ref().and_then(|r| r.get("spells")).and_then(Node::as_object).into_iter().flatten())
+        .filter(|b| b.value.get("eternal").is_some_and(|e| e.as_object().is_some()))
+        .map(|b| b.key.clone())
+        .collect();
     // What a field takes when it is a name: the kinds it accepts, and the premades that are names too.
     // The premades a look takes where it is no block's name: a delivery's (Kiln.Blocks' ProjectileLook) and a status's (StatusLook).
     const PROJECTILE_LOOKS: &[&str] = &["ice-bolt", "fireball"];
@@ -2559,6 +2566,13 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
                 if mm.key == "slot" && obj.iter().any(|x| x.key == "look") {
                     continue;
                 }
+                // a dig's strength is how hard it digs (meteor, soft, ...: Kiln.Blocks' DigStrength), not a strength block
+                if mm.key == "dig" {
+                    for x in mm.value.as_object().into_iter().flatten().filter(|x| x.key != "strength") {
+                        walk(&x.value, Some(x.key.as_str()), out);
+                    }
+                    continue;
+                }
                 // a terrain material's like and look are game materials (world_tables checks them), not blocks
                 if mm.key == "terrainMaterials" {
                     for b in mm.value.as_object().into_iter().flatten() {
@@ -2591,7 +2605,7 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
     fn items(n: &Node, parent: &str, out: &mut Vec<(String, Span)>) {
         if let Some(obj) = n.as_object() {
             for mm in obj {
-                if mm.key == "needs" || mm.key == "burns" {
+                if mm.key == "needs" || mm.key == "burns" || (mm.key == "extra" && parent == "recipe") {
                     for need in mm.value.as_object().into_iter().flatten() {
                         out.push((need.key.clone(), need.key_span));
                     }
@@ -2727,8 +2741,18 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
                 }
             }
         }
+        // "<mod>.<block>": the game name of a block's item (what Kiln.Blocks names it, and its default eternal recipe), and
+        // "<mod>.<spell>-eternal" a spell's eternal twin
+        let own_item = |name: &str| -> Option<String> {
+            let id = m.id.as_deref()?;
+            let rest = name.strip_prefix(id)?.strip_prefix('.')?;
+            match known.get(rest) {
+                Some((kind, ..)) if matches!(*kind, "spell" | "weapon" | "item" | "wand" | "armor" | "station" | "prop") => Some(rest.to_string()),
+                _ => rest.strip_suffix("-eternal").filter(|spell| eternal.contains(*spell)).map(str::to_string),
+            }
+        };
         for (name, span) in item_names {
-            if name.contains(':') || code.mentions(&name) {
+            if name.contains(':') || code.mentions(&name) || own_item(&name).is_some() {
                 continue;
             }
             match known.get(&name) {
@@ -2737,6 +2761,27 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
                 None => {
                     if game.is_some_and(|g| !g.names.contains(&name)) {
                         out.push(Diagnostic::new(&f.display, codes::BLOCK_REF, span, &format!("no item \"{name}\": not a block in this mod's blocks/*.json or code, and not an item of the game (the definition that names it is refused when content is ready)")));
+                    }
+                }
+            }
+        }
+        // KL315: a block's own recipe that needs the block itself, by its block name: Kiln.Blocks looks the name up while it compiles that
+        // block and refuses it ("refers back to itself"). An eternal twin's recipe names its spell so on purpose: the twin's recipe resolves it.
+        for &(section, _) in SECTIONS {
+            for b in f.root.as_ref().and_then(|r| r.get(section)).and_then(Node::as_object).into_iter().flatten() {
+                let Some(recipe) = b.value.get("recipe") else { continue };
+                for list in ["needs", "burns"] {
+                    for need in recipe.get(list).and_then(Node::as_object).into_iter().flatten() {
+                        let own = m.id.as_deref().map(|id| format!("{id}:{}", b.key));
+                        if need.key == b.key || own.as_deref() == Some(need.key.as_str()) {
+                            let hint = if section == "spells" {
+                                format!("; for the eternal twin's recipe, put it under \"eternal\": {{ \"recipe\": {{ \"needs\": {{ \"{}\": 20 }} }} }}, where the spell's name is its item (or leave the twin's recipe out: the default is 20 of the spell)", b.key)
+                            } else {
+                                String::new()
+                            };
+                            out.push(Diagnostic::new(&f.display, codes::RECIPE_SELF, need.key_span, &format!(
+                                "block \"{}\": its recipe.{list} names the block itself, which is what the recipe makes: Kiln.Blocks refuses the block (\"refers back to itself\"){hint}", b.key)));
+                        }
                     }
                 }
             }
