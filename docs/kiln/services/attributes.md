@@ -473,10 +473,10 @@ A data pack names the bonus as the item's `configs` key of the attribute's id (`
 
   | Slot | What is there |
   |---|---|
-  | Main hand | the item the current action holds (a glider while gliding, a hook, a consumable in use), else the selected action bar slot's: a weapon only while it is the one selected |
-  | Shield | the shield, unless the item in hand disables it (a two-handed weapon, a bow, a staff: the item's `disableMask`) |
+  | Main hand | the item an action holds in place of the action bar's (the game's `actionItem`: this slot also takes a glider, a grappling hook or a consumable), else the selected action bar slot's: a weapon only while it is the one selected |
+  | Shield | the shield, unless the item in hand disables the slot (that item's `disableMask`) |
   | Head, chest, arms, legs, feet; two rings | the armour and rings worn |
-  | Arrow / Spell | the equipped arrows only while the weapon in hand shoots arrows; the equipped spell only while it casts spells |
+  | Arrow / Spell | the selected arrows only while the weapon in hand shoots arrows, the selected spell only while it casts spells (a selection from storage counts the same) |
 
   Never: cosmetic (vanity) slots, the backpack, the glider and the grappling hook in their slots, fishing bait, materials,
   anything in the backpack, storage or an unselected action bar slot. The game also leaves an item out while it is
