@@ -83,7 +83,7 @@ internal static partial class Compiler
         {
             // the beam's VFX stays where the game's is, on the staff's head; its parameters (tint, size, named ones) go into the parameter block, which this
             // template has already (the entity's own block is added)
-            var target = VfxData.Lower(ctx, vfx, $"{path}.vfx", parameters: true);
+            var target = VfxData.Lower(ctx, vfx, $"{path}.vfx");
             var v = VfxData.Component(ctx, target, game, add);
             foreach (var field in v.Select(x => x.Key).Where(k => k.StartsWith("VfxComponent.", StringComparison.Ordinal)).ToList()) v.Remove(field);
             var entityBlock = add.Contains(Kiln.Vfx.EntityParametersComponent);
@@ -124,7 +124,7 @@ internal static partial class Compiler
         if (style.Scale is { } size) fields["ScaleComponent.uniformScale"] = size;
         // its parameters (tint, size, named ones) through the game's parameter components, which the copy is given
         var add = new List<string>();
-        if (style.Vfx is { } vfx) Merge(fields, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.style.vfx", parameters: true), game, add));
+        if (style.Vfx is { } vfx) Merge(fields, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.style.vfx"), game, add));
         low.Clone("templates", guid, game, s.Template.Value, fields, addComponents: add.Count > 0 ? add : null);
         if (style.Tweak.Count > 0) low.Tweak($"{ctx.Block}, {path}.style", "templates", game, style.Tweak);
         return guid;
