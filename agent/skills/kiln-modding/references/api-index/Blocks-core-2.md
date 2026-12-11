@@ -1,13 +1,5 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
-## `ResolvedBlock<T>` `0.2.3` — What a `BlockRef` stands for: the identity of the block, copied.
-- `GameName { get; init; } -> string` — The debug name the block has in the game: what `Content.Items.Get`, `Items.Give` and data packs take.
-- `Guid { get; init; } -> Guid` — The GUID of what the block became in the game.
-- `Id { get; init; } -> uint` — The game's id of it (FNV-1a of the GUID).
-- `KindId { get; init; } -> string` — The block's kind: `kiln:item` for a built-in, `provider-mod:kind` for an external one.
-- `ModId { get; init; } -> string` — The id of the mod that defined the block.
-- `Name { get; init; } -> string` — The block's name in that mod.
-
 ## ResourceListAppend `0.2.7` — Values a resource patch adds to the end of a list (`ResourcePatchBlock.Append`).
 - `AboveLast { get; init; } -> bool` — Only a value greater than the list's last (the last one added counts) is added: a sorted list stays sorted, and...
 - `Values { get; init; } -> List<ResourceValue>` — The values, in order: numbers, bools or enum members' names (a change such as `ResourceValue.Times` is refused...
@@ -146,6 +138,7 @@
 - `static readonly MoveSpeed -> Stat` — Movement speed, as a share: 0.1 is 10% more, -0.5 is half.
 - `static Of(AttributeId attribute) -> Stat` `upcoming` — Any of the game's attributes as a stat, with the kind its value type asks for: `StatKind.Resist` for a...
 - `static Of(AttributeId attribute, StatKind kind) -> Stat` `upcoming` — Any of the game's attributes as a stat of the given kind (a premade of the same attribute and kind when there is one).
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> Stat` `upcoming` — A mod's own attribute as a stat (`Attributes.Define`): a perk, a status, a talent, an affix or a skill node that...
 - `static readonly OneHandedDamage -> Stat` `upcoming` — One-handed melee damage: axes, clubs and swords (WeaponCategoryDamageMod_Single), as a share: 0.1 is 10% more.
 - `static readonly Parry -> Stat` — Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7...
 - `static readonly ParryBase -> Stat` `upcoming` — Parry power's base (ParryProficiency_Base, where a weapon's or shield's own parry power goes: 0.7 on two-handed...
@@ -235,13 +228,6 @@ enum: Debuff, Buff
 - `static implicit operator StatusRef(string name) -> StatusRef` — A status by name: a block of this mod, or `"other-mod:name"` for another mod's.
 - `Inline { get; } -> StatusBlock?` — The status itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The status's name: `mod:name` when made from a handle.
-
-## TeleportBlock `upcoming` — A teleport (`EffectBlock.Teleport`): the effect's target, or with `EffectBlock.On` = caster the caster, is moved by the game's own teleport (as fast travel moves a...
-- `Sight { get; init; } -> bool` — True (the default): the way there has to be open.
-- `To { get; init; } -> TeleportTo` — Where to: the caster's aim (the default) or the effect's place.
-
-## TeleportTo `upcoming` — Where a `TeleportBlock` moves its target to.
-enum: Aim, Place, Respawn
 
 ## TemplateRef — Something to spawn: a `GameTemplates` constant, or a template's GUID.
 - `TemplateRef()`

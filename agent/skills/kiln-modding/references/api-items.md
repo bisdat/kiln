@@ -14,7 +14,8 @@ upgrades: [api-gear.md](api-gear.md). Signatures are the common ones; the XML do
   language, also on a joined client. It is null for an id Kiln knows no name of: since dev.32.9 that includes the 244 items whose
   only name is a debug name (character looks, test items; Kiln's lists write a look "Part: Style"). Use `ItemInfo.DisplayName`
   (never null; `DisplayNameSource` says where the name came from) or `InventorySlot.DisplayName` when you need a string
-  (`docs/kiln/modding/display-names.md`).
+  (`docs/kiln/modding/display-names.md`). dev.32.37+: `ItemInfo.Group` is the game's crafting-menu heading of the item
+  ("Essentials — Storage"; Kiln.Content, see [api-content.md](api-content.md) "item groups").
 
 ## Inventory transfers (dev.20+)
 `await Items.Move(from, slot, to, count: 0)`, `MoveAll(from, to)`, `QuickStack(from, to)` keep the same gear entity and its

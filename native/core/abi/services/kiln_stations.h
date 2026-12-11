@@ -53,6 +53,11 @@
  *    covers that many crafts (set_fill_answers); the refused fills with no answer yet are what the client asks the
  *    server about (fill_asks). The press is the game's own; the server's Kiln.Blocks runs it as Kiln's fill. Not
  *    authority. docs/re/stations.md section 10.3.
+ *  - A cycle's time (since 0.2.0-dev.32.37, capability stations.time_left): KilnStation.left_ns reads the time left of the
+ *    cycle in progress as the game counts it; the action KILN_STATION_SET_TIME_LEFT gives it any time left (one write of
+ *    recipeStart, or recipePauseDuration while paused, as a player's station action: the game's own end, its station
+ *    rows to the clients and the save follow); the event KILN_STATION_EV_CYCLE_STARTED says when the game started a
+ *    cycle. A per-base speed is a mod's: on each start, set the time left to the game's divided by its factor.
  *  - A finished cycle is kiln.gameplay's KILN_GAMEPLAY_CRAFTED with actor == target == the station (once per cycle since
  *    0.2.0-dev.29). This table adds state, placed, removed and base-list events by polling (watch, events).
  *
@@ -178,12 +183,18 @@ typedef struct KilnStation {
     float progress;          /* 0..1 of the cycle in progress (while paused: where it paused), 0 when none runs */
     int32_t water, water_max; /* the station's water (Fuel units, 64 per charge; 0, 0 for a station without water) */
     uint32_t flags;          /* KILN_STATION_FLAG_* */
-    uint32_t reserved[4];
+    uint32_t reserved[2];
+    /* since 0.2.0-dev.32.37 (reserved[2], reserved[3] before, 0), valid with KILN_STATION_FLAG_TIME_LEFT: the time to the end
+     * of the cycle in progress as the game counts it (Running: recipe_start_ns + the recipe's duration at the world's speed -
+     * now_ns, at least 0; Paused: that duration - pause_ns; OutputFull: 0). Right for every cycle, one moved by
+     * KILN_STATION_SET_TIME_LEFT or by an earlier session too (progress counts the world-speed duration only). */
+    int64_t left_ns;
 } KilnStation;
 
 /* KilnStation.flags */
 enum {
     KILN_STATION_FLAG_STOP_PENDING = 0x1u, /* a STOP with KILN_STATION_AFTER_CRAFT waits for the cycle's end (not saved) */
+    KILN_STATION_FLAG_TIME_LEFT = 0x2u,    /* left_ns holds the cycle's time left (since 0.2.0-dev.32.37) */
 };
 
 /* One recipe input as the data has it: an item (item != 0) or "any item of a category" (category != 0). */
@@ -217,6 +228,14 @@ enum {
     KILN_STATION_RESUME = 3, /* clears the stop (the station starts a new cycle) */
     KILN_STATION_SELECT = 4, /* the recipe the station repeats, with its category choices */
     KILN_STATION_COLLECT = 5, /* finished stacks into a container or the base's Magic chests (collect()) */
+    KILN_STATION_SET_TIME_LEFT = 6, /* since 0.2.0-dev.32.37 (capability stations.time_left; an older kiln.stations answers
+                                       INVALID_ARGUMENT): the cycle in progress ends `time_left_ns` from now (0: at the game's
+                                       next step), whatever it had left: one write of recipeStart (Running: now + left - the
+                                       recipe's duration at the world's speed) or recipePauseDuration (Paused: that duration -
+                                       left), after FactoryInfoInvalidate as a player's station action, so the game's own end,
+                                       its station rows to every client (vanilla too) and the save follow. The share done a
+                                       client shows counts the world-speed duration. KILN_STATION_REFUSED when no cycle is
+                                       running or paused (OutputFull: its time is up). No flags */
 };
 
 /* KilnStationRequest.flags */
@@ -277,7 +296,10 @@ typedef struct KilnStationRequest {
     const KilnStationStack* keep; /* FILL: leave at least this many of each item in the base's stock (copied by submit) */
     KilnItemId item;        /* FILL with KILN_STATION_FILL_ITEM: the item to move (since 0.2.0-dev.31.16; reserved[0]
                                before, so 0 everywhere else) */
-    uint32_t reserved[3];   /* 0 */
+    uint32_t reserved[1];   /* 0 */
+    /* since 0.2.0-dev.32.37 (reserved[1], reserved[2] before, 0; offset 80): SET_TIME_LEFT's time left, ns, 0 .. 2^61 (about
+       73 years); 0 on every other action */
+    int64_t time_left_ns;
     /* since ordinary chests (a request of KILN_STATION_REQUEST_V1 bytes has none of these; submit copies the list): */
     uint32_t chest_count;   /* FILL: 0..KILN_STATIONS_MAX_CHESTS. 0: the game's sources and station outputs only */
     uint32_t chest_reserved; /* 0 */
@@ -394,6 +416,9 @@ enum {
     KILN_STATION_EV_PLACED = 2,  /* a station appeared (placed, or loaded) */
     KILN_STATION_EV_REMOVED = 3, /* a station is gone */
     KILN_STATION_EV_BASES = 4,   /* the game rebuilt its bases (an altar placed, removed or upgraded) */
+    KILN_STATION_EV_CYCLE_STARTED = 5, /* since 0.2.0-dev.32.37: the game started a cycle (Running with recipeStart = the step's
+                                          time; running_after is its recipe), seen in the next Pre (one step late); a resume
+                                          after a pause is no start. Not for a cycle that was running at the first look */
 };
 
 typedef struct KilnStationEvent {

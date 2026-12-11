@@ -1,1 +1,27 @@
 #nullable enable
+Kiln.ItemGroup
+Kiln.ItemGroup.<Clone>$() -> Kiln.ItemGroup!
+Kiln.ItemGroup.Deconstruct(out Kiln.GameLabel! Tab, out Kiln.GameLabel! Set, out Kiln.CraftingGroupRef? Place, out string! Reason) -> void
+Kiln.ItemGroup.DisplayName.get -> string!
+Kiln.ItemGroup.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.ItemGroup.Equals(Kiln.ItemGroup? other) -> bool
+Kiln.ItemGroup.ItemGroup(Kiln.GameLabel! Tab, Kiln.GameLabel! Set, Kiln.CraftingGroupRef? Place, string! Reason) -> void
+Kiln.ItemGroup.Place.get -> Kiln.CraftingGroupRef?
+Kiln.ItemGroup.Place.init -> void
+Kiln.ItemGroup.Reason.get -> string!
+Kiln.ItemGroup.Reason.init -> void
+Kiln.ItemGroup.Set.get -> Kiln.GameLabel!
+Kiln.ItemGroup.Set.init -> void
+Kiln.ItemGroup.Tab.get -> Kiln.GameLabel!
+Kiln.ItemGroup.Tab.init -> void
+Kiln.ItemGroupsApi
+Kiln.ItemGroupsApi.extension(Kiln.ItemInfo!)
+Kiln.ItemGroupsApi.extension(Kiln.ItemInfo!).Group.get -> Kiln.ItemGroup!
+override Kiln.ItemGroup.Equals(object? obj) -> bool
+override Kiln.ItemGroup.GetHashCode() -> int
+override Kiln.ItemGroup.ToString() -> string!
+static Kiln.Content.ItemGroup(Kiln.ItemInfo! item, string? language = null) -> Kiln.ItemGroup!
+static Kiln.Content.ItemGroups(Kiln.ItemId item, string? language = null) -> System.Collections.Generic.IReadOnlyList<Kiln.ItemGroup!>!
+static Kiln.ItemGroupsApi.get_Group(Kiln.ItemInfo! item) -> Kiln.ItemGroup!
+static Kiln.ItemGroup.operator !=(Kiln.ItemGroup? left, Kiln.ItemGroup? right) -> bool
+static Kiln.ItemGroup.operator ==(Kiln.ItemGroup? left, Kiln.ItemGroup? right) -> bool

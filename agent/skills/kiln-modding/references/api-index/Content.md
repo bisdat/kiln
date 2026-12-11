@@ -20,6 +20,8 @@
 - `static Gear(string item) -> GearStats?` `0.2.12` — The typed gear values of an item type (a debug name, `"0x..."` id or GUID), in the game's tooltip numbers; null when...
 - `const GearCapability = "content.gear" -> string` `0.2.12` — The capability of `Content.Gear` and the data packs' "gear" section.
 - `static ItemData { get; } -> GameDataRegistry` — Items through kiln.gamedata (config values, lists): `impactValues.ManaCost`, `sequences[0].triggeredBy`.
+- `static ItemGroup(ItemInfo item, string? language = null) -> ItemGroup` `upcoming` — The heading the game's crafting menus put over `item` ("Blocks - Luminescent"; `ItemInfo.Group` is this in the...
+- `static ItemGroups(ItemId item, string? language = null) -> IReadOnlyList<ItemGroup>` `upcoming` — Every place the game's crafting menus list `item`, as the menus head it ("Blocks - Luminescent", "Essentials -...
 - `const ItemLabelsCapability = "content.item_labels" -> string` `0.2.40` — The capability row of `Content.CategoryLabel` and `Content.RarityLabel`: available on a game client whose...
 - `static Items { get; } -> ContentRegistry` — Items (`keen::ItemInfo`): id = ItemId, name = debug name (`Material_T1_Wood_Logs`).
 - `static LoadTextsAsync(string? language, CancellationToken cancellationToken = default(CancellationToken)) -> Task<GameTextTable>` `0.2.22` — Reads one language's texts (see `Content.TryGetTexts` for `language`) and completes with the table, on a worker...
@@ -739,6 +741,19 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Shroud, Lightning, Poison, Healing, Wood, S
 - `CountMin { get; init; } -> int` — The fewest items the stack drops (default 1).
 - `Table { get; init; } -> string` — The table's GUID, or a glob over table GUIDs; or `like:<item>`: every table that drops that item (the new stack goes...
 - `Weight { get; init; } -> double` — Weight in a selector group (one stack of the group is picked by weight).
+
+## ItemGroup `upcoming` — The heading the game's crafting menus put over an item, two levels: the tab (`ItemGroup.Tab`, "Blocks") and the subcategory in it (`ItemGroup.Set`, "Luminescent")...
+- `ItemGroup(GameLabel Tab, GameLabel Set, CraftingGroupRef? Place, string Reason)`
+- `DisplayName { get; } -> string` — The heading as the game's menu writes it, `"Tab - Subcategory"` ("Blocks - Luminescent"), never null or empty.
+- `DisplayNameSource { get; } -> DisplayNameSource` — `DisplayNameSource.Game` when both labels are the game's texts, else `DisplayNameSource.Derived`.
+- `Place { get; init; } -> CraftingGroupRef?` — The menu, tab and subcategory that list the item (usable as a `RecipeDefinition.MenuGroup`), or null for Kiln's...
+- `Reason { get; init; } -> string` — Why this is Kiln's fallback ("" for a place in a menu): a dedicated server, the menu being read, no menu lists the item.
+- `Set { get; init; } -> GameLabel` — The subcategory ("Storage", "Luminescent"; "Unassorted" for a tab's first list, which the game heads so).
+- `Tab { get; init; } -> GameLabel` — The tab ("Essentials", "Blocks"): the game's label of the menu's tab, or the item's category word in a fallback.
+
+## ItemGroupsApi `upcoming` — `ItemInfo.Group`: `Content.ItemGroup` in the player's language.
+Extension members (C# 14): call them on the receiver (`ItemInfo.X`), not on `ItemGroupsApi`.
+- `ItemInfo.Group { get; } -> ItemGroup`
 
 ## ItemLoot — Random loot of a new item: rolled where `ItemLoot.Like` is (its rarities, label groups, stack sizes), with this item's own stack sizes when given.
 - `Like { get; init; } -> string?` — The game item whose loot entry is copied (null: the definition's base).

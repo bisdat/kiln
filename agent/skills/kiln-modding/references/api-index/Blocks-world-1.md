@@ -519,3 +519,13 @@ enum: Ok, NotAChest, NotPersistent, NoPolicy, NoLock, Busy
 - `Material { get; init; } -> string` — The game material: a `GameMaterials` name, `Cell<id>`, or the material's GUID.
 - `Strength { get; init; } -> PartRef<StrengthBlock>?` — What it takes to dig it.
 - `Surface { get; init; } -> PartRef<SurfaceBlock>?` — New pictures for it: a layer written here replaces the game's, the rest stays.
+
+## MenuBlock — The crafting menu a station opens.
+- `Like { get; init; } -> StationKind?` — The station whose menu it opens.
+- `Tabs { get; init; } -> IReadOnlyList<StationMenuTabBlock>?` `0.2.17` — The menu in tabs of its own: each tab a name, the icon of a tab of the menu it is `MenuBlock.Like`, and sets of...
+
+## MenuDefinitionResult `0.2.17` — What `StationMenus.Define` answered.
+- `Generation { get; init; } -> ulong` — The generation of this game's station menus after the call.
+- `Ok { get; init; } -> bool` — The layout is stored and shows on the station's menu.
+- `Reason { get; init; } -> string` — Why not, a word first: `PendingContent` (a recipe it lists is not in the game yet: try again after the next content...
+- `Registration { get; init; } -> StationMenuRegistration?` — The layout, to take it off again.

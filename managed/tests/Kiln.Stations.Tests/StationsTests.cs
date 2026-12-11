@@ -320,6 +320,8 @@ public sealed unsafe class StationsTests : IDisposable
         Assert.Equal(StationsNative.TableRespecSources + sizeof(nint), StationsNative.TableGems);
         Assert.Equal(StationsNative.TableGems + sizeof(nint), StationsNative.TableAltar);
         Assert.Equal(StationsNative.TableAltar, sizeof(StationsNative.Table));
+        Assert.Equal(192, (int)Marshal.OffsetOf<StationsNative.Station>("LeftNs"));  // 0.2.0-dev.32.37: reserved[2..3] before
+        Assert.Equal(80, (int)Marshal.OffsetOf<StationsNative.Request>("TimeLeftNs"));  // 0.2.0-dev.32.37: reserved[1..2] before
         Assert.Equal(32, sizeof(StationsNative.RespecPayInfo));
         Assert.Equal(16, sizeof(StationsNative.RespecSource));
         Assert.Equal(12, (int)Marshal.OffsetOf<StationsNative.RespecPayInfo>("Base"));

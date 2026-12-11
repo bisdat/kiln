@@ -345,7 +345,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_skills_client.h `KilnSkillsClientApi.links` @24 `0.2.22`
 
 ## services/kiln_spawn.h — service `kiln.spawn`
-### KilnSpawnApi — 200 bytes
+### KilnSpawnApi — 208 bytes
 - kiln_spawn.h `KilnSpawnApi.spawn` @8 — tick.
 - kiln_spawn.h `KilnSpawnApi.spawn_item` @16 — tick.
 - kiln_spawn.h `KilnSpawnApi.destroy` @24 — tick.
@@ -370,6 +370,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_spawn.h `KilnSpawnApi.spawner_of` @176 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.owner_info` @184 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `0.2.51`
+- kiln_spawn.h `KilnSpawnApi.owner_items` @200 `upcoming` — Appended since 0.2.0-dev.32.37 (check header.size): the items a game-spawned entity was made with, from...
 
 ## services/kiln_station_menus.h — service `kiln.stationmenus`
 ### KilnStationMenusApi — 72 bytes

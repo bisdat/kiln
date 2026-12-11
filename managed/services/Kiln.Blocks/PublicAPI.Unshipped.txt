@@ -1,4 +1,8 @@
 #nullable enable
+Kiln.EquipBonus.Attribute.get -> System.Guid
+Kiln.EquipBonus.Attribute.init -> void
+static Kiln.EquipBonus.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.EquipBonus!
+static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!
 Kiln.Stat.DisplayChange(double value) -> string!
 Kiln.Stat.DisplayName.get -> string!
 Kiln.Stat.Id.get -> Kiln.AttributeId
@@ -7,8 +11,23 @@ Kiln.StatKind
 Kiln.StatKind.Points = 0 -> Kiln.StatKind
 Kiln.StatKind.Resist = 2 -> Kiln.StatKind
 Kiln.StatKind.Share = 1 -> Kiln.StatKind
+Kiln.StationAction.SetTimeLeft = 6 -> Kiln.StationAction
+Kiln.StationCycleStartedEvent
+Kiln.StationCycleStartedEvent.Base.get -> Kiln.BaseId
+Kiln.StationCycleStartedEvent.BaseIndex.get -> int
+Kiln.StationCycleStartedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.StationCycleStartedEvent.Position.get -> Kiln.WorldPosition
+Kiln.StationCycleStartedEvent.Recipe.get -> uint
+Kiln.StationCycleStartedEvent.Station.get -> Kiln.EntityId
+Kiln.StationCycleStartedEvent.TimeLeft.get -> System.TimeSpan?
+Kiln.StationCycleStartedEvent.Workshop.get -> uint
+Kiln.StationInfo.TimeLeft.get -> System.TimeSpan?
+Kiln.StationInfo.TimeLeft.init -> void
+const Kiln.Stations.TimeLeftCapability = "stations.time_left" -> string!
+override Kiln.StationCycleStartedEvent.ToString() -> string!
 static Kiln.Stat.Of(Kiln.AttributeId attribute) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.AttributeId attribute, Kiln.StatKind kind) -> Kiln.Stat!
+static Kiln.Stations.SetTimeLeft(Kiln.EntityId station, System.TimeSpan left) -> System.Threading.Tasks.Task<Kiln.StationResult!>!
 static readonly Kiln.Stat.BackstabDamage -> Kiln.Stat!
 static readonly Kiln.Stat.BowDamage -> Kiln.Stat!
 static readonly Kiln.Stat.CritChanceMagic -> Kiln.Stat!
@@ -269,3 +288,5 @@ override Kiln.StatusHold.ToString() -> string!
 static Kiln.StatusHold.operator !=(Kiln.StatusHold? left, Kiln.StatusHold? right) -> bool
 static Kiln.StatusHold.operator ==(Kiln.StatusHold? left, Kiln.StatusHold? right) -> bool
 static Kiln.Blocks.StatusOn(Kiln.EntityId entity, Kiln.BlockHandle! status) -> Kiln.StatusHold?
+static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
+static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan

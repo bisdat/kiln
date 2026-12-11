@@ -163,7 +163,7 @@
     "native/services/rules/rules.cpp:1140-1207": {"text": "struct ApplyFrame {", "offset": 4},
     "native/services/rules/rules.cpp:1200": "const auto actor = *",
     "native/services/rules/rules.cpp:1221-1229": {"text": "// creative.cpp: the", "offset": 3},
-    "native/services/rules/rules.cpp:1231": "// kiln-items.dll is",
+    "native/services/rules/rules.cpp:1230": "// kiln-items.dll is",
     "native/services/rules/rules.cpp:1279-1308": "uint32_t terraform_player(",
     "native/services/rules/rules.cpp:1350-1378": "void hk_damage_after",
     "native/services/rules/rules.cpp:1375": "r = kiln_rules_tuning",

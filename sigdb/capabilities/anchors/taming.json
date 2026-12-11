@@ -3,6 +3,8 @@
   "area": "taming",
   "comment": "Written by tools/capdeps/capdeps.py --anchor. Each citation of sigdb/capabilities/taming.json -> a snippet of the code it cites (on its first line; with an offset: that many lines below it). sigdb/capabilities/README.md, Anchors.",
   "anchors": {
+    "managed/services/Kiln.Taming/AnimalProduce.cs:150": "public const string Capability",
+    "managed/services/Kiln.Taming/AnimalProduce.cs:540": "return World.SetTimer(e, ns);",
     "managed/services/Kiln.Taming/NativeTaming.cs:233-245": {"text": "/// <summary>The capability of <", "offset": 1},
     "managed/services/Kiln.Taming/NativeTaming.cs:236": "public const string BaitCapability",
     "managed/services/Kiln.Taming/NativeTaming.cs:581-595": "private static readonly ReflectedShape ActorShape",
@@ -14,6 +16,7 @@
     "managed/services/Kiln.Taming/TamingStartup.cs:48": "ServiceCaps.Report(NativeTaming.BaitCapability",
     "managed/services/Kiln.Taming/TamingStartup.cs:52-54": "if (server && net) ServiceCaps",
     "managed/services/Kiln.Taming/TamingStartup.cs:55-56": "if (net) ServiceCaps",
-    "managed/services/Kiln.Taming/TamingStartup.cs:57-76": "// who made a step: the"
+    "managed/services/Kiln.Taming/TamingStartup.cs:57-76": "// who made a step: the",
+    "managed/services/Kiln.Taming/TamingStartup.cs:69-72": "ServiceCaps.Report(AnimalProduce"
   }
 }

@@ -1,0 +1,9 @@
+{
+  "id": "animal-produce-test",
+  "name": "farm-animal produce: lab probe",
+  "version": "0.1.0",
+  "apiVersion": "0.1",
+  "entryAssembly": "AnimalProduceTest.dll",
+  "side": "server",
+  "clients": "none"
+}

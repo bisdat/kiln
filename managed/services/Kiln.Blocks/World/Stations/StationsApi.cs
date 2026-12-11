@@ -824,7 +824,7 @@ internal static unsafe partial class StationsCore
         try
         {
             if (Backend.Status() is null)
-                ServiceCaps.LowerFeatures(StationsNative.Name, Stations.ReadCapability, Stations.FillCapability, Stations.ControlCapability,
+                ServiceCaps.LowerFeatures(StationsNative.Name, Stations.ReadCapability, Stations.FillCapability, Stations.ControlCapability, Stations.TimeLeftCapability,
                     Stations.EventsCapability, Stations.OutputSourcesCapability, Stations.CraftSourcesCapability, Stations.CraftUiCapability,
                     CraftStock.FillUiCapability, CraftStock.StockUiCapability);
             else if (!Backend.HasOutputSources)
@@ -1008,7 +1008,11 @@ internal static unsafe partial class StationsCore
             new BaseId(StationsNative.GuidOf(s.Base)), s.BaseIndex, (StationState)s.State, s.StoppedByPlayer != 0, s.UseAllOptions != 0,
             (StationNeeds)s.Needs, s.RunningRecipe, s.SelectedRecipe, choices, (int)s.CraftsLoaded, TimeSpan.FromTicks(s.DurationNs / 100),
             s.Progress, hasWater ? s.Water : null, hasWater ? s.WaterMax : null, slots, outputs, leftovers,
-            (s.Flags & StationsNative.FlagStopPending) != 0, template) { DisplayName = NameOfWorkshop(s.Workshop) };
+            (s.Flags & StationsNative.FlagStopPending) != 0, template)
+        {
+            DisplayName = NameOfWorkshop(s.Workshop),
+            TimeLeft = (s.Flags & StationsNative.FlagTimeLeft) != 0 ? TimeSpan.FromTicks(Math.Max(0, s.LeftNs) / 100) : null,
+        };
     }
 
     private static string? NameOfWorkshop(uint workshop)

@@ -322,6 +322,14 @@ public static partial class Content
         if (tags is null) return new GameLabel(fallback, DisplayNameSource.Derived, 0, lang, why);
         if (!tags.TryGetValue(path, out var tag))
             return new GameLabel(fallback, DisplayNameSource.Derived, 0, lang, $"this game build's UI configuration has no text for {path}");
+        return TagLabel(tag, fallback, lang, "");
+    }
+
+    // The game's text of a loca tag in `lang` (a key from GameTextStore.Resolve) as a label, else `fallback` with the reason
+    // (`noTag` for tag 0). Shared with the item groups (ContentItemGroups.cs, since 0.2.0-dev.32.37).
+    internal static GameLabel TagLabel(uint tag, string fallback, string lang, string noTag)
+    {
+        if (tag == 0) return new GameLabel(fallback, DisplayNameSource.Derived, 0, lang, noTag);
         if (GameTextStore.TryGet(lang) is not { } table)
             return new GameLabel(fallback, DisplayNameSource.Derived, tag, lang, $"the game's {lang} texts are being read");
         if (table.Texts is null) return new GameLabel(fallback, DisplayNameSource.Derived, tag, lang, table.Reason);

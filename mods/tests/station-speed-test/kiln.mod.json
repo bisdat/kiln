@@ -1,0 +1,9 @@
+{
+  "id": "station-speed-test",
+  "name": "per-base production speed lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "StationSpeedTest.dll",
+  "side": "server",
+  "description": "PASS/FAIL lines: Bases.SetProductionSpeedFactor on a dedicated server with no player: a charcoal kiln in the lab save's base runs its cycles at the base's factor (shorter, longer), a factor change mid-cycle scales the time left, the read-back and StationInfo.SpeedFactor. Places its own kiln and Magic chest in the world's base and removes them."
+}

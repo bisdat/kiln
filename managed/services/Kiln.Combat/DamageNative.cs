@@ -18,7 +18,7 @@ internal static unsafe class DamageNative
         FlagBlocked = 1u << 5, FlagBackstab = 1u << 6, FlagVisceral = 1u << 7;
     public const int Types = 13, DetailSize = 168;
 
-    /// <summary>KilnDamageHit (384 bytes).</summary>
+    /// <summary>KilnDamageHit (400 bytes since 0.2.0-dev.32.37; 384 before: <see cref="SizeV1"/>).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Hit
     {
@@ -32,7 +32,12 @@ internal static unsafe class DamageNative
         public float StatScale, WeaponScale, AttackMod, CritChance, CritFactor;
         public int RawAmount, HitAmount, GameAmount, Amount;
         public byte GameCrit, Crit, Reserved1, Reserved2;
+        // ---- appended since 0.2.0-dev.32.37 (Size >= 400) ----
+        public uint Source, Weapon, Ammunition, Reserved3;
     }
+
+    /// <summary>KilnDamageHit's size before the source and its items were appended (0.2.0-dev.32.9 to .36).</summary>
+    public const uint SizeV1 = 384;
 
     /// <summary>KilnDamageStatus (256 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -55,7 +60,7 @@ internal static unsafe class DamageNative
     static DamageNative()
     {
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_damage.h static_asserts)
-        if (sizeof(Hit) != 384) throw new InvalidOperationException($"Kiln.Combat: damage hit is {sizeof(Hit)} bytes, expected 384");
+        if (sizeof(Hit) != 400) throw new InvalidOperationException($"Kiln.Combat: damage hit is {sizeof(Hit)} bytes, expected 400");
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_damage.h static_asserts)
         if (sizeof(Status) != 256) throw new InvalidOperationException($"Kiln.Combat: damage status is {sizeof(Status)} bytes, expected 256");
     }

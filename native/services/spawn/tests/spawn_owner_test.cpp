@@ -518,6 +518,21 @@ int main() {
                   info.item_id == 20001,
               "SpawnFromImpact with parent=0 recovers spawner via impact_id index");
 
+        // owner_items (since 0.2.0-dev.32.37): both items of the ImpactItemConfig, kept as a pair and inherited down the
+        // chain (the staff and the spell of a cast, its explosion too); any thread, the hook records only
+        static_assert(offsetof(KilnSpawnApi, owner_items) == offsetof(KilnSpawnApi, set_owner_listener) + sizeof(void*),
+                      "owner_items is appended after set_owner_listener");
+        uint32_t used = 7, ammo = 7;
+        check(kTable.owner_items(2050, &used, &ammo) == KILN_OK && used == 20000 && ammo == 20001,
+              "owner_items: the staff (used item) and the spell (ammunition) of the cast's entity");
+        used = ammo = 7;
+        check(kTable.owner_items(2051, &used, &ammo) == KILN_OK && used == 20000 && ammo == 20001,
+              "owner_items: a SpawnFromImpact child inherits the pair from its recorded parent");
+        g_on_tick_flag.store(false);
+        used = 0;
+        check(kTable.owner_items(2050, &used, nullptr) == KILN_OK && used == 20000, "owner_items off the tick thread, one pointer");
+        g_on_tick_flag.store(true);
+
         // Non-player spawner (enemy 9001 spawns add 9002)
         evlog.events.clear();
         kspawn::owner::Hint enemy_h{};
@@ -527,9 +542,31 @@ int main() {
         emit_create(9002, enemy_g, {}, enemy_h, 0xAAAA, 17);
         on_pre(&tick, nullptr);
         check(kTable.spawner_of(9002, &sp) == KILN_OK && sp == 9001, "non-player spawner recorded");
+        check(kTable.owner_items(9002, &used, &ammo) == KILN_ERR_NOT_FOUND, "owner_items: a creature's spawn has no items");
         check(kTable.owner_player_of(9002, &op) == KILN_ERR_NOT_FOUND && op == 0, "non-player spawn has owner_player 0");
         check(evlog.events.size() == 4 && evlog.events.back().spawned == 9002 && evlog.events.back().owner_player == 0,
               "EntitySpawnedByOwnerEvent fires for non-player spawner with OwnerPlayer=0");
+        // an actor spawn (an arrow): the hint's pair wins over nothing on the components
+        kspawn::owner::Hint shot_h{};
+        shot_h.active = true;
+        shot_h.source_kind = KILN_SPAWN_OWNER_SOURCE_ACTOR;
+        shot_h.spawner = 3;
+        shot_h.item_id = 30001;
+        shot_h.used_item = 30000, shot_h.ammo_item = 30001;
+        shot_h.flags = KILN_SPAWN_OWNER_FLAG_AMMO_ITEM;
+        emit_create(2052, shot_g, {}, shot_h, 0xAAAA, 16);
+        check(kTable.owner_items(2052, &used, &ammo) == KILN_OK && used == 30000 && ammo == 30001,
+              "owner_items: the bow and the arrow of an actor spawn");
+        // a melee swing's impact: the used item only
+        auto swing_ic = make_item_config(40000, 0);
+        emit_create(2053, shot_g, {{kspawn::owner::kCompImpactItemConfig, 0, swing_ic.data(), swing_ic.size()},
+                                   {kspawn::owner::kCompOwnerRelationship, 0, ore.data(), ore.size()}}, {}, 0xAAAA, 16);
+        check(kTable.owner_items(2053, &used, &ammo) == KILN_OK && used == 40000 && ammo == 0,
+              "owner_items: a swing's weapon, no ammunition");
+        used = ammo = 7;
+        check(kTable.owner_items(424242, &used, &ammo) == KILN_ERR_NOT_FOUND && used == 0 && ammo == 0,
+              "owner_items: no record is NOT_FOUND with both 0");
+        check(kTable.owner_items(0, &used, &ammo) == KILN_ERR_INVALID_ARGUMENT, "owner_items: entity 0 refused");
     }
 
     // 4. Live ECS fallback (no hook entry, pre-existing chain 3001 -> 3002 -> Player 4) on tick vs off tick thread.

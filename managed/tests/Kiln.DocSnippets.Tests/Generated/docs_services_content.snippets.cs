@@ -105,6 +105,33 @@ namespace DocSnippets.docs_services_content_12
     using static DocSnippets.docs_services_content_12.Stubs;
     internal static class Stubs
     {
+        public static IReadOnlyList<(ItemId Item, int Count)> stacks => default!;
+        public static ItemInfo hammer => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 1525 "docs/kiln/services/content.md"
+// Sort a chest's stacks under the game's headings (a client; on a server ItemGroup is the category fallback).
+foreach (var stack in stacks)
+    if (Items.Get(stack.Item) is { } info)
+    {
+        var group = info.Group;                        // "Essentials — Storage", in the player's language
+        var real = group.Place is not null;            // false: Kiln's fallback ("Materials — Unassorted"), see group.Reason
+        Log.Info($"{info.DisplayName}: {group.DisplayName}");
+    }
+foreach (var place in Content.ItemGroups(hammer.Id, "de")) Log.Info($"{place.Place}: {place}");  // every menu that lists it
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_content_13
+{
+    using static DocSnippets.docs_services_content_13.Stubs;
+    internal static class Stubs
+    {
         public static Dictionary<RegistryId, RegistryId> spells => default!;
     }
     [RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]
@@ -114,7 +141,7 @@ namespace DocSnippets.docs_services_content_12
         {
             if (!Kiln.Registry.Registries.Available) return;
             var registry = Kiln.Registry.Registries.For(context);
-#line 1489 "docs/kiln/services/content.md"
+#line 1554 "docs/kiln/services/content.md"
 registry.Alter(stage =>
 {
     foreach (var item in stage.Items.Select("game:ammo_*"))

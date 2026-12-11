@@ -49,6 +49,7 @@ pub const KILN_STATION_DONE: i32 = 0;
 pub const KILN_STATION_DROPPED: i32 = 12;
 pub const KILN_STATION_DRY_RUN: i32 = 4;
 pub const KILN_STATION_EV_BASES: i32 = 4;
+pub const KILN_STATION_EV_CYCLE_STARTED: i32 = 5;
 pub const KILN_STATION_EV_PLACED: i32 = 2;
 pub const KILN_STATION_EV_REMOVED: i32 = 3;
 pub const KILN_STATION_EV_STATE: i32 = 1;
@@ -61,6 +62,7 @@ pub const KILN_STATION_FILL_ITEM: i32 = 512;
 pub const KILN_STATION_FILL_LINKED: i32 = 256;
 pub const KILN_STATION_FILL_NO_OUTPUTS: i32 = 128;
 pub const KILN_STATION_FLAG_STOP_PENDING: i32 = 1;
+pub const KILN_STATION_FLAG_TIME_LEFT: i32 = 2;
 pub const KILN_STATION_KEEP_STOPPED: i32 = 32;
 pub const KILN_STATION_LIMIT_NONE: i32 = 0;
 pub const KILN_STATION_LIMIT_RESERVE: i32 = 2;
@@ -86,6 +88,7 @@ pub const KILN_STATION_REFUSED: i32 = 10;
 pub const KILN_STATION_REQUEST_V1: u32 = 88;
 pub const KILN_STATION_RESUME: i32 = 3;
 pub const KILN_STATION_SELECT: i32 = 4;
+pub const KILN_STATION_SET_TIME_LEFT: i32 = 6;
 pub const KILN_STATION_STATE_MISSING_MATERIALS: i32 = 1;
 pub const KILN_STATION_STATE_NO_RECIPE: i32 = 0;
 pub const KILN_STATION_STATE_OUTPUT_FULL: i32 = 5;
@@ -180,7 +183,8 @@ pub struct KilnStation {
     pub water: i32,
     pub water_max: i32,
     pub flags: u32,
-    pub reserved: [u32; 4],
+    pub reserved: [u32; 2],
+    pub left_ns: i64,
 }
 
 #[repr(C)]
@@ -227,7 +231,8 @@ pub struct KilnStationRequest {
     pub keep_count: u32,
     pub keep: *const KilnStationStack,
     pub item: KilnItemId,
-    pub reserved: [u32; 3],
+    pub reserved: [u32; 1],
+    pub time_left_ns: i64,
     pub chest_count: u32,
     pub chest_reserved: u32,
     pub chests: *const KilnEntity,

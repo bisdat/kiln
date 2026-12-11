@@ -63,6 +63,13 @@ internal static class TamingCaps
             ServiceCaps.Report(NativeTaming.Capability, CapabilityState.Unavailable, CapabilityReason.SymbolMissing, dynamicWhy);
             native = Capabilities.Get(NativeTaming.Capability);
         }
+        // farm-animal produce (AnimalProduce): the game's refill timer by this build's reflection, read and written through
+        // kiln.world on the server (docs/re/taming.md 10); nothing is hooked
+        if (ProduceRuntime.TimerLayout().Why is { } produceWhy)
+            ServiceCaps.Report(AnimalProduce.Capability, CapabilityState.Unavailable, CapabilityReason.SymbolMissing, produceWhy);
+        else
+            ServiceCaps.Session(AnimalProduce.Capability, Lifecycle.IsServerRunning && Kiln.World.Available,
+                "no server world runs here: animals produce on the server", "kiln.world");
         var flow = Capabilities.Get("taming.native_flow");
         if (native.State != CapabilityState.Available)
             ServiceCaps.Report(NativeObserve, CapabilityState.Unavailable, native.Reason == CapabilityReason.None ? CapabilityReason.ServiceMissing : native.Reason,

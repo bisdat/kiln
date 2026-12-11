@@ -180,7 +180,7 @@ at once: `Bases.Of(a.Entity)?.Id`. An animal outside every base belongs to none.
 `Animals` is the animal itself: needs, feeders, beds, home and their repairs. What a farm animal produces (milk, wool,
 eggs: the game's refill into its own inventory, its cycle and speed) is `AnimalProduce` in Kiln.Taming
 ([taming.md](taming.md), "Farm-animal produce", from 0.2.0-dev.32.37). Both take the same entities and count the same
-animals as tamed (the game's `IsTame`): `AnimalProduce.All()` (its default `ProducerKinds.TameAnimals`) and
+animals as tamed (the game's `IsTame`): `AnimalProduce.All()` (its default `ProducerKinds.TamedAnimals`) and
 `Animals.List()` list the same farm animals; `Animals.List()` also has the pets, which produce nothing. Naming: the
 animal-first API reads like `Villagers` and `Survivors` (`List`, `Find`), the produce API like `Stations` (`All`,
 `Read`).
