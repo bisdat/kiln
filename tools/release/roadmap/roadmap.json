@@ -6383,6 +6383,12 @@
           "gamePending": true
         },
         {
+          "title": "Tamed animals for mods",
+          "text": "Kiln provides the framework for mods that look after tamed farm animals and pets: their needs, feeders, beds and homes, a Reset that unsticks a hungry or bedless animal the way picking it up does, bed and home links, events when one turns hungry or loses its bed, and an opt-in automatic repair (kiln#257, requested by Lumenlytics).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Mod windows show their mod's icon",
           "text": "A mod's game-look windows and screens show the mod's own icon in the title row instead of Kiln's mark, with an experimental UiTitleMark option to pick another image or Kiln's mark (#256, requested by crypticjunk).",
           "area": "api",
