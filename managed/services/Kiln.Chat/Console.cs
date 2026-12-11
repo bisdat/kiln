@@ -21,8 +21,9 @@ internal static class ConsoleControl
 {
     // By the clock, not the step count, and off the tick thread (OffTickPoller): the folder check, the listing and the
     // reads are file-system (wineserver) calls; a 60 Hz hosted world ran them 10 times a second at every 6 steps, and on
-    // a slow disk one look held the hosted world (HTR, 2026-12-10). The look hands the lines it read to the tick.
-    private const int PollEveryMs = 250;
+    // a slow disk one look held the hosted world (HTR, 2026-12-10). The look hands the lines it read to the tick. Once a
+    // second (0.2.0-dev.32.36.1; was 4 times): the timer runs all session, and a console command waits at most that long.
+    internal const int PollEveryMs = 1000;
     private static readonly OffTickPoller Poller = new("kiln.chat console", PollEveryMs, static () => Look(Directory));
     private sealed record Dropped(string Name, string Text, string Target);
     private static readonly System.Collections.Concurrent.ConcurrentQueue<Dropped> Incoming = new();

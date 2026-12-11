@@ -1195,7 +1195,7 @@ void assets_report_tick() {
 }
 
 // G14: the Gate's members change with every hold, write, removal and action, and no registry report follows them. So the tick
-// looks at most every 5 s (a clock read and this lock), and the report writer's thread reads the Gate's members and writes
+// looks at most once a minute (GateRefresh::kEveryMs; a clock read and this lock), and the report writer's thread reads the Gate's members and writes
 // registry.json again only when they changed (their key: everything but the read time and the turn counters), from the stage
 // text the file got last (report.h GateRefresh: the stage's report is not read again, parsed or dumped; review-gate-g14).
 void gate_report_tick() {

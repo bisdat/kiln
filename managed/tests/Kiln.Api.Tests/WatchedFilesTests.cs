@@ -175,4 +175,10 @@ public sealed class WatchedFilesTests : KilnTest
         Assert.True(ModFolders.Has(m, "blocks"));
         Assert.False(ModFolders.Has(m, "quests"));
     }
+
+    // 0.2.0-dev.32.36.1 (HTR, slow D: drive): the console folder's timer runs all session (menus and pauses too); four
+    // looks a second were the most frequent file-system poll Kiln made
+    [Fact]
+    public void The_console_folder_is_looked_at_no_more_than_once_a_second() =>
+        Assert.True(ConsoleControl.PollEveryMs >= 1000, $"the console folder is polled every {ConsoleControl.PollEveryMs} ms");
 }
