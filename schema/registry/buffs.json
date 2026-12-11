@@ -99,6 +99,7 @@
   },
   "entry": {
     "add": true,
+    "texts": ["name", "description"],
     "addDoc": "GameStart only. A copy of a game buff's record (its program, configs and look) under the mod's id, made by kiln.gamedata's buff clones (they take a record of the process's buff room). Buff clones a mod makes through kiln.gamedata or a status block are entries of their mod too.",
     "remove": false,
     "removeDoc": "Buffs are never removed: a character's save and a running effect name a buff by its id."

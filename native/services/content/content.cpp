@@ -54,7 +54,8 @@ static_assert(offsetof(KilnContentApi, text) == offsetof(KilnContentApi, txn_end
 static_assert(offsetof(KilnContentApi, pack_mod_reloaded) == offsetof(KilnContentApi, text_info) + sizeof(void*));
 static_assert(offsetof(KilnContentApi, text_language) == offsetof(KilnContentApi, pack_mod_reloaded) + sizeof(void*) &&
               offsetof(KilnContentApi, item_name) == offsetof(KilnContentApi, text_language) + sizeof(void*) &&
-              sizeof(KilnContentApi) == offsetof(KilnContentApi, item_name) + sizeof(void*));
+              offsetof(KilnContentApi, own_text) == offsetof(KilnContentApi, item_name) + sizeof(void*) &&
+              sizeof(KilnContentApi) == offsetof(KilnContentApi, own_text) + sizeof(void*));
 static_assert(sizeof(KilnContentTextLanguage) == 248 && offsetof(KilnContentTextLanguage, generation) == 32 &&
               offsetof(KilnContentTextLanguage, selected_key) == 40 && offsetof(KilnContentTextLanguage, detail) == 88);
 // kiln.stationmenus v1 (kiln_station_menus.h; managed mirror: Kiln.Content/StationMenuNative.cs)
@@ -1427,6 +1428,7 @@ const KilnContentApi kTable = {
     /* appended to v4, since 0.2.0-dev.29.18 */ &nc_text_api, &nc_text_info_api,
     /* appended to v4, since 0.2.0-dev.31.13 */ &t_pack_mod_reloaded,
     /* appended to v4, since 0.2.0-dev.32.17 */ &nc_text_language_api, &nc_item_name_api,
+    /* appended to v4, since 0.2.0-dev.32.37 */ &nc_own_text_api,
 };
 
 // ============================================================================================= boot ============

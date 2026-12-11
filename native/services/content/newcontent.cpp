@@ -488,12 +488,13 @@ struct TextView {
     uint64_t n;
     const uint8_t* rec;  // a keen::LocaTagResource {id, text BlobString, arguments {0,0}, genericArguments 0} + text
 };
+using TextSet = std::map<std::string, std::string>;  // language key -> text
 struct TextEntry {
     TextView all{};                  // the fallback (no language table, or a language without its own text)
     std::vector<TextView> by_lang;   // index = keen::LanguageId value; p == nullptr: use `all`
+    TextSet set;                     // the texts as given, by language key (own_text: any side, any language, 32.37 lane G)
 };
 using TextMap = std::unordered_map<uint32_t, const TextEntry*>;
-using TextSet = std::map<std::string, std::string>;  // language key -> text
 // Copy on write, so that the hooks read without a lock; in shards, so that a change copies a small map: thousands of definitions each
 // set their texts. Old maps are never freed (a reader may hold one).
 constexpr size_t kShards = 256;
@@ -588,21 +589,23 @@ bool same_view(const TextView& v, const std::string* s) {
 std::atomic<uint64_t> g_text_gen{0};  // +1 per changed tag text (item_name()'s copy is made again: newcontent.cpp, "text languages")
 
 // Sets the texts of one tag (empty set: nothing). Unchanged texts keep their entry. Texts in some languages only, with no "en" or "*" (a German
-// description alone): those languages get theirs and the rest are left to the game, which has no text for the tag, so they show none.
+// description alone): those languages get theirs; the rest show the text of the tag this one stands in for (set_text_fallback: a clone's
+// base's, so a registry add named in German alone shows its like item's own name elsewhere), else none (the game has no text for the tag).
 void set_texts(uint32_t tag, const TextSet& texts, KilnOwner boot_owner = 0) {
     if (!tag || texts.empty()) return;
     PhaseTimer pt(PH_TEXTS);
     std::lock_guard lock(g_text_mu);
     load_languages();
     const std::string* all = pick_text(texts, "");  // the fallback; null: none
-    if (!all && g_lang_keys.empty()) return;        // no language table to put the others in
+    // No language table (a dedicated server without keen::LanguageId) or no game language picking these keys: the entry is kept
+    // all the same, for own_text (Texts.Own / Of on any side) and the stand-in; the hooks then answer no language of it.
     std::atomic<const TextMap*>& shard = text_shard(tag);
     const TextMap* cur = shard.load();
     if (cur) {
         auto it = cur->find(tag);
         if (it != cur->end()) {
             const TextEntry& e = *it->second;
-            bool same = same_view(e.all, all) && e.by_lang.size() == g_lang_keys.size();
+            bool same = e.set == texts && same_view(e.all, all) && e.by_lang.size() == g_lang_keys.size();
             for (size_t i = 0; same && i < g_lang_keys.size(); ++i) {
                 const std::string* s = pick_text(texts, g_lang_keys[i]);
                 same = s == all ? e.by_lang[i].p == nullptr : same_view(e.by_lang[i], s);
@@ -611,19 +614,12 @@ void set_texts(uint32_t tag, const TextSet& texts, KilnOwner boot_owner = 0) {
         }
     }
     auto* e = new TextEntry;
+    e->set = texts;
     if (all) e->all = make_view(tag, *all);
     e->by_lang.resize(g_lang_keys.size(), TextView{nullptr, 0, nullptr});
-    bool any = all != nullptr;
     for (size_t i = 0; i < g_lang_keys.size(); ++i) {
         const std::string* s = pick_text(texts, g_lang_keys[i]);
-        if (s && s != all && (!all || *s != *all)) {
-            e->by_lang[i] = make_view(tag, *s);
-            any = true;
-        }
-    }
-    if (!any) {  // no game language picks any of these keys
-        delete e;
-        return;
+        if (s && s != all && (!all || *s != *all)) e->by_lang[i] = make_view(tag, *s);
     }
     auto next = std::make_unique<TextMap>(cur ? *cur : TextMap{});
     (*next)[tag] = e;
@@ -644,6 +640,40 @@ void set_text(uint32_t tag, const std::string& text, KilnOwner boot_owner = 0) {
     if (!text.empty()) set_texts(tag, TextSet{{"*", text}}, boot_owner);
 }
 
+// 0.2.0-dev.32.37 (lane G review): the tag a Kiln tag stands in for: a clone's name or description tag -> its base's tag of that slot,
+// which the clone held before Kiln gave it its own. A Kiln tag with no text in a language (texts in some languages only, no "en" or "*")
+// shows that tag's text there, the game's or Kiln's (a chain is followed kMaxTextHops times). Copy on write in shards, as the texts (old
+// maps are never freed: a reader may hold one; a change copies one small shard); written only when a clone of a definition with texts
+// is built, and an unchanged stand-in (the clone built again in another world) writes nothing.
+using FallbackMap = std::unordered_map<uint32_t, uint32_t>;
+std::atomic<const FallbackMap*> g_text_fallback[kShards] = {};
+std::atomic<const FallbackMap*>& fallback_shard(uint32_t tag) { return g_text_fallback[tag & (kShards - 1)]; }
+constexpr int kMaxTextHops = 4;
+
+void set_text_fallback(uint32_t tag, uint32_t fallback) {
+    if (!tag || fallback == tag) return;
+    std::lock_guard lock(g_text_mu);
+    std::atomic<const FallbackMap*>& shard = fallback_shard(tag);
+    const FallbackMap* cur = shard.load();
+    if (cur) {
+        const auto it = cur->find(tag);
+        if (it != cur->end() ? it->second == fallback : !fallback) return;
+    } else if (!fallback) {
+        return;
+    }
+    auto next = std::make_unique<FallbackMap>(cur ? *cur : FallbackMap{});
+    if (fallback) (*next)[tag] = fallback;
+    else next->erase(tag);
+    shard.store(next.release(), std::memory_order_release);
+}
+
+uint32_t text_fallback(uint32_t tag) {
+    const FallbackMap* m = fallback_shard(tag).load(std::memory_order_acquire);
+    if (!m) return 0;
+    const auto it = m->find(tag);
+    return it == m->end() ? 0 : it->second;
+}
+
 // The text a hook answers for `tag` in the pool's current language (nullptr: not one of ours).
 int64_t g_loca_lang_off = 0;  // LocaPool +0xd8 on 26404966 (content/loca.language), 0 = unknown
 const TextView* text_for(uint32_t tag, const void* pool) {
@@ -657,6 +687,19 @@ const TextView* text_for(uint32_t tag, const void* pool) {
         if (lang < e.by_lang.size() && e.by_lang[lang].p) return &e.by_lang[lang];
     }
     return e.all.p ? &e.all : nullptr;  // no text in this language and no fallback: the game's answer (none)
+}
+
+// What the game shows for `tag` in the pool's language: Kiln's own text (*own), else the tag the game should look up: `tag` itself, or
+// the tag a Kiln tag without a text in this language stands in for (set_text_fallback).
+uint32_t shown_tag(uint32_t tag, const void* pool, const TextView** own) {
+    *own = nullptr;
+    for (int hop = 0; tag; ++hop) {
+        if ((*own = text_for(tag, pool))) return tag;
+        const uint32_t next = hop < kMaxTextHops ? text_fallback(tag) : 0;
+        if (!next) return tag;
+        tag = next;
+    }
+    return tag;
 }
 
 // UI texture GUID aliases: new item GUID -> base item GUID (same scheme).
@@ -1357,7 +1400,12 @@ uintptr_t build_clone(Def& d, uintptr_t base, WorldState& ws, bool* retry, uint3
     std::memcpy(p + L.i_guid, d.guid, 16);
     for (int s = 0; s < kTextSlots; ++s)
         if (d.has_text(s))
-            if (const Field* f = L.item.find(kTextPaths[s]); f && f->bytes == 16) std::memcpy(p + f->offset, d.tag_guid[s], 16);
+            if (const Field* f = L.item.find(kTextPaths[s]); f && f->bytes == 16) {
+                // the base's tag of the slot: what the clone's own tag shows in a language its texts do not give (32.37)
+                static const uint8_t none[16] = {};
+                set_text_fallback(d.tags[s], std::memcmp(p + f->offset, none, 16) ? fnv1a(p + f->offset, 16) : 0);
+                std::memcpy(p + f->offset, d.tag_guid[s], 16);
+            }
     // Where the base is found is not where this item is: its hint is its own or there is none, as on most of the game's items.
     const auto no_text = [&](int slot) {
         if (const Field* f = L.item.find(kTextPaths[slot]); f && f->bytes == 16 && !d.has_text(slot)) std::memset(p + f->offset, 0, 16);
@@ -4597,15 +4645,20 @@ void lang_pool_seen(const void* pool);  // text languages (below): the row conte
 
 void on_locarec_before(gf::content::locaRecord::BeforeEvent& ev) {
     note_pool(ev.pool);
-    if (ev.id)
-        if (const TextView* t = text_for(ev.id, ev.pool); t && t->rec) {
+    if (ev.id) {
+        const TextView* t = nullptr;
+        const uint32_t id = shown_tag(ev.id, ev.pool, &t);
+        if (t && t->rec) {
             g_loca_hits.fetch_add(1, std::memory_order_relaxed);
             auto* out = static_cast<LocaRecResult*>(ev.out);
             out->error = 0;
             out->zero = 0;
             out->rec = t->rec;
             ev.cancel(ev.out);
+        } else if (!t && id != ev.id) {
+            ev.id = id;  // a Kiln tag without a text in this language: the game answers the tag it stands in for
         }
+    }
 }
 
 struct LocaResult {  // the game's Result<StringView>
@@ -4625,8 +4678,10 @@ void on_loca_before(gf::content::locaLookup::BeforeEvent& ev) {
         if (g_trace_ids.size() < 4096 && std::find(g_trace_ids.begin(), g_trace_ids.end(), ev.id) == g_trace_ids.end())
             g_trace_ids.push_back(ev.id);
     }
-    if (ev.id)
-        if (const TextView* t = text_for(ev.id, ev.pool)) {
+    if (ev.id) {
+        const TextView* t = nullptr;
+        const uint32_t id = shown_tag(ev.id, ev.pool, &t);
+        if (t) {
             g_loca_hits.fetch_add(1, std::memory_order_relaxed);
             auto* out = static_cast<LocaResult*>(ev.out);
             out->error = 0;
@@ -4634,7 +4689,10 @@ void on_loca_before(gf::content::locaLookup::BeforeEvent& ev) {
             out->text = t->p;
             out->len = t->n;
             ev.cancel(ev.out);
+        } else if (id != ev.id) {
+            ev.id = id;  // a Kiln tag without a text in this language: the game answers the tag it stands in for
         }
+    }
 }
 
 // ============================================================================================= shown items =====
@@ -4853,7 +4911,9 @@ KilnResult nc_text(uint32_t id, std::string* out) {
     if (!pool) return KILN_ERR_UNAVAILABLE;
     if (!on_main_thread()) return KILN_ERR_WRONG_THREAD;
     if (!id) return KILN_ERR_NOT_FOUND;
-    if (const TextView* t = text_for(id, pool)) {  // Kiln's own tags, in the pool's language (as hk_loca answers them)
+    const TextView* t = nullptr;
+    id = shown_tag(id, pool, &t);  // Kiln's own tags, in the pool's language (as hk_loca answers them), or the tag one stands in for
+    if (t) {
         out->assign(t->p, static_cast<size_t>(t->n));
         return KILN_OK;
     }
@@ -5062,7 +5122,9 @@ const TextView* own_text(uint32_t tag, uint32_t lang) {
 // A tag's text as the game's UI gets it now (Kiln's own first, then the game's lookup): 1 found, 0 none, -1 the game's
 // table is still loading (no copy is made from it).
 int shown_text(void* pool, uint32_t tag, std::string* out) {
-    if (const TextView* t = text_for(tag, pool)) return copy_text(t->p, t->n, out) ? 1 : 0;
+    const TextView* t = nullptr;
+    tag = shown_tag(tag, pool, &t);
+    if (t) return copy_text(t->p, t->n, out) ? 1 : 0;
     LocaResult r{};
     if (!call_lookup(pool, tag, &r)) return 0;
     if (r.error == 3) return -1;  // "Loading" (as text())
@@ -5072,7 +5134,12 @@ int shown_text(void* pool, uint32_t tag, std::string* out) {
 
 // A tag's text in the fallback language: Kiln's own in that language, else the game's search of the fallback slot alone.
 bool fallback_text(void* pool, const textnames::PoolRead& pr, uint32_t tag, std::string* out) {
-    if (const TextView* t = own_text(tag, pr.fallback)) return copy_text(t->p, t->n, out);
+    for (int hop = 0; hop < kMaxTextHops; ++hop) {  // Kiln's own, or the tag a Kiln tag without a text there stands in for
+        if (const TextView* t = own_text(tag, pr.fallback)) return copy_text(t->p, t->n, out);
+        const uint32_t next = text_fallback(tag);
+        if (!next) break;
+        tag = next;
+    }
     if (!pr.fallback_table || !LT.has_slot_find) return false;
     LocaView v{};
     void* slot = static_cast<uint8_t*>(pool) + LT.fallback_slot;
@@ -5235,6 +5302,28 @@ KilnResult KILN_CALL nc_item_name_api(uint32_t item_id, uint32_t flags, char* bu
     return textnames::copy_out(text, buffer, cap, out_len);
 }
 
+// own_text (32.37 lane G): the text Kiln itself gives a loca tag (set_texts: new content's, kiln.gamedata clones', registry entries'),
+// in a language by key, as the UI picks it (pick_text: the key, its primary language, "en", "*"); an empty key: the fallback ("en",
+// then "*"). Any thread, any side: the table is definitions' data, a dedicated server's too (only the loca hooks are a client's).
+KilnResult KILN_CALL nc_own_text_api(uint32_t loca_id, KilnStr language, char* buffer, size_t cap, size_t* out_len, uint32_t* stands_for) {
+    if (out_len) *out_len = 0;
+    if (buffer && cap) buffer[0] = 0;
+    if (stands_for) *stands_for = 0;
+    if (!loca_id || (language.len && !language.ptr) || language.len > 32) return loca_id ? KILN_ERR_INVALID_ARGUMENT : KILN_ERR_NOT_FOUND;
+    const std::string key = lang_key(std::string(language.ptr ? language.ptr : "", language.len));
+    if (!key.empty() && key != "*" && !valid_lang(key)) return KILN_ERR_INVALID_ARGUMENT;
+    const TextMap* m = text_shard(loca_id).load(std::memory_order_acquire);
+    const auto it = m ? m->find(loca_id) : TextMap::const_iterator{};
+    const std::string* text = !m || it == m->end() ? nullptr
+                              : key == "*"         ? (it->second->set.count("*") ? &it->second->set.at("*") : pick_text(it->second->set, ""))
+                                                   : pick_text(it->second->set, key);
+    if (!text) {
+        if (stands_for && m && it != m->end()) *stands_for = text_fallback(loca_id);  // what a client shows there instead
+        return KILN_ERR_NOT_FOUND;
+    }
+    return textnames::copy_out(*text, buffer, cap, out_len);
+}
+
 namespace {
 
 void on_uitex_override(gf::content::uiTextureGet::OverrideEvent& ev) {
@@ -5378,6 +5467,10 @@ bool valid_name(const std::string& s) {
 extern "C" __declspec(dllexport) void kc_nc_set_texts(uint32_t tag, const char* json, size_t len) {
     if (tag && json && len) set_texts(tag, cm_texts(std::string(json, len)));
 }
+
+// The tag a clone's own loca tag stands in for (its base's of that slot; 0: none), for the languages its texts do not give
+// (set_text_fallback; 32.37). kiln.gamedata's perk and buff clones (gamedata_clones.cpp dress), weakly linked as kc_nc_set_texts.
+extern "C" __declspec(dllexport) void kc_nc_set_text_fallback(uint32_t tag, uint32_t fallback) { set_text_fallback(tag, fallback); }
 
 bool nc_registry_registered(uint32_t kind, const std::string& id, std::string* why) {
     std::lock_guard lock(store_mutex());

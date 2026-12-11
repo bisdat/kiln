@@ -136,6 +136,47 @@ public sealed class RegistryEntryTests
         Assert.Throws<ArgumentException>(() => view.Add(stage => stage.Items.AddLike(new("test:b"), new("test:a"), _ => configured = true)));
         Assert.False(configured); Assert.Single(JsonNode.Parse(context.CaptureIr()!)!["edits"]!.AsArray()); context.Close();
     }
+    // 0.2.0-dev.32.37 (lane G): an add's shown name and description (per language), and an alter or final edit of them
+    [Fact]
+    public void AddLikeWithTextsWritesNameAndDescriptionPerLanguage()
+    {
+        var context = Frame(RegistryPhase.Add); using var scope = context.Enter(); var view = DataRegistry.For(context);
+        view.Add(stage =>
+        {
+            stage.Items.AddLike(new("test:lance"), new("game:wood"),
+                new RegistryTexts { Name = new("Frost Lance") { ["de"] = "Frostlanze", ["pt_BR"] = "Lanca" }, Description = "A lance of ice." }, item => item.MaxStack = 5);
+            stage.Perks.AddLike(new("test:venom"), new("game:perk_poison"), new RegistryTexts { Name = "Venom" }, _ => { });
+            stage.Buffs.AddLike(new("test:chill"), new("game:buff_5f5d2f5c"), new RegistryTexts { Description = new() { ["en"] = "Cold." } }, _ => { });
+        });
+        var edits = JsonNode.Parse(context.CaptureIr()!)!["edits"]!.AsArray();
+        Assert.Equal(3, edits.Count);
+        Assert.Equal("""{"*":"Frost Lance","de":"Frostlanze","pt-br":"Lanca"}""", edits[0]!["name"]!.ToJsonString());
+        Assert.Equal("A lance of ice.", edits[0]!["description"]!.GetValue<string>());
+        Assert.Equal(5, edits[0]!["fields"]!["maxStack"]!.GetValue<int>());
+        Assert.Equal("Venom", edits[1]!["name"]!.GetValue<string>()); Assert.Null(edits[1]!["description"]);
+        Assert.Equal("""{"en":"Cold."}""", edits[2]!["description"]!.ToJsonString()); Assert.Null(edits[2]!["name"]);
+        context.Close();
+    }
+    [Fact]
+    public void TextsAreCheckedBeforeConfigureRuns()
+    {
+        var context = Frame(RegistryPhase.Add); using var scope = context.Enter(); var view = DataRegistry.For(context); var configured = false;
+        Assert.Throws<ArgumentException>(() => view.Add(stage => stage.Items.AddLike(new("test:a"), new("game:wood"), new RegistryTexts(), _ => configured = true)));
+        Assert.Throws<ArgumentException>(() => new RegistryText("x") { ["e n"] = "y" });
+        Assert.Throws<ArgumentException>(() => new RegistryText(""));
+        Assert.Throws<ArgumentException>(() => new RegistryText(new string('x', RegistryText.MaxBytes + 1)));
+        Assert.False(configured); Assert.Null(context.CaptureIr()); context.Close();
+    }
+    [Fact]
+    public void SetTextsRecordsAnAlterEditOfTheSelectedEntriesTexts()
+    {
+        var alter = Frame(RegistryPhase.Alter); using var alterScope = alter.Enter(); var later = DataRegistry.For(alter);
+        later.Alter(stage => stage.Items.SetTexts("other-mod:lance", new RegistryTexts { Name = new() { ["fr"] = "Lance de givre" } }));
+        var edit = JsonNode.Parse(alter.CaptureIr()!)!["edits"]![0]!;
+        Assert.Equal("other-mod:lance", edit["select"]!.GetValue<string>()); Assert.Null(edit["field"]); Assert.Null(edit["entry"]);
+        Assert.Equal("""{"fr":"Lance de givre"}""", edit["name"]!.ToJsonString());
+        alter.Close();
+    }
     [Fact]
     public void RemoveUsesHiddenEntryIrAndFinalKeepsItsPhase()
     {

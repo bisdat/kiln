@@ -4,7 +4,7 @@
 
 namespace DocSnippets.docs_modding_registries_buffs_1
 {
-#line 79 "docs/kiln/modding/registries/buffs.md"
+#line 80 "docs/kiln/modding/registries/buffs.md"
 [RegistryEntryPoints(RegistryEntryPoint.GameStart | RegistryEntryPoint.WorldLoad | RegistryEntryPoint.HotReload)]
 public sealed class Poison : Mod
 {

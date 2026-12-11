@@ -84,13 +84,33 @@ public sealed class OpenerLevelLootFloor : Mod
 #line default
 }
 
-namespace DocSnippets.docs_services_content_11
+namespace DocSnippets.docs_services_content_9
+{
+    using static DocSnippets.docs_services_content_9.Stubs;
+    internal static class Stubs
+    {
+        public static Guid nameGuid => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 1283 "docs/kiln/services/content.md"
+var tag = Texts.TagOf(nameGuid);                 // a LocaTag GUID, e.g. an item's ItemInfo name
+string? mine = Texts.Own(tag, "de");             // Kiln's own text alone: "Frostlanze", or null (the tag is the game's)
+string? any  = Texts.Of(tag, "de");              // Kiln's own text, else the game's table of that language, else English
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_content_12
 {
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-#line 1473 "docs/kiln/services/content.md"
+#line 1498 "docs/kiln/services/content.md"
 // Find-style chest filter: the group heading in the player's language, refreshed until the game's words are there.
 string Heading(ItemInfo item) => $"{Content.CategoryLabel(item.Category)} · {Content.RarityLabel(item.Rarity)}";
 var label = Content.RarityLabel(ItemRarity.Legendary, "fr-fr");
@@ -100,9 +120,9 @@ if (label.DisplayNameSource != DisplayNameSource.Game) Log.Info($"{label.Display
     }
 }
 
-namespace DocSnippets.docs_services_content_12
+namespace DocSnippets.docs_services_content_13
 {
-    using static DocSnippets.docs_services_content_12.Stubs;
+    using static DocSnippets.docs_services_content_13.Stubs;
     internal static class Stubs
     {
         public static IReadOnlyList<(ItemId Item, int Count)> stacks => default!;
@@ -112,7 +132,7 @@ namespace DocSnippets.docs_services_content_12
     {
         public async Task Run()
         {
-#line 1533 "docs/kiln/services/content.md"
+#line 1558 "docs/kiln/services/content.md"
 // Sort a chest's stacks under the game's headings (a client; on a server ItemGroup is the category fallback).
 foreach (var stack in stacks)
     if (Items.Get(stack.Item) is { } info)
@@ -127,9 +147,9 @@ foreach (var place in Content.ItemGroups(hammer.Id, "de")) Log.Info($"{place.Pla
     }
 }
 
-namespace DocSnippets.docs_services_content_13
+namespace DocSnippets.docs_services_content_14
 {
-    using static DocSnippets.docs_services_content_13.Stubs;
+    using static DocSnippets.docs_services_content_14.Stubs;
     internal static class Stubs
     {
         public static Dictionary<RegistryId, RegistryId> spells => default!;
@@ -141,7 +161,7 @@ namespace DocSnippets.docs_services_content_13
         {
             if (!Kiln.Registry.Registries.Available) return;
             var registry = Kiln.Registry.Registries.For(context);
-#line 1562 "docs/kiln/services/content.md"
+#line 1587 "docs/kiln/services/content.md"
 registry.Alter(stage =>
 {
     foreach (var item in stage.Items.Select("game:ammo_*"))

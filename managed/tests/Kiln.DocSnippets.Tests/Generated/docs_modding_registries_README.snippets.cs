@@ -43,11 +43,31 @@ if (context.EntryPoint == RegistryEntryPoint.GameStart)
 
 namespace DocSnippets.docs_modding_registries_README_3
 {
+    [RegistryEntryPoints(RegistryEntryPoint.GameStart)]
+    public sealed partial class Snippet : Mod
+    {
+        public override void OnRegistry(RegistryContext context)
+        {
+            if (!Kiln.Registry.Registries.Available) return;
+            var registry = Kiln.Registry.Registries.For(context);
+#line 536 "docs/kiln/modding/registries/README.md"
+if (Capabilities.Is("registry.items.add"))
+    registry.Add(stage => stage.Items.AddLike(new("my-mod:frost_lance"), new("game:ammo_t1_spell_ice_bolt_lvl5"),
+        new RegistryTexts { Name = new("Frost Lance") { ["de"] = "Frostlanze" }, Description = "A lance of ice that slows what it hits." },
+        item => item.ManaCost = 20));
+registry.Alter(stage => stage.Items.SetTexts("my-mod:frost_lance", new RegistryTexts { Name = new() { ["fr"] = "Lance de givre" } }));
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_modding_registries_README_4
+{
     public sealed partial class Snippet : Mod
     {
         public async Task Run()
         {
-#line 523 "docs/kiln/modding/registries/README.md"
+#line 599 "docs/kiln/modding/registries/README.md"
 if (!Kiln.Registry.Registries.Available) return;                              // kiln.registry.live: the host's back-end
 var change = Kiln.Registry.Registries.Change(stage =>
     stage.Items["game:material_t1_wood_logs"].MaxStack = 500);
@@ -60,10 +80,10 @@ if (!reverted.Ok) Log.Warn(reverted.Reason ?? "registry revert not applied");
     }
 }
 
-namespace DocSnippets.docs_modding_registries_README_4
+namespace DocSnippets.docs_modding_registries_README_5
 {
     public sealed class Settings { public int Level { get; set; } = 1; }
-#line 613 "docs/kiln/modding/registries/README.md"
+#line 689 "docs/kiln/modding/registries/README.md"
 [RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]
 public sealed class Leveler : Mod
 {
@@ -84,13 +104,13 @@ public sealed class Leveler : Mod
 #line default
 }
 
-namespace DocSnippets.docs_modding_registries_README_5
+namespace DocSnippets.docs_modding_registries_README_6
 {
     public sealed partial class Snippet : Mod
     {
         public override void OnLoad()
         {
-#line 960 "docs/kiln/modding/registries/README.md"
+#line 1036 "docs/kiln/modding/registries/README.md"
 Registries.Ready += _ =>
 {
     foreach (var o in Registries.Outcomes().Where(o => !o.Won))

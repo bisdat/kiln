@@ -188,6 +188,7 @@ const TType* type_hash(uint32_t) { return nullptr; }
 }  // namespace gd
 }  // namespace kc
 extern "C" void kc_nc_set_texts(uint32_t, const char*, size_t) {}
+extern "C" void kc_nc_set_text_fallback(uint32_t, uint32_t) {}
 
 namespace {
 using namespace kc::gd;

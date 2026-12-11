@@ -97,7 +97,10 @@ into config values (`"impactValues.ManaCost": 30`).
 - When a change shows: template-only data at once; spawned values (level, scale) at the next spawn; configs at the
   next cast or buff; costs at the next payment. Vanilla clients may show vanilla tooltips; Kiln clients get synced
   values.
-- Perk and buff clones (`"add"` in `perks` / `buffs`) get their own names per language. dev.29+: room for 4,096 buff
+- Perk and buff clones (`"add"` in `perks` / `buffs`) get their own names per language. dev.32.37+: a registry add in
+  `items`, `perks` or `buffs` takes `"name"` / `"description"` too (a text, or `{"en": ..., "de": ...}`); left out, the copy
+  shows its like entry's text. An alter edit `{"registry": "items", "select": "<mod>:<id>", "name": {...}}` renames entries a
+  mod added (`docs/kiln/modding/registries/README.md#names-and-descriptions-of-added-entries`). dev.29+: room for 4,096 buff
   clones for all mods together; a pack publishes its buffs in one batch.
 - dev.29.11+: a gem can be cloned through kiln.content with its own `impactValues`, and `"gemSlotOverride": true` lets any
   gear hold a socket ([gameplay.md](gameplay.md#gems-and-the-shroud-forge-kilnabilities-dev2911)).

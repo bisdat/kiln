@@ -1,0 +1,10 @@
+{
+  "id": "registry-add-names-test",
+  "name": "Registry add names lab checks (32.37 lane G)",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "RegistryAddNamesTest.dll",
+  "side": "server",
+  "clients": "none",
+  "description": "Dedicated-server checks of 32.37 lane G: an added item's, perk's and buff's own name and description per language (C# AddLike and a data pack's add), an alter of them, the default (the like entry's text), read back through the registry and the loca path."
+}

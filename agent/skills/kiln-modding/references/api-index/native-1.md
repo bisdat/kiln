@@ -404,7 +404,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_component_changes.h `KilnComponentChangesApiV1.watched` @136 `0.2.4`
 
 ## services/kiln_content.h — service `kiln.content`
-### KilnContentApi — 304 bytes
+### KilnContentApi — 312 bytes
 - kiln_content.h `KilnContentApi.status` @8 — any thread
 - kiln_content.h `KilnContentApi.count` @16 — Registries. count() is 0 until ready. find: debug name (exact, then case-insensitive), "0x1234abcd" /...
 - kiln_content.h `KilnContentApi.entry_at` @24
@@ -442,6 +442,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_content.h `KilnContentApi.pack_mod_reloaded` @280 `0.2.22` — A mod of the pack_mods list was loaded again while the list stayed the same (a reload, or an unload and a...
 - kiln_content.h `KilnContentApi.text_language` @288 `0.2.45` — text_language: the selected, effective and fallback languages of the game's texts and whether their tables...
 - kiln_content.h `KilnContentApi.item_name` @296 `0.2.45` — item_name: the name of an item of the client world's item registry (its ItemInfo.name tag's text) as the...
+- kiln_content.h `KilnContentApi.own_text` @304 `upcoming` — own_text: the text Kiln itself gives a loca tag id: the names and descriptions of new content...
 
 ## services/kiln_creature_control.h — service `kiln.creature_control`
 ### KilnCreatureControlApi — 96 bytes

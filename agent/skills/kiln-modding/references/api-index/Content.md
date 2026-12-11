@@ -888,6 +888,10 @@ enum: Always, LikeBase
 - `static GetPlain(Guid tag) -> string?` — As `Texts.GetPlain`, for a LocaTag's GUID.
 - `static GetPlain(string tag) -> string?` — As `Texts.GetPlain`, for a tag given as `"0x..."`, a GUID or a decimal id.
 - `static GetPlain(uint tag) -> string?` — As `Texts.Get` with the game's markup tags (`<b>`, `<lorename>`, ...) removed.
+- `static Of(Guid tag, string? language = null) -> string?` `upcoming` — As `Texts.Of`, for a LocaTag reference (a GUID: `ItemInfo.name`).
+- `static Of(uint locaId, string? language = null) -> string?` `upcoming` — The text a loca tag shows in `language` (a key: `"en"`, `"de"`, `"pt-BR"`; null: the game's text language on a...
+- `static Own(Guid tag, string? language = null) -> string?` `upcoming` — As `Texts.Own`, for a LocaTag reference (a GUID).
+- `static Own(uint locaId, string? language = null) -> string?` `upcoming` — Kiln's own text of a loca tag alone, in `language` (picked as the game's UI picks it: that key, its primary...
 - `static Preload() -> Task<bool>` — Loads the table on a background thread; completes with whether there is one.
 - `static Status { get; } -> TextsStatus` — What is loaded, or why not (this loads the table on the first call).
 - `static TagOf(Guid tag) -> uint` — The tag id of a LocaTag reference: FNV-1a-32 of the GUID's 16 bytes in the game's order (.NET's `Guid.ToByteArray`).

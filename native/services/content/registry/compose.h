@@ -238,6 +238,11 @@ struct EntryDefinition {
     uint32_t n = 0;
     std::map<std::string, Value> constructor_values, values;
     std::set<std::string> traits;
+    // 32.37 lane G: the entry's shown texts after every stage (its add's, then each alter and final edit of them in load order: a
+    // later edit's languages replace those languages, the others stay), and the mods that wrote each slot, in that order. A slot
+    // no mod gave is absent: the entry shows its like entry's (the definition keeps the like's loca tag).
+    TextSlots texts;
+    std::map<std::string, std::vector<std::string>> texts_by;
 };
 struct EntryRemoval {
     std::string mod, source;

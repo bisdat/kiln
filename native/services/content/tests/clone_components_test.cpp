@@ -534,6 +534,7 @@ Registry& reg(uint32_t kind) {
 }
 
 extern "C" void kc_nc_set_texts(uint32_t, const char*, size_t) {}
+extern "C" void kc_nc_set_text_fallback(uint32_t, uint32_t) {}
 
 namespace gd {
 const TType* TType::inner() const { return reinterpret_cast<const TType*>(inner_rec); }

@@ -77,6 +77,8 @@ SECTION_SUBSEQUENCES = ("sequences", "keen::actor::ActorSequenceResource", "subS
 HINT_EXACT = ("int", "float", "bool", "time")
 
 APPLIES = ("now", "worldLoad", "restart")
+# 32.37 lane G: the shown texts an added entry may take (schema entry.texts; native ir.h kTextSlots, the IR's "name" / "description")
+TEXT_SLOTS = ("name", "description")
 JOINED_CLIENT = ("now", "worldLoad", "rejoin", "restart", "serverOnly", "localOnly", "unknown")
 TYPES = ("int", "float", "bool", "enum", "flags", "ref", "time", "struct", "list", "map", "text")
 NUMBERS = ("int", "float", "time")
@@ -540,6 +542,12 @@ def check_registry(d, name):
     for k in ("addDoc", "removeDoc"):  # why a registry takes no add / remove (dev.32 R3c), or what its remove means
         if k in e and (not isinstance(e[k], str) or not e[k].strip()):
             errs.append(f"{name}: entry.{k} is a text")
+    if "texts" in e:  # 32.37 lane G: the shown texts an added entry takes
+        t = e["texts"]
+        if not isinstance(t, list) or not t or len(set(t)) != len(t) or any(x not in TEXT_SLOTS for x in t):
+            errs.append(f"{name}: entry.texts lists the shown texts an added entry takes, each once: {', '.join(TEXT_SLOTS)}")
+        elif not e.get("add"):
+            errs.append(f"{name}: entry.texts is for a registry whose entries are added (entry.add true)")
     if d.get("raw") not in ("allowed", "refused"):
         errs.append(f"{name}: raw is allowed or refused")
     return errs
@@ -1584,6 +1592,7 @@ def render_native(model, lock):
            "    uint32_t edits_per_call;  // edits of this registry one call takes (schema editsPerCall; 4096 when not declared)",
            "    const char* add_doc;     // why entries are not added (entry.addDoc), \"\" when the schema says nothing",
            "    const char* remove_doc;  // why entries are not removed, or what a remove means (entry.removeDoc)",
+           "    const char* texts = \"\";  // the shown texts an added entry takes (entry.texts, 32.37), \"|\"-separated: \"name|description\"",
            "};",
            "",
            "inline constexpr uint32_t kRegistrySchema = 1;",
@@ -1597,7 +1606,8 @@ def render_native(model, lock):
                     f"{'true' if d.get('stability') == 'experimental' else 'false'}, "
                     f"{'true' if d['entry'].get('add') else 'false'}, {cstr(d['entry'].get('remove') or '')}, "
                     f"{'true' if d.get('raw') == 'allowed' else 'false'}, {first}, {len(reg.rows)}, {reg.edits_per_call}u, "
-                    f"{cstr(d['entry'].get('addDoc') or '')}, {cstr(d['entry'].get('removeDoc') or '')}}},")
+                    f"{cstr(d['entry'].get('addDoc') or '')}, {cstr(d['entry'].get('removeDoc') or '')}"
+                    + (f", {cstr('|'.join(d['entry']['texts']))}" if d['entry'].get('texts') else "") + "},")
     out.append("inline constexpr Registry kRegistries[] = {")
     out += regs
     out += ["};", "", "inline constexpr Field kFields[] = {"]
@@ -2057,6 +2067,16 @@ def render_section(model, lock):
                                 "remove": {"type": "array", "minItems": 1}, "replace": {"type": "array"}}},
             ],
         },
+        # 32.37 lane G (ir.cpp text_set_of): a shown text in every language, or per language key ("*": every language)
+        "text": {
+            "description": "A shown text: in every language, or {\"<language>\": \"text\"} (\"en\", \"de\", \"pt-BR\", \"*\" for every language); the game's language picks its own key, then its primary language, then en, then *.",
+            "anyOf": [
+                {"type": "string", "minLength": 1, "maxLength": 4096},
+                {"type": "object", "minProperties": 1, "maxProperties": 64,
+                 "propertyNames": {"pattern": "^(\\*|[A-Za-z0-9][A-Za-z0-9_-]{1,11})$"},
+                 "additionalProperties": {"type": "string", "minLength": 1, "maxLength": 4096}},
+            ],
+        },
     }
     edits = []
     for reg in ordered(model, lock):
@@ -2107,6 +2127,11 @@ def render_section(model, lock):
             props["fields"] = {"type": "object", "propertyNames": {"$ref": f"#/$defs/{name}/$defs/field"}}
             if lists:
                 props["fields"]["properties"] = {r.path: {"type": "array", "items": element_schema(r.spec["of"])} for r in lists}
+            # 32.37 lane G: the shown texts an added entry takes; in alter and final, an edit of an added entry's texts
+            for slot in e.get("texts") or ():
+                props[slot] = {"$ref": "#/$defs/text",
+                               "description": f"The entry's shown {slot}: a text in every language, or per language. On an add the new "
+                                              f"entry's (left out: its like entry's); with select and no field, the {slot} of entries a mod added."}
         rd["$defs"]["edit"] = {"type": "object", "additionalProperties": False, "required": ["registry"],
                                "description": f"An edit of the {name} registry (docs/kiln/modding/registries/{name}.md).",
                                "properties": props}
@@ -2300,6 +2325,12 @@ def render_doc(model, lock, reg):
     if e.get("add"):
         out.append("- Add requires GameStart and an explicit present Kiln `like` id; clone chains end at a game entry. "
                    "Kiln retains the stable identity and pins the structural base install-wide. Use a new id for an incompatible base.")
+        if e.get("texts"):
+            slots = " and ".join(code(t) for t in e["texts"])
+            out.append(f"- Shown texts (since 0.2.0-dev.32.37): an add takes {slots}, a text in every language or per language "
+                       f"({code('{"en": ..., "de": ...}')}); without them the entry shows its like entry's. An alter or final edit "
+                       f"with {code('select')} and no field changes them on entries a mod added. "
+                       f"[Names and descriptions](README.md#names-and-descriptions-of-added-entries).")
     out.append(f"- Remove ({e['remove']}): {e.get('removeDoc') or 'yes'}" if e.get("remove") else
                "- Remove: no." + (f" {e['removeDoc']}" if e.get("removeDoc") else ""))
     out.append(f"- Raw game paths in edits (the Advanced tier): {d.get('raw')}.")

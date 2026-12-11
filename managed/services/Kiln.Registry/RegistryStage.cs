@@ -269,11 +269,14 @@ public sealed class RegistryStage
         }
         return value;
     }
-    internal void AddEntry<T>(string registry, RegistryId id, RegistryId like, Func<RegistryId, IRegistryCells, T> create, Action<T> configure, JsonObject? given = null)
+    internal void AddEntry<T>(string registry, RegistryId id, RegistryId like, Func<RegistryId, IRegistryCells, T> create, Action<T> configure, JsonObject? given = null,
+        RegistryTexts? texts = null)
     {
         Context.Ensure(); ArgumentNullException.ThrowIfNull(configure);
         if (id.Value is null || id.Mod != Context.ModId || id.Name.Contains('~')) throw new ArgumentException("a new entry uses the current mod's namespace and a fresh lower-case name", nameof(id));
         if (like.Value is null) throw new ArgumentException("like is a stable Kiln id", nameof(like));
+        var add = new JsonObject { ["registry"] = registry, ["entry"] = "add", ["id"] = id.Value, ["like"] = like.Value };
+        texts?.WriteTo(add, nameof(texts));  // 0.2.0-dev.32.37: its shown name and description (checked before configure runs)
         if (!Writable(RegistryPhase.Add)) return;
         var ancestor = like.Value;
         while (true)
@@ -290,7 +293,8 @@ public sealed class RegistryStage
         try
         {
             configure(create(id, new EntryCells(this, registry, id.Value, RegistryPhase.Add)));
-            Record(new JsonObject { ["registry"] = registry, ["entry"] = "add", ["id"] = id.Value, ["like"] = like.Value, ["fields"] = fields });
+            add["fields"] = fields;
+            Record(add);
         }
         catch
         {
@@ -298,6 +302,15 @@ public sealed class RegistryStage
             foreach (var cell in _view.Keys.Where(x => x.Registry == registry && x.Id == id.Value).ToArray()) _view.Remove(cell);
             throw;
         }
+    }
+    // 0.2.0-dev.32.37 (lane G): the shown texts of the entries a pattern selects (entries a mod added), in the alter or final pass
+    internal void SetTexts(string registry, string pattern, RegistryTexts texts)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(pattern); ArgumentNullException.ThrowIfNull(texts);
+        var edit = new JsonObject { ["registry"] = registry, ["select"] = pattern };
+        texts.WriteTo(edit, nameof(texts));
+        if (!Writable(_target)) return;
+        Record(edit);
     }
     internal void RemoveEntry(string registry, string pattern)
     {
@@ -577,7 +590,9 @@ public sealed class RegistryEntries<T> where T : IRegistryEntry
     private readonly Func<RegistryId, IRegistryCells, T> _create;
     internal RegistryEntries(RegistryStage stage, string registry, Func<RegistryId, IRegistryCells, T> create)
         => (_stage, _registry, _create) = (stage, registry, create);
-    internal void AddLikeCore(RegistryId id, RegistryId like, Action<T> configure, JsonObject? given = null) => _stage.AddEntry(_registry, id, like, _create, configure, given);
+    internal void AddLikeCore(RegistryId id, RegistryId like, Action<T> configure, JsonObject? given = null, RegistryTexts? texts = null) =>
+        _stage.AddEntry(_registry, id, like, _create, configure, given, texts);
+    internal void SetTextsCore(string pattern, RegistryTexts texts) => _stage.SetTexts(_registry, pattern, texts);
     internal void RemoveCore(string pattern) => _stage.RemoveEntry(_registry, pattern);
     /// <summary>One entry by its Kiln id.</summary>
     public T this[RegistryId id]

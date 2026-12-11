@@ -109,9 +109,10 @@
       "1": { "wrap": "file" },
       "2": { "wrap": "file" },
       "3": { "wrap": "file" },
-      "11": { "wrap": "method" },
-      "12": { "wrap": "method", "stubs": ["IReadOnlyList<(ItemId Item, int Count)> stacks", "ItemInfo hammer"] },
-      "13": { "wrap": "method", "attrs": "[RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]", "method": "public override void OnRegistry(RegistryContext context)", "before": ["if (!Kiln.Registry.Registries.Available) return;", "var registry = Kiln.Registry.Registries.For(context);"], "stubs": ["Dictionary<RegistryId, RegistryId> spells"] }
+      "9": { "wrap": "method", "stubs": ["Guid nameGuid"] },
+      "12": { "wrap": "method" },
+      "13": { "wrap": "method", "stubs": ["IReadOnlyList<(ItemId Item, int Count)> stacks", "ItemInfo hammer"] },
+      "14": { "wrap": "method", "attrs": "[RegistryEntryPoints(RegistryEntryPoint.WorldLoad)]", "method": "public override void OnRegistry(RegistryContext context)", "before": ["if (!Kiln.Registry.Registries.Available) return;", "var registry = Kiln.Registry.Registries.For(context);"], "stubs": ["Dictionary<RegistryId, RegistryId> spells"] }
     } },
     "docs/kiln/services/pets.md": { "cover": "all", "fences": {
       "1": { "skip": "a signature listing of the contract (no bodies, no modifiers), not code" },
@@ -164,9 +165,12 @@
       "2": { "wrap": "method", "attrs": "[RegistryEntryPoints(RegistryEntryPoint.GameStart | RegistryEntryPoint.WorldLoad)]",
              "method": "public override void OnRegistry(RegistryContext context)",
              "before": ["if (!Kiln.Registry.Registries.Available) return;", "var registry = Kiln.Registry.Registries.For(context);"] },
-      "3": { "wrap": "method" },
-      "4": { "wrap": "file", "types": ["public sealed class Settings { public int Level { get; set; } = 1; }"] },
-      "5": { "wrap": "method", "method": "public override void OnLoad()" }
+      "3": { "wrap": "method", "attrs": "[RegistryEntryPoints(RegistryEntryPoint.GameStart)]",
+             "method": "public override void OnRegistry(RegistryContext context)",
+             "before": ["if (!Kiln.Registry.Registries.Available) return;", "var registry = Kiln.Registry.Registries.For(context);"] },
+      "4": { "wrap": "method" },
+      "5": { "wrap": "file", "types": ["public sealed class Settings { public int Level { get; set; } = 1; }"] },
+      "6": { "wrap": "method", "method": "public override void OnLoad()" }
     } },
     "docs/kiln/modding/registries/abilities.md": { "cover": "all", "fences": {
       "1": { "wrap": "method", "attrs": "[RegistryEntryPoints(RegistryEntryPoint.GameStart | RegistryEntryPoint.WorldLoad)]",
@@ -206,7 +210,8 @@
              "before": ["if (!Kiln.Registry.Registries.Available) return;"] }
     } },
     "docs/kiln/modding/registries/items.md": { "cover": "all", "fences": { "1": { "wrap": "file" },
-      "2": { "wrap": "method", "stubs": ["Kiln.Registry.RegistryStage stage"] } } },
+      "2": { "wrap": "method", "stubs": ["Kiln.Registry.RegistryStage stage"] },
+      "3": { "wrap": "method", "stubs": ["Kiln.Registry.RegistryStage stage"] } } },
     "docs/kiln/modding/registries/limits.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
     "docs/kiln/modding/registries/movement.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
     "docs/kiln/modding/registries/loot.md": { "cover": "all", "fences": {

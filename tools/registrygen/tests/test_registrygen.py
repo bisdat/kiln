@@ -327,6 +327,41 @@ class SchemaChecks(unittest.TestCase):
         wrong["entry"]["addDoc"] = 3
         self.assertTrue(any("addDoc" in e for e in self.errors_of(wrong)))
 
+    # 32.37 lane G: entry.texts, the shown texts an added entry takes: into the native descriptor, the section schema's add and
+    # texts edit, and the page; only name and description, each once, and only where entries are added
+    def test_entry_texts_reach_every_output(self):
+        s = copy.deepcopy(MINI)
+        s["entry"] = {"add": True, "texts": ["name", "description"], "remove": False}
+        t = Tree(s)
+        try:
+            model = rg.load(t.root)
+            self.assertEqual(model.errors, [])
+            rg.update_lock(t.root)
+            native = rg.render_native(model, t.lock())
+            self.assertIn(', "name|description"},', native)
+            edit = json.loads(rg.render_section(model, t.lock()))["$defs"]["things"]["$defs"]["edit"]["properties"]
+            self.assertEqual(edit["name"]["$ref"], "#/$defs/text")
+            self.assertEqual(edit["description"]["$ref"], "#/$defs/text")
+            doc = rg.render_doc(model, t.lock(), model.registries["things"])
+            self.assertIn("- Shown texts (since 0.2.0-dev.32.37): an add takes `name` and `description`", doc)
+        finally:
+            t.close()
+        t = Tree(MINI)
+        try:
+            model = rg.load(t.root)
+            rg.update_lock(t.root)
+            self.assertNotIn(', "name|description"}', rg.render_native(model, t.lock()))
+            self.assertNotIn("name", json.loads(rg.render_section(model, t.lock()))["$defs"]["things"]["$defs"]["edit"]["properties"])
+        finally:
+            t.close()
+        for bad in (["name", "name"], ["title"], [], "name"):
+            b = copy.deepcopy(MINI)
+            b["entry"] = {"add": True, "texts": bad, "remove": False}
+            self.assertTrue(any("entry.texts" in e for e in self.errors_of(b)), bad)
+        b = copy.deepcopy(MINI)
+        b["entry"] = {"add": False, "texts": ["name"], "remove": False}
+        self.assertTrue(any("entry.texts is for a registry whose entries are added" in e for e in self.errors_of(b)))
+
     def test_mini_is_valid(self):
         self.assertEqual(self.errors_of(MINI), [])
 

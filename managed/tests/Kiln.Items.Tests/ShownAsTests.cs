@@ -233,6 +233,32 @@ public sealed class ShownAsTests : IDisposable
     }
 
     [Fact]
+    public void A_registry_add_is_found_by_its_kiln_id_at_the_first_ask()
+    {
+        // lane G review (lab run6): the registry's DisplayName of an item a registry add made asks ContentNames.ItemOfRegistryId;
+        // a miss reads the listing on the asking thread (at most every Stale), so the first ask answers, not a name made from the id
+        var guid = Guid.Parse("bfb093a9-b180-5e63-9c6b-6a29c0cd37b4");
+        long now = 100;
+        var reads = 0;
+        ContentNames.Clock = () => Interlocked.Read(ref now);
+        ContentNames.ListingOverride = () =>
+        {
+            Interlocked.Increment(ref reads);
+            return "[{\"kind\":\"item\",\"guid\":\"" + guid + "\",\"definition\":{\"displayName\":\"Frost Lance\"," +
+                   "\"registryKind\":\"items\",\"registryId\":\"my-mod:frost_lance\"}}]";
+        };
+        Assert.Equal(NewContent.IdOf(guid), ContentNames.ItemOfRegistryId("my-mod:frost_lance"));
+        Assert.Equal(1, reads);
+        Assert.Equal(NewContent.IdOf(guid), ContentNames.ItemOfRegistryId("my-mod:frost_lance"));  // a hit reads nothing
+        Assert.Null(ContentNames.ItemOfRegistryId("my-mod:nothing"));
+        Assert.Null(ContentNames.ItemOfRegistryId("my-mod:nothing"));
+        Assert.Equal(1, reads);  // a miss within Stale reads nothing again
+        Interlocked.Add(ref now, ContentNames.Stale + 1);
+        Assert.Null(ContentNames.ItemOfRegistryId("my-mod:nothing"));
+        Assert.Equal(2, reads);  // after it, once
+    }
+
+    [Fact]
     public void A_cached_definition_refreshes_its_root_after_construction_and_reload()
     {
         var guid = Guid.Parse("5b0e3c7a-8f21-4d6e-9a43-2c71f08d5e19");

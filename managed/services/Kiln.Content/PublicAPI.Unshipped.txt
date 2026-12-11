@@ -22,6 +22,10 @@ override Kiln.ItemGroup.GetHashCode() -> int
 override Kiln.ItemGroup.ToString() -> string!
 static Kiln.Content.ItemGroup(Kiln.ItemInfo! item, string? language = null) -> Kiln.ItemGroup!
 static Kiln.Content.ItemGroups(Kiln.ItemId item, string? language = null) -> System.Collections.Generic.IReadOnlyList<Kiln.ItemGroup!>!
-static Kiln.ItemGroupsApi.get_Group(Kiln.ItemInfo! item) -> Kiln.ItemGroup!
 static Kiln.ItemGroup.operator !=(Kiln.ItemGroup? left, Kiln.ItemGroup? right) -> bool
 static Kiln.ItemGroup.operator ==(Kiln.ItemGroup? left, Kiln.ItemGroup? right) -> bool
+static Kiln.ItemGroupsApi.get_Group(Kiln.ItemInfo! item) -> Kiln.ItemGroup!
+static Kiln.Texts.Of(System.Guid tag, string? language = null) -> string?
+static Kiln.Texts.Of(uint locaId, string? language = null) -> string?
+static Kiln.Texts.Own(System.Guid tag, string? language = null) -> string?
+static Kiln.Texts.Own(uint locaId, string? language = null) -> string?

@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "registry": {
+    "add": [
+      { "registry": "items", "entry": "add", "id": "registry-add-names-test:pack_lance", "like": "game:material_t1_wood_logs",
+        "name": { "en": "Pack Lance", "de": "Packlanze" }, "description": "Made by a data pack." }
+    ],
+    "alter": [
+      { "registry": "items", "select": "registry-add-names-test:lance", "name": { "fr": "Lance de givre" } }
+    ]
+  }
+}

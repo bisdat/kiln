@@ -38,7 +38,11 @@ internal static class ItemRegistryNames
         {
             // the shipped catalog's debug name below
         }
-        return ItemNames.Of(item, info?.CatalogName, info?.Name ?? ShippedDebug(item));
+        var named = ItemNames.Of(item, info?.CatalogName, info?.Name ?? ShippedDebug(item));
+        // 0.2.0-dev.32.37 (lane G): a mod's entry nothing names (an added item without a name of its own whose like item's text
+        // is not readable here) is named from its Kiln id ("my-mod:frost_lance" is "Frost Lance"), never from the internal debug
+        // name a registry add gives its definition (Kiln_Registry_items_<GUID>)
+        return named.Source == DisplayNameSource.Derived && !id.StartsWith("game:", StringComparison.Ordinal) ? null : named;
     }
 
     /// <summary>A station's name: the name of the item that builds it, else (game:station_&lt;id&gt;) the game's text of its
@@ -75,6 +79,8 @@ internal static class ItemRegistryNames
             world = w.Ids;
         }
         if (world.TryGetValue(id, out var item)) return item;
+        // 0.2.0-dev.32.37 (lane G): a mod's item a registry add made (its definition carries its Kiln id)
+        if (!id.StartsWith("game:", StringComparison.Ordinal) && DefinedNames.ItemOfRegistryId(id) is { } added) return added;
         if (Volatile.Read(ref _shipped) is not { } shipped)
             Volatile.Write(ref _shipped, shipped = Index(ItemCatalog.ShippedDebugNames().Select(static s => (s.Id, s.Debug, Guid.Empty))));
         return shipped.TryGetValue(id, out item) ? item : null;

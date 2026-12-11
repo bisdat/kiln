@@ -70,7 +70,60 @@ bool too_deep(const json& doc) {  // the same limit for a document handed over a
 
 const char* const kReservedMods[] = {"kiln", "kiln.api", "game", "enshrouded", "native", "permissions"};
 
+// 32.37 lane G: an edit's shown texts ("name", "description"): which ones the edit gives, each checked (text_set_of). An edit's
+// slot the registry's entries do not take is refused, naming the ones they take.
+bool texts_of(const json& e, const RegistrySpec& reg, const std::string& registry, TextSlots* out, std::string* err) {
+    for (const char* slot : kTextSlots) {
+        if (!e.contains(slot)) continue;
+        if (!reg.texts.count(slot)) {
+            std::string takes;
+            for (const std::string& t : reg.texts) takes += (takes.empty() ? "" : ", ") + t;
+            return *err = registry + ": its entries take no " + slot + (takes.empty() ? " (no shown texts: the game shows none of its own for them, or not from a field Kiln gives)" : " (they take " + takes + ")"), false;
+        }
+        TextSet t;
+        if (!text_set_of(e[slot], slot, &t, err)) return false;
+        (*out)[slot] = std::move(t);
+    }
+    return true;
+}
+
 }  // namespace
+
+bool text_set_of(const json& j, const std::string& slot, TextSet* out, std::string* err) {
+    auto text = [&](const json& v, const std::string& where) -> bool {
+        if (!v.is_string()) return *err = where + " is a text, not " + brief(v), false;
+        const std::string& t = v.get_ref<const std::string&>();
+        if (t.empty()) return *err = where + " is empty (leave it out to keep the like entry's own)", false;
+        if (t.size() > kMaxTextBytes) return *err = where + " is longer than " + std::to_string(kMaxTextBytes) + " bytes", false;
+        return true;
+    };
+    out->clear();
+    if (j.is_string()) {
+        if (!text(j, "\"" + slot + "\"")) return false;
+        (*out)["*"] = j.get<std::string>();
+        return true;
+    }
+    if (!j.is_object() || j.empty())
+        return *err = "\"" + slot + "\" is a text (every language) or {\"<language>\": \"text\"} (\"en\", \"de\", \"pt-BR\", \"*\")", false;
+    if (j.size() > kMaxTextLanguages) return *err = "\"" + slot + "\" names at most " + std::to_string(kMaxTextLanguages) + " languages", false;
+    for (const auto& [lang, v] : j.items()) {
+        std::string k = lang;
+        for (char& c : k) c = c == '_' ? '-' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool ok = k == "*" || (k.size() >= 2 && k.size() <= 12 && k[0] != '-' &&
+                                     std::all_of(k.begin(), k.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'; }));
+        if (!ok) return *err = "\"" + slot + "\": " + brief(json(lang)) + " is not a language key (\"en\", \"de\", \"pt-BR\", \"*\")", false;
+        if (!text(v, "\"" + slot + "\"." + lang)) return false;
+        if (!out->emplace(k, v.get<std::string>()).second) return *err = "\"" + slot + "\" names the language " + k + " twice", false;
+    }
+    return true;
+}
+
+json text_set_json(const TextSet& t) {
+    if (t.size() == 1 && t.begin()->first == "*") return t.begin()->second;
+    json o = json::object();
+    for (const auto& [k, v] : t) o[k] = v;
+    return o;
+}
 
 namespace {
 // A value change of field (or leaf) f: relative or not. false + *err: its ops refuse it.
@@ -508,7 +561,8 @@ bool selector_of(const json& j, Selector* s, std::string* err) {
 
 bool edit_of(const json& e, const Batch& b, const Schema& schema, Edit* out, std::string* err) {
     if (!e.is_object()) return *err = "an edit is an object", false;
-    static const char* const known[] = {"n", "registry", "select", "field", "op", "list", "entry", "id", "like", "fields", "exclusive", "yield", "raw"};
+    static const char* const known[] = {"n", "registry", "select", "field", "op", "list", "entry", "id", "like", "fields", "exclusive", "yield", "raw",
+                                        "name", "description"};
     for (const auto& [k, v] : e.items())
         if (std::none_of(std::begin(known), std::end(known), [&](const char* x) { return k == x; })) return *err = "unknown member \"" + k + "\"", false;
     if (!e.contains("registry") || !e["registry"].is_string()) return *err = "\"registry\" names the registry", false;
@@ -520,7 +574,7 @@ bool edit_of(const json& e, const Batch& b, const Schema& schema, Edit* out, std
     out->exclusive = e.value("exclusive", false);
     out->yield = e.value("yield", false);
     if (e.contains("raw")) {  // the Advanced tier (D5): raw game member paths
-        for (const char* k : {"field", "op", "list", "entry", "id", "like", "fields"})
+        for (const char* k : {"field", "op", "list", "entry", "id", "like", "fields", "name", "description"})
             if (e.contains(k)) return *err = std::string("\"raw\" (game member paths) and \"") + k + "\" in one edit: an edit has one or the other", false;
         if (!reg->raw)
             return *err = out->registry + ": raw game paths (the Advanced tier) are not allowed in this registry: its schema does not allow them; use its Kiln fields", false;
@@ -577,9 +631,11 @@ bool edit_of(const json& e, const Batch& b, const Schema& schema, Edit* out, std
                     out->add_fields[k] = x;
                 }
             }
-            return true;
+            return texts_of(e, *reg, out->registry, &out->texts, err);
         }
         if (what != "remove") return *err = "\"entry\" is \"add\" or \"remove\"", false;
+        for (const char* k : kTextSlots)
+            if (e.contains(k)) return *err = std::string("a removed entry takes no \"") + k + "\"", false;
         out->entry = EntryOp::Remove;
         if (!reg->remove)
             return *err = out->registry + ": entries are not removed from this registry" + (reg->remove_doc.empty() ? "" : " (" + reg->remove_doc + ")"), false;
@@ -587,6 +643,12 @@ bool edit_of(const json& e, const Batch& b, const Schema& schema, Edit* out, std
         return e.contains("select") ? selector_of(e["select"], &out->select, err) : (*err = "\"select\" names what is removed", false);
     }
     if (b.stage == Stage::Add) return *err = "stage add adds entries (\"entry\": \"add\"); field edits belong in alter or final", false;
+    if (e.contains("name") || e.contains("description")) {  // 32.37 lane G: the shown texts of the selected entries, no field
+        for (const char* k : {"field", "op", "list", "id", "like", "fields", "exclusive", "yield"})
+            if (e.contains(k)) return *err = std::string("an edit of an entry's name or description has no \"") + k + "\" (it names the texts only)", false;
+        if (!e.contains("select") || !selector_of(e["select"], &out->select, err)) return err->empty() ? (*err = "\"select\" names the entries", false) : false;
+        return texts_of(e, *reg, out->registry, &out->texts, err);
+    }
     if (!e.contains("select") || !selector_of(e["select"], &out->select, err)) return err->empty() ? (*err = "\"select\" names the entries", false) : false;
     if (!e.contains("field") || !e["field"].is_string()) return *err = "\"field\" names the field", false;
     out->field = e["field"].get<std::string>();
@@ -1192,9 +1254,13 @@ json batch_json(const Batch& b) {
                 for (const auto& [k, v] : e.add_fields) f[k] = v.to_json();
                 o["fields"] = std::move(f);
             }
+            for (const auto& [slot, t] : e.texts) o[slot] = text_set_json(t);
         } else if (e.entry == EntryOp::Remove) {
             o["entry"] = "remove";
             o["select"] = selector_json(e.select);
+        } else if (!e.texts.empty()) {  // 32.37 lane G: an entry's shown texts
+            o["select"] = selector_json(e.select);
+            for (const auto& [slot, t] : e.texts) o[slot] = text_set_json(t);
         } else if (e.map_key) {  // dev.32 R2d: a raw map's key, its op as written
             o["select"] = selector_json(e.select);
             o["field"] = e.field;

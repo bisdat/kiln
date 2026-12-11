@@ -32,7 +32,13 @@ internal static class ItemNames
             catalog ??= ItemCatalog.ShippedName(id);
             // a game item never asks kiln.content (its listing is read again on a miss); a new item is no game item
             if (game is null && catalog is null && GameNames.ItemGuid(item) is null)
+            {
                 mod = DefinedNames.Of(id, GameTextStore.Resolve(language));
+                // 0.2.0-dev.32.37 (lane G): a new item its definition names not (a registry add without a name) keeps its base
+                // item's name tag, so a game client shows the base's text: so does its name here (the root base is a game item)
+                if (mod is null && DefinedNames.RootBaseOf(id) is { } root && root != id && Known(root, null, language) is { } inherited)
+                    return inherited;
+            }
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or NotSupportedException or KilnUnavailableException)
         {

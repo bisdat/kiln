@@ -67,6 +67,37 @@ public sealed class RegistryNamesTests : IDisposable
         Assert.Equal(("Stout Logs", DisplayNameSource.Derived), DisplayNames.Entry("items", "my-mod:stout_logs"));
     }
 
+    // 0.2.0-dev.32.37 (lane G): an item a registry add made is found by its Kiln id (its definition's registryId) and named by the
+    // name its add gave it; without one (and no readable text of its like item) by its Kiln id, never its internal debug name
+    [Fact]
+    public void A_registry_added_item_is_named_by_its_given_name_else_by_its_kiln_id()
+    {
+        var lance = new ItemId(0x7a000001);
+        var plain = new ItemId(0x7a000002);
+        ItemRegistryNames.ListOverride = () => [Info(Logs, "Material_T1_Wood_Logs"), Info(lance, "Kiln_Registry_items_aaaa"), Info(plain, "Kiln_Registry_items_bbbb")];
+        DefinedNames.RegistryItemOverride = id => id switch { "my-mod:frost_lance" => lance.Value, "my-mod:plain_logs" => plain.Value, _ => null };
+        DefinedNames.Override = (id, _) => id == lance.Value ? "Frost Lance" : null;
+        ItemRegistryNames.Register();
+        Assert.Equal(lance.Value, ItemRegistryNames.IdOf("my-mod:frost_lance"));
+        Assert.Equal(("Frost Lance", DisplayNameSource.Mod), DisplayNames.Entry("items", "my-mod:frost_lance"));
+        Assert.Null(ItemRegistryNames.Item("my-mod:plain_logs"));
+        Assert.Equal(("Plain Logs", DisplayNameSource.Derived), DisplayNames.Entry("items", "my-mod:plain_logs"));
+    }
+
+    // an unnamed added item keeps its base item's name tag, so its name is the base's (a game client shows that text)
+    [Fact]
+    public void A_registry_added_item_without_a_name_is_named_like_its_base()
+    {
+        var plain = new ItemId(0x7a000002);
+        ItemRegistryNames.ListOverride = () => [Info(Logs, "Material_T1_Wood_Logs"), Info(plain, "Kiln_Registry_items_bbbb")];
+        DefinedNames.RegistryItemOverride = id => id == "my-mod:plain_logs" ? plain.Value : null;
+        DefinedNames.Override = (_, _) => null;
+        DefinedNames.RootBaseOverride = id => id == plain.Value ? Logs.Value : null;
+        ItemRegistryNames.Register();
+        Assert.Equal(("Wood Logs", DisplayNameSource.Catalog), DisplayNames.Entry("items", "my-mod:plain_logs"));
+        Assert.Equal("Wood Logs", ItemNames.Of(plain).Name);
+    }
+
     [Fact]
     public void A_station_is_named_by_its_item_else_by_its_workshop_s_text()
     {

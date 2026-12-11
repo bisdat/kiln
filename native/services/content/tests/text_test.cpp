@@ -792,6 +792,71 @@ void case_own_lookups_downstream() {
           "Kiln's lookups run downstream of its own link (call_downstream below 0), not through the whole chain");
 }
 
+// ---- a Kiln tag named in some languages only, and own_text (0.2.0-dev.32.37, lane G review) ----
+// A registry add named in German alone has a name tag of its own that stands in for its like item's tag (set_text_fallback, made at
+// the clone's build): the other languages show the like item's text, not none. own_text answers Kiln's own texts alone, and names
+// the stand-in when it has none in that language.
+std::string own(uint32_t tag, const char* language, KilnResult* rc, uint32_t* instead) {
+    char buf[64] = {};
+    size_t len = 0;
+    *rc = kc::nc_own_text_api(tag, KilnStr{language, std::strlen(language)}, buf, sizeof buf, &len, instead);
+    return *rc == KILN_OK ? std::string(buf, len) : std::string();
+}
+
+void case_stand_in() {
+    client_boot();
+    fake::set_language(1);
+    fake::ui_draws(fake::kManaCost);
+    host_thread_id = 7;
+    const uint32_t tag = 0x0badf00d;
+    kc::set_texts(tag, kc::TextSet{{"de", "Frostlanze"}});
+    check(fake::ui_draws(tag).empty(), "before a stand-in: English shows none (the game has no text for Kiln's tag)");
+    kc::set_text_fallback(tag, fake::kManaCost);
+    check(fake::ui_draws(tag) == "Mana Cost", "English: the text of the tag it stands in for (its like item's): " + fake::ui_draws(tag));
+    std::string s;
+    check(text(tag, &s) == KILN_OK && s == "Mana Cost", "and text() the same: \"" + s + "\"");
+    fake::set_language(3);
+    check(fake::ui_draws(tag) == "Frostlanze", "German: its own text");
+    check(text(tag, &s) == KILN_OK && s == "Frostlanze", "and text() the same");
+    // own_text: Kiln's own alone, by key; none in a language names the stand-in
+    KilnResult rc;
+    uint32_t instead = 7;
+    check(own(tag, "de-DE", &rc, &instead) == "Frostlanze" && rc == KILN_OK && instead == 0, "own_text de-DE: its own, no stand-in");
+    check(own(tag, "de", &rc, &instead) == "Frostlanze" && rc == KILN_OK, "own_text de: the same");
+    own(tag, "en", &rc, &instead);
+    check(rc == KILN_ERR_NOT_FOUND && instead == fake::kManaCost, "own_text en: not found, and the tag it stands in for");
+    own(tag, "", &rc, &instead);
+    check(rc == KILN_ERR_NOT_FOUND && instead == fake::kManaCost, "own_text with no language (en, then every language's): the same");
+    own(fake::kManaCost, "en", &rc, &instead);
+    check(rc == KILN_ERR_NOT_FOUND && instead == 0, "own_text of the game's tag: not found, no stand-in");
+    own(tag, "e n", &rc, &instead);
+    check(rc == KILN_ERR_INVALID_ARGUMENT, "own_text: a language that is no key is refused");
+    check(kc::nc_own_text_api(tag, KilnStr{"de", 2}, nullptr, 0, nullptr, nullptr) == KILN_ERR_BUFFER_TOO_SMALL, "own_text: no buffer and no stand-in out: the length only");
+    const uint32_t every = 0x0badf00e;
+    kc::set_texts(every, kc::TextSet{{"*", "Lance"}, {"fr", "Lance de givre"}});
+    kc::set_text_fallback(every, fake::kManaCost);
+    check(own(every, "pt-br", &rc, &instead) == "Lance" && instead == 0, "a tag with an every-language text never falls back: " + own(every, "pt-br", &rc, &instead));
+    check(own(every, "*", &rc, &instead) == "Lance", "own_text *: the every-language text");
+    fake::set_language(1);
+    check(fake::ui_draws(every) == "Lance", "and the UI shows it in English");
+    // a chain (a copy of a copy) is followed; a loop is not followed for ever; a tag standing in for itself is none
+    const uint32_t copy = 0x0badf00f;
+    kc::set_texts(copy, kc::TextSet{{"fr", "Copie"}});
+    kc::set_text_fallback(copy, tag);
+    check(fake::ui_draws(copy) == "Mana Cost", "a copy's tag in English: its like's stand-in, followed");
+    fake::set_language(3);
+    check(fake::ui_draws(copy) == "Frostlanze", "in German: its like's own text");
+    kc::set_texts(0x1001, kc::TextSet{{"fr", "Un"}});
+    kc::set_texts(0x1002, kc::TextSet{{"fr", "Deux"}});
+    kc::set_text_fallback(0x1001, 0x1002);
+    kc::set_text_fallback(0x1002, 0x1001);
+    check(fake::ui_draws(0x1001).empty(), "a loop ends (the game is asked, and has none)");
+    kc::set_text_fallback(0x1003, 0x1003);
+    check(kc::text_fallback(0x1003) == 0, "a tag standing in for itself is none");
+    kc::set_text_fallback(tag, 0);
+    check(kc::text_fallback(tag) == 0, "and 0 takes a stand-in away");
+}
+
 int main() {
     const std::pair<const char*, void (*)()> cases[] = {
         {"dedicated server", &case_server},
@@ -805,6 +870,7 @@ int main() {
         {"text_language", &case_language},
         {"item names", &case_item_names},
         {"Kiln's own lookups go downstream", &case_own_lookups_downstream},
+        {"a tag in some languages only stands in for its base's; own_text", &case_stand_in},
     };
     std::string failed;
     for (const auto& [name, fn] : cases) {

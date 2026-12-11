@@ -4372,6 +4372,31 @@ void plan_cache_keeps_each_rows_generation_and_game_base(const std::string&) {
     check(body.find("\"g\":0") == std::string::npos, "generation 0 is left out of the text (the default)");
 }
 
+// 32.37 lane G: a kept plan keeps an added entry's shown texts and their writers (registry_entries' definitions and registry.json's
+// "texts" / "textsBy" come from them at a start that takes the plan), and a schema that names other texts is another key.
+void plan_cache_keeps_an_entrys_texts(const std::string&) {
+    plan_cache::Plan p;
+    p.result.added.push_back({"items", "a:lance"});
+    kc::registry::EntryDefinition d;
+    d.like = "game:ammo_t1_spell_ice_bolt_lvl5", d.mod = "a", d.source = "a";
+    d.texts["name"] = {{"*", "Frost Lance"}, {"de", "Frostlanze"}};
+    d.texts["description"] = {{"fr", "Froid."}};
+    d.texts_by["name"] = {"a", "b"};
+    d.texts_by["description"] = {"b"};
+    p.result.definitions[{"items", "a:lance"}] = d;
+    const json text = plan_cache::plan_json(p);
+    plan_cache::Plan back;
+    std::string why;
+    check(plan_cache::plan_in(text, generated_schema(), &back, &why), "the plan reads back: " + why);
+    const auto it = back.result.definitions.find({"items", "a:lance"});
+    check(it != back.result.definitions.end() && it->second.texts == d.texts && it->second.texts_by == d.texts_by,
+          "the entry's texts and their writers come back: " + text.dump().substr(0, 600));
+    check(plan_cache::plan_json(back) == text, "and the plan writes the same JSON again");
+    kc::registry::Schema other = generated_schema();
+    other.registries["items"].texts.erase("description");
+    check(plan_cache::schema_digest(other) != plan_cache::schema_digest(generated_schema()), "the schema's texts are part of its digest (a key part)");
+}
+
 // base3 (R2d x P3x): a kept plan keeps a raw map key's chain as composing gave it: the key's own spec (its kind on the entry: the
 // back-ends type the chain with it, registry.json's "applies" reads it) and each row's and line's raw map key (registry.json
 // "rawMap"). Without them a start that took a kept plan named a buff's config a restart field and dropped every rawMap.
@@ -4827,7 +4852,7 @@ int main(int argc, char** argv) {
         {"plan_cache_keys_every_entry_source_member", [&] { plan_cache_keys_every_entry_source_member(dir); }},
         {"plan_cache_is_bounded", [&] { plan_cache_is_bounded(dir); }},
         {"plan_cache_bypasses_what_it_cannot_key", [&] { plan_cache_bypasses_what_it_cannot_key(dir); }},
-        {"plan_cache_round_trip", [&] { plan_cache_round_trip(dir); }}, {"plan_cache_keeps_each_rows_generation_and_game_base", [&] { plan_cache_keeps_each_rows_generation_and_game_base(dir); }}, {"plan_cache_keeps_a_raw_map_keys_chain", [&] { plan_cache_keeps_a_raw_map_keys_chain(dir); }}, {"plan_cache_keeps_a_raw_members_chain", [&] { plan_cache_keeps_a_raw_members_chain(dir); }},
+        {"plan_cache_round_trip", [&] { plan_cache_round_trip(dir); }}, {"plan_cache_keeps_each_rows_generation_and_game_base", [&] { plan_cache_keeps_each_rows_generation_and_game_base(dir); }}, {"plan_cache_keeps_a_raw_map_keys_chain", [&] { plan_cache_keeps_a_raw_map_keys_chain(dir); }}, {"plan_cache_keeps_a_raw_members_chain", [&] { plan_cache_keeps_a_raw_members_chain(dir); }}, {"plan_cache_keeps_an_entrys_texts", [&] { plan_cache_keeps_an_entrys_texts(dir); }},
         {"plan_cache_keys_each_mods_generation", [&] { plan_cache_keys_each_mods_generation(dir); }},
         {"plan_cache_serves_gamestart_callbacks", [&] { plan_cache_serves_gamestart_callbacks(dir); }}, {"plan_cache_keys_the_load_order_for_callbacks", [&] { plan_cache_keys_the_load_order_for_callbacks(dir); }}, {"one_start", [&] { one_start(dir); }}, {"host_order_and_code", [&] { host_order_and_code(dir); }}, {"id_table_without_content", [&] { id_table_without_content(dir); }}, {"balance_reward_family_stage", [&] { balance_reward_family_stage(dir); }}, {"reward_family_join_and_refusal", [&] { reward_family_join_and_refusal(dir); }}, {"bridge_write", [] { bridge_write(); }}, {"bridge_resize", [] { bridge_resize(); }}, {"bridge_has_component", [&] { bridge_has_component(dir); }}, {"bridge_template_scalar", [&] { bridge_template_scalar(dir); }}, {"bridge_difficulty_presets", [&] { bridge_difficulty_presets(dir); }}, {"old_component_writes", [&] { old_component_writes(dir); }}, {"limits_go_to_the_hooks", [&] { limits_go_to_the_hooks(dir); }}, {"limits_hook_lines_are_reported", [&] { limits_hook_lines_are_reported(dir); }},
         {"registry_caps", [&] { registry_caps(dir); }}, {"other_mapping_report", [&] { other_mapping_report(dir); }},

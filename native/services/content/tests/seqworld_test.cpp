@@ -75,7 +75,7 @@ int main() {
     static_assert(sizeof(KilnGamedataApi) == 160);  // since 0.2.0-dev.29: buff_budget, define_buff_result, buff_registration
     static_assert(offsetof(KilnGamedataApi, definitions) == 128);
     static_assert(offsetof(KilnGamedataApi, buff_budget) == 136 && offsetof(KilnGamedataApi, buff_registration) == 152);
-    static_assert(sizeof(KilnContentApi) == 304);  // since 0.2.0-dev.32.17: text_language, item_name appended (0.2.0-dev.31.13: pack_mod_reloaded; 0.2.0-dev.29.18: text, text_info)
+    static_assert(sizeof(KilnContentApi) == 312 && offsetof(KilnContentApi, own_text) == 304);  // since 0.2.0-dev.32.37: own_text appended (0.2.0-dev.32.17: text_language, item_name) (0.2.0-dev.31.13: pack_mod_reloaded; 0.2.0-dev.29.18: text, text_info)
     static_assert(offsetof(KilnContentApi, pack_mod_reloaded) == 280);
     static_assert(offsetof(KilnContentApi, txn_begin) == 248);
     static_assert(offsetof(KilnContentApi, txn_end) == 256);

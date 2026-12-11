@@ -123,8 +123,40 @@ internal static class DefinedNames
         return Volatile.Read(ref _roots) is { } f ? f(id) : null;
     }
 
+    /// <summary>Tests: what Kiln.Content would answer for a registry add's Kiln id.</summary>
+    internal static Func<string, uint?>? RegistryItemOverride;
+
+    private static Func<string, uint?>? _registryItems;
+    private static int _registryItemsTried;
+
+    /// <summary>The item a registry add made under a mod's Kiln id (Kiln.Content's <c>ContentNames.ItemOfRegistryId</c>, since
+    /// 0.2.0-dev.32.37: the items registry's names), or null. Never waits.</summary>
+    public static uint? ItemOfRegistryId(string kilnId)
+    {
+        if (RegistryItemOverride is { } o) return o(kilnId);
+        if (Interlocked.Exchange(ref _registryItemsTried, 1) == 0)
+        {
+            try
+            {
+                var m = Type.GetType("Kiln.ContentNames, Kiln.Content")?.GetMethod("ItemOfRegistryId",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+                    [typeof(string)]);
+                if (m != null) Volatile.Write(ref _registryItems, m.CreateDelegate<Func<string, uint?>>());
+            }
+            catch (Exception e) when (e is TypeLoadException or System.IO.FileNotFoundException or System.IO.FileLoadException or ArgumentException
+                                           or MemberAccessException)
+            {
+                Backend.Current.Log(0, LogLevel.Debug, $"Kiln.Items: registry-added items' ids are not available: {e.Message}");
+            }
+        }
+        return Volatile.Read(ref _registryItems) is { } f ? f(kilnId) : null;
+    }
+
     internal static void ResetForTests()
     {
+        RegistryItemOverride = null;
+        _registryItems = null;
+        _registryItemsTried = 0;
         RootBaseOverride = null;
         _roots = null;
         _rootsTried = 0;
