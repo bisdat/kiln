@@ -6432,6 +6432,17 @@
           "gamePending": true
         },
         {
+          "title": "Item groups for mods",
+          "text": "Mods read the inventory tab and set an item sits in, as the player's menu shows it (requested by Archer).",
+          "area": "api"
+        },
+        {
+          "title": "Station and animal-produce timing for mods",
+          "text": "Mods read and set the time left of a station's or a farm animal's cycle and hear when a cycle starts, the pieces for their own production-speed rules (requested by netjunk).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Protection zones stop unowned and enemy blasts",
           "text": "Kiln's protection zones refuse explosions with no player behind them and check the blast's whole sphere, so a crater beside a zone no longer reaches into it.",
           "area": "servers",
