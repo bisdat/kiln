@@ -60,7 +60,7 @@ internal static partial class Compiler
         var projectileGuid = BlockIds.Derive(mod, "template", $"{key}.projectile");
         // a VFX with parameters gives the flight the game's parameter components (since 0.2.0-dev.32.37)
         var addFlight = new List<string>();
-        if (p.Vfx is { } vfx) Merge(flight, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx", parameters: true), $"{mod}.{name}.projectile", addFlight));
+        if (p.Vfx is { } vfx) Merge(flight, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx"), $"{mod}.{name}.projectile", addFlight));
         if (p.Homing is { } homing) HomingFields(ctx, low, flight, p, homing, $"{path}.homing", $"{mod}.{name}.projectile");
         low.Clone("templates", projectileGuid, $"{mod}.{name}.projectile", p.Homing != null ? HomingStarter : p.Look.Projectile, flight,
             addComponents: addFlight.Count > 0 ? addFlight : null);

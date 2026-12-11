@@ -55,7 +55,7 @@
   },
   "A vfx field: with parameters": {
     "prefix": "vfx-parameters",
-    "description": "A game VFX on an effect, with its named parameters (only an effect can set them)",
+    "description": "A game VFX with its named parameters (any route but an item's look takes them, since 0.2.0-dev.32.37)",
     "body": ["\"vfx\": { \"name\": \"game:${1:VFX_Dummy_Impact}\", \"parameters\": { \"${2:radius}\": ${3:2}, \"${4:color}\": \"${5:#ff9040}\" } }"]
   }
 }

@@ -108,7 +108,8 @@ public sealed record AreaBlock
     public AreaAffects Affects { get; init; } = AreaAffects.Enemies;
     /// <summary>What each one in the area gets.</summary>
     public required IReadOnlyList<EffectRef> Effects { get; init; }
-    /// <summary>A VFX where the area is, once. A game VFX with a <c>radius</c> parameter draws at <see cref="Radius"/> unless its parameters say otherwise (since 0.2.0-dev.32.37);
+    /// <summary>A VFX where the area is, once. A game VFX with a <c>radius</c> parameter draws at <see cref="Radius"/> unless its parameters say otherwise (since 0.2.0-dev.32.37; by name only when
+    /// the reference sets something else too);
     /// <see cref="VfxRef.Size"/> and <see cref="VfxRef.Tint"/> change any VFX that has a size or a colour.</summary>
     [ClientsModWhen(VfxRef.OwnName)]
     public VfxRef? Vfx { get; init; }

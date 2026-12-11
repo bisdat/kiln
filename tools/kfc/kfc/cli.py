@@ -340,7 +340,10 @@ def cmd_vfx_params(c):
     out = Path(c.args.o) if c.args.o else Path(__file__).resolve().parents[3] / "managed/services/Kiln.Vfx/Data/game-vfx-params.tsv"
     out.parent.mkdir(parents=True, exist_ok=True)
     rows, names = V.build(c.kfc, c.types)
-    print(_json.dumps(V.write(rows, out, c.args.build or "", sorted(names)), indent=1))
+    svn = c.kfc.version.split("|")[0].strip()
+    if not svn.isdigit():
+        raise SystemExit(f"vfx-params: no data build in the .kfc version {c.kfc.version!r}")
+    print(_json.dumps(V.write(rows, out, c.args.build or "", sorted(names), svn), indent=1))
 
 
 def main(argv=None):
@@ -398,7 +401,7 @@ def main(argv=None):
     p.add_argument("guid")
     p = sub.add_parser("vfx-params")
     p.add_argument("-o", help="output TSV (default managed/services/Kiln.Vfx/Data/game-vfx-params.tsv)")
-    p.add_argument("--build", help="the game data build to name in the header")
+    p.add_argument("--build", help="the client's Steam build to name in the header (the data build, svn=, comes from the .kfc)")
     from . import terraincli
     terraincli.add_parser(sub)
     a = ap.parse_args(argv)

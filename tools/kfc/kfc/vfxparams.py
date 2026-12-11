@@ -4,10 +4,16 @@ describes (VfxUserEffectParameterDescription: name hash, DsTypeId, byte range in
 defaultParameterData, plus the name of a template that carries it. A dedicated server has no VFX resources, so Kiln
 ships this table (managed/services/Kiln.Vfx/Data/game-vfx-params.tsv) to lay out a game VFX's block on the server.
 
-    kfc.py vfx-params [-o FILE]
+    kfc.py vfx-params [-o FILE] [--build STEAM_BUILD]
 
-Raw reads at the reflected offsets (no full decode: the parameter stream of a big VFX is megabytes): VfxResource
-+0x6c parameters BlobArray {i32 rel, u32 count} of 12-byte descriptions, +0x74 defaultParameterData u32[16].
+Raw reads at the offsets the game's reflection gives (no full decode: the parameter stream of a big VFX is megabytes):
+keen::VfxResource.parameters, a BlobArray {i32 rel, u32 count} of keen::VfxUserEffectParameterDescription (nameHash,
+typeId, dataRange {u8 start, u8 count}), and .defaultParameterData, u32[16] (0x6c, 0x74 and 12 bytes on game data
+1321983). A layout that no longer has those fields stops the tool rather than read the wrong bytes.
+
+The header says the game data build the catalog was read from, "svn=<n>" (the first part of the .kfc version):
+Kiln.Vfx uses the catalog only in a game of that data build (VfxLayouts.Unusable). After a game update, run this again;
+when its rows come out the same, "svn=<old>,<new>" in the header keeps the catalog for both.
 """
 import struct
 from functools import reduce
@@ -42,18 +48,36 @@ _TYPE_NAMES = {"Float": "float", "Float2": "float2", "Float3": "float3", "Float4
                "JointCollection": "joint-collection"}
 
 
-def _fnv(s):
+def fnv1a(s):
     return reduce(lambda h, b: ((h ^ b) * 0x01000193) & 0xFFFFFFFF, s.encode(), 0x811C9DC5)
 
 
-TYPES = {_fnv("VfxEffectParameter" + k): v for k, v in _TYPE_NAMES.items()}
+TYPES = {fnv1a("VfxEffectParameter" + k): v for k, v in _TYPE_NAMES.items()}
 
+# The offsets of game data 1321983; layout() checks them against the running reflection and takes its numbers.
 DESC_OFF, DEFAULTS_OFF, DESC_SIZE = 0x6C, 0x74, 12
 STATES_OFF, STATE_SIZE, MEMBER_SIZE = 0x1C, 12, 20  # stateInfos BlobArray<VfxParticleStateBufferInfo {members BlobArray<VfxBufferMember {name, ...}>}>
 
 
-def fnv1a(s):
-    return reduce(lambda h, b: ((h ^ b) * 0x01000193) & 0xFFFFFFFF, s.encode(), 0x811C9DC5)
+def layout(types):
+    """Sets DESC_OFF, DEFAULTS_OFF, DESC_SIZE and STATES_OFF from the reflection of keen::VfxResource and
+    keen::VfxUserEffectParameterDescription; raises when a field the reads need is gone or moved inside a description."""
+    global DESC_OFF, DEFAULTS_OFF, DESC_SIZE, STATES_OFF
+    res = types.get("keen::VfxResource")
+    desc = types.get("keen::VfxUserEffectParameterDescription")
+    if not res or not desc:
+        raise SystemExit("vfx-params: the reflection has no keen::VfxResource or keen::VfxUserEffectParameterDescription")
+    rf = {f["name"]: f for f in types.all_fields(res)}
+    df = {f["name"]: f["offset"] for f in types.all_fields(desc)}
+    need = {"parameters": "BlobArray<keen::VfxUserEffectParameterDescription>", "defaultParameterData": "VfxUserEffectParameterDataBlock",
+            "stateInfos": "BlobArray<keen::VfxParticleStateBufferInfo>"}
+    for name, ty in need.items():
+        if name not in rf or ty not in rf[name]["type"]:
+            raise SystemExit(f"vfx-params: keen::VfxResource.{name} is not a {ty} on this build: read the layout again (docs/re/vfx.md 2.6)")
+    if (df.get("nameHash"), df.get("typeId"), df.get("dataRange")) != (0, 4, 8):
+        raise SystemExit(f"vfx-params: keen::VfxUserEffectParameterDescription moved its fields on this build: {df}")
+    DESC_OFF, DEFAULTS_OFF, STATES_OFF = rf["parameters"]["offset"], rf["defaultParameterData"]["offset"], rf["stateInfos"]["offset"]
+    DESC_SIZE = desc["size"]
 
 
 def parse(raw):
@@ -107,6 +131,7 @@ def carriers(kfc, types, vfx_guids):
 
 
 def build(kfc, types):
+    layout(types)
     th = types.get("keen::VfxResource")["hash"]
     rows = {}
     found = set()
@@ -120,10 +145,12 @@ def build(kfc, types):
     return [(guid, names.get(g, ""), descs, defaults) for g, (guid, descs, defaults) in sorted(rows.items(), key=lambda r: r[1][0])], found
 
 
-def write(rows, path, build_id="", extra_names=()):
+def write(rows, path, build_id="", extra_names=(), svn=""):
+    """The catalog. `svn` is the game data build (kfc.version's first part): without one Kiln.Vfx never uses the catalog in a game."""
     by_hash = {fnv1a(n): n for n in list(extra_names) + NAMES}
+    client = f"client {build_id}, " if build_id else ""
     lines = ["# guid\tcarrier template\tdefaults (16 hex words)\tparameters: name-or-#hash:type-or-#typeid:start:count, ..."
-             f"  (the client's keen::VfxResource data{', game data ' + build_id if build_id else ''}; tools/kfc/kfc/vfxparams.py)"]
+             f"  (the client's keen::VfxResource data, {client}svn={svn}; tools/kfc/kfc/vfxparams.py)"]
     for guid, carrier, descs, defaults in rows:
         ps = ",".join(f"{by_hash.get(h, f'#{h:08x}')}:{TYPES.get(t, f'#{t:08x}')}:{s}:{c}" for h, t, s, c in descs)
         lines.append(f"{guid}\t{carrier}\t{''.join(f'{w:08x}' for w in defaults)}\t{ps}")

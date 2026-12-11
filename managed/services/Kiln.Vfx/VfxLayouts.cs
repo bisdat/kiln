@@ -3,6 +3,9 @@
 // baked from the client's VfxResources (Data/game-vfx-params.tsv, tools/kfc/kfc/vfxparams.py), since a dedicated server has no VFX
 // resources and still has to lay a block out for a template, a sequence or an entity. Kiln's own VFX: the one layout every Kiln VFX has
 // (native/services/vfx/shaders/kiln_vfx_params.h).
+// The catalog is one game data build's (its header's "svn="): a game update may move a VFX's parameters, and a block laid out from an
+// old layout can put a number where a client reads a model's GUID, which ends its game. So in a game whose data build is not one the
+// catalog names (or is not known), no game VFX has a layout: every route refuses or leaves its parameters out (fail safe, never a guess).
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
@@ -33,11 +36,12 @@ public enum VfxParameterType
     Bool,
     /// <summary>A rotation (16 bytes): <see cref="VfxParams.Set(string, Quaternion)"/>.</summary>
     Quaternion,
-    /// <summary>The GUID of a model resource (16 bytes). Kept as the VFX has it: a GUID the client lacks ends its game.</summary>
+    /// <summary>The GUID of a model resource (16 bytes). Kept as the VFX has it: a GUID the client lacks ends its game. Its loaded reference sits beside the
+    /// block in the game's component, so a VFX with one gets no block of Kiln's (a clone, a block's carrier, projectile or prop refuse it).</summary>
     Model,
-    /// <summary>The GUID of a VFX mesh (16 bytes). Kept as the VFX has it.</summary>
+    /// <summary>The GUID of a VFX mesh (16 bytes). Kept as the VFX has it; as <see cref="Model"/>.</summary>
     Mesh,
-    /// <summary>The GUID of a joint collection (16 bytes). Kept as the VFX has it.</summary>
+    /// <summary>The GUID of a joint collection (16 bytes). Kept as the VFX has it; as <see cref="Model"/>.</summary>
     JointCollection,
 }
 
@@ -215,19 +219,55 @@ internal static class VfxLayouts
     };
 
     private const string Resource = "Kiln.Vfx.game-vfx-params.tsv";
-    private static readonly Lazy<(Dictionary<Guid, VfxLayout> ById, IReadOnlyList<VfxLayout> All, string Header)> _game = new(Load);
+    private static readonly Lazy<(Dictionary<Guid, VfxLayout> ById, IReadOnlyList<VfxLayout> All, string Header, IReadOnlyList<int> DataBuilds)> _game = new(Load);
+
+    /// <summary>True in a game (a server or a client); false in tests and tools, which take the catalog as it is. Tests replace it.</summary>
+    internal static Func<bool> Hosted { get; set; } = () => RunningGame.Hosted;
+
+    /// <summary>The running game's data build (svn), null when not known. Tests replace it.</summary>
+    internal static Func<int?> RunningDataBuild { get; set; } = () => RunningGame.DataBuild;
 
     /// <summary>Mods' VFX by GUID: mod id and block name, from <see cref="VfxId.Named(string, string)"/> and the blocks a mod defines.</summary>
     internal static readonly ConcurrentDictionary<Guid, (string Mod, string Name)> KilnNames = new();
     private static readonly ConcurrentDictionary<Guid, VfxLayout> KilnLayouts = new();
 
-    /// <summary>The game's VFX that take parameters.</summary>
-    public static IReadOnlyList<VfxLayout> Game => _game.Value.All;
+    /// <summary>The game's VFX that take parameters; empty in a game the catalog is not for (<see cref="Unusable"/>).</summary>
+    public static IReadOnlyList<VfxLayout> Game => Unusable is null ? _game.Value.All : [];
 
-    /// <summary>The catalog's header line: which game data it was read from.</summary>
-    public static string Source => _game.Value.Header;
+    /// <summary>The catalog's header line: which game data it was read from; and, in a game it is not for, why it is not used.</summary>
+    public static string Source => Unusable is { } why ? $"{_game.Value.Header} (not used here: {why})" : _game.Value.Header;
 
-    public static VfxLayout? OfGame(Guid vfx) => _game.Value.ById.GetValueOrDefault(vfx);
+    /// <summary>The data builds (svn) the catalog is for, from its header's <c>svn=</c>.</summary>
+    public static IReadOnlyList<int> DataBuilds => _game.Value.DataBuilds;
+
+    /// <summary>Null when the game's layouts may be used here; else why not, for messages: the running game's data build is not
+    /// one the catalog was read from (or is not known). Out of a game (tests, tools) the catalog is taken as it is.</summary>
+    public static string? Unusable
+    {
+        get
+        {
+            if (!Hosted()) return null;
+            var builds = DataBuilds;
+            if (builds.Count == 0) return "the catalog names no game data build";
+            var running = RunningDataBuild();
+            if (running is null) return $"Kiln has no record of this game's data build, and the catalog is for {string.Join(", ", builds)}";
+            return builds.Contains(running.Value) ? null
+                : $"the catalog is for game data {string.Join(", ", builds)}, and this game is {running}: a Kiln update brings the new one";
+        }
+    }
+
+    public static VfxLayout? OfGame(Guid vfx) => Unusable is null ? _game.Value.ById.GetValueOrDefault(vfx) : null;
+
+    /// <summary>"whose parameters Kiln does not know", and why when the catalog is not used here.</summary>
+    public static string Unknown(string what) => Unusable is { } why ? $"{what}: Kiln's catalog of the game's VFX is not used here ({why})" : $"{what}, whose parameters Kiln does not know";
+
+    /// <summary>Why Kiln won't give this VFX a parameter component of its own, or null. A VFX that takes a model, a mesh or a joint collection has them twice:
+    /// their GUIDs in the block, and the loaded references beside it in the game's <c>VfxParametersTemplateComponent.vfxResourceReferences</c>, which a
+    /// component Kiln adds starts without; what a client does with a block whose references are missing is not known, so Kiln writes none.</summary>
+    public static string? Refusal(VfxLayout layout) =>
+        layout.Parameters.FirstOrDefault(p => p.Type is VfxParameterType.Model or VfxParameterType.Mesh or VfxParameterType.JointCollection) is { } p
+            ? $"{layout.DisplayName} takes a {VfxLayout.Kind(p.Type)} (\"{p.Name}\"), which Kiln can't give a block of its own yet: leave its parameters, tint and size out"
+            : null;
 
     /// <summary>A mod's VFX, by the name it was given.</summary>
     public static void NoteKiln(Guid vfx, string mod, string name) => KilnNames.TryAdd(vfx, (mod, name));
@@ -252,13 +292,13 @@ internal static class VfxLayouts
             [P("color", TypeColor, 0), P("size", TypeFloat, 4), P("speed", TypeFloat, 8), P("brightness", TypeFloat, 12), P("count", TypeFloat, 16)], defaults);
     }
 
-    private static (Dictionary<Guid, VfxLayout>, IReadOnlyList<VfxLayout>, string) Load()
+    private static (Dictionary<Guid, VfxLayout>, IReadOnlyList<VfxLayout>, string, IReadOnlyList<int>) Load()
     {
         var byId = new Dictionary<Guid, VfxLayout>();
         var all = new List<VfxLayout>();
         var header = "";
         using var s = typeof(VfxLayouts).Assembly.GetManifestResourceStream(Resource);
-        if (s is null) return (byId, all, "(no catalog in this build)");
+        if (s is null) return (byId, all, "(no catalog in this build)", []);
         using var r = new StreamReader(s);
         while (r.ReadLine() is { } line)
         {
@@ -270,7 +310,19 @@ internal static class VfxLayouts
             }
             if (Parse(line) is { } layout && byId.TryAdd(layout.Vfx, layout)) all.Add(layout);
         }
-        return (byId, all, header);
+        return (byId, all, header, DataBuildsOf(header));
+    }
+
+    /// <summary>The data builds a header names: <c>svn=1321983</c>, or several, <c>svn=1321983,1330000</c> (a later build whose VFX data
+    /// was checked the same).</summary>
+    internal static IReadOnlyList<int> DataBuildsOf(string header)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(header, @"\bsvn=([0-9]+(?:,[0-9]+)*)");
+        if (!m.Success) return [];
+        var builds = new List<int>();
+        foreach (var x in m.Groups[1].Value.Split(','))
+            if (int.TryParse(x, NumberStyles.None, CultureInfo.InvariantCulture, out var b) && b > 0) builds.Add(b);
+        return builds;
     }
 
     /// <summary>One catalog row: guid, carrier template, 16 hex words, then <c>name:type:start:count</c> by commas. Null for a bad row.</summary>

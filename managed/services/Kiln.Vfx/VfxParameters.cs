@@ -21,16 +21,20 @@ public static unsafe partial class Vfx
     /// any thread (a game VFX named by a template or sequence resolves on the tick, as <see cref="VfxId.Guid"/> says). The game's VFX
     /// come from a catalog Kiln ships, read from the game's own VFX data (<see cref="GameLayoutsSource"/> says which game data); a mod's
     /// VFX (<see cref="VfxId.Named(string, string)"/>, a <c>VfxBlock</c>) have Kiln's five. Null: a VFX with no parameters, or one Kiln
-    /// does not know. Since 0.2.0-dev.32.37.</summary>
+    /// does not know; and every game VFX in a game whose data build the catalog is not for (a game update Kiln has not caught up with:
+    /// <see cref="GameLayoutsSource"/> says so), since an old layout could write a number where a client reads a model.
+    /// Since 0.2.0-dev.32.37.</summary>
     [AnyThread]
     public static VfxLayout? Layout(VfxId vfx) => VfxLayouts.Of(vfx.Guid);
 
     /// <summary>Every game VFX that takes parameters, in GUID order (about 1,400): for a picker, or to find a VFX by its
-    /// <see cref="VfxLayout.DisplayName"/> or <see cref="VfxLayout.CarrierTemplate"/>. Since 0.2.0-dev.32.37.</summary>
+    /// <see cref="VfxLayout.DisplayName"/> or <see cref="VfxLayout.CarrierTemplate"/>. Empty in a game whose data build the catalog is not
+    /// for (<see cref="Layout"/>). Since 0.2.0-dev.32.37.</summary>
     [AnyThread]
     public static IReadOnlyList<VfxLayout> GameLayouts => VfxLayouts.Game;
 
-    /// <summary>The game data the catalog of <see cref="GameLayouts"/> was read from (its header line). Since 0.2.0-dev.32.37.</summary>
+    /// <summary>The game data the catalog of <see cref="GameLayouts"/> was read from (its header line, with <c>svn=</c> its data build), and
+    /// in a game it is not for, why it is not used. Since 0.2.0-dev.32.37.</summary>
     [AnyThread]
     public static string GameLayoutsSource => VfxLayouts.Source;
 }
@@ -40,6 +44,9 @@ public static unsafe partial class Vfx
 /// entity. The game's clients start a carried VFX with its template's block (<see cref="Vfx.TemplateParametersComponent"/>) or, when the entity has
 /// one in use, the entity's own (<see cref="Vfx.EntityParametersComponent"/>). The layout comes from <see cref="Vfx.Layout"/>, so a dedicated server
 /// writes them too. Tick thread. Docs: docs/kiln/services/vfx.md, "Parameters on templates and entities".
+/// <para>Why a class of its own: <see cref="Vfx"/>'s calls play effects and follow the side (a server relays them to Kiln clients), so by Kiln's
+/// contract none of its members is tick-thread-only; these change game data (a template, an entity's component) and need the tick on every side.
+/// The catalog (<see cref="Vfx.Layout"/>) stays on <see cref="Vfx"/>, as it answers on any thread.</para>
 /// </summary>
 public static unsafe class VfxCarried
 {
@@ -212,7 +219,7 @@ public static unsafe class VfxCarried
     {
         var g = VfxOf(template);
         if (g == Guid.Empty) throw new InvalidOperationException($"{template.Name} carries no VFX (VfxComponentResource)");
-        return VfxLayouts.Of(g) ?? throw new InvalidOperationException($"{template.Name} carries VFX {g}, whose parameters Kiln does not know");
+        return VfxLayouts.Of(g) ?? throw new InvalidOperationException(VfxLayouts.Unknown($"{template.Name} carries VFX {g}"));
     }
 
     private static VfxLayout LayoutOf(EntityId entity)
@@ -222,7 +229,7 @@ public static unsafe class VfxCarried
         if (!World.TryReadTemplate<Guid>(entity, "VfxComponentResource", out var g) || g == Guid.Empty)
             g = TemplateOf(entity) is { } t ? VfxOf(t) : Guid.Empty;
         if (g == Guid.Empty) throw new InvalidOperationException($"entity {entity} carries no VFX (VfxComponentResource on its template)");
-        return VfxLayouts.Of(g) ?? throw new InvalidOperationException($"entity {entity} carries VFX {g}, whose parameters Kiln does not know");
+        return VfxLayouts.Of(g) ?? throw new InvalidOperationException(VfxLayouts.Unknown($"entity {entity} carries VFX {g}"));
     }
 
     // The entity's template, as the game's data has it (a mod's code on the tick).
@@ -282,13 +289,15 @@ public static class VfxCloneExtensions
     /// </summary>
     /// <returns>The clone, to chain.</returns>
     /// <exception cref="ArgumentException">The VFX is not known yet (a game VFX by name resolves on the tick: pass its GUID, or call on the
-    /// tick), Kiln does not know its parameters, or a value is wrong for it.</exception>
+    /// tick), Kiln does not know its parameters (or its catalog is not for this game's data build), it takes a model, a mesh or a joint
+    /// collection (their references are not Kiln's to give: <see cref="VfxParameterType.Model"/>), or a value is wrong for it.</exception>
     public static GameDataClone WithVfxParameters(this GameDataClone clone, VfxId vfx, VfxParams? values = null)
     {
         ArgumentNullException.ThrowIfNull(clone);
         var g = vfx.Guid;
         if (g == Guid.Empty) throw new ArgumentException($"VFX \"{vfx}\" is not known (yet): pass its GUID, or call this on the tick", nameof(vfx));
-        var layout = VfxLayouts.Of(g) ?? throw new ArgumentException($"Kiln does not know the parameters of VFX {vfx}", nameof(vfx));
+        var layout = VfxLayouts.Of(g) ?? throw new ArgumentException(VfxLayouts.Unknown($"VFX {vfx}"), nameof(vfx));
+        if (VfxLayouts.Refusal(layout) is { } refused) throw new ArgumentException(refused, nameof(vfx));
         var block = layout.Block(values);
         foreach (var c in new[] { Vfx.TemplateParametersComponent, Vfx.EntityParametersComponent })
             if (!clone.AddComponents.Contains(c)) clone.AddComponents.Add(c);

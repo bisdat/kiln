@@ -1,6 +1,6 @@
 {
   "catalog": true,
-  "description": "KL321. Names and types against the catalog: the game silently ignores what its VFX doesn't have. Errors where Kiln.Blocks refuses them: a cast, a projectile, a status, a VFX block of the mod.",
+  "description": "KL321 (0.2.0-dev.32.37+). Every route takes parameters (a cast, a projectile, a status too); errors where Kiln.Blocks refuses them when the block loads: a name or type the game VFX lacks (a name may be its #hash), a whole number other than 0 or 1 for a true-or-false, a size on a VFX with no size parameter, a VFX block's name that isn't one of its five.",
   "diagnostics": [
     {
       "code": "KL321",

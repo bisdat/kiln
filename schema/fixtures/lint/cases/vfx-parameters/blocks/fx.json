@@ -10,7 +10,13 @@
     "not_settable": { "vfx": { "name": "game:Explosion_Fixture_Frost", "parameters": { "enabled": 1 } } },
     "none_at_all": { "vfx": { "name": "game:0000f002-0000-4000-8000-000000000002", "parameters": { "radius": 1 } } },
     "own": { "vfx": { "name": "spark", "parameters": { "radius": 1 } } },
-    "in_an_area": { "area": { "radius": 2, "effects": [], "vfx": { "name": "game:Explosion_Fixture_Frost", "parameters": { "radius": 2 } } } }
+    "in_an_area": { "area": { "radius": 2, "effects": [], "vfx": { "name": "game:Explosion_Fixture_Frost", "parameters": { "radius": 2 } } } },
+    "hash_named": { "vfx": { "name": "game:Explosion_Fixture_Frost", "parameters": { "#445b114d": 1 } } },
+    "tinted": { "vfx": { "name": "game:Explosion_Fixture_Frost", "tint": "#ff0000" } },
+    "sized": { "vfx": { "name": "game:Explosion_Fixture_Frost", "size": 2 } },
+    "flag_on": { "vfx": { "name": "game:Explosion_Fixture_Frost", "parameters": { "enabled": { "int": 1 } } } },
+    "flag_two": { "vfx": { "name": "game:Explosion_Fixture_Frost", "parameters": { "enabled": { "int": 2 } } } },
+    "own_right": { "vfx": { "name": "spark", "parameters": { "color": "#4080ff", "brightness": 2 }, "tint": "#ffffff" } }
   },
   "statuses": {
     "on_a_status": { "name": "Chill", "seconds": 4, "vfx": { "name": "game:Explosion_Fixture_Frost", "parameters": { "radius": 1 } } },

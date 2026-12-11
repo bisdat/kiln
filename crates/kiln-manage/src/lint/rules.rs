@@ -2763,6 +2763,9 @@ struct VfxUse<'a> {
     name: &'a str,
     span: Span,
     parameters: Option<&'a Node>,
+    /// `"tint"` and `"size"` (0.2.0-dev.32.37): a game VFX's colour and size parameters, a VFX block's `color` and `size`.
+    tint: Option<&'a Node>,
+    size: Option<&'a Node>,
     /// The field can't set parameters: since 0.2.0-dev.32.37 every route lays a VFX's block out (Kiln ships the game's layouts), but an item's look
     /// takes no parameter component.
     fixed_route: Option<&'static str>,
@@ -2791,7 +2794,14 @@ fn vfx_uses(root: &Node) -> Vec<VfxUse<'_>> {
                 if mm.key == "vfx" {
                     let name = mm.value.as_str().map(|t| (t, mm.value.span)).or_else(|| mm.value.get("name").and_then(|x| x.as_str().map(|t| (t, x.span))));
                     if let Some((name, span)) = name {
-                        out.push(VfxUse { name, span, parameters: mm.value.get("parameters"), fixed_route: route(key, section) });
+                        out.push(VfxUse {
+                            name,
+                            span,
+                            parameters: mm.value.get("parameters"),
+                            tint: mm.value.get("tint"),
+                            size: mm.value.get("size"),
+                            fixed_route: route(key, section),
+                        });
                     }
                     continue;
                 }
@@ -3016,6 +3026,14 @@ fn vfx_value_type(v: &Node) -> Option<&'static str> {
     v.get("int").filter(|x| x.as_f64().is_some()).map(|_| "int")
 }
 
+/// A parameter's name as Kiln matches it: FNV-1a of the name, or `"#1a2b3c4d"`, the hash itself (a parameter whose name is not known).
+fn vfx_parameter_hash(name: &str) -> u32 {
+    match name.strip_prefix('#') {
+        Some(h) if h.len() == 8 => u32::from_str_radix(h, 16).unwrap_or_else(|_| fnv1a(name.as_bytes())),
+        _ => fnv1a(name.as_bytes()),
+    }
+}
+
 /// KL320 to KL324 over one mod. Returns how many references a missing catalog left unchecked.
 fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
     let mut skipped = 0;
@@ -3060,10 +3078,11 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
             }
         }
         for u in vfx_uses(root) {
-            if let Some(p) = u.parameters {
-                if let Some(route) = u.fixed_route {
-                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, p.span, &format!("{route} cannot set a VFX's parameters: its template takes no parameter component (Kiln.Blocks refuses it). Put the VFX on an effect, a cast, a status, a delivery, a projectile or a prop, or leave them out")).severity(Severity::Error));
-                } else if !u.is_game() {
+            if let (Some(route), Some(n)) = (u.fixed_route, u.parameters.or(u.tint).or(u.size)) {
+                out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, n.span, &format!("{route} cannot set a VFX's parameters, tint or size: its template takes no parameter component (Kiln.Blocks refuses it). Put the VFX on an effect, a cast, a status, a delivery, a projectile or a prop, or leave them out")).severity(Severity::Error));
+            }
+            if let Some(p) = u.parameters.filter(|_| u.fixed_route.is_none()) {
+                if !u.is_game() {
                     // a VFX block (a mod's own) takes Kiln's five play settings
                     for mm in p.as_object().into_iter().flatten() {
                         if !KILN_VFX_PARAMETERS.contains(&mm.key.as_str()) {
@@ -3105,12 +3124,29 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
                         .with_fix(Fix::new("Replace with its GUID", vec![TextEdit::new(&f.display, u.span, &quote(&format!("game:{}", info.guid)))])),
                 );
             }
-            // the game silently ignores a name or type its VFX doesn't have, so this is the only place that says so
+            // Kiln.Blocks refuses these when the block loads (a game VFX by name: when content is ready); this says so before
             if u.fixed_route.is_some() {
                 continue;
             }
+            // a VFX that takes a model, a mesh or a joint collection gets no block of Kiln's (their references sit beside the block in the game's component)
+            if let (Some(n), Some(r)) = (u.parameters.or(u.tint).or(u.size), info.params.iter().find(|p| matches!(p.ty.as_str(), "model" | "mesh" | "jointCollection"))) {
+                let label = r.name.clone().unwrap_or_else(|| format!("#{:08x}", r.hash));
+                out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, n.span, &format!("{} takes a {} (\"{label}\"), which Kiln can't give a block of its own yet (Kiln.Blocks refuses it): leave its parameters, tint and size out", info.name, r.ty)).severity(Severity::Error));
+                continue;
+            }
+            if let Some(t) = u.tint {
+                if !info.params.iter().any(|p| p.ty == "color") {
+                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, t.span, &format!("{} has no colour to tint (Kiln.Blocks refuses it)", info.name)).severity(Severity::Error));
+                }
+            }
+            if let Some(z) = u.size {
+                let sized = ["scaleMultiplier", "scale", "size"].iter().any(|n| info.params.iter().any(|p| p.ty == "float" && p.name.as_deref() == Some(*n)));
+                if !sized {
+                    out.push(Diagnostic::new(&f.display, codes::VFX_PARAMETER, z.span, &format!("{} has no size parameter (scaleMultiplier, scale or size; Kiln.Blocks refuses it): set what it has in \"parameters\"", info.name)).severity(Severity::Error));
+                }
+            }
             for mm in u.parameters.and_then(Node::as_object).into_iter().flatten() {
-                let hash = fnv1a(mm.key.as_bytes());
+                let hash = vfx_parameter_hash(&mm.key);
                 let Some(param) = info.params.iter().find(|p| p.hash == hash) else {
                     let known: Vec<&str> = info.params.iter().filter_map(|p| p.name.as_deref()).collect();
                     let unnamed = info.params.len() - known.len();
@@ -3128,7 +3164,10 @@ fn vfx(out: &mut Out, m: &LMod, cat: Option<&Catalog>) -> usize {
                 };
                 let Some(given) = vfx_value_type(&mm.value) else { continue };
                 // Kiln fits a whole number to an unsigned, a true-or-false (0 or 1) or a float parameter (VfxLayout.Apply)
-                let fits = given == param.ty || (given == "int" && matches!(param.ty.as_str(), "uint" | "bool" | "float"));
+                let whole = mm.value.get("int").and_then(Node::as_f64);
+                let fits = given == param.ty
+                    || (given == "int" && matches!(param.ty.as_str(), "uint" | "float"))
+                    || (given == "int" && param.ty == "bool" && matches!(whole, Some(v) if v == 0.0 || v == 1.0));
                 if !fits {
                     let settable = matches!(param.ty.as_str(), "float" | "int" | "uint" | "bool" | "float3" | "color");
                     let how = match param.ty.as_str() {
@@ -4006,6 +4045,14 @@ mod tests {
         assert_eq!(vfx_value_type(&p("\"#ff0000aa\"")), Some("color"));
         assert_eq!(vfx_value_type(&p("\"red\"")), None);
         assert_eq!(vfx_value_type(&p("[1, 2]")), None);
+    }
+
+    #[test]
+    fn a_vfx_parameter_is_named_or_its_hash() {
+        assert_eq!(vfx_parameter_hash("radius"), fnv1a(b"radius"));
+        assert_eq!(vfx_parameter_hash("#f6fed1f8"), 0xf6fed1f8);
+        assert_eq!(vfx_parameter_hash("#nothex00"), fnv1a(b"#nothex00"));
+        assert_eq!(vfx_parameter_hash("#123"), fnv1a(b"#123"));
     }
 
     #[test]

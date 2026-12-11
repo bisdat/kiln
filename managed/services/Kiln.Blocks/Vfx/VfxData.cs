@@ -27,16 +27,18 @@ internal sealed record VfxTarget(string Text, Guid? Known, string? GameName, Vfx
     /// <summary>A game VFX's <see cref="VfxRef.Size"/>: its layout's size parameter.</summary>
     public float? Size { get; init; }
 
-    /// <summary>The radius of the zone or area it shows: a game VFX with a number parameter <c>radius</c> that the reference leaves alone draws at it.</summary>
+    /// <summary>The radius of the zone or area it shows: a game VFX with a number parameter <c>radius</c> that the reference leaves alone draws at it, whenever
+    /// its block is written (the reference sets something, or its GUID's layout is known when the block compiles).</summary>
     public float? FillRadius { get; init; }
 
     /// <summary>The reference sets something of a game VFX's block.</summary>
     public bool SetsGame => GameParams is { Count: > 0 } || Tint != null || Size != null;
 
-    /// <summary>A block is written for this VFX: a Kiln VFX's play settings, or a game VFX's values (a radius filled in included, once the layout says it has one).</summary>
-    public bool HasBlock => Play != null || SetsGame || (FillRadius != null && GameName != null) || (FillRadius != null && Known is { } g && FillsRadius(g));
+    /// <summary>A block is written for this VFX: a Kiln VFX's play settings, or a game VFX's values. A zone's radius alone writes one only for a VFX whose layout is
+    /// known now (by GUID) and can take a block of Kiln's: by name it would add the parameter components before Kiln knows the VFX.</summary>
+    public bool HasBlock => Play != null || SetsGame || (FillRadius != null && Known is { } g && FillsRadius(g));
 
-    private static bool FillsRadius(Guid vfx) => Kiln.Vfx.Layout(VfxId.Of(vfx))?.Find("radius") is { Type: VfxParameterType.Float };
+    private static bool FillsRadius(Guid vfx) => Kiln.Vfx.Layout(VfxId.Of(vfx)) is { } l && VfxData.Refusal(l) == null && l.Find("radius") is { Type: VfxParameterType.Float };
 }
 
 /// <summary>A game VFX's name, as the running game answers it.</summary>
@@ -72,12 +74,12 @@ internal static class VfxData
     /// <param name="r">The VFX reference as the block wrote it.</param>
     /// <param name="path">Where it is in the block, for errors.</param>
     /// <param name="defaultSlot">Where it shows when the field does not say.</param>
-    /// <param name="parameters">Kept for the callers that said it: since 0.2.0-dev.32.37 every route lays a game VFX's block out from Kiln.Vfx's catalog of the game's VFX,
-    /// so parameters, <see cref="VfxRef.Tint"/> and <see cref="VfxRef.Size"/> work on casts, statuses, effects, deliveries, projectiles and props alike.</param>
     /// <param name="radius">The radius of the zone or area it shows: a game VFX's <c>radius</c> follows it unless the reference sets it.</param>
-    public static VfxTarget Lower(BlockContext ctx, VfxRef r, string path, Slot defaultSlot = Slot.Root, bool parameters = false, float? radius = null)
+    /// <remarks>Since 0.2.0-dev.32.37 every route lays a game VFX's block out from Kiln.Vfx's catalog of the game's VFX, so parameters, <see cref="VfxRef.Tint"/> and
+    /// <see cref="VfxRef.Size"/> work on casts, statuses, effects, deliveries, projectiles and props alike; <see cref="Component"/> without a component list (an item's
+    /// look) refuses them.</remarks>
+    public static VfxTarget Lower(BlockContext ctx, VfxRef r, string path, Slot defaultSlot = Slot.Root, float? radius = null)
     {
-        _ = parameters;
         var name = r.Name?.Trim();
         if (string.IsNullOrEmpty(name)) throw new BlockError(ctx.Block, path, "a VFX needs a name: a VfxBlock of this mod, \"other-mod:name\", or \"game:<name>\" for one of the game's");
         if (r.Seconds is <= 0) throw new BlockError(ctx.Block, $"{path}.seconds", $"{r.Seconds} must be more than 0");
@@ -91,8 +93,25 @@ internal static class VfxData
         {
             if (game.Length == 0) throw new BlockError(ctx.Block, path, "\"game:\" needs a name: a template that carries the VFX, a sequence that plays it, or a GUID");
             ctx.Need(ClientsLevel.Kiln, path, "new data that names a VFX has to reach the players' games: Kiln clients get it from the server");
+            var gameParams = named ? Parameters(ctx, r, path) : null;
+            var gameSize = r.Size;
+            // a game whose data build the catalog is not for (an update Kiln has not caught up with): the VFX plays as the game made it, never with a block
+            // laid out from an old layout, which could put a number where a client reads a model
+            if (VfxLayouts.Unusable is { } why)
+            {
+                if (named || tint != null || r.Size != null)
+                    lock (ctx.Mod.Warnings)
+                    {
+                        var text = $"block {ctx.Block}: {path}: its parameters, tint and size are left out, and the VFX plays as the game made it: Kiln's catalog of the game's VFX is not used here ({why})";
+                        if (!ctx.Mod.Warnings.Contains(text)) ctx.Mod.Warnings.Add(text);
+                    }
+                gameParams = null;
+                tint = null;
+                gameSize = null;
+                radius = null;
+            }
             var target = new VfxTarget(game, Guid.TryParse(game, out var g) ? g : null, Guid.TryParse(game, out _) ? null : game, null, slot, r.Offset, r.Attach, r.Seconds, ctx.Block, path)
-            { GameParams = named ? Parameters(ctx, r, path) : null, Tint = tint, Size = r.Size, FillRadius = radius };
+            { GameParams = gameParams, Tint = tint, Size = gameSize, FillRadius = radius };
             // a GUID's layout is known now: a wrong name or type is said here, not when content is ready
             if (target.Known is { } known && target.SetsGame) GameBlock(target, known, null, (why) => new BlockError(ctx.Block, $"{path}.parameters", why));
             return target;
@@ -138,7 +157,8 @@ internal static class VfxData
         var layout = Kiln.Vfx.Layout(VfxId.Of(vfx));
         // a zone's radius only: a VFX with no parameters reads no block, and the template's own (or none) stands
         if (layout == null && !v.SetsGame) return start is { Length: VfxLayout.Words } kept ? kept : new uint[VfxLayout.Words];
-        if (layout == null) throw error($"Kiln does not know the parameters of game VFX {vfx} (\"{v.Text}\"): leave them out, or pick one of Vfx.GameLayouts");
+        if (layout == null) throw error(VfxLayouts.Unknown($"game VFX {vfx} (\"{v.Text}\")") + ": leave them out, or pick one of Vfx.GameLayouts");
+        if (Refusal(layout) is { } refused) throw error(refused);
         var values = new VfxParams();
         if (v.GameParams != null) values.Items.AddRange(v.GameParams.Items);
         if (v.Tint is { } tint)
@@ -154,6 +174,27 @@ internal static class VfxData
         catch (ArgumentException e)
         {
             throw error(e.Message);
+        }
+    }
+
+    /// <summary>Why Kiln won't write a block of its own for this VFX, or null. A VFX that takes a model, a mesh or a joint collection has them twice: their GUIDs in
+    /// the block and the loaded references beside it in the game's parameter component, which Kiln's components start without; what a client does with a block
+    /// whose references are missing is not known, so Kiln writes none (since 0.2.0-dev.32.37).</summary>
+    internal static string? Refusal(VfxLayout layout) => VfxLayouts.Refusal(layout);
+
+    /// <summary>A game VFX's block once its name says which VFX it is; null with <paramref name="problem"/> when it can't be laid out, and the caller then shows
+    /// nothing in its place (no block from a guess: the reference is reported, and the VFX left out).</summary>
+    private static uint[]? LateBlock(VfxTarget v, VfxResolved r, out string? problem)
+    {
+        problem = null;
+        try
+        {
+            return GameBlock(v, r.Vfx, r.Parameters, why => new ArgumentException(why));
+        }
+        catch (ArgumentException e)
+        {
+            problem = e.Message;
+            return null;
         }
     }
 
@@ -181,10 +222,16 @@ internal static class VfxData
             fields[$"{at}.vfx"] = "none";
             ctx.Low!.Late(v, "sequences", sequence, (rules, r) =>
             {
-                rules[$"{at}.vfx"] = r.Vfx.ToString();
                 // Every event of the game has parameters. A VFX named after a template or sequence takes that one's (with what the reference sets over it);
                 // without any it plays its own defaults.
-                var p = v.HasBlock ? GameBlock(v, r.Vfx, r.Parameters, why => new ArgumentException(why)) : r.Parameters;
+                string? problem = null;
+                var p = v.HasBlock ? LateBlock(v, r, out problem) : r.Parameters;
+                if (problem != null)
+                {
+                    rules[$"{at}.hasVfxParameters"] = false;
+                    throw new ArgumentException(problem);   // the event stays "none"
+                }
+                rules[$"{at}.vfx"] = r.Vfx.ToString();
                 if (p is not null)
                 {
                     rules[$"{at}.hasVfxParameters"] = true;
@@ -214,9 +261,13 @@ internal static class VfxData
             fields["VfxComponentResource.vfx"] = "none";
             ctx.Low!.Late(v, "templates", template, (rules, r) =>
             {
-                rules["VfxComponentResource.vfx"] = r.Vfx.ToString();
                 // the block starts from the template the name stands for, when it has one: the game tunes its VFX there
-                if (withBlock) Words(rules, GameBlock(v, r.Vfx, r.Parameters, why => new ArgumentException(why)));
+                if (withBlock)
+                {
+                    // the template stays without a VFX ("none") rather than one with a block Kiln could not lay out
+                    Words(rules, LateBlock(v, r, out var problem) ?? throw new ArgumentException(problem));
+                }
+                rules["VfxComponentResource.vfx"] = r.Vfx.ToString();
             });
         }
         return fields;
@@ -259,8 +310,10 @@ internal static class VfxData
         else
             ctx.Low!.Late(v, "buffs", buff, (_, r) =>
             {
+                string? problem = null;
+                var p = v.HasBlock ? LateBlock(v, r, out problem) : r.Parameters;
+                if (problem != null) throw new ArgumentException(problem);   // the row names no VFX
                 row["vfx"] = r.Vfx.ToString();
-                var p = v.HasBlock ? GameBlock(v, r.Vfx, r.Parameters, why => new ArgumentException(why)) : r.Parameters;
                 if (p is null) return;
                 if (onCreate) row["hasVfxParameters"] = true;
                 for (var i = 0; i < p.Length; i++)
@@ -308,9 +361,10 @@ internal static class VfxData
         if (v.GameName != null)
             low.Late(v, "templates", name, (rules, r) =>
             {
+                // the carrier stays without a VFX ("none") rather than one with a block Kiln could not lay out
+                if (withBlock) Words(rules, LateBlock(v, r, out var problem) ?? throw new ArgumentException(problem));
                 rules["VfxComponentResource.vfx"] = r.Vfx.ToString();
                 if (v.Seconds == null && r.Seconds is { } own) rules["LifeTime.lifeTime"] = Math.Max(own, ShortestCarrier);
-                if (withBlock) Words(rules, GameBlock(v, r.Vfx, r.Parameters, why => new ArgumentException(why)));
             });
         return guid;
     }
@@ -344,7 +398,7 @@ internal static class VfxData
         return new VfxResolved(id, parameters, seconds);
     }
 
-    /// <summary>The parameters as the relay takes them, or what is wrong by name.</summary>
+    /// <summary>The parameters as the reference names them (laid out once the VFX's layout is known), or what is wrong by name.</summary>
     public static VfxParams Parameters(BlockContext ctx, VfxRef r, string path)
     {
         var all = new VfxParams();

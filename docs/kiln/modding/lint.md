@@ -636,7 +636,9 @@ Since 0.2.0-dev.32.37 every route takes parameters (a cast, a status, an effect,
 the game's VFX and writes the block into the game's own data. Refused: an item's look (its template takes no parameter component); on a VFX block of
 the mod, a name that isn't one of its five (`color`, `size`, `speed`, `brightness`, `count`); and, with the catalog, a name or a type the game VFX
 doesn't have. The value's form decides the type: a number is a float (`3` too), `{"int": 7}` an int, `[x, y, z]` a float3, `"#rrggbb"` or
-`"#rrggbbaa"` a colour. Hover a `game:` name in VS Code, or look the VFX up with `kiln catalog search`, for what it takes; `Vfx.Layout` answers the same
+`"#rrggbbaa"` a colour (a whole number also fits an unsigned or float parameter, and a true-or-false one as 0 or 1). Also refused: a `tint` on a game VFX
+with no colour, a `size` on one with no `scaleMultiplier`, `scale` or `size`, and any of the three on a VFX that takes a model, a mesh or a joint
+collection. Hover a `game:` name in VS Code, or look the VFX up with `kiln catalog search`, for what it takes; `Vfx.Layout` answers the same
 in C#. Not every parameter has a known name, because the game stores only their hashes: `"#1a2b3c4d"` names one by its hash.
 ```text
 blocks/fx.json:7:80: error KL321: Explosion_Fixture_Frost has no parameter "radus", and Kiln refuses the block when it loads; it has radius, color, count; did you mean "radius"?
