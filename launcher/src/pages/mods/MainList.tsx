@@ -31,7 +31,7 @@ import { cookAgain } from "../../shell/cook";
 import { useAddMods } from "../../shell/drop";
 import { changedFilesLabel, takeOver } from "../../shell/libraryChanged";
 import { MOD_FILE_FILTERS, modFileWords } from "../../shell/modFiles";
-import { bulkPlan, filterRows, kindsOf, modSetsOf, restorePlan, type BulkPlan, type ModRow } from "../../shell/mods";
+import { bulkPlan, filterRows, kindsOf, modSetsOf, restorePlan, ROW_SIDES, sideCounts, sidesOf, type BulkPlan, type ModRow, type RowSide } from "../../shell/mods";
 import { notifyAdd } from "../../shell/notices";
 import { checkNow, noticeable, statusOf, UpdateBadge, UpdateSourceModal, useModUpdates } from "../../shell/modUpdates";
 import { notRemovableText, removable, removeMany, removeMod, settingsNotes, useRemoveCheck, useRemoveMany, wholeMod, withoutRows, type RemoveTarget } from "../../shell/removeMod";
@@ -41,11 +41,15 @@ import { NONE, all as selectAll, ownerOf, pick as pickSelected, pruneSelection, 
 import type { BulkUndo, useMods } from "../../shell/useMods";
 import { withDropin } from "../profiles/dropins";
 import { IconSwitch, ModIcon, iconRef } from "../../shell/modIcons";
-import { Badge, Button, ConfirmDanger, Menu, Modal, Select, WellInput, pickPaths, runTask, toast, type MenuItem } from "../../ui";
+import { Badge, Button, ConfirmDanger, Menu, Modal, Segmented, Select, WellInput, pickPaths, runTask, toast, type MenuItem } from "../../ui";
 import { formatLocale, useT } from "../../i18n";
 import { MoreDot, moreLabel, useBarGenie } from "./barMore";
 import { ModDetails } from "./ModDetails";
 import { nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
+
+/** The side filter's chips: their words and what each one means on hover (mods.list.side*). */
+const SIDE_WORD: Record<RowSide, string> = { server: "mods.list.sideServer", both: "mods.list.sideBoth", client: "mods.list.sideClient", unknown: "mods.list.sideUnknown" };
+const SIDE_TIP: Record<RowSide, string> = { server: "mods.list.sideServerTip", both: "mods.list.sideBothTip", client: "mods.list.sideClientTip", unknown: "mods.list.sideUnknownTip" };
 
 /** More rows than this: the filter shows. */
 const FILTER_FROM = 6;
@@ -179,6 +183,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   const foreignClashesQuery = useForeignClashes(game, mods);
   const ackedClashes = foreignClashesQuery.data?.acknowledged ?? [];
   const [kind, setKind] = useState<ModKind | "">("");
+  const [side, setSide] = useState<RowSide | "">("");
   const [settings, setSettings] = useState<{ kind: ModKind; id: string; name: string } | null>(null);
   const [configs, setConfigs] = useState<string | null>(null);
   const [rm, setRm] = useState<RemoveTarget | null>(null);
@@ -224,7 +229,13 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   const cookable = new Map((cook.data ?? []).map((j) => [j.id, j]));
   const kinds = kindsOf(mods.rows);
   const many = !!text || mods.rows.length > FILTER_FROM;
-  const shown = filterRows(mods.rows, many ? text : "", many ? kind : "");
+  // where it runs (server, both, client): its chips show while the mods run in more than one place; a choice whose
+  // mods are all gone (removed, or another profile) is not kept, as it could not be seen or cleared
+  const sides = sidesOf(mods.rows);
+  const sideNow = many && sides.length > 1 && (side === "" || sides.includes(side)) ? side : "";
+  const named = filterRows(mods.rows, many ? text : "", many ? kind : "");
+  const sideCount = sideCounts(named);
+  const shown = sideNow ? filterRows(named, "", "", sideNow) : named;
   const loaded = !!mods.profile;
   const check = useRemoveCheck(rm, pid);
 
@@ -356,7 +367,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   useEffect(() => { setRmSettings(false); }, [rm, removing]);
   // Profile-local controls end at the identity change, never at a later data refresh.
   useLayoutEffect(() => {
-    setText(params.get("filter") ?? ""); setKind("");
+    setText(params.get("filter") ?? ""); setKind(""); setSide("");
     setSettings(null); setConfigs(null); setRm(null); setRemoving(null);
     setSource(null); setReplaceConfirm(null); setAckedClashesOpen(false);
     setDetailKey(null);
@@ -514,7 +525,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
         {many && (
           <div className="k-mods-find">
             <WellInput label={t("mods.list.filter")} compact value={text} onChange={(e) => setText(e.target.value)} onClear={() => setText("")} wellStyle={{ flex: "1 1 130px", maxWidth: 250 }}
-              note={text || kind ? `${shown.length}/${mods.rows.length}` : undefined} />
+              note={text || kind || sideNow ? `${shown.length}/${mods.rows.length}` : undefined} />
             {kinds.length > 1 && (
               <Select aria-label={t("mods.list.kind")} className="k-mods-kind" value={kind} onChange={(v) => setKind(v as ModKind | "")}
                 options={[{ value: "", label: t("mods.list.everyKind") }, ...kinds.map((k) => ({ value: k, label: KIND_SHORT[k] }))]} />
@@ -532,6 +543,20 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
           {links.map((l) => <span key={l} className="k-link" data-link={l}>{linkText(l)}</span>)}
         </div>
       </div>
+      {many && sides.length > 1 && (
+        <div className="k-mods-sides">
+          <span className="k-mods-sides-label" aria-hidden="true">{t("mods.list.sideFilter")}</span>
+          <Segmented<RowSide | "all"> aria-label={t("mods.list.sideFilter")} value={sideNow || "all"} onChange={(v) => setSide(v === "all" ? "" : v)}
+            options={[
+              { id: "all", label: <>{t("mods.list.sideAll")}{" "}<span className="k-mods-side-n">{named.length}</span></> },
+              ...ROW_SIDES.filter((x) => x !== "unknown" || sides.includes("unknown")).map((x) => ({
+                id: x,
+                label: <>{t(SIDE_WORD[x])}{" "}<span className="k-mods-side-n">{sideCount[x]}</span></>,
+                title: t(SIDE_TIP[x]),
+              })),
+            ]} />
+        </div>
+      )}
       {undoHere && (
         <div className="k-mods-undo" role="status">
           <span className="k-mods-undo-text">{undoHere.text}</span>

@@ -4,7 +4,7 @@ import { stopIds } from "./stoppedStart";
 // folder that the launcher did not place (kiln_manage::found). A row is on when its mod is in the loaded profile and
 // enabled; a game-folder row has no switch (only its state and fix). One short note per row, only when there is
 // something to say. Pure: shell/useMods.ts reads the queries and the edits.
-import type { BootState, EmfDepProblem, FoundMod, Json, LibraryEntry, LibraryRef, LibraryVersion, ModAge, ModAgeView, ModKind, ModSet, NativePlanEntry, Profile, ProfileMod, ResolvePreview, RetainedPlacement } from "../api/commands";
+import type { BootState, EmfDepProblem, FoundMod, Json, LibraryEntry, LibraryRef, LibraryVersion, ModAge, ModAgeView, ModKind, ModSet, NativePlanEntry, Profile, ProfileMod, ResolvePreview, RetainedPlacement, Side } from "../api/commands";
 import { MOD_KINDS, NOT_RUNNING_KINDS } from "../api/kinds";
 import { formatLocale, t } from "../i18n";
 
@@ -495,9 +495,52 @@ export function restorePlan(p: Profile, set: ModSet): BulkPlan & { gone: number 
   return plan;
 }
 
-/** The filter: words in the name or id, and one kind ("" every kind). */
-export function filterRows(rows: ModRow[], text: string, kind: ModKind | ""): ModRow[] {
+/** Where a row's mod runs, for the side filter: the manifest's `side` as the Library keeps it (server, client or both),
+ *  or "unknown" when nothing says (a mod in the game folder that the launcher did not place, a profile entry whose
+ *  files are gone, a Library copy with no side on record). */
+export type RowSide = Side | "unknown";
+/** The filter's choices in the order the chips show them. "unknown" is a chip only while a row has no known side. */
+export const ROW_SIDES: readonly RowSide[] = ["server", "both", "client", "unknown"];
+
+/** The Library version a row uses: the profile's own, else the one the launcher picks by itself (`defaultVersion`),
+ *  else the first. Null: the Library has no version of it. */
+export function activeVersionForRow(row: ModRow): LibraryVersion | null {
+  const versions = row.lib?.versions;
+  if (!versions?.length) return null;
+  if (row.entry) {
+    const exact = versions.find((v) => v.version === row.entry!.version && v.hash === row.entry!.hash);
+    if (exact) return exact;
+  }
+  return defaultVersion(row.lib) ?? versions[0] ?? null;
+}
+
+const isSide = (x: unknown): x is Side => x === "server" || x === "client" || x === "both";
+
+/** The side of the version a row uses (what its mod's details page says as "Side"): the Library's record of the
+ *  manifest's `side`, else the manifest's own `side` when the record lacks it, else "unknown". */
+export function rowSide(row: ModRow): RowSide {
+  const v = activeVersionForRow(row);
+  if (isSide(v?.side)) return v!.side!;
+  const raw = v?.manifest && typeof v.manifest === "object" && !Array.isArray(v.manifest) ? (v.manifest as Record<string, unknown>).side : undefined;
+  return isSide(raw) ? raw : "unknown";
+}
+
+/** The sides the rows have, in the chips' order: the side filter shows only when more than one is there. */
+export function sidesOf(rows: ModRow[]): RowSide[] {
+  const have = new Set(rows.map(rowSide));
+  return ROW_SIDES.filter((s) => have.has(s));
+}
+
+/** How many rows each side has (the numbers on the chips). */
+export function sideCounts(rows: ModRow[]): Record<RowSide, number> {
+  const out: Record<RowSide, number> = { server: 0, both: 0, client: 0, unknown: 0 };
+  for (const r of rows) out[rowSide(r)] += 1;
+  return out;
+}
+
+/** The filter: words in the name or id, one kind ("" every kind) and where it runs ("" every side). */
+export function filterRows(rows: ModRow[], text: string, kind: ModKind | "", side: RowSide | "" = ""): ModRow[] {
   const ids = stopIds(text);
   const q = lower(text.trim());
-  return rows.filter((r) => (!kind || r.kind === kind) && (ids ? ids.includes(r.id) : (!q || lower(`${r.name} ${r.id}`).includes(q))));
+  return rows.filter((r) => (!kind || r.kind === kind) && (!side || rowSide(r) === side) && (ids ? ids.includes(r.id) : (!q || lower(`${r.name} ${r.id}`).includes(q))));
 }

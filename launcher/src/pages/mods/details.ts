@@ -1,8 +1,10 @@
-import type { LibraryVersion, ModKind } from "../../api/commands";
+import type { ModKind } from "../../api/commands";
 import { isSafeHttpsUrl } from "../../api/statusFeed";
 import { pageOf, type ModUpdateStatus, type UpdateProviderName } from "../../api/updates";
 import { t } from "../../i18n";
-import { defaultVersion, type ModRow } from "../../shell/mods";
+import { activeVersionForRow, type ModRow } from "../../shell/mods";
+
+export { activeVersionForRow };
 
 const ENSHROUDED_NEXUS_GAME_ID = 5811;
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
@@ -188,16 +190,6 @@ function statusUpdatesLink(
     return url ? { url, provider: "nexus" } : null;
   }
   return null;
-}
-
-export function activeVersionForRow(row: ModRow): LibraryVersion | null {
-  const versions = row.lib?.versions;
-  if (!versions?.length) return null;
-  if (row.entry) {
-    const exact = versions.find((v) => v.version === row.entry!.version && v.hash === row.entry!.hash);
-    if (exact) return exact;
-  }
-  return defaultVersion(row.lib) ?? versions[0] ?? null;
 }
 
 function readAuthors(manifest: Record<string, unknown> | null): string[] {
