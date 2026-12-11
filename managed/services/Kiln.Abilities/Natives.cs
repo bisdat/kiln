@@ -232,8 +232,9 @@ public delegate void NativeWrapHandler(ref NativeCall call);
 public delegate byte NativeSyncHandler(ref NativeCall call);
 
 /// <summary>What <see cref="Abilities.Natives.RegisterSync"/> did: <see cref="Ok"/> with the native's
-/// <see cref="Hash"/>, or the game-state limit that refused it (<see cref="Reason"/>: the native registry is full, Kiln's
-/// native slots are used up, the name is taken or is a vanilla native's).</summary>
+/// <see cref="Hash"/>, or the game-state limit that refused it (<see cref="Reason"/>: Kiln's native slots are used up, the
+/// name is taken or is a vanilla native's). Since 0.2.0-dev.32.37 the game's native registry no longer limits Kiln's
+/// natives: they take no key of it (see <see cref="Abilities.Natives.Usage"/>).</summary>
 /// <param name="Ok">The native is registered.</param>
 /// <param name="Reason">Why not; null when <paramref name="Ok"/>.</param>
 /// <param name="Hash">FNV-1a-32 of the full name (what a program's ECALL names), also when refused.</param>
@@ -287,6 +288,31 @@ public enum NativeStage
 /// <param name="Handle">Dispose to detach (also when the mod unloads); null when not <paramref name="Ok"/>.</param>
 public sealed record AttachResult(bool Ok, string? Reason, NativeAttachment? Handle) : IKilnResult;
 
+/// <summary>How Kiln's natives stand in the game's native registry (<see cref="Abilities.Natives.Usage"/>, since
+/// 0.2.0-dev.32.37). Kiln's natives take no key of the registry: their calls go through Kiln's routers, one key per
+/// argument count in use.</summary>
+/// <param name="KilnNatives">Kiln natives registered now, Kiln's own and every mod's (taken-off ones not counted).</param>
+/// <param name="KilnNativeLimit">The slots Kiln has for them (3936), for every mod together; no limit per mod.</param>
+/// <param name="Routers">Kiln's routers made: one per argument count that registered programs use; each is a key of the
+/// registry once the world's registry has it.</param>
+/// <param name="Routes">Call sites of Kiln natives in the programs Kiln registered (each distinct native and site once).</param>
+/// <param name="RegistryKeys">Keys in the server world's native registry now (0 before the world).</param>
+/// <param name="RegistryKeyLimit">The keys the registry takes (128: half its capacity; the game cannot grow it).</param>
+/// <param name="GameKeys">The game's own natives among them (107).</param>
+/// <param name="PerMod">Kiln natives per mod id ("kiln" for Kiln's own), from their "&lt;modid&gt;.&lt;Name&gt;" names.</param>
+/// <param name="RoutedCalls">Calls the routers handed to a Kiln native so far.</param>
+/// <param name="RouteMisses">Router calls with no native to hand them to (a native only declared, or taken off before its
+/// slot was made): answered 0x1F.</param>
+/// <param name="RouteArgcRefused">Router calls of a native registered again with another argument count than the calling
+/// program was checked against: answered 0x2C (register the program again).</param>
+public sealed record NativeUsage(int KilnNatives, int KilnNativeLimit, int Routers, int Routes, int RegistryKeys,
+    int RegistryKeyLimit, int GameKeys, IReadOnlyDictionary<string, int> PerMod, long RoutedCalls, long RouteMisses,
+    long RouteArgcRefused)
+{
+    /// <summary>Keys the registry still takes: what is left for routers of argument counts no program uses yet.</summary>
+    public int RegistryKeysFree => Math.Max(0, RegistryKeyLimit - RegistryKeys);
+}
+
 /// <summary>Where a Kiln native stands (<see cref="Abilities.Natives.StateOf"/>).</summary>
 public enum NativeState
 {
@@ -297,7 +323,8 @@ public enum NativeState
     /// <summary>In the server world's native registry: programs can call it.</summary>
     Live = 2,
     /// <summary>The world's registry had no room for it: programs that call it stop with Error. Its mod also gets a
-    /// <see cref="NativeRegistrationRefusedEvent"/>.</summary>
+    /// <see cref="NativeRegistrationRefusedEvent"/>. Never since 0.2.0-dev.32.37: Kiln's natives take no key of the
+    /// game's registry (Kiln's routers carry their calls), so no world's setup refuses one.</summary>
     Refused = 3,
     /// <summary>Taken off (its mod unloaded): its hash answers 0x1F.</summary>
     Dead = 4,
@@ -345,7 +372,7 @@ public sealed unsafe class NativeAttachment : IDisposable
 
 /// <summary>A synchronous native that <see cref="Abilities.Natives.RegisterSync"/> accepted before the server world existed,
 /// and that the world's native registry then had no room for (posted in the next tick; tick thread). Programs that call
-/// it stop with Error.</summary>
+/// it stop with Error. Not posted since 0.2.0-dev.32.37: Kiln's natives take no key of the game's registry.</summary>
 public sealed class NativeRegistrationRefusedEvent : KilnEvent
 {
     internal NativeRegistrationRefusedEvent(string name, uint hash, string reason)
@@ -603,8 +630,8 @@ public static unsafe partial class Abilities
         }
 
         /// <summary>Where the Kiln native <paramref name="hash"/> stands (any thread): one registered before the server
-        /// world existed waits for its registry, and the world's setup can still refuse it for room
-        /// (<see cref="NativeState.Refused"/>, and its mod gets a <see cref="NativeRegistrationRefusedEvent"/>).</summary>
+        /// world existed waits for it (<see cref="NativeState.Waiting"/>), then is <see cref="NativeState.Live"/>. Before
+        /// 0.2.0-dev.32.37 the world's setup could still refuse it for room (<see cref="NativeState.Refused"/>).</summary>
         [AnyThread]
         public static NativeState StateOf(uint hash)
         {
@@ -621,17 +648,48 @@ public static unsafe partial class Abilities
         public static (ulong Deferred, uint PendingCore, int PendingManaged, ulong Watchdog)? LabRetire =>
             AbilitiesNative.Counters() is { } c ? (c.RetireDeferred, c.RetirePending, AbilitiesDispatch.DeferredCount, c.WatchdogReports) : null;
 
+        /// <summary>How Kiln's natives stand in the game's native registry (any thread), or null without a
+        /// kiln.abilities of 0.2.0-dev.32.37 or later. The registry takes 128 keys and cannot grow; 107 are the game's
+        /// own. Kiln's natives take none of them: each call of one, in a program Kiln registered, goes through Kiln's
+        /// router for its argument count (one key per argument count in use, "kiln.Route&lt;argc&gt;"). So there is no
+        /// limit per mod; Kiln has <see cref="NativeUsage.KilnNativeLimit"/> slots for every mod's natives together, and
+        /// a program whose natives need a router the registry has no room for (more than 21 argument counts in use) is
+        /// refused when it is registered. Since 0.2.0-dev.32.37.</summary>
+        [AnyThread]
+        public static NativeUsage? Usage
+        {
+            get
+            {
+                if (AbilitiesNative.Counters() is not { } c || c.KilnNativeLimit == 0) return null;
+                var perMod = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                foreach (var n in All)
+                {
+                    if (n.Kind is not (ImpactNativeKind.Managed or ImpactNativeKind.Sync or ImpactNativeKind.Builtin)) continue;
+                    if (KilnOwned.Skip(1).Contains(n.Name)) continue;  // a router: not a native
+                    var dot = n.Name.LastIndexOf('.');
+                    var mod = dot > 0 ? n.Name[..dot] : n.Name;
+                    perMod[mod] = perMod.GetValueOrDefault(mod) + 1;
+                }
+                return new NativeUsage((int)c.KilnNatives, (int)c.KilnNativeLimit, (int)c.Routers, (int)c.Routes,
+                    (int)c.RegistryKeys, (int)c.RegistryKeyLimit, (int)c.RegistryGameKeys, perMod,
+                    (long)c.RoutedCalls, (long)c.RouteMisses, (long)c.RouteArgcRefused);
+            }
+        }
+
         /// <summary>Lab use: hook visits that gave up on kiln.abilities' lock after its bound (createImpactInstance,
         /// runImpact, managed calls, events), or null without the counter.</summary>
         [System.Diagnostics.CodeAnalysis.Experimental("KILNX001")]
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         public static ulong? LabLockBypass => AbilitiesNative.Counters() is { } c ? c.LockBypass : null;
 
-        /// <summary>The natives Kiln registers itself (owner 0; natives_core.h kKilnOwnedNatives). Since 0.2.0-dev.32.37.</summary>
-        internal static readonly string[] KilnOwned = ["kiln.AimPoint"];
+        /// <summary>The natives Kiln registers itself (owner 0; natives_core.h kKilnOwnedNatives) and its routers
+        /// "kiln.Route0".."kiln.Route31" (natives_core.h router_hash: the keys its natives' calls go through). Since
+        /// 0.2.0-dev.32.37.</summary>
+        internal static readonly string[] KilnOwned = ["kiln.AimPoint", .. Enumerable.Range(0, 32).Select(a => $"kiln.Route{a}")];
 
         // Since 0.2.0-dev.32.37: a mod neither registers nor declares a "kiln.*" name, nor a name whose hash is a Kiln
-        // native's (an FNV-1a-32 collision, e.g. "spoof.XxHpgN7" for kiln.AimPoint): programs that call Kiln's natives get Kiln's.
+        // native's or a router's (an FNV-1a-32 collision, e.g. "spoof.XxHpgN7" for kiln.AimPoint, "spoof.dFmadsX" for
+        // kiln.Route1): programs that call Kiln's natives get Kiln's.
         internal static void RefuseKilnOwned(string full, string param)
         {
             if (full.StartsWith("kiln.", StringComparison.Ordinal))

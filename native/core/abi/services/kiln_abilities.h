@@ -145,7 +145,7 @@ typedef struct KilnNativeInfo {
 enum {
     KILN_NATIVE_KIND_VANILLA = 0, /* registered by the game, untouched */
     KILN_NATIVE_KIND_WRAPPED = 1, /* a vanilla native Kiln wraps (observe / managed wrappers); the game's fn below */
-    KILN_NATIVE_KIND_BUILTIN = 2, /* kiln.Log, kiln.Signal */
+    KILN_NATIVE_KIND_BUILTIN = 2, /* kiln.Log, kiln.Signal; since 0.2.0-dev.32.37 also Kiln's routers kiln.Route<argc> */
     KILN_NATIVE_KIND_MANAGED = 3, /* registered through native_register (answers in the next step) */
     KILN_NATIVE_KIND_SYNC = 4,    /* since 0.2.0-dev.29: registered through native_register_sync (answers inside the call) */
 };
@@ -201,8 +201,11 @@ typedef void(KILN_CALL* KilnNativeWrapFn)(KilnNativeCall* call, void* user);
 enum {
     KILN_NATIVE_REFUSED_NONE = 0,
     KILN_NATIVE_REFUSED_REGISTRY_FULL = 1, /* the server world's native registry has no room: the game takes 128 keys
-                                              (half its capacity of 256), 107 of them its own; a wrap needs none */
-    KILN_NATIVE_REFUSED_NO_SLOT = 2,       /* Kiln's 160 native thunks are in use (wraps, built-ins, mods' natives) */
+                                              (half its capacity of 256), 107 of them its own; a wrap needs none. Since
+                                              0.2.0-dev.32.37 no registration answers it: Kiln's natives take no key
+                                              (Kiln's routers carry their calls; see program_register) */
+    KILN_NATIVE_REFUSED_NO_SLOT = 2,       /* Kiln's slots are in use: since 0.2.0-dev.32.37 3936 for Kiln's natives (all
+                                              mods' and Kiln's), 160 thunks for wraps and routers (160 for all before) */
     KILN_NATIVE_REFUSED_TAKEN = 3,         /* a live Kiln native has this name */
     KILN_NATIVE_REFUSED_VANILLA = 4,       /* the name's hash is one of the game's natives */
     KILN_NATIVE_REFUSED_PROGRAM_NOT_LOADED = 5, /* native_attach: the filter's program is not in the ImpactRegistry */
@@ -241,8 +244,10 @@ enum { KILN_NATIVE_ARG_OPTIONAL = 1u << 0, KILN_NATIVE_ARG_RAW = 1u << 1 };
 enum {
     KILN_NATIVE_STATE_NONE = 0,    /* no Kiln native of this hash */
     KILN_NATIVE_STATE_WAITING = 1, /* registered with Kiln; no server world registry yet */
-    KILN_NATIVE_STATE_LIVE = 2,    /* in the server world's native registry */
-    KILN_NATIVE_STATE_REFUSED = 3, /* the server world's registry had no room for it (the world's setup refused it) */
+    KILN_NATIVE_STATE_LIVE = 2,    /* programs of the server world can call it (since 0.2.0-dev.32.37 through Kiln's
+                                      routers: a Kiln native has no key of its own) */
+    KILN_NATIVE_STATE_REFUSED = 3, /* the server world's registry had no room for it (the world's setup refused it);
+                                      since 0.2.0-dev.32.37 never: no Kiln native takes a key */
     KILN_NATIVE_STATE_DEAD = 4,    /* taken off (its hash answers 0x1F) */
 };
 /* native_attach_state() */
@@ -295,6 +300,21 @@ typedef struct KilnNativeCounters {
                                  Kiln's lock after its bound and took the path that needs none */
     uint32_t ecs_state;       /* KILN_NATIVE_ECS_* of the live server world */
     uint32_t ecs_reason;      /* KILN_NATIVE_ECS_REASON_* when OFF */
+    /* ---- since 0.2.0-dev.32.37 (native-pool): the native registry and Kiln's routers (a smaller size ends above) ----
+     * The game's native registry takes 128 keys (half its capacity; RegisterNative cannot grow it), 107 the game's own.
+     * Kiln's natives take none: each call of one in a program Kiln registered goes through the router of its argument
+     * count (one key per argument count in use) at a call site Kiln numbered (a route). */
+    uint32_t registry_keys;       /* keys in the server world's native registry now (0: no world yet, or unreadable) */
+    uint32_t registry_key_limit;  /* the keys it takes (128) */
+    uint32_t registry_game_keys;  /* the game's own natives (107) */
+    uint32_t routers;             /* Kiln's routers made (each a key once a world's registry has it) */
+    uint32_t routes;              /* call sites of Kiln natives routed (distinct native and site, all programs) */
+    uint32_t kiln_natives;        /* Kiln natives registered now (Kiln's and every mod's; taken-off ones not counted) */
+    uint32_t kiln_native_limit;   /* the slots for them (3936) */
+    uint32_t reserved2;
+    uint64_t routed_calls;        /* calls the routers handed to a Kiln native */
+    uint64_t route_misses;        /* router calls with no native to hand them to: a native only declared (answered 0x1F) */
+    uint64_t route_argc_refused;  /* router calls of a native registered again with another argc (answered 0x2C) */
 } KilnNativeCounters;
 enum {
     KILN_NATIVE_COUNTERS_NATIVES = 1u << 0, /* the RegisterNative hook is in: Kiln natives can be registered */
@@ -463,7 +483,12 @@ typedef struct KilnAbilitiesApi {
      * holds the GUID with other bytes; UNAVAILABLE: the registry is not reachable yet (before the first step).
      * Kiln keeps registered programs across worlds and puts them back into each new world's registry; registering
      * the same bytes again is KILN_OK (in a new world before that happened, it puts the program back), so a mod may
-     * register at every world start. Other bytes under a GUID go in only in a world that does not hold it yet. */
+     * register at every world start. Other bytes under a GUID go in only in a world that does not hold it yet.
+     * Since 0.2.0-dev.32.37 Kiln's copy calls Kiln's natives through its routers: each ECALL of a native that is not
+     * the game's becomes a call of "kiln.Route<argc>" at a site Kiln numbered, and the router hands it to the native
+     * with the program's own site (KilnNativeCall.site). The program's bytes as given are what "the same bytes" means.
+     * Also INVALID_ARGUMENT: the program calls a router itself, or the registry has no room for a router it needs
+     * (the game's 128 keys; one router per argument count). */
     KilnResult(KILN_CALL* program_register)(KilnOwner owner, const void* blob, size_t len, uint32_t* out_id,
                                             char* error, size_t error_cap);
     /* tick. Re-lists keen::ImpactProgram resources of kiln.assets and registers the new ones. *added = count. */
@@ -571,7 +596,8 @@ typedef struct KilnAbilitiesApi {
 
     /* ---- since 0.2.0-dev.29: states (check header.size before use) ----
      * any thread. Where a Kiln native stands (KILN_NATIVE_STATE_*): one registered before the world exists waits for its
-     * registry, and the world's setup may still refuse it for room (REFUSED). An attachment (KILN_NATIVE_ATTACH_*):
+     * registry (WAITING), then is LIVE (before 0.2.0-dev.32.37 the world's setup could refuse it for room: REFUSED).
+     * An attachment (KILN_NATIVE_ATTACH_*):
      * PENDING until its program and site were checked against the world's programs (also for a program registered
      * later: checked in the Pre after it goes in), then ACTIVE or OFF. */
     KilnResult(KILN_CALL* native_state)(uint32_t hash, uint32_t* out_state);

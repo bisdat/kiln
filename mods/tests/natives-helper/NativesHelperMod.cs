@@ -59,9 +59,9 @@ public sealed class NativesHelperMod : Mod
         });
         Log.Info($"natives-helper: Hold {hold.Ok}, Probe {probe.Ok} (load {_nonce})");
         File.WriteAllText(Data("loaded"), $"{_nonce} {Now}");
-        // data/fill-before-world (review P1 item 4): 30 more natives; the world's registry has room for 19 Kiln natives.
-        // Registered before a world exists (a client's main menu), the rest are refused by the world's setup and reported
-        // (NativeRegistrationRefusedEvent); with a world's registry there already, they are refused at once
+        // data/fill-before-world (review P1 item 4): 30 more natives. Before 0.2.0-dev.32.37 the world's registry had room
+        // for 19 Kiln natives and the rest were refused (by the world's setup, or at once); since then a Kiln native takes no
+        // key of it (Kiln's routers carry its calls): all 30 wait for the world or are live at once, none is refused
         if (File.Exists(Data("fill-before-world")))
         {
             int waiting = 0, live = 0, refusedAtOnce = 0;

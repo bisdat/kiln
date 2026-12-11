@@ -16,7 +16,7 @@ public sealed unsafe class NativesEcsTests
         Assert.Equal(320, sizeof(AbilitiesNative.TableV2));  // since 0.2.0-dev.30.3: item_use after the bridge (ItemUseTests)
         Assert.Equal(296, (int)Marshal.OffsetOf<AbilitiesNative.TableV2>(nameof(AbilitiesNative.TableV2.NativeEcsRead)));
         Assert.Equal(304, (int)Marshal.OffsetOf<AbilitiesNative.TableV2>(nameof(AbilitiesNative.TableV2.NativeEcsWrite)));
-        Assert.Equal(128, sizeof(AbilitiesNative.NativeCounters));
+        Assert.Equal(184, sizeof(AbilitiesNative.NativeCounters));  // since 0.2.0-dev.32.37: the routers' numbers (NativeRoutingTests)
         Assert.Equal(120, (int)Marshal.OffsetOf<AbilitiesNative.NativeCounters>(nameof(AbilitiesNative.NativeCounters.EcsState)));
         Assert.Equal(124, (int)Marshal.OffsetOf<AbilitiesNative.NativeCounters>(nameof(AbilitiesNative.NativeCounters.EcsReason)));
         AbilitiesNative.TableV2 table = default;

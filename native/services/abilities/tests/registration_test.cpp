@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Actual slot and add_kiln_native code, against a fake engine registry.
+// Actual slot and add_kiln_native code, against a fake engine registry. Since 0.2.0-dev.32.37 (native-pool) also the
+// routers: Kiln's natives take no key, programs reach them through kiln.Route<argc> (run.sh builds it with ASan/UBSan
+// and with TSan).
+#include <algorithm>
 #include <atomic>
+#include <map>
+#include <thread>
 #include <string>
 #include <cstdio>
 #include <cassert>
@@ -21,9 +26,18 @@ struct Captured { uint32_t hash; };
 std::vector<Captured> g_captured;
 uintptr_t g_setup_registry = 1;
 uint32_t engine_argc = 0;
-int alloc_slot() { for (int i = 0; i < kSlots; ++i) if (g_slots[i].kind == SLOT_FREE) return i; return -1; }
-bool registry_room(uintptr_t) { return true; }
-bool register_slot_in(int i, uintptr_t r) { engine_argc = g_slots[i].argc; g_slots[i].registered_in = r; return true; }
+#include "alloc_under_test.h"
+// the game's registry: keys Kiln added (only routers now), and whether it has room for one more
+std::atomic<int> engine_keys{0};
+bool engine_room = true;
+bool registry_room(uintptr_t) { return engine_room; }
+bool register_slot_in(int i, uintptr_t r) {
+    if (i < 0 || i >= kThunkSlots) return false;  // the production guard: only wraps and routers have thunks
+    engine_argc = g_slots[i].argc;
+    g_slots[i].registered_in = r;
+    ++engine_keys;
+    return true;
+}
 void logw(const char*, ...) {}
 std::atomic<bool> g_programs_ready{false};
 bool g_have_programs = true, g_have_natives = false;
@@ -53,6 +67,7 @@ bool event_room = false;
 bool push_event(const KilnAbilityEvent&) { return event_room; }
 std::atomic<uint32_t> g_inflight{0};
 std::vector<const AttachSet*> g_retired;
+void log_native_usage(const char*);  // check_programs_ready's line (routing_under_test.h, below)
 #include "registration_under_test.h"
 // bugs-1206: the core revokes an owner (retire_under_test.h: register_sync, take_off, release_owner, the observer)
 bool on_tick() { return true; }
@@ -73,6 +88,317 @@ namespace iw {
 void drop_owner(KilnOwner owner) { g_tracks_dropped.push_back(owner); }
 }  // namespace iw
 #include "retire_under_test.h"
+
+// ---- since 0.2.0-dev.32.37 (native-pool): the routers (routing_under_test.h: dispatch_native, dispatch_routed,
+// argc_of, router_slot, ensure_routers, route_program, native_usage) ----
+namespace kab {
+Engine E;
+}
+std::atomic<uint64_t> c_dead_calls{0};
+thread_local NativeCtx* t_route_ctx = nullptr;
+thread_local uint32_t t_route_site = 0;
+// what the routed native saw (this thread's last call): its slot's hash, the site in its call, its argument count
+thread_local uint32_t t_seen_hash = 0, t_seen_site = 0;
+thread_local uint64_t t_seen_argc = 0;
+void dispatch_log(NativeResult* out, ArgSlice*, NativeCtx* ctx) {
+    t_seen_hash = fnv1a("kiln.Log");
+    t_seen_site = ctx->site;
+    out->error = 0;
+    out->value = 7;
+}
+void dispatch_signal(NativeResult* out, ArgSlice*, NativeCtx* ctx) {
+    t_seen_hash = fnv1a("kiln.Signal");
+    t_seen_site = ctx->site;
+    out->error = 0;
+    out->value = 8;
+}
+void dispatch_sync(Slot& s, NativeResult* out, ArgSlice* args, NativeCtx* ctx) {
+    t_seen_hash = s.hash;
+    t_seen_site = ctx->site;
+    t_seen_argc = args->count;
+    out->error = 0;
+    out->value = static_cast<uint8_t>(s.hash);
+}
+#include "routing_under_test.h"
+
+namespace routing {
+// the game's native map as kiln.abilities reads it (registry + natives_map 0x20: capacity +0x10, count +0x54)
+alignas(8) uint8_t g_registry[0x100];
+void set_keys(uint32_t count) { std::memcpy(g_registry + 0x20 + 0x54, &count, 4); }
+
+std::vector<uint8_t> program_of(const std::vector<uint32_t>& code) {
+    std::vector<uint8_t> b(64 + code.size() * 4);
+    auto* h = reinterpret_cast<ProgramHeader*>(b.data());
+    h->code.offset = static_cast<int32_t>(64 - offsetof(ProgramHeader, code));
+    h->code.count = static_cast<uint32_t>(code.size());
+    std::memcpy(b.data() + 64, code.data(), code.size() * 4);
+    return b;
+}
+uint32_t* code_of(std::vector<uint8_t>& b) { return reinterpret_cast<uint32_t*>(b.data() + 64); }
+uint32_t words(const std::vector<uint8_t>& b) { return static_cast<uint32_t>((b.size() - 64) / 4); }
+
+struct Call {
+    uint32_t hash, site, argc;
+};
+// A program calling each native in turn (its argc pushes of variable 0, the ECALL, a POP), then HALT.
+std::vector<uint32_t> calls_code(const std::vector<Call>& calls) {
+    std::vector<uint32_t> code;
+    for (const Call& c : calls) {
+        for (uint32_t a = 0; a < c.argc; ++a) code.insert(code.end(), {11, 0xFFFF0000u});
+        code.insert(code.end(), {19, c.site, c.hash, 27});
+    }
+    code.push_back(30);
+    return code;
+}
+// What add_program does with a verified program: its routers, then the rewrite of Kiln's copy under g_mu.
+std::string route(std::vector<uint8_t>& b, uint32_t* routed = nullptr) {
+    if (std::string why = ensure_routers(b.data(), b.size()); !why.empty()) return why;
+    std::lock_guard lock(g_mu);
+    return route_program(b.data(), routed);
+}
+// The ECALL at pc of a routed program, as the interpreter makes it: the router's thunk with the router's argc popped and
+// the site in the code; then what the thunk does after the call (the site Kiln numbered back, t_slot back).
+NativeResult call_at(const uint32_t* code, uint32_t pc, uint32_t* site_after = nullptr) {
+    const int argc = router_argc(code[pc + 2]);
+    assert(argc >= 0 && g_router_slot[argc] >= 0);
+    static thread_local uint32_t argv[32] = {};
+    ArgSlice args{argv, static_cast<uint64_t>(argc)};
+    NativeCtx ctx{};
+    ctx.site = code[pc + 1];
+    NativeResult out{};
+    out.value = 1;
+    t_seen_hash = t_seen_site = 0;
+    t_slot = g_router_slot[argc];
+    dispatch_routed(g_router_slot[argc], &out, &args, &ctx);
+    if (t_route_ctx) {
+        assert(t_route_ctx == &ctx && t_route_site == code[pc + 1]);
+        t_route_ctx->site = t_route_site;
+        t_route_ctx = nullptr;
+    }
+    t_slot = -1;
+    if (site_after) *site_after = ctx.site;
+    return out;
+}
+const KilnNativeWrapFn kFn = [](KilnNativeCall*, void*) {};
+std::string name_of(int mod, int k) { return "pool" + std::to_string(mod) + ".Fn" + std::to_string(k); }
+uint32_t reg_sync(KilnOwner owner, const std::string& name, uint32_t argc) {
+    uint32_t hash = 0, refusal = 0;
+    const KilnResult rc = t_native_register_sync(owner, KilnStr{name.data(), name.size()}, argc, kFn, nullptr, &hash, &refusal);
+    return rc == KILN_OK ? hash : 0;
+}
+}  // namespace routing
+
+void routing_test() {
+    using namespace routing;
+    static KilnApi api{};
+    api.on_tick_thread = [] { return true; };
+    g_api = &api;
+    g_have_natives = true;
+    std::memset(g_registry, 0, sizeof g_registry);
+    const uint64_t cap = 256;
+    std::memcpy(g_registry + 0x20 + 0x10, &cap, 8);
+    set_keys(107);
+    g_setup_registry = reinterpret_cast<uintptr_t>(g_registry);
+    const uint32_t kApplyBuff = 0x91f30b26u;
+    g_vanilla_argc[kApplyBuff] = 5;
+    engine_keys = 0;
+    std::string why;
+
+    // 120 natives from four mods (30 each, argc 0..5), and Kiln's kiln.Log and kiln.Signal: no key for any of them
+    std::vector<Call> all;
+    for (int m = 0; m < 4; ++m)
+        for (int k = 0; k < 30; ++k) {
+            const uint32_t argc = static_cast<uint32_t>(k % 6);
+            const uint32_t h = reg_sync(40 + m, name_of(m, k), argc);
+            assert(h && g_slot_of.at(h) >= kThunkSlots);
+            uint32_t st = 0;
+            assert(t_native_state(h, &st) == KILN_OK && st == KILN_NATIVE_STATE_LIVE);
+            all.push_back({h, 0x7e570000u + static_cast<uint32_t>(m * 100 + k), argc});
+        }
+    uint32_t hlog = 0, hsig = 0;
+    assert(add_kiln_native(5, "kiln.Log", 1, SLOT_LOG, &hlog, why) >= kThunkSlots);
+    assert(add_kiln_native(5, "kiln.Signal", 2, SLOT_SIGNAL, &hsig, why) >= kThunkSlots);
+    all.push_back({hlog, 0x10, 1});
+    all.push_back({hsig, 0x11, 2});
+    assert(engine_keys == 0);
+
+    // a program calling all 122 and a game native goes in routed: six routers (argc 0..5) are its only keys
+    auto calls = all;
+    calls.push_back({kApplyBuff, 0x99, 5});
+    auto p1 = program_of(calls_code(calls));
+    const auto orig = p1;
+    uint32_t routed = 0;
+    assert(route(p1, &routed).empty() && routed == 122);
+    assert(engine_keys == 6);
+    for (uint32_t a = 0; a <= 5; ++a) {
+        const int r = g_router_slot[a];
+        assert(r >= 0 && r < kThunkSlots && g_slots[r].kind.load() == SLOT_ROUTER && g_slots[r].argc == a);
+        assert(g_slots[r].hash == router_hash(a) && std::string(g_slots[r].name) == "kiln.Route" + std::to_string(a));
+        assert(g_slots[r].registered_in == g_setup_registry);
+    }
+    assert(g_router_slot[6] == -1);
+    const uint32_t* code = code_of(p1);
+    const auto pcs = ecall_pcs(code, words(p1));
+    assert(pcs.size() == calls.size());
+    for (size_t i = 0; i < calls.size(); ++i) {
+        const uint32_t pc = pcs[i];
+        if (calls[i].hash == kApplyBuff) {  // the game's native keeps its call and its key
+            assert(code[pc + 2] == kApplyBuff && code[pc + 1] == 0x99);
+            continue;
+        }
+        assert(code[pc + 2] == router_hash(calls[i].argc) && (code[pc + 1] & 0xFF000000u) == RouteTable::kTag);
+        uint32_t after = 0;
+        const NativeResult out = call_at(code, pc, &after);
+        // the native ran with the program's own site and its own argument count; the program's site came back after
+        assert(out.error == 0 && t_seen_hash == calls[i].hash && t_seen_site == calls[i].site && after == code[pc + 1]);
+        if (calls[i].hash != hlog && calls[i].hash != hsig) assert(t_seen_argc == calls[i].argc && out.value == static_cast<uint8_t>(calls[i].hash));
+    }
+    assert(std::memcmp(orig.data(), p1.data(), 64) == 0);  // the header as given; only ECALL operands change
+
+    // the same call sites in another program share their routes; new sites get new ones
+    const uint32_t routes = g_routes.size();
+    assert(routes == 122);
+    {
+        std::vector<Call> again(all.begin(), all.begin() + 10);
+        again.push_back({all[0].hash, 0x5150, all[0].argc});
+        auto p2 = program_of(calls_code(again));
+        assert(route(p2).empty() && g_routes.size() == routes + 1 && engine_keys == 6);
+        assert(code_of(p2)[ecall_pcs(code_of(p2), words(p2))[0] + 1] == code[pcs[0] + 1]);
+    }
+
+    // a mod unloads: its 30 natives answer 0x1F (their routes stay); the other mods' are untouched
+    const uint64_t dead0 = c_dead_calls.load();
+    assert(release_owner(41, 0) == KILN_OK);
+    for (size_t i = 0; i < 120; ++i) {
+        const NativeResult out = call_at(code, pcs[i]);
+        uint32_t st = 0;
+        assert(t_native_state(all[i].hash, &st) == KILN_OK);
+        if (i / 30 == 1) assert(out.error == kErrUnknownNative && st == KILN_NATIVE_STATE_DEAD);
+        else assert(out.error == 0 && t_seen_hash == all[i].hash);
+    }
+    assert(c_dead_calls.load() == dead0 + 30);
+    // ... and loads again (owner 44): the same slots, the same routes, no new key; one native now takes 3 arguments
+    for (int k = 0; k < 30; ++k) {
+        const uint32_t argc = k == 7 ? 3u : static_cast<uint32_t>(k % 6);
+        const uint32_t h = reg_sync(44, name_of(1, k), argc);
+        assert(h == all[30 + k].hash && g_slots[g_slot_of.at(h)].argc == argc);
+    }
+    const uint64_t argc0 = c_route_argc.load();
+    for (int k = 0; k < 30; ++k) {
+        const NativeResult out = call_at(code, pcs[30 + k]);
+        if (k == 7) assert(out.error == kErrTypeMismatch);  // its program was checked for 1 argument: refused, not misread
+        else assert(out.error == 0 && t_seen_hash == all[30 + k].hash);
+    }
+    assert(c_route_argc.load() == argc0 + 1 && engine_keys == 6 && g_routes.size() == routes + 1);
+    {  // a program registered now gets the new count (the router of 3)
+        auto p3 = program_of(calls_code({{all[37].hash, 0x37, 3}}));
+        assert(route(p3).empty());
+        const uint32_t pc = ecall_pcs(code_of(p3), words(p3))[0];
+        assert(code_of(p3)[pc + 2] == router_hash(3) && call_at(code_of(p3), pc).error == 0 && t_seen_argc == 3);
+    }
+
+    // declared, not registered yet: the program goes in, its calls answer 0x1F until the native registers
+    {
+        const uint32_t later = fnv1a("pool9.Later");
+        assert(t_native_declare(later, 2) == KILN_OK);
+        auto p4 = program_of(calls_code({{later, 0x44, 2}}));
+        assert(route(p4).empty());
+        const uint32_t pc = ecall_pcs(code_of(p4), words(p4))[0];
+        const uint64_t miss0 = c_route_misses.load();
+        assert(call_at(code_of(p4), pc).error == kErrUnknownNative && c_route_misses.load() == miss0 + 1);
+        assert(reg_sync(49, "pool9.Later", 2) == later);
+        const NativeResult out = call_at(code_of(p4), pc);
+        assert(out.error == 0 && t_seen_hash == later && t_seen_site == 0x44);
+    }
+
+    // a program that calls a router itself is refused; so is a site no route names (0x1F), and a router as a native
+    {
+        auto direct = program_of(calls_code({{router_hash(2), 0x45, 2}}));
+        why = route(direct);
+        assert(why.find("kiln.Route2") != std::string::npos);
+        const uint32_t beyond[] = {19, RouteTable::site_of(g_routes.size() + 10), router_hash(2), 27, 30};  // no route yet
+        const uint32_t untagged[] = {19, 0x12345678u, router_hash(2), 27, 30};                           // not Kiln's
+        assert(call_at(beyond, 0).error == kErrUnknownNative && call_at(untagged, 0).error == kErrUnknownNative);
+        assert(reg_sync(50, "pool9.Route2", 2) != 0);  // a name is fine; only a router's hash is not
+        static_assert(fnv1a("spoof.dFmadsX") == router_hash(1));  // an FNV-1a collision with kiln.Route1: refused
+        uint32_t refusal = 0, hc = 0;
+        assert(t_native_register_sync(50, KilnStr{"spoof.dFmadsX", 13}, 1, kFn, nullptr, &hc, &refusal) == KILN_ERR_INVALID_ARGUMENT);
+        assert(refusal == KILN_NATIVE_REFUSED_TAKEN && hc == router_hash(1) && !g_slot_of.count(hc));
+        uint32_t h = 0;
+        assert(add_kiln_native(0, "kiln.Route2", 2, SLOT_MANAGED_SYNC, &h, why) < 0 && h == router_hash(2));
+        assert(t_native_declare(router_hash(4), 4) == KILN_ERR_INVALID_ARGUMENT);
+        const KilnNativeArg any{};
+        assert(t_native_declare_typed(router_hash(4), 1, &any) == KILN_ERR_INVALID_ARGUMENT);
+    }
+
+    // a router a program needs and the registry has no room for: the program is refused with why; later, with room, in
+    {
+        const uint32_t nine = reg_sync(51, "pool9.Nine", 9);
+        auto p5 = program_of(calls_code({{nine, 0x90, 9}}));
+        engine_room = false;
+        set_keys(128);
+        why = route(p5);
+        assert(why.find("no room for kiln.Route9") != std::string::npos && why.find("128 of the 128") != std::string::npos);
+        assert(engine_keys == 6);
+        engine_room = true;
+        set_keys(113);
+        assert(route(p5).empty() && engine_keys == 7);
+    }
+
+    // the numbers: per mod, no key each; the routers and routes
+    {
+        const NativeUsage u = native_usage(true);
+        assert(u.routers == 7 && u.router_argc.size() == 7 && u.router_argc.back() == 9);
+        assert(u.registry_keys == 113 && u.registry_key_limit == 128 && u.game_keys == 1);
+        assert(u.routes == g_routes.size() && u.natives >= 124);
+        std::map<std::string, uint32_t> by(u.by_mod.begin(), u.by_mod.end());
+        assert(by["pool0"] == 30 && by["pool1"] == 30 && by["pool2"] == 30 && by["pool3"] == 30 && by["kiln"] >= 2);
+        assert(u.by_mod.front().second >= u.by_mod.back().second);
+    }
+
+    // TSan: routers' calls on three job threads while the tick thread registers 50 more natives, routes their program
+    // and takes a mod's natives off
+    {
+        std::atomic<bool> stop{false};
+        std::atomic<uint64_t> answered{0}, dead{0}, wrong{0};
+        std::vector<std::thread> jobs;
+        for (int j = 0; j < 3; ++j)
+            jobs.emplace_back([&, j] {
+                uint32_t n = static_cast<uint32_t>(j);
+                while (!stop.load(std::memory_order_acquire)) {
+                    n = (n * 1103515245u + 12345u) % 120;
+                    if (n / 30 == 1) continue;  // the revived mod: one native of it answers 0x2C
+                    const NativeResult out = call_at(code, pcs[n]);
+                    if (out.error == 0 && t_seen_hash == all[n].hash && t_seen_site == all[n].site) answered.fetch_add(1);
+                    else if (out.error == kErrUnknownNative && n / 30 == 3) dead.fetch_add(1);
+                    else wrong.fetch_add(1);
+                }
+            });
+        std::vector<Call> more;
+        for (int k = 0; k < 50; ++k) {
+            const uint32_t argc = static_cast<uint32_t>(k % 6);
+            more.push_back({reg_sync(60, name_of(6, k), argc), 0x6000u + static_cast<uint32_t>(k), argc});
+            assert(more.back().hash);
+        }
+        auto p6 = program_of(calls_code(more));
+        uint32_t n6 = 0;
+        assert(route(p6, &n6).empty() && n6 == 50);
+        assert(release_owner(43, 0) == KILN_OK);
+        while (answered.load() < 3000) std::this_thread::yield();
+        stop.store(true, std::memory_order_release);
+        for (auto& t : jobs) t.join();
+        assert(wrong.load() == 0);
+        const auto p6pcs = ecall_pcs(code_of(p6), words(p6));
+        for (size_t k = 0; k < more.size(); ++k) assert(call_at(code_of(p6), p6pcs[k]).error == 0 && t_seen_hash == more[k].hash);
+        std::printf("registration_test: routers: %llu routed calls on 3 threads (%llu of a mod taken off meanwhile: 0x1F), "
+                    "0 wrong\n", static_cast<unsigned long long>(answered.load()), static_cast<unsigned long long>(dead.load()));
+    }
+    assert(engine_keys == 7);
+    free_retired();  // what the unloads retired goes in a quiet Pre (nothing inside now)
+    assert(g_retired_bindings.empty() && g_deferred_owners.empty());
+    std::printf("registration_test: routers: 174 natives of 6 mods and Kiln through 7 router keys, %u routes\n", g_routes.size());
+}
+
 void owner_retire_test() {
     static KilnApi api{};
     api.on_tick_thread = [] { return true; };
@@ -126,6 +452,7 @@ void kiln_owned_test() {  // owner 12: owner_retire_test revoked 9 and 11
 int main() {
     owner_retire_test();
     kiln_owned_test();
+    routing_test();
     // A thunk has loaded a binding but has not entered its owner's gate yet.
     auto* binding = new SyncBinding{nullptr, nullptr, g_gates.of(77), "test.Native"};
     g_retired_bindings.push_back(binding);
@@ -137,19 +464,19 @@ int main() {
     assert(g_retired_bindings.empty());
     std::string why;
     uint32_t hash;
+    // since 0.2.0-dev.32.37 a Kiln native takes a slot above the thunks and no key in the game's registry
+    const int keys0 = engine_keys.load();  // the routers routing_test registered
     int i = add_kiln_native(1, "test.Native", 1, SLOT_MANAGED, &hash, why);
-    assert(i >= 0 && engine_argc == 1);
-    g_slots[i].kind = SLOT_DEAD; // unregister retains the registry's thunk and hash
+    assert(i >= kThunkSlots && engine_keys == keys0 && g_slots[i].argc == 1);
+    g_slots[i].kind = SLOT_DEAD; // unregister retains its slot and hash (its routes keep naming the slot)
     int next = add_kiln_native(2, "test.Native", 2, SLOT_MANAGED, &hash, why);
-    assert(next == i);
-    assert(engine_argc == 2); // VM must pop the same count as the verifier and new handler expect
-    // the same argc again: the engine's entry stays, nothing is registered (the map may be full by then)
+    assert(next == i && g_slots[i].argc == 2 && engine_keys == keys0);  // another argc: routed calls check it (0x2C)
     g_slots[i].kind = SLOT_DEAD;
-    engine_argc = 0;
-    assert(add_kiln_native(3, "test.Native", 2, SLOT_MANAGED, &hash, why) == i && engine_argc == 0);
+    assert(add_kiln_native(3, "test.Native", 2, SLOT_MANAGED, &hash, why) == i && engine_keys == keys0);
     check_programs_ready();
     assert(attachment_active); // boot attachment must see the cooked program inserted by refresh
-    // review P1 item 4: registered before a world (no setup registry) it waits; the world's setup puts it in or not
+    // review P1 item 4: registered before a world (no setup registry) it waits; since 0.2.0-dev.32.37 the world's setup
+    // never refuses it (it takes no key): both are live once the world is there, and nothing was registered for them
     {
         const uintptr_t world = g_setup_registry;
         g_setup_registry = 0;
@@ -159,9 +486,8 @@ int main() {
         assert(a >= 0 && b >= 0 && g_slots[a].registered_in == 0 && g_slots[b].registered_in == 0);
         assert(t_native_state(h1, &st) == KILN_OK && st == KILN_NATIVE_STATE_WAITING);
         g_setup_registry = world;
-        assert(register_slot_in(a, world));  // the setup had room for the first only
         assert(t_native_state(h1, &st) == KILN_OK && st == KILN_NATIVE_STATE_LIVE);
-        assert(t_native_state(h2, &st) == KILN_OK && st == KILN_NATIVE_STATE_REFUSED);
+        assert(t_native_state(h2, &st) == KILN_OK && st == KILN_NATIVE_STATE_LIVE && engine_keys == keys0);
         g_slots[a].kind = SLOT_DEAD;
         assert(t_native_state(h1, &st) == KILN_OK && st == KILN_NATIVE_STATE_DEAD);
         assert(t_native_state(0x12345678u, &st) == KILN_OK && st == KILN_NATIVE_STATE_NONE);

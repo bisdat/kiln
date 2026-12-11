@@ -1,0 +1,17 @@
+<Project>
+  <!-- Lab helper of mods/tests/native-pool-test (0.2.0-dev.32.37, native-pool): 50 [ImpactNative] methods, built the way a
+       mod author builds them (Kiln.Sdk in repository mode: the generator writes their thunks and registrations, the
+       KilnImpactNatives task their typed declarations into the output's impact/natives.json). Before 0.2.0-dev.32.37 the
+       game's native registry had 21 keys for every mod's natives together: 50 did not fit. native-pool-test calls all of
+       them from one program, unloads this mod and loads it again.
+       Build: dotnet build mods/tests/native-pool-helper/NativePoolHelper.csproj -c Release -o <mods folder>/native-pool-helper -->
+  <Import Project="../../../managed/Kiln.Sdk/Sdk/Sdk.props" />
+  <PropertyGroup>
+    <KilnModId>native-pool-helper</KilnModId>
+    <KilnModName>kiln.abilities lab helper: 50 natives</KilnModName>
+    <Version>0.1.0</Version>
+    <KilnServices>Abilities</KilnServices>
+    <KilnSide>server</KilnSide>
+  </PropertyGroup>
+  <Import Project="../../../managed/Kiln.Sdk/Sdk/Sdk.targets" />
+</Project>
