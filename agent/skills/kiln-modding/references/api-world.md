@@ -63,7 +63,8 @@ Signatures are the common ones; the XML docs and the generated API reference ([d
   protection zones (`Gameplay.Protect`).
 
 ## Damage and attack speed (dev.31.30+, dev.32.9)
-Kiln.Combat. Server or host only; read the page `docs/kiln/services/combat.md` ("Damage calculation", "Action speed") and
+Kiln.Combat. Server or host only; read the page `docs/kiln/services/combat.md` ("Damage calculation", "Usage costs and
+regeneration rate", "Action speed") and
 `docs/kiln/modding/action-speed.md` for the long text.
 
 **The parts of a hit (mod API 0.2.37).** `Combat.OnDamageCalculated((ref DamageCalculation hit) => ...)` runs once for every hit
@@ -95,6 +96,34 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
 - **After the hit:** `EntityHurtEvent.DamageByType` (a `DamageAmounts`: `[type]`, `Total`, `Unattributed`) splits the landed hit by
   type. Since 0.2.37 every landed damage tick raises `EntityHurtEvent` (before, only a zone spell's first tick did). A hurt handler
   that cancels the hit has the last word. Sample `CritMultiplies`.
+
+**Costs and regeneration (dev.32.37).** Two generic hooks for a mod's own stats (attunement, vigor) or any rule:
+`Combat.OnCost((ref CostEvent e) => ...)` changes a usage cost and `Combat.OnRegen((ref RegenEvent e) => ...)` a regeneration
+rate. Both return an `IDisposable` (they also end at unload; `priority`: higher runs first); ask `Capabilities.Is("combat.cost")`
+/ `Capabilities.Is("combat.regen_rate")` first: off, they throw `KilnUnavailableException`.
+```csharp
+Combat.OnCost((ref CostEvent e) =>
+{
+    if (e.Resource == CostResource.Mana) e.Amount = (int)(e.Amount * (1 - Attunement(e.Entity)));  // your own stat
+});
+Combat.OnRegen((ref RegenEvent e) =>
+{
+    if (e.Pool == RegenPool.Mana) e.Rate *= 1 + Vigor(e.Entity);
+});
+```
+- **`CostEvent`:** `Entity` (`EntityId.None` when Kiln cannot tell), `Resource` (`CostResource`: `Stamina`, `Mana`, `Fuel`,
+  `FuelCharges`, `SpecialAbility`, `Other` + `ConfigId`; `.DisplayName`), `IsPayment`, `HasItem` / `Item` (the cost item, payment
+  only), `GameAmount` (ManaCostMod included), `Amount` (get/set, whole points; no limit: 0 = free, negative = refund).
+- **One read serves the payment and the can-afford check:** answer both alike (a pure function of the event and the entity). The
+  server pays; a client with the mod checks with your number, a vanilla client with the game's (a cheaper cost then works there
+  only once the game's own cost is affordable). Ship the mod to clients when that matters.
+- **`RegenEvent`:** `Entity`, `Pool` (`RegenPool`: `Health`, `Stamina`, `Mana`, `BodyHeat`; `.DisplayName`), `GameRate` (points per
+  second now, ramp included), `Rate` (get/set; 0 stops, negative drains, NaN = the game's), `DeltaSeconds`. Not called during the
+  recharge delay or for a pool with no Recharge. Server-decided; pools replicate to every client. Health: `EntityHealEvent`
+  (`HealCause.Regeneration`) still reports and may cancel the points the new rate makes.
+- **Thread:** the game's job worker of the pool's or the payer's program, every step and every entity (creatures too): keep it short,
+  block nothing, post tick-thread work. Registering needs the tick thread. Not seen: stamina drained by sprint/glide/climb/swim,
+  oxygen, fog resistance.
 
 **Attack and action speed (`ActionSpeed`, dev.31.30+, mod API 0.2.28).** One multiplier per player and `ActionKind` (`Melee`, `Bow`,
 `Tool`): `ActionSpeed.SetDefault(kind, m)` (every player), `Set(player, kind, m)`, `Clear`, `Get(player, kind)` (the effective value

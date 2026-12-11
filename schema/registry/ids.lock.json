@@ -8646,7 +8646,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.9",
+      "version": "0.1.10",
       "since": "0.1.0",
       "history": [
         {
@@ -8678,6 +8678,9 @@
         },
         {
           "version": "0.1.9"
+        },
+        {
+          "version": "0.1.10"
         }
       ],
       "fields": {
@@ -24018,6 +24021,68 @@
           "returnSize": 0,
           "stackArgs": 2,
           "tapMasks": []
+        },
+        "combat.costReader": {
+          "id": 576,
+          "since": "0.1.10",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/CostReader",
+          "modes": [],
+          "taps": [
+            "costResult"
+          ],
+          "thread": "jobWorker",
+          "params": [],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": [
+            {
+              "name": "costResult",
+              "mode": "observe",
+              "checked": true,
+              "reads": [
+                "result:opaquePtr@rax",
+                "frameBase:opaquePtr@rbp"
+              ],
+              "writes": []
+            }
+          ]
+        },
+        "combat.regenRamp": {
+          "id": 577,
+          "since": "0.1.10",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/RegenRamp",
+          "modes": [],
+          "taps": [
+            "regenRate"
+          ],
+          "thread": "jobWorker",
+          "params": [],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": [
+            {
+              "name": "regenRate",
+              "mode": "modify",
+              "checked": true,
+              "reads": [
+                "ratePerSecond:f32@xmm2",
+                "deltaSeconds:f32@xmm1",
+                "programCtx:opaquePtr@rdi",
+                "stackPtr:opaquePtr@rsp"
+              ],
+              "writes": [
+                "ratePerSecond:f32@xmm2"
+              ]
+            }
+          ]
         }
       },
       "retired": {},

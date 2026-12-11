@@ -3227,6 +3227,14 @@ inline constexpr TapDesc kTaps_Combat_RegenProgram[] = {
     {"regenAdd", "combat/RegenAdd", "combat.regen", KILN_GF_TAP_MODIFY, false, KILN_GF_REG_RAX | KILN_GF_REG_R13, KILN_GF_REG_RAX},
 };
 
+inline constexpr TapDesc kTaps_Combat_CostReader[] = {
+    {"costResult", "combat/CostResult", "combat.cost", KILN_GF_TAP_OBSERVE, true, KILN_GF_REG_RAX | KILN_GF_REG_RBP, 0ull},
+};
+
+inline constexpr TapDesc kTaps_Combat_RegenRamp[] = {
+    {"regenRate", "combat/RegenRate", "combat.regen_rate", KILN_GF_TAP_MODIFY, true, KILN_GF_REG_XMM2 | KILN_GF_REG_XMM1 | KILN_GF_REG_RDI | KILN_GF_REG_RSP, KILN_GF_REG_XMM2},
+};
+
 inline constexpr TapDesc kTaps_Combat_ChangeAttributeValue[] = {
     {"attrChangeRecord", "combat/AttrChangeRecord", "combat.attr_heals", KILN_GF_TAP_OBSERVE, false, KILN_GF_REG_RBX | KILN_GF_REG_R13 | KILN_GF_REG_R14 | KILN_GF_REG_RDI, 0ull},
 };
@@ -3986,6 +3994,8 @@ inline constexpr FuncDesc kFunctions[] = {
     {"combat.impactPrepareHelper", "Combat: Impact Prepare Helper", "speed/ImpactContacts", "combat.melee_sampling", 0x00360205u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_ImpactPrepareHelper, 1u},
     {"combat.fallDamageInfliction", "Combat: Fall Damage Infliction", "combat/FallCheck", "combat.falls", 0x00360206u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_FallDamageInfliction, 2u},
     {"combat.regenProgram", "Combat: Regen Program", "combat/RegenProgram", "combat.regen", 0x00360207u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_RegenProgram, 1u},
+    {"combat.costReader", "Combat: Usage Cost Reader", "combat/CostReader", "combat.cost", 0x00360240u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_CostReader, 1u},
+    {"combat.regenRamp", "Combat: Regeneration Ramp", "combat/RegenRamp", "combat.regen_rate", 0x00360241u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_RegenRamp, 1u},
     {"combat.changeAttributeValue", "Combat: Change Attribute Value", "combat/AttrChangeRecord", "combat.attr_heals", 0x00360208u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_INTERNAL, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Combat_ChangeAttributeValue, 1u},
     {"rules.cursorFlags", "Rules: Cursor Flags", "rules/CursorFlags", "", 0x00360209u, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_CursorFlags, 3u},
     {"rules.altarCursorMain", "Rules: Altar Cursor Main", "rules/AltarCursorMain", "rules.active_altar_placement", 0x0036020au, KILN_GF_SIDE_BOTH, KILN_GF_THREAD_JOB_WORKER, KILN_GF_STABILITY_SERVICE, 0u, 0u, 0u, KILN_SIG_VOID, 0u, false, kTaps_Rules_AltarCursorMain, 1u},
@@ -4518,6 +4528,8 @@ inline constexpr KilnSig kSigs[] = {
     {sizeof(KilnSig), 1u, kParams_Ui_MapHoverCard, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 2u, kParams_Ui_DrawDamageNumberValue, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
+    {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},
     {sizeof(KilnSig), 0u, nullptr, KILN_SIG_VOID, 0u, 0u, {0, 0, 0, 0, 0, 0, 0}},

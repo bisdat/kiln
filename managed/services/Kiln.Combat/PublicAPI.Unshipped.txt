@@ -1,1 +1,52 @@
 #nullable enable
+Kiln.CostEvent
+Kiln.CostEvent.Amount.get -> int
+Kiln.CostEvent.Amount.set -> void
+Kiln.CostEvent.ConfigId.get -> uint
+Kiln.CostEvent.CostEvent() -> void
+Kiln.CostEvent.Entity.get -> Kiln.EntityId
+Kiln.CostEvent.GameAmount.get -> int
+Kiln.CostEvent.HasItem.get -> bool
+Kiln.CostEvent.IsPayment.get -> bool
+Kiln.CostEvent.Item.get -> Kiln.ItemId
+Kiln.CostEvent.Resource.get -> Kiln.CostResource
+Kiln.CostHandler
+Kiln.CostResource
+Kiln.CostResource.Fuel = 3 -> Kiln.CostResource
+Kiln.CostResource.FuelCharges = 4 -> Kiln.CostResource
+Kiln.CostResource.Mana = 2 -> Kiln.CostResource
+Kiln.CostResource.Other = 0 -> Kiln.CostResource
+Kiln.CostResource.SpecialAbility = 5 -> Kiln.CostResource
+Kiln.CostResource.Stamina = 1 -> Kiln.CostResource
+Kiln.CostResources
+Kiln.CostResources.extension(Kiln.CostResource)
+Kiln.CostResources.extension(Kiln.CostResource).DisplayName.get -> string!
+Kiln.RegenEvent
+Kiln.RegenEvent.DeltaSeconds.get -> float
+Kiln.RegenEvent.Entity.get -> Kiln.EntityId
+Kiln.RegenEvent.GameRate.get -> float
+Kiln.RegenEvent.Pool.get -> Kiln.RegenPool
+Kiln.RegenEvent.Rate.get -> float
+Kiln.RegenEvent.Rate.set -> void
+Kiln.RegenEvent.RegenEvent() -> void
+Kiln.RegenHandler
+Kiln.RegenPool
+Kiln.RegenPool.BodyHeat = 4 -> Kiln.RegenPool
+Kiln.RegenPool.Health = 1 -> Kiln.RegenPool
+Kiln.RegenPool.Mana = 3 -> Kiln.RegenPool
+Kiln.RegenPool.Stamina = 2 -> Kiln.RegenPool
+Kiln.RegenPools
+Kiln.RegenPools.extension(Kiln.RegenPool)
+Kiln.RegenPools.extension(Kiln.RegenPool).DisplayName.get -> string!
+override Kiln.CostEvent.ToString() -> string!
+override Kiln.RegenEvent.ToString() -> string!
+static Kiln.Combat.OnCost(Kiln.CostHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.Combat.OnRegen(Kiln.RegenHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.CostResources.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.CostResource>!
+static Kiln.CostResources.DisplayNameOf(Kiln.CostResource resource) -> string!
+static Kiln.CostResources.get_DisplayName(Kiln.CostResource resource) -> string!
+static Kiln.RegenPools.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.RegenPool>!
+static Kiln.RegenPools.DisplayNameOf(Kiln.RegenPool pool) -> string!
+static Kiln.RegenPools.get_DisplayName(Kiln.RegenPool pool) -> string!
+virtual Kiln.CostHandler.Invoke(ref Kiln.CostEvent cost) -> void
+virtual Kiln.RegenHandler.Invoke(ref Kiln.RegenEvent step) -> void

@@ -1034,6 +1034,116 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
   outside the crit, by design: a critical backstab is `hit x crit + base x backstab`, not `(hit + backstab) x crit`. Change
   that line if a mod wants backstab inside the crit.
 
+## Usage costs and regeneration rate
+
+Since 0.2.0-dev.32.37. Two generic hooks a mod connects to its own attributes (an "attunement" that makes spells
+cheaper, a "vigor" that speeds regeneration) or to anything else it decides with: `Combat.OnCost` changes what an action
+costs, `Combat.OnRegen` how fast a pool fills. Neither depends on where the mod keeps its numbers: a handler reads its
+own state, a mod attribute or a config, and changes the game's number.
+
+```csharp
+// the mod's own "attunement" stat (0.1 = 10 % off mana costs), read by its own function
+Combat.OnCost((ref CostEvent e) =>
+{
+    if (e.Resource == CostResource.Mana) e.Amount = (int)(e.Amount * (1 - Attunement(e.Entity)));
+});
+
+// the mod's own "vigor" stat (0.5 = mana regenerates 50 % faster)
+Combat.OnRegen((ref RegenEvent e) =>
+{
+    if (e.Pool == RegenPool.Mana) e.Rate *= 1 + Vigor(e.Entity);
+});
+```
+
+### Costs (`Combat.OnCost`)
+- **What the game does.** Every usage cost of an action (a staff's cast pays the spell item's ManaCost, a wand its own
+  attacks', an ability its cost item's StaminaCost, a tool its fuel) goes through one reader: one Sint32 config, from the
+  sequence event's own `impactValues` if it has one, else from its cost item's, and for ManaCost already times the payer's
+  `ManaCostMod` (the Mana Cost perks). Its callers are the payer (`actor_pay_usage_cost`: five reads per PayUsageCost
+  event, stamina, mana, fuel, fuel charges and the special ability charge, then the pools are lowered by what they
+  answered) and the can-afford check of player sequences (the same five reads, compared with the pools before an action
+  starts). Kiln's link sits at the reader's exit, so the payment and the check both see the handlers' amount.
+- **`CostEvent`.** `Entity` (who pays: on a payment the payer's entity; on a check, the player whose pools are checked,
+  among the world's players and the client's local player; `EntityId.None` when Kiln cannot tell, such as a creature's
+  check), `Resource` (`CostResource`: `Stamina`, `Mana`, `Fuel`, `FuelCharges`, `SpecialAbility`, or `Other` with the
+  game's `ConfigId`; `.DisplayName` never null), `IsPayment`, `HasItem` / `Item` (the cost item on a payment: the spell a
+  staff casts, the wand, an ability's cost item; default when the event pays with its own cost or on a check),
+  `GameAmount` (the game's, ManaCostMod included) and `Amount` (get/set, whole points).
+- **No Kiln-side limit.** 0 makes the action free, a negative amount gives the pool back. A handler that changes nothing
+  leaves the game's number byte for byte.
+- **Pay and check alike.** One read serves both, so keep the handler a pure function of the event and the entity's
+  state. A handler that answered the check and the payment differently could let a player start an action the payment
+  then refuses, or refuse one the payment would allow.
+- **Where it runs, and what players see.** The server world pays (a dedicated server, or the host of a local game): the
+  server's handler decides what is paid, for every player. Each client also checks costs for its own player before it
+  starts an action (its prediction). A client with the mod runs the handler there too, for its local player, and agrees
+  with the server. A client without it (vanilla, or Kiln without the mod) checks the game's number: with a lower cost, its
+  player can start the action only once the game's own cost is affordable, and the server then charges the lower amount;
+  with a higher cost, that client may start an action the server refuses. Ship the mod to clients (a both-sides mod) when
+  the difference matters. Tooltips keep showing the item's own cost (the game's text).
+- **Not seen:** the stamina drained over time (sprinting, gliding, climbing, swimming: `StaminaDepletionMod_*`) and mana a
+  program changes directly; those are not usage costs. The held weapon is not part of the read: a handler that needs it
+  reads the entity's equipment.
+
+### Regeneration (`Combat.OnRegen`)
+- **What the game does.** Health, stamina, mana and body heat regenerate through one ramp: nothing until the pool's
+  recharge delay has passed since it last dropped (mana: 0.5 s for a player), then a rate that ramps up smoothly over the
+  pool's ramp-up time to Recharge x the pool's RechargeMod x the balancing table's `rechargeModifier` (0.2 for players,
+  so a `Stat.ManaRegen` point is 0.2 mana per second), times the step's seconds, gathered until a whole point is added.
+  Kiln's link sits where the rate per second is complete, before the game multiplies it by the step's seconds.
+- **`RegenEvent`.** `Entity`, `Pool` (`RegenPool`: `Health`, `Stamina`, `Mana`, `BodyHeat`; `.DisplayName` never null),
+  `GameRate` (the game's rate now, points per second, ramp included), `Rate` (get/set, points per second) and
+  `DeltaSeconds`. Oxygen and fog resistance have their own code and are not seen here.
+- **No Kiln-side limit.** 0 stops regeneration, a negative rate drains the pool; NaN keeps the game's rate. The only
+  bound is what the game's accumulator can take: a rate so large that one step would move the pool by more than 2^30
+  points is kept at that.
+- **Not called** while the delay runs, for a pool whose Recharge is 0 or less (a handler cannot start regeneration the
+  game has none of: give the entity some Recharge first, a `Stat` in a status or a perk), and for a full mana pool. Every
+  regenerating entity is seen, creatures included, every step: keep the handler short.
+- **Health and `EntityHealEvent`.** kiln.combat's own regeneration hold (`combat/RegenAdd`, below the ramp) still runs:
+  the whole health points the changed rate makes are what `EntityHealEvent` reports with `HealCause.Regeneration` in the
+  next Pre, where a heal handler may still change or cancel them. So `OnRegen` decides how fast, a heal handler whether
+  each point lands.
+- **Where it runs.** The server world regenerates the pools and they replicate to every client, so the server's handler
+  decides and every client sees the result, with the mod or without it.
+
+### Both
+- **Several mods** chain by priority (highest first, then the order they were added); each sees what the one before left.
+  A handler that throws is skipped for that call and logged three times; the chain goes on.
+- **Threads.** Handlers run synchronously on the game's job worker that runs the program, inside the world's step,
+  possibly on several workers at once: keep them short, no blocking, no tick-thread API (queue with
+  `Context.Scheduler.Post`). A call over 0.2 ms is counted and the first few are logged. `OnCost` and `OnRegen` are
+  called on the tick thread; dispose the handle to stop, or it ends when the mod unloads. No handler: Kiln installs
+  nothing; after the last handler leaves, each link costs one atomic load.
+- **Capabilities** `combat.cost` and `combat.regen_rate` (kiln-combat.dll at its load): off with the reason when the
+  build's code does not match (sigdb), or with a kiln-combat.dll older than 0.2.0-dev.32.37. kiln.log:
+  `resources: cost reader resolved (...)` and `resources: regeneration ramp resolved (pools 0x1e)` at boot, `resources:
+  cost link in at ...` / `regeneration link in at ...` with the first handler, a dispatcher fault or a call over 0.2 ms
+  (the first few).
+- **C table** `kiln.combat.resources` v1 (`native/core/abi/services/kiln_combat_resources.h`): `set_cost_dispatcher`,
+  `set_regen_dispatcher` (tick; one dispatcher each, Kiln.Combat's) and `status` (`*_available`, `*_installed`,
+  `*_dispatcher`, `regen_pools`, counters `cost_seen`, `cost_changed`, `cost_payments`, `cost_no_entity`, `regen_seen`,
+  `regen_changed`, `regen_unkeyed`, `faults`, `slow`, and `detail`). Records: `KilnCostRead` and `KilnRegenStep` (32
+  bytes each).
+- **Per build** (`sigdb/symbols/server.d/combat-costregen.json`): `combat.cost` = the reader, its common exit
+  (`combat/CostResult`: every path sets rax to the result), its frame slots (the config id and the attribute view in the
+  argument homes; the caller's rdi and r12 in its push slots), and the payer's five reads (`combat/CostPayFirst` ..
+  `combat/CostPayLast`: their return addresses tell a payment, and the payer keeps its program context in rdi and its
+  cost item in r12 across them). `combat.regen_rate` = the ramp and its rate site (`combat/RegenRate`, before
+  `mulss xmm2, xmm1`; a 14-byte patch there ends before the ramp's exit label, which one after the add would cover), plus
+  each pool's call into it (`combat/RegenRet*`, scoped to the program by its root attribute id): a pool whose call does
+  not resolve is not dispatched. Site contracts check the registers. Qualified statically on server 27235125 and client
+  27234833 (`native/services/combat/tests/costregen_sigdb_test.py`: names, constants, the register flow, no branch into
+  a patch, and mutations that turn only the affected feature off).
+- **Tests.** Host: `native/services/combat/tests/run.sh` (`costregen_test.cpp`: both links over fake frames, the payer's
+  and the check's entity, the player table under concurrent publishes, ASan/UBSan and TSan). Managed:
+  `managed/tests/Kiln.Contract.Tests/CostRegenTests.cs` (fake table: reads, writes, the chain, a throwing handler, unload,
+  the capability, the names).
+- **For a lab run** (not done yet): a staff cast with a mana handler (half) on a dedicated server pays half and the
+  status counts payments with an entity; at mana between the halved and the game's cost a client with the mod casts and
+  one without does not; a stamina ability's check names the player; `regen_pools` is 0x1e and a mana handler (x2) doubles
+  the regeneration a player sees; with a health handler `EntityHealEvent` (Regeneration) reports the faster points.
+
 ## Inline entity hits (upcoming mod API 0.2.47)
 
 The appended native `hit_subscribe(owner, callback, user, out_handle)` and `hit_unsubscribe(owner, handle)` are
