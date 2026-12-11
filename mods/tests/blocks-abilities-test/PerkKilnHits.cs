@@ -48,7 +48,10 @@ public sealed partial class BlocksAbilitiesTestMod
         using var sub = Events.On<EntityDamagedEvent>(e => { if (e.RootTarget == target) lock (dealt) dealt.Add(e); });
 
         // the spell's zone on the Vukah, the character its root (as a staff's cast places it); the character down to 40 health for the leech
+        // (god mode puts a lost health back at the next step: off for the write, on again from 40, so the Vukah's hits do not count)
+        Combat.SetInvulnerable(wearer, false);
         Combat.SetHealth(wearer, 40);
+        Combat.SetInvulnerable(wearer, true);
         await Steps(2);
         var before = Combat.GetHealth(wearer)?.Current ?? 0;
         _hits.Clear();
@@ -72,7 +75,6 @@ public sealed partial class BlocksAbilitiesTestMod
             $"kiln hits: the perk's leech heals from every hit of the spell: {after - before} health back for {spellTook} the spell's hits took (half of it is the leech)");
 
         // an ability's zone: its hits stay marked (what an effect's Casts starts), so the perk does not run on them
-        Combat.SetHealth(wearer, 40);
         _hits.Clear();
         lock (dealt) dealt.Clear();
         var cast = Abilities.Cast(wearer, $"{Me}:kiln-hits-ability");
