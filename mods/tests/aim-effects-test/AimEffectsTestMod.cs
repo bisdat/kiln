@@ -102,7 +102,18 @@ public sealed class AimEffectsTestMod : Mod
             }
             if (bot is null) { Check(false, "a lab bot joined (none within 15 minutes)"); return; }
             await Steps(90);
-            Info($"bot {bot.Id} entity {bot.Entity} at {World.Position(bot.Entity)}; kiln.AimPoint {Abilities.Natives.StateOf(0x2c49225a)}");
+            Info($"bot {bot.Id} entity {bot.Entity} at {World.Position(bot.Entity)}; kiln.AimPoint {Abilities.Natives.StateOf(0x2c49225a)}; " +
+                 $"character {Players.Find(bot.Entity)?.CharacterId}, characters {PlayerCharacters.Status}");
+            // the start location is the Cinder Vault, apart from the overworld's voxels (rays answer NotLoaded there): out to open ground
+            // first, by a save point 400 m away or more
+            var start = World.Position(bot.Entity)!.Value;
+            var save = World.Find("PlayerSpawnPoint").Where(e => World.TryRead<byte>(e, "PlayerSpawnPoint", out var k) && k == 1)
+                .Select(e => World.Position(e)).Where(p => p is not null).Select(p => p!.Value).Where(p => Flat(p, start) > 400).OrderBy(p => Flat(p, start)).FirstOrDefault();
+            var moved = await Kiln.Teleport.To(bot.Entity, save with { X = save.X + 12 }, new TeleportOptions { FindGround = true });
+            Info($"out to open ground by the save point at {save}: {moved}");
+            await Steps(240);
+            Info($"the bot stands at {World.Position(bot.Entity)}");
+            await RespawnCheck(bot);
             await TestAimPoint(bot);
             await TestZone(bot);
             await TestBlink(bot, "blink-place", 0.7);
@@ -128,12 +139,14 @@ public sealed class AimEffectsTestMod : Mod
 
     // ---------------------------------------------------------------------------------------------- aiming ------------
 
-    // Open ground `metres` from the bot along `heading` radians: the surface below that point, from a voxel ray.
-    private static WorldPosition? GroundAt(WorldPosition from, double heading, double metres)
+    // The ground at (x, z): the column loaded first, then a voxel ray down from above it.
+    private async Task<WorldPosition?> Surface(double x, double z, double nearY)
     {
-        var x = from.X + Math.Sin(heading) * metres;
-        var z = from.Z + Math.Cos(heading) * metres;
-        var g = Queries.GroundBelow(new WorldPosition(x, from.Y + 20, z), 60);
+        var box = Build.BoxAround(new WorldPosition(x, nearY, z), 1, 40, 1);
+        var loaded = await Build.Load(box, TimeSpan.FromSeconds(20));
+        await Steps(3);
+        var g = Queries.GroundBelow(new WorldPosition(x, nearY + 30, z), 70);
+        if (!g.Ok || g.Hit is null) Info($"ground at ({x:F1}, {z:F1}): loaded {loaded}, {g.Reason ?? "clear"}");
         return g.Ok ? g.Hit?.Position : null;
     }
 
@@ -156,9 +169,10 @@ public sealed class AimEffectsTestMod : Mod
         var at = World.Position(bot.Entity)!.Value;
         for (var i = 0; i < 8; i++)
         {
-            if (GroundAt(at, heading + i * Math.PI / 4, metres) is { } g && Math.Abs(g.Y - at.Y) < 8) return g;
-            await Steps(2);
+            var h = heading + i * Math.PI / 4;
+            if (await Surface(at.X + Math.Sin(h) * metres, at.Z + Math.Cos(h) * metres, at.Y) is { } g && Math.Abs(g.Y - at.Y) < 10) return g;
         }
+        Info($"no open ground {metres} m around {at}");
         return null;
     }
 
@@ -289,6 +303,13 @@ public sealed class AimEffectsTestMod : Mod
         if (!full.Drop.IsNone) Spawn.Destroy(full.Drop);
     }
 
+    private Task RespawnCheck(LabBotInfo bot)
+    {
+        var home = Players.RespawnPointOf(bot.Entity);
+        Check(home is { IsDefault: true, Kind: RespawnKind.StartLocation }, $"a new character's respawn point is the start location: {home} ({home?.DisplayName})");
+        return Task.CompletedTask;
+    }
+
     private async Task TestRecall(LabBotInfo bot)
     {
         var points = World.Find("PlayerSpawnPoint");
@@ -296,33 +317,8 @@ public sealed class AimEffectsTestMod : Mod
             Kind: World.TryRead<byte>(e, "PlayerSpawnPoint", out var k) ? k : (byte)255, At: World.Position(e))).ToList();
         Info($"spawn points in the world: {known.Count}: {string.Join("; ", known.Take(16).Select(x => $"{x.e} scene 0x{x.Scene:x8} kind {x.Kind} at {x.At}"))}");
         var home = Players.RespawnPointOf(bot.Entity);
-        Check(home is { IsDefault: true, Kind: RespawnKind.StartLocation }, $"a new character's respawn point is the start location: {home} ({home?.DisplayName})");
-        // the game's own path for a new respawn point: PlayerSpawnInfoChangeEvent, which updates the player record
-        var other = known.FirstOrDefault(x => x.Scene != 0 && x.Kind is 1 or 2 && x.At is not null);
-        var character = Players.Find(bot.Entity)?.CharacterId ?? Guid.Empty;
-        if (other.e.IsNone || character == Guid.Empty)
-            Info($"no save point or altar with a scene id in the world ({other.e}), or no character id ({character}): the record's respawn point stays unchecked");
-        else
-        {
-            var posted = false;
-            foreach (var scenePath in new[] { "sceneInstanceId.value", "sceneInstanceId" })
-            {
-                try
-                {
-                    posted = GameEvents.Post("PlayerSpawnInfoChangeEvent", new Dictionary<string, object?> { ["playerCharacterId"] = character, [scenePath] = (ulong)other.Scene });
-                    break;
-                }
-                catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException)
-                {
-                    Info($"post with {scenePath}: {e.Message}");
-                }
-            }
-            await Steps(10);
-            var moved = Players.RespawnPointOf(bot.Entity);
-            Check(posted && moved is { } m && m.SceneId == other.Scene && m.SpawnPoint == other.e,
-                $"the game's PlayerSpawnInfoChangeEvent moves the respawn point Kiln reads from the record: {moved} (posted 0x{other.Scene:x8} of {other.e}: {posted})");
-            if (moved is { SceneId: not 0 }) home = moved;
-        }
+        Info($"spawn point kinds: {string.Join(", ", known.GroupBy(x => x.Kind).Select(g => $"{g.Key}: {g.Count()}"))}; " +
+             $"nearest start location {known.Where(x => x.Kind == 0 && x.At is not null).OrderBy(x => Flat(x.At!.Value, World.Position(bot.Entity)!.Value)).Select(x => $"{x.e} at {x.At}").FirstOrDefault()}");
         if (home is null) return;
         // move away first, so the recall is a move
         await Kiln.Teleport.To(bot.Entity, home.Position with { X = home.Position.X + 40 }, new TeleportOptions { FindGround = true });

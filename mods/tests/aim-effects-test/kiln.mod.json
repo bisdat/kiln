@@ -5,6 +5,6 @@
   "apiVersion": "0.2",
   "entryAssembly": "AimEffectsTest.dll",
   "side": "server",
-  "clients": "none",
+  "clients": "kiln",
   "description": "Lab only (0.2.0-dev.32.37): with one lab bot in the world, checks Players.AimPoint against the bot's camera ray, kiln.AimPoint through blocks placed at the aim, a teleport to the aim, a leech perk and a dig, and prints 'aim-effects-test: PASS|FAIL|INFO ...' and 'aim-effects-test: done' to kiln.log."
 }

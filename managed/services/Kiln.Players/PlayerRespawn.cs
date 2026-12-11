@@ -43,10 +43,10 @@ public sealed record RespawnPoint(RespawnKind Kind, uint SceneId, EntityId Spawn
 public static partial class Players
 {
     private static readonly object RespawnGate = new();
-    // Spawn points seen, by scene id (they do not move): a respawn point far away is found again after its entity was
-    // unloaded.
-    private static readonly Dictionary<uint, (RespawnKind Kind, EntityId Entity, WorldPosition At)> SpawnPoints = new();
-    private static long _spawnPointsScanned = long.MinValue;
+    // Spawn points seen, by entity (they do not move): a respawn point far away is found again by its scene id after its
+    // entity was unloaded. A start location may carry no StoredSceneId (scene 0).
+    private static readonly Dictionary<uint, (uint Scene, RespawnKind Kind, WorldPosition At)> SpawnPoints = new();
+    private static long? _spawnPointsScanned;
 
     /// <summary>Where <paramref name="player"/> respawns (since 0.2.0-dev.32.37): the respawn point the game keeps for the
     /// character (a Flame Altar of a base, a save point), or the world's start location when the character has none (the
@@ -80,7 +80,7 @@ public static partial class Players
 
     private static List<(uint Scene, RespawnKind Kind, EntityId Entity, WorldPosition At)> SnapshotSpawnPoints()
     {
-        lock (RespawnGate) return SpawnPoints.Select(kv => (kv.Key, kv.Value.Kind, kv.Value.Entity, kv.Value.At)).ToList();
+        lock (RespawnGate) return SpawnPoints.Select(kv => (kv.Value.Scene, kv.Value.Kind, new EntityId(kv.Key), kv.Value.At)).ToList();
     }
 
     private static void ScanSpawnPoints(bool force)
@@ -88,14 +88,14 @@ public static partial class Players
         var now = Environment.TickCount64;
         lock (RespawnGate)
         {
-            if (!force && now - _spawnPointsScanned < 5000) return;
+            if (!force && _spawnPointsScanned is { } last && now - last < 5000) return;
             _spawnPointsScanned = now;
         }
         foreach (var e in World.Find("PlayerSpawnPoint"))
         {
-            if (!World.TryRead<uint>(e, "StoredSceneId", out var scene) || !World.TryRead<byte>(e, "PlayerSpawnPoint", out var target)) continue;
-            if (World.Position(e) is not { } at) continue;
-            lock (RespawnGate) SpawnPoints[scene] = ((RespawnKind)target, e, at);
+            if (!World.TryRead<byte>(e, "PlayerSpawnPoint", out var target) || World.Position(e) is not { } at) continue;
+            var scene = World.TryRead<uint>(e, "StoredSceneId", out var id) ? id : 0;
+            lock (RespawnGate) SpawnPoints[e.Value] = (scene, (RespawnKind)target, at);
         }
     }
 
@@ -104,7 +104,8 @@ public static partial class Players
     internal static RespawnPoint? PickRespawn(uint scene, WorldPosition? near, IReadOnlyList<(uint Scene, RespawnKind Kind, EntityId Entity, WorldPosition At)> points)
     {
         if (scene != 0)
-            return points.FirstOrDefault(s => s.Scene == scene) is { Entity.IsNone: false } hit ? new RespawnPoint(hit.Kind, scene, hit.Entity, hit.At) : null;
+            return points.FirstOrDefault(s => s.Scene == scene) is { Entity.IsNone: false } hit
+                ? new RespawnPoint(hit.Kind, scene, hit.Entity, hit.At) : null;
         var starts = points.Where(s => s.Kind == RespawnKind.StartLocation).ToList();
         if (starts.Count == 0) return null;
         var best = near is { } n ? starts.MinBy(s => AimMath.Distance(s.At, n)) : starts.MinBy(s => s.Scene);
