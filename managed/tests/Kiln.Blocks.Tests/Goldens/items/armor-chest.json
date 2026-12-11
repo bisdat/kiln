@@ -38,12 +38,14 @@
       {
         "locaId": "0xf38b388c",
         "valueFormat": "Normal",
-        "value": 60
+        "value": 60,
+        "isSigned": true
       },
       {
         "locaId": "0xf4f5c558",
         "valueFormat": "Percentage",
-        "value": 5
+        "value": 5,
+        "isSigned": true
       }
     ],
     "impactValues.0x17147b63": 10,

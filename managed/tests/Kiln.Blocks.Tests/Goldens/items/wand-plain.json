@@ -98,6 +98,7 @@
     "sequences[4].sequence": "golden-items.wand-plain.primary",
     "sequences[3].sequence": "golden-items.wand-plain.primary",
     "sequences[1].sequence": "golden-items.wand-plain.primary",
-    "impactValues.0x4e133b42": 0
+    "impactValues.0x4e133b42": 0,
+    "impactValues.0xbc34a504": 0
   }
 }

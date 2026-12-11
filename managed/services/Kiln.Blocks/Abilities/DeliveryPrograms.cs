@@ -86,7 +86,7 @@ internal sealed partial class EffectEmitter
     public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) DeliveryProgram(BlockContext ctx, string key, PlacedDelivery d, string path, IReadOnlyList<EffectRef>? onCast, string onCastPath, bool primary)
     {
         var b = new ProgramBuilder(key);
-        var e = new EffectEmitter(b, ctx) { Primary = primary };
+        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = EffectEmitter.DeliveryScale };
         var self = b.V("self", ImpactType.Entity);
         var origin = b.V("origin", ImpactType.Transform);
         var pos = b.V("position", ImpactType.Float3);

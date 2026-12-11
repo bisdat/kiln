@@ -1,1 +1,139 @@
 #nullable enable
+Kiln.EquipBonus.Attributes.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Kiln.EquipBonus.Attributes.init -> void
+Kiln.EquipBonus.ConfigId.get -> uint
+Kiln.EquipBonus.DisplayName.get -> string!
+Kiln.EquipBonus.DisplayName.init -> void
+Kiln.EquipBonus.Scale.get -> double
+Kiln.EquipBonus.Scale.init -> void
+Kiln.EquipBonus.Signed.get -> bool
+Kiln.EquipBonus.Signed.init -> void
+Kiln.WandAttack.Multishot.get -> int?
+Kiln.WandAttack.Multishot.init -> void
+Kiln.WandMoves.Shots.get -> int
+Kiln.WandMoves.Shots.init -> void
+Kiln.WeaponStats.ArrowSpeed.get -> double?
+Kiln.WeaponStats.ArrowSpeed.init -> void
+Kiln.WeaponStats.AttackSpeed.get -> double?
+Kiln.WeaponStats.AttackSpeed.init -> void
+Kiln.WeaponStats.ChargeTime.get -> double?
+Kiln.WeaponStats.ChargeTime.init -> void
+Kiln.WeaponStats.DrawTime.get -> double?
+Kiln.WeaponStats.DrawTime.init -> void
+Kiln.WeaponStats.ExtraArrows.get -> int?
+Kiln.WeaponStats.ExtraArrows.init -> void
+Kiln.WeaponStats.FireTime.get -> double?
+Kiln.WeaponStats.FireTime.init -> void
+Kiln.WeaponStats.Overcharge.get -> double?
+Kiln.WeaponStats.Overcharge.init -> void
+Kiln.WeaponStats.ParryPower.get -> double?
+Kiln.WeaponStats.ParryPower.init -> void
+Kiln.WeaponStats.Bonus.get -> System.Collections.Generic.IDictionary<Kiln.EquipBonus!, double>?
+Kiln.WeaponStats.Bonus.init -> void
+static Kiln.EquipBonus.Find(string! key) -> Kiln.EquipBonus?
+static Kiln.EquipBonus.Values.get -> System.Collections.Generic.IReadOnlyList<Kiln.EquipBonus!>!
+static readonly Kiln.EquipBonus.MagicalArmor -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.PhysicalArmor -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicalBlowthrough -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicalArmorMod -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.PhysicalBlowthrough -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.PhysicalArmorMod -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Block -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Constitution -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.CritChanceMagic -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.CritChanceMelee -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.CritChanceRanged -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.CritChanceVsSoaked -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.CritDamageVsSoaked -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsAncients -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsDrak -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsFell -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsScavengers -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsVukah -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsWildlife -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsFlying -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsMagical -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsMelee -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DamageVsRanged -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.BackstabDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MercilessDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.SkillshotDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.SneakDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.BluntResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.CutResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.FireResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ShroudResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.IceResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ShockResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicalResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.PhysicalResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.PierceResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.PoisonResist -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Dexterity -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Endurance -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ShroudTime -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Healing -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.HealthRegenDelay -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Intelligence -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicFireDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicShroudDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicIceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicShockDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicBluntDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicCutDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MagicPierceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ManaRegenDelay -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MeleeFireDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.FireDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MeleeShroudDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ShroudDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MeleeIceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.IceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MeleeShockDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ShockDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MeleeBluntDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.BluntDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MeleeCutDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.CutDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MeleePierceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.PierceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.SneakSpeed -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.SwimSprintSpeed -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Oxygen -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ParryPower -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DrawTime -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ArrowFireTime -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RangedFireDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RangedShroudDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RangedIceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RangedShockDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RangedBluntDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RangedCutDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RangedPierceDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.RestedMinDuration -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ReviveTime -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ReviveHealing -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Spirit -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.StaggerMagic -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.StaggerMelee -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.StaggerRanged -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ClimbStaminaUse -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.GlideStaminaUse -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.SprintStaminaUse -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.SwimSprintStaminaUse -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.StaminaRegenDelay -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.Strength -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.MetalMining -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.StoneMining -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.WoodChopping -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.BowDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.DaggerDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.GreatswordDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.OneHandDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.StaffDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.ThrowingDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.TwoHandDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.UnarmedDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.WandDamage -> Kiln.EquipBonus!
+static readonly Kiln.EquipBonus.WetTimeReduction -> Kiln.EquipBonus!
+static readonly Kiln.WandMoves.Spread -> Kiln.WandMoves!
