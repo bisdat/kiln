@@ -669,6 +669,14 @@ blocks/fx.json:8:86: warning KL324: vfx/good_8x8.png: 8x8 doesn't divide into 3 
 ```
 Fix: correct `columns` and `rows`, or the image.
 
+### KL325 vfx-untextured
+Warning. An additive particle with no `texture` (and no `material`, `flipbook`, `shader` or `mesh`). Since 0.2.0-dev.32.37 the
+builder draws it with the game's soft round glow, white fading out at its edge; before, it was a hard white square.
+```text
+blocks/fx.json:11:30: warning KL325: an additive particle with no texture draws the game's soft round glow (white, fading out at its edge): give it a texture for a shape of its own
+```
+Fix: nothing, when a soft glow is what you want; else give it a `texture`.
+
 ### KL330 material-budget
 Error. More `buildingMaterials` than the game has ids for: 49 across every mod, counted over the mods checked together (a profile); or more `terrainMaterials` than their
 own 11. A material's id is a byte in a cell, so the room can't grow. At boot, kiln.worldtables gives ids in sorted GUID order and refuses the rest by name, so which block is over depends on the other mods.

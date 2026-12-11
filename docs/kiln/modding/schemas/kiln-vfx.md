@@ -147,7 +147,7 @@ A particle emitter. It needs a burst or a rate.
 | `spin` | [value](#value) |  | Degrees per second: a number or [min, max]. |
 | `spread` | `"up"` \| `"sphere"` \| `"outward"` or object |  | Direction at spawn, around the effect's up. outward: away from the centre of the shape. Default up. |
 | `stretch` | number |  | With align velocity: extra length in metres per metre per second of speed. min 0 max 100 |
-| `texture` | [png](#png) or object |  | A PNG in your mod, power of two on both sides, 4 to 2048. Without one the particle is white. |
+| `texture` | [png](#png) or object |  | A PNG in your mod, power of two on both sides, 4 to 2048. Without one (and without a material, flipbook, shader or mesh) the particle is the game's soft round glow (since 0.2.0-dev.32.37; before, a white square). |
 
 ## png
 

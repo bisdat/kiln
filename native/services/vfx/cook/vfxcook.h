@@ -266,7 +266,7 @@ struct ParticleDef {
     ContentHash shader_hash{};          // set by cook_mods once the module passed its checks; empty: Kiln's sprite draws it
     float accel[3] = {0, 0, 0};
     float size[8], alpha[8], color[8][3];
-    std::string texture;     // relative to the mod folder; empty: white
+    std::string texture;     // relative to the mod folder; empty: the game's soft round glow (soft_glow_default), else white
     bool texture_linear = false;
     std::string material;    // a MaterialDef of this mod: the texture, tint and lit unless the particle says otherwise
     bool texture_set = false, color_set = false, lit_set = false;
@@ -418,6 +418,12 @@ struct MaterialDef {
 };
 // "6f…-…" (.NET Guid text) -> the game's byte order. false: not a GUID.
 bool parse_guid(const std::string& text, Guid* out);
+// The game's soft round glow (keen::RenderTextureResource, 2048x2048 BC7 sRGB, white fading to nothing at its edge in colour and
+// alpha; 704 of the game's VFX on client 27234833 draw with it): what a sprite with no texture, material, flipbook or shader of its
+// own draws with, clamped, instead of a hard white square (since 0.2.0-dev.32.37). Every client has it: it is the game's.
+inline constexpr const char* kSoftGlowTexture = "ca679703-db31-473c-bc47-52f188bb8ff9";  // kiln-game-value: kept: a game texture GUID (data, any build that ships it)
+Guid soft_glow_texture();
+bool soft_glow_default(const ParticleDef& p);
 // What a material block is registered under: the game material it replaces, else UUIDv5(<mod>:material:<id name>).
 Guid material_guid(const MaterialDef& d, const std::string& mod);
 bool parse_material(const ojson& value, const std::string& name, const std::string& where, MaterialDef* out, Diagnostics* d);

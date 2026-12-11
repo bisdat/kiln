@@ -1,5 +1,5 @@
 {
-  "description": "KL322: not a power of two, too small, too large, in both forms of the field. KL324: a grid the PNG can't divide into, and one it can. A file that is not a PNG stays KL503.",
+  "description": "KL322: not a power of two, too small, too large, in both forms of the field. KL324: a grid the PNG can't divide into, and one it can. A file that is not a PNG stays KL503. KL325: an additive particle with no texture (one with a texture is fine).",
   "diagnostics": [
     {
       "code": "KL322",
@@ -48,6 +48,14 @@
       "line": 10,
       "message": "vfx/not_really.png is not a PNG file (kiln.assets decodes PNG only)",
       "severity": "error"
+    },
+    {
+      "code": "KL325",
+      "col": 30,
+      "file": "blocks/fx.json",
+      "line": 11,
+      "message": "an additive particle with no texture draws the game's soft round glow (white, fading out at its edge): give it a texture for a shape of its own",
+      "severity": "warning"
     }
   ]
 }

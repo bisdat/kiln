@@ -197,6 +197,16 @@ Bytes play_defaults() {
     return d;
 }
 
+Guid soft_glow_texture() {
+    Guid g;
+    parse_guid(kSoftGlowTexture, &g);
+    return g;
+}
+
+bool soft_glow_default(const ParticleDef& p) {
+    return p.texture.empty() && p.material.empty() && p.mesh == "quad" && p.shader.empty() && p.flip_columns == 0;
+}
+
 bool build_vfx(const VfxDef& def, const std::string& mod, const std::function<Guid(const ParticleDef&)>& mesh_of,
                const std::function<Guid(const ParticleDef&)>& tex_of, BuiltVfx* out, std::string* why, const ModuleSet* modules) {
     Bytes data;
@@ -248,6 +258,10 @@ bool build_vfx(const VfxDef& def, const std::string& mod, const std::function<Gu
 
         if (!p.texture.empty()) {
             ImagePatch ip{kid.start + (def.game_sprite ? kGameSpriteImage : KS_IMAGE), tex_of(p), {p.address[0], p.address[1], p.address[2]}};
+            image_patches.push_back(ip);
+        } else if (soft_glow_default(p)) {
+            // an untextured sprite draws the game's soft round glow, not a hard white square (owner's client, 0.2.0-dev.32.37)
+            ImagePatch ip{kid.start + (def.game_sprite ? kGameSpriteImage : KS_IMAGE), soft_glow_texture(), {2, 2, 2}};
             image_patches.push_back(ip);
         }
         mesh_patches.push_back({kid.start + (def.game_sprite ? kGameSpriteMesh : KS_MESH), mesh_of(p)});

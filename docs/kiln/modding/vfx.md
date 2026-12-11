@@ -87,7 +87,7 @@ linked into Kiln's sprite at start with loop counters and restricted memory acce
 module can't be used, Kiln's sprite draws the particle and kiln.log says why.
 
 ## Textures
-A PNG in the mod's `vfx/` folder, both sides a power of two, from 4 to 2048. Kiln compresses it at boot and keeps the result. Draw light on black for `"blend": "additive"`, and use alpha for `"blend": "alpha"`. A white texture takes its colour from `color`. A particle can also take its texture, tint and light from a [material](materials.md) of its mod: `"material": "frost_steel"`.
+A PNG in the mod's `vfx/` folder, both sides a power of two, from 4 to 2048. Without one (and without a `material`, a `flipbook`, a `shader` or a `mesh`) a particle is a soft round glow: the game's own glow texture, white fading out at its edge, clamped (since 0.2.0-dev.32.37; before, a hard white square). Its `color` tints it. Kiln compresses it at boot and keeps the result. Draw light on black for `"blend": "additive"`, and use alpha for `"blend": "alpha"`. A white texture takes its colour from `color`. A particle can also take its texture, tint and light from a [material](materials.md) of its mod: `"material": "frost_steel"`.
 
 `"flipbook": { "columns": 2, "rows": 2 }` plays a grid of frames, once over a particle's life, or at `fps`. The PNG has to divide evenly into the grid.
 
@@ -151,7 +151,7 @@ Where `fog` doesn't apply, two workarounds still help. Both are **untested**: no
 ## Check your work
 | Tool | Says |
 |---|---|
-| `kiln lint` | The schema's mistakes, and [KL211](lint.md#kl211-clients-vfx), [KL314](lint.md#kl314-block-reference), [KL320](lint.md#kl320-vfx-budget) to [KL324](lint.md#kl324-vfx-flipbook): clients, names, the budget, parameters, textures, flipbooks |
+| `kiln lint` | The schema's mistakes, and [KL211](lint.md#kl211-clients-vfx), [KL314](lint.md#kl314-block-reference), [KL320](lint.md#kl320-vfx-budget) to [KL325](lint.md#kl325-vfx-untextured): clients, names, the budget, parameters, textures, flipbooks, untextured glows |
 | VS Code | Completion and hover for fields, game VFX and parameters, the budget on a block's name, snippets (`vfx-burst`, `vfx-trail`, `vfx-light`, `vfx-flipbook`, `vfx-game`, `vfx-parameters`). [vscode.md](vscode.md) |
 | `kiln blocks show <name>` | What a block became, on a running server |
 | `kiln-vfxcook check --mod <built mod>` | The builder's own report, offline, from a Kiln checkout ([details](../services/vfx-cook.md#kiln-vfxcook)) |
