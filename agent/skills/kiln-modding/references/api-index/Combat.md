@@ -263,8 +263,11 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 
 ## EntityDropsEvent — A loot container appeared at a corpse (Forge: LivingDropsEvent, one event per container): an entity of a LootContainer_* template with the game's DestroyOnLoot tag...
 - `Container { get; } -> EntityId` — The loot container entity (may equal `EntityDropsEvent.Victim` when the corpse itself became loot).
+- `Filled { get; } -> bool` `upcoming` — The container has filled its items already: it filled when it appeared, or a player has opened it.
 - `Involves(EntityId entity) -> bool` `0.2.2` — For event filters (`EventFilter`): the victim, the container or the killer.
 - `Killer { get; } -> EntityId` — The root attacker of the killing blow when Kiln saw one; None otherwise.
+- `LootLevel { get; set; } -> int` `upcoming` — The container's level (its Level), 0 when it has none: the item level of its drop-table items, and the level its...
+- `LootNode { get; set; } -> uint` `upcoming` — The scene loot node the container rolls with (a `LootContainerId`), 0 when it has none: the place whose random-loot...
 - `Position { get; } -> WorldPosition` — Where the container is (metres).
 - `Step { get; } -> ulong` — The sim step the container was reported for.
 - `Victim { get; } -> EntityId` — The entity whose death produced the container.

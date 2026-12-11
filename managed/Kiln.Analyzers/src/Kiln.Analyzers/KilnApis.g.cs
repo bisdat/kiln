@@ -329,6 +329,8 @@ internal static partial class KilnApis
         "M:Kiln.CreatureRef.LootAccess.get_Slots", // CreatureRef.LootAccess.Slots.get: via CreatureRef.GetRaw(uint, uint)
         "M:Kiln.CreatureRef.LootAccess.set_Disabled(System.Boolean)", // CreatureRef.LootAccess.Disabled.set: via CreatureRef.SetRaw(uint, uint, CreaturesNative.Value, string)
         "M:Kiln.CreatureRef.LootAccess.set_Labels(System.Guid)", // CreatureRef.LootAccess.Labels.set: via CreatureRef.SetRaw(uint, uint, CreaturesNative.Value, string)
+        "M:Kiln.CreatureRef.LootAccess.set_Level(System.Nullable{System.Int32})", // CreatureRef.LootAccess.Level.set: via CreatureRef.LootAccess.Set<T>(T?, Func<ulong, EntityId, T?, bool>, string)
+        "M:Kiln.CreatureRef.LootAccess.set_Node(System.Nullable{System.UInt32})", // CreatureRef.LootAccess.Node.set: via CreatureRef.LootAccess.Set<T>(T?, Func<ulong, EntityId, T?, bool>, string)
         "M:Kiln.CreatureRef.LootAccess.set_Slots(System.ValueTuple{System.Int32,System.Int32})", // CreatureRef.LootAccess.Slots.set: via CreatureRef.SetRaw(uint, uint, CreaturesNative.Value, string)
         "M:Kiln.CreatureRef.PreferTarget(Kiln.EntityId,System.Double,System.Single)", // CreatureRef.PreferTarget(EntityId, double, float): via Creatures.Tick(string)
         "M:Kiln.CreatureRef.ReleaseTarget", // CreatureRef.ReleaseTarget(): via Creatures.Tick(string)
