@@ -1286,12 +1286,13 @@ Vukah at half health, statuses with `Modifies = { [Stat.ResistFire] = x }`; the 
 | 0.9 + 0.5 (two statuses), before 0.2.0-dev.32.37 | **healed 12** (59 -> 71) | healed 2 (50 -> 52) |
 | 0.9 + 0.5, since 0.2.0-dev.32.37 | 0 | 0 |
 
-Since 0.2.0-dev.32.37, once a status block that adds a resistance is defined, Kiln puts one `OnDamageCalculated`
-handler in, its own (no mod's unload takes it away) and first (the highest priority): a hit that is not a healing hit
-(`IsHealing` false) whose `HealthChange` came out positive changes nothing (`HealthChange = 0`). Healing hits are not
-touched, and mods' handlers run after it, so a mod that wants absorption (fire that heals) still writes it there or heals
-in `EntityHurtEvent`. Resistances from gear or a C# `AttributeValues` write alone, without such a status, are the
-game's as before: a mod that stacks them clamps the same way in its own handler:
+Since 0.2.0-dev.32.37, once a status, perk or talent block that adds a resistance is defined (the ways blocks stack
+them), Kiln puts one `OnDamageCalculated` handler in, its own (no mod's unload takes it away) and at the highest priority
+(`int.MaxValue`: before every mod handler, except one a mod also put at `int.MaxValue` before it): a hit that is not a
+healing hit (`IsHealing` false) whose `HealthChange` came out positive changes nothing (`HealthChange = 0`). Healing hits
+are not touched. With no such block nothing is installed, so a server that does not stack resistances pays nothing per
+hit. Resistances from gear or a C# `AttributeValues` write alone, without such a block, are the game's as before: a mod
+that stacks them clamps the same way in its own handler:
 
 ```csharp
 Combat.OnDamageCalculated((ref DamageCalculation hit) =>
@@ -1299,6 +1300,10 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
     if (!hit.IsHealing && hit.HealthChange > 0) hit.HealthChange = 0;  // past 100% resistance: no heal
 });
 ```
+
+A mod that wants absorption (fire that heals) writes it in a handler of its own, which runs after Kiln's: the game's own
+result stays in `hit.Final`, whose `DamageCalculation.HealthChangeOf(hit.Final)` is positive for the heal the game worked
+out (from the documented meaning of `Final`; the lab did not run it), or in `EntityHurtEvent`.
 
 ## Releases: projectile count and spread
 

@@ -511,8 +511,8 @@ creature.
 | `/creature attack <entity> force <index>|allow <i,j,...>|natural|clear` | attack override |
 | `/creature aiswitch <entity> on|off` | the game's AI switch |
 | `/creature target <entity> <target>` | makes another entity its combat target |
-| `/creature despawn <entity>` / `dead [radius] [x y z]` / `spawned [radius] [x y z]` | since 0.2.0-dev.32.37: removes one creature, the corpses (dead, or at 0 health) among the creatures within `radius` (default 30 m) of you or `x y z`, or every live entity Kiln.Spawn tracks there (what commands and mods spawned: `/creature spawn`, dummies, a mod's `Spawn.Entity`), through `Spawn.Destroy`, and says how many. Never a player (refused by id, skipped in a sweep) |
-| `/creature dummy <template> [count] [x y z]` | since 0.2.0-dev.32.37: spawns as `/creature spawn`, then a training dummy: AI off, deals no damage (`damage 0`), and never dies (`min-health 1 refill`) |
+| `/creature despawn <entity>` / `dead [radius] [x y z]` / `spawned [radius] [x y z]` | since 0.2.0-dev.32.37: removes one creature (an entity that is no creature of the catalog is refused: items, props and buildings are not its business), the corpses (dead, or at 0 health) among the creatures within `radius` (default 30 m) of you or `x y z`, or every live *creature* Kiln.Spawn tracks there (what commands and mods spawned: `/creature spawn`, dummies, a mod's `Spawn.Entity`; not the items, props and buildings it tracks too), through `Spawn.Destroy`, and says how many. Never a player (refused by id, skipped in a sweep) |
+| `/creature dummy <template> [count] [x y z]` | since 0.2.0-dev.32.37: spawns as `/creature spawn`, then a training dummy: AI off, deals no damage (`damage 0`), and never dies (`min-health 1 refill`); its changes are session only like the other commands', so after a restart it is an ordinary creature (`/creature despawn spawned` clears the dummies away) |
 
 ### Health from commands (since 0.2.0-dev.32.37)
 
@@ -523,13 +523,20 @@ creature.
   `max-health`.
 - **`health <n>`** is `Combat.SetHealth` (clamped to 0..max). **`max-health <n>`** (or **`x<N>`**, N times the creature's
   own maximum: `x10`) is `Combat.RaiseMaxHealth`: never lower than the creature's own, the current health keeps its share,
-  and Kiln's share follows its level; `max-health off` releases it. Session only (the game does not save health).
+  and Kiln's share follows its level; `max-health off` releases it, and the creature's maximum is its own again (the
+  template's value, the current health keeping its share). A `max-health` below the creature's own changes nothing (the
+  reply says so). Session only (the game does not save health).
 - **`min-health <n>`**: hits land (with their numbers, reactions and aggro) but never take it below `n`: Kiln's
   `EntityHurtEvent` handler, filtered to that creature, lowers a hit that would (0 at the floor). With `refill` its health
   goes back to its maximum at the next step once a hit leaves it at half or less, so later hits keep their whole numbers.
-  `min-health off` ends it. Server side, session only; it ends when the creature is gone.
+  `min-health off` ends it. Server side, session only; it belongs to that creature (its id and spawn serial), so it ends
+  when the creature dies, is destroyed or leaves the world, and when the server world stops: no later creature that gets
+  the same id inherits it.
 - **`invulnerable on|off`** is `Combat.SetInvulnerable` (god mode: hits are dropped, no numbers).
-- `/creature reset <entity>` also ends `min-health`, Kiln's `max-health` raise and `invulnerable`.
+- `health`, `max-health`, `min-health` and `invulnerable` are for creatures: a player is refused (`/creature despawn`
+  refuses players too).
+- `/creature reset <entity>` also ends `min-health`, Kiln's `max-health` raise and `invulnerable` as the command set them
+  (the command's own hold: another mod's raise or god mode on the same creature stays), and says which ended.
 
 ## Catalog
 

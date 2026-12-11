@@ -56,19 +56,27 @@ public sealed class DespawnPickTests
     public void Players_are_never_picked()
     {
         Assert.Empty(Despawn.Dead([(new EntityId(3), new Health(0, 100, true, true, false))]));
-        Assert.Empty(Despawn.Spawned([(new EntityId(3), true, new WorldPosition(0, 0, 0))], new WorldPosition(0, 0, 0), 30));
+        Assert.Empty(Despawn.Spawned([(new EntityId(3), true, new WorldPosition(0, 0, 0), true)], new WorldPosition(0, 0, 0), 30));
     }
 
     [Fact]
-    public void Spawned_takes_live_tracked_entities_within_the_radius()
+    public void Spawned_takes_live_tracked_creatures_within_the_radius()
     {
         var at = new WorldPosition(0, 0, 0);
         var list = Despawn.Spawned([
-            (new EntityId(5020), true, new WorldPosition(5, 0, 0)),
-            (new EntityId(5021), true, new WorldPosition(50, 0, 0)),   // too far
-            (new EntityId(5022), false, new WorldPosition(1, 0, 0)),   // record of a gone entity
-            (EntityId.None, true, new WorldPosition(1, 0, 0)),
+            (new EntityId(5020), true, new WorldPosition(5, 0, 0), true),
+            (new EntityId(5021), true, new WorldPosition(50, 0, 0), true),    // too far
+            (new EntityId(5022), false, new WorldPosition(1, 0, 0), true),    // record of a gone entity
+            (EntityId.None, true, new WorldPosition(1, 0, 0), true),
+            (new EntityId(5023), true, new WorldPosition(2, 0, 0), false),    // an item, a prop or a building a mod spawned
         ], at, 30);
         Assert.Equal([new EntityId(5020)], list);
+    }
+
+    [Fact]
+    public void A_floor_is_not_set_on_a_player()
+    {
+        Assert.Throws<ArgumentException>(() => HealthFloors.Set(new EntityId(3), 1, false));
+        Assert.Null(HealthFloors.Of(new EntityId(3)));
     }
 }

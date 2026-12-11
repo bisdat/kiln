@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 // Resistances past 100% (since 0.2.0-dev.32.37, lab-answers lane). The game multiplies a hit by the target's damage
 // susceptibility (1 - every resistance of that type added up) and does not stop at 0: fire resist 0.9 and 0.5 from two
-// statuses left -0.4, and a fire blast of 30 healed the target 12 (lab, server 27235125). Once a status block that adds a
-// resistance is defined, Kiln puts one Combat.OnDamageCalculated handler in (Kiln's own, not a mod's, at the highest
-// priority so mods' handlers see the clamped hit): a hit that is not a healing hit never heals. Its amount becomes 0, the
-// same as resistance 1.0 (the game drops a 0 hit). Healing hits (heal spells) are untouched. A mod that wants absorption
-// (damage that heals) heals in EntityHurtEvent or its own OnDamageCalculated handler, which runs after this one.
+// statuses left -0.4, and a fire blast of 30 healed the target 12 (lab, server 27235125). Once a status, perk or talent block
+// that adds a resistance is defined (the ways blocks stack them), Kiln puts one Combat.OnDamageCalculated handler in (Kiln's own,
+// not a mod's, at the highest priority: it runs before every mod handler except one a mod put at int.MaxValue before it): a hit
+// that is not a healing hit never heals. Its amount becomes 0, the same as resistance 1.0 (the game drops a 0 hit). Healing hits
+// (heal spells) are untouched. Without such a block nothing is installed (no per-hit native call on a server that has no use for
+// it); resistances stacked by C# alone or by gear are the game's, as combat.md says. A mod that wants absorption (damage that
+// heals) writes it in its own OnDamageCalculated handler, which runs after this one, from the game's own result (hit.Final).
 namespace Kiln;
 
 internal static class ResistOverflow
@@ -18,7 +20,7 @@ internal static class ResistOverflow
     /// <summary>The clamp: a damage hit whose health change came out positive (a heal) changes nothing.</summary>
     internal static int Clamp(bool isHealing, int healthChange) => !isHealing && healthChange > 0 ? 0 : healthChange;
 
-    /// <summary>Whether a status adds a resistance (a stat the game subtracts) above 0: the only way past 100% through blocks.</summary>
+    /// <summary>Whether a block's stats add a resistance (a stat the game subtracts) above 0: the way past 100% through blocks (statuses, perks, talents).</summary>
     internal static bool Adds(IDictionary<Stat, double> modifies) => modifies.Any(m => m.Key.Kind == StatKind.Resist && m.Value > 0);
 
     internal static bool Installed { get { lock (Gate) return _handler is not null && _generation == ServiceTick.Generation; } }
@@ -58,7 +60,7 @@ internal static class ResistOverflow
                 _handler = h;
                 _generation = ServiceTick.Generation;
             }
-            Backend.Current.Log(0, LogLevel.Info, "blocks: a status adds a resistance: hits that are not heals never heal (resistances past 100% take all, no more)");
+            Backend.Current.Log(0, LogLevel.Info, "blocks: a block adds a resistance: hits that are not heals never heal (resistances past 100% take all, no more)");
         }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
         {

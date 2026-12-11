@@ -305,6 +305,8 @@ public static class CreatureAdminCommands
         var field = c.Get<string>("field").ToLowerInvariant();
         var value = c.Get<string>("value").Trim();
         var cr = Of(e);
+        if (e.IsPlayer && (field is "health" or "max-health" or "min-health" or "invulnerable"))
+            throw new CommandException($"{e} is a player: /creature set {field} is for creatures");
         try
         {
             switch (field)
@@ -335,7 +337,8 @@ public static class CreatureAdminCommands
                     var target = HealthFloors.MaxHealthTarget(value, natural.Ok ? natural.Natural : Combat.GetHealth(e)?.Max ?? 0);
                     var r = Combat.RaiseMaxHealth(e, target);
                     if (!r.Ok) throw new CommandException($"max-health {value}: {r.Reason}");
-                    c.Reply($"{e}: max-health at least {target}: {r}");
+                    c.Reply($"{e}: max-health at least {target}: {r}" +
+                            (r.Bonus == 0 ? " (its own maximum is already that high: a raise never lowers it)" : ""));
                     return;
                 }
                 case "min-health":
@@ -524,11 +527,16 @@ public static class CreatureAdminCommands
         foreach (var e in World.Find("Health"))
         {
             if (e.IsPlayer || !World.TryGetPosition(e, out var p) || p.DistanceTo(at) > r) continue;
-            if (Kiln.Spawn.Inspect(e)?.Template is not { } g || Creatures.Template(g) is not { } t || t.Flags.HasFlag(CreatureFlags.Weakspot)) continue;
+            if (!IsCatalogCreature(Kiln.Spawn.Inspect(e)?.Template)) continue;
             found.Add(e);
         }
         return found;
     }
+
+    /// <summary>Whether a template is a creature or NPC of the catalog (a weak spot is no creature): what /creature despawn
+    /// may remove, as opposed to the items, props and buildings that Spawn also tracks.</summary>
+    private static bool IsCatalogCreature(Guid? template) =>
+        template is { } g && Creatures.Template(g) is { } t && !t.Flags.HasFlag(CreatureFlags.Weakspot);
 
     /// <summary>/creature despawn &lt;entity&gt; | dead [radius] [x y z] | spawned [radius] [x y z]: through Spawn.Destroy, never a player.</summary>
     private static void DespawnCmd(CommandContext c)
@@ -536,6 +544,9 @@ public static class CreatureAdminCommands
         if (c.TryGet<EntityId>("entity", out var one))
         {
             if (one.IsPlayer) throw new CommandException($"{one} is a player: /creature despawn never removes players");
+            Require();
+            if (Kiln.Spawn.Inspect(one) is not { } info) throw new CommandException($"{one} does not exist");
+            if (!IsCatalogCreature(info.Template)) throw new CommandException($"{one} is not a creature: /creature despawn removes creatures only");
             c.Reply(Kiln.Spawn.Destroy(one) ? $"{one} removed" : $"{one} does not exist");
             return;
         }
@@ -545,7 +556,7 @@ public static class CreatureAdminCommands
         List<EntityId> pick;
         if (spawned)
         {
-            pick = Despawn.Spawned(Kiln.Spawn.Tracked.Select(t => (t.Entity, t.IsLive, t.Position)), at, r);
+            pick = Despawn.Spawned(Kiln.Spawn.Tracked.Select(t => (t.Entity, t.IsLive, t.Position, IsCatalogCreature(t.Template))), at, r);
         }
         else
         {

@@ -196,8 +196,8 @@ healing **done**: what the holder heals others and itself for; what a holder rec
 **Damage taken**: a negative resist is a vulnerability, `"resist-fire": -0.25` is a quarter more fire damage taken
 (`resist-physical` and `resist-magical` for whole families). Resistances of a type add up across statuses (and gear):
 `0.9` and `0.5` are 1.4. From 1.0 on the target takes nothing of that type; past it the game would turn the hit into a heal
-(lab: a 30 fire blast healed 12 at 1.4), so since 0.2.0-dev.32.37 Kiln clamps it to 0 once a status that adds a
-resistance is defined: past 100% takes all and gives nothing back ([combat.md](../services/combat.md#resistances-past-100-since-020-dev3237)).
+(lab: a 30 fire blast healed 12 at 1.4), so since 0.2.0-dev.32.37 Kiln clamps it to 0 once a status, perk or talent that
+adds a resistance is defined: past 100% takes all and gives nothing back ([combat.md](../services/combat.md#resistances-past-100-since-020-dev3237)).
 Fall damage has no attribute: `EntityFallEvent.Damage` in C# is
 writable. Jump height, a player's stun and an NPC's attack speed have no primitive yet.
 
