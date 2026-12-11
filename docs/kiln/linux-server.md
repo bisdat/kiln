@@ -35,19 +35,43 @@ wine reg add 'HKCU\Software\Wine\Drivers' /v Graphics /d null /f   # headless: n
 
 ## Lab base (`~/srv/enshrouded/lab2`)
 `tools/lab/lab.sh new` reflinks its game files from `~/srv/enshrouded/lab2`, a vanilla SteamCMD install (anonymous).
-When the game updates, update lab2 so that every new lab gets the new build. Keep the old exe first (the next
-`sigport port` needs it):
+When the game updates, update lab2 so that every new lab gets the new build. `tools/lab-update-base` (in the wave
+tools, `/mnt/Dongus/kiln-wave/tools/lab-update-base`) does it all:
+```sh
+/mnt/Dongus/kiln-wave/tools/lab-update-base --check   # the base's build and Steam's current one (kiln-steam-watch), changes nothing
+/mnt/Dongus/kiln-wave/tools/lab-update-base           # keep the old exe, update a reflinked copy, validate, swap it in
+```
+It keeps the old exe first (the next `sigport port` needs it: `~/.local/state/kiln/exe-cache/<sha>.exe` and its `.kfc`),
+updates a reflinked copy of lab2 with SteamCMD (anonymous, the steam watcher's private HOME, under its lock), and only then
+swaps it in; the old base stays as `lab2.old-<date>-<build>` (rollback: move it back to `lab2`). It never touches the owner's
+Steam install, running labs or any process. By hand, the same steps:
 ```sh
 sha=$(sha256sum ~/srv/enshrouded/lab2/enshrouded_server.exe | cut -d' ' -f1)
 cp -n --reflink=auto ~/srv/enshrouded/lab2/enshrouded_server.exe ~/.local/state/kiln/exe-cache/$sha.exe
-steamcmd +@sSteamCmdForcePlatformType windows +force_install_dir ~/srv/enshrouded/lab2 +login anonymous \
+cp -a --reflink=always ~/srv/enshrouded/lab2 ~/srv/enshrouded/lab2.new
+steamcmd +@sSteamCmdForcePlatformType windows +force_install_dir ~/srv/enshrouded/lab2.new +login anonymous \
   +app_update 2278520 validate +quit                                  # ends with "Success! App '2278520' fully installed."
+mv ~/srv/enshrouded/lab2 ~/srv/enshrouded/lab2.old-$(date +%Y%m%d) && mv ~/srv/enshrouded/lab2.new ~/srv/enshrouded/lab2
 ```
-Labs that already exist keep their build. lab2's `kiln/`, `dinput8.dll`, `savegame/` and `logs/` are not game files;
-SteamCMD leaves them alone and `lab.sh new` skips them.
+**When `app_update` fails with `state is 0x6`** (content_log: `Depot 2278521, Manifest ...: 'Access Denied'`): Steam no
+longer serves the installed build's depot manifest anonymously, so a delta update from it can't start. Seed the copy with
+the current build's app manifest from the steam watcher's install, then validate again:
+```sh
+cp /mnt/Dongus/kiln-wave/sfi/out/steam/server-<build>/steamapps/appmanifest_2278520.acf ~/srv/enshrouded/lab2.new/steamapps/
+steamcmd +@sSteamCmdForcePlatformType windows +force_install_dir ~/srv/enshrouded/lab2.new +login anonymous \
+  +app_info_update 1 +app_update 2278520 validate +quit
+```
+(`tools/lab-update-base` falls back to this on its own; it needs the watcher to have fetched the new build, which it does.)
+Then check that Kiln has the new exe's records (`sigdb/builds/server/<sha>.json`; missing ones are a release/port task)
+and prove one lab: `lab.sh new`, deploy, `tools/labstart`, and look for `sigdb: N/N symbols` in its kiln.log.
+Labs that already exist keep their build (recreate them, `lab.sh rm` + `lab.sh new`, to move them). lab2's `kiln/`,
+`dinput8.dll`, `savegame/` and `logs/` are not game files; SteamCMD leaves them alone and `lab.sh new` skips them.
 
 | Date | Build (Steam) | `enshrouded_server.exe` sha256 | Notes |
 |---|---|---|---|
 | 2026-11-03 | 26404334 (svn 1285601) | `c5c9fe50…` | first install; exe kept in `~/.local/state/kiln/exe-cache/` |
 | 2026-11-04 | 26430253 (svn 1287369) | `f0d824be…` | SteamCMD update (only `enshrouded_server.exe` and `enshrouded_server.kfc` changed); keep the old pair for A/B labs (replace both files in a new lab) |
-| 2026-12-01 | 27054986 (svn 1313305) | `d6037fd6…` | SteamCMD update (Patch #2); keep the 26430253 pair for A/B labs |
+| 2026-12-11 | 27235125 (svn 1321983) | `41bef056…` | SteamCMD validate with the app-manifest seed (the delta from 26430253 was refused: `Access Denied`); old base kept as `lab2.old-20261211`; a Kiln 0.2.0-dev.32.37 lab resolved 1192/1193 symbols (the miss: SET's `set/Hit.health_copy`, [set.md](set.md)) |
+
+lab2 was not updated for 27054986 (Patch #2, 2026-12-01): that build went into a separate lab root,
+`~/srv/enshrouded/gu27054986-root`, so lab2 stayed on 26430253 until 2026-12-11.
