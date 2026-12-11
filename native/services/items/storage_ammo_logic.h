@@ -108,8 +108,10 @@ inline bool fill(uint8_t game_slot, uint64_t selected, InstanceInfo* out, const 
 }
 
 // A fixed table the client's main thread writes and the game's job workers read without a lock: a sequence lock (odd
-// while a write is under way; a reader that sees the sequence change copies again) over relaxed atomic words, so a
-// reader racing a writer reads no torn word and the copy is race-free in the C++ model (the host test runs it under TSan).
+// while a write is under way; a reader that sees the sequence change copies again) over atomic words, so a reader racing
+// a writer reads no torn word and the copy is race-free in the C++ model. No standalone fences (ThreadSanitizer does not
+// model them; the host test runs it under TSan): the words are stored with release (after the odd sequence) and loaded
+// with acquire (before the sequence is read again), which costs nothing on x64.
 struct CellTable {
     static constexpr uint32_t kWords = KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS * sizeof(KilnItemsClientStorageCell) / 8;
     static_assert(sizeof(KilnItemsClientStorageCell) % 8 == 0, "a cell is whole words");
@@ -122,9 +124,8 @@ struct CellTable {
         uint64_t w[kWords] = {};
         if (n) std::memcpy(w, in, n * sizeof(KilnItemsClientStorageCell));
         seq.fetch_add(1, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);  // the odd sequence is seen before any new word
-        for (uint32_t i = 0; i < kWords; ++i) words[i].store(w[i], std::memory_order_relaxed);
-        count.store(n, std::memory_order_relaxed);
+        for (uint32_t i = 0; i < kWords; ++i) words[i].store(w[i], std::memory_order_release);  // after the odd sequence
+        count.store(n, std::memory_order_release);
         seq.fetch_add(1, std::memory_order_release);
     }
     // A consistent copy; false when a write kept running over every try (the caller leaves the game's answer).
@@ -133,9 +134,8 @@ struct CellTable {
             const uint32_t a = seq.load(std::memory_order_acquire);
             if (a & 1) continue;
             uint64_t w[kWords];
-            for (uint32_t i = 0; i < kWords; ++i) w[i] = words[i].load(std::memory_order_relaxed);
-            const uint32_t k = count.load(std::memory_order_relaxed);
-            std::atomic_thread_fence(std::memory_order_acquire);  // the copy is done before the sequence is read again
+            for (uint32_t i = 0; i < kWords; ++i) w[i] = words[i].load(std::memory_order_acquire);  // before the re-read
+            const uint32_t k = count.load(std::memory_order_acquire);
             if (seq.load(std::memory_order_relaxed) == a) {
                 std::memcpy(out, w, sizeof w);
                 *n = k > KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS ? KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS : k;
