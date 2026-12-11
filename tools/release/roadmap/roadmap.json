@@ -6426,6 +6426,26 @@
           "gamePending": true
         },
         {
+          "title": "Explosions and terrain damage for mods",
+          "text": "Mods set off explosions at a position and dig, paint or flatten terrain, within Kiln's zones and base permissions.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Protection zones stop unowned and enemy blasts",
+          "text": "Kiln's protection zones refuse explosions with no player behind them and check the blast's whole sphere, so a crater beside a zone no longer reaches into it.",
+          "area": "servers",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Impact damage values written as whole numbers",
+          "text": "DamageSetup's wood, stone, metal and explosion values a mod sets are no longer written as floats (which gave absurd damage); mods built against an older SDK keep the old behaviour until rebuilt.",
+          "area": "api",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
           "title": "Mod windows show their mod's icon",
           "text": "A mod's game-look windows and screens show the mod's own icon in the title row instead of Kiln's mark, with an experimental UiTitleMark option to pick another image or Kiln's mark (#256, requested by crypticjunk).",
           "area": "api",
