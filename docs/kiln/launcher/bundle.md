@@ -156,7 +156,7 @@ server mod (docs/kiln/client.md, "Mods and sides").
 **Which side gets it.** A dedicated server gets the admin part by default. A game client did not get it at all before
 0.2.0-dev.32.37 (`sides: ["server"]`); since then it is offered on a client but not installed by itself
 (`defaultSides: ["server"]`): Kiln.Admin opens a loopback KAP/1 listener and a file bridge, and most players never need
-them. Nothing in Kiln's runtime needs Kiln.Admin: Kiln's own chat commands (`/creative`, `/build`, `/fly` ...) are its
+them. Nothing in Kiln's runtime needs Kiln.Admin: Kiln's own chat commands (`/creative`, `/build`, `/noclip` ...) are its
 services'. What needs it is a mod that depends on `kiln-admin`, Kilnwarden first (its panel and its in-game window,
 "Set up hosted access" included). Kiln.Admin also brings `/team` and the admin pages' zones, protected bases, PvP,
 spawners and raids to a world that runs it.
