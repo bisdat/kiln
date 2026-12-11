@@ -45,6 +45,8 @@ public class ProducerTests
     [InlineData("keen::impact::ScaledTimeImpactConfig", false, "scaledTime")]
     [InlineData("keen::impact::ScaledUint32ImpactConfig", false, "scaledUint32")]
     [InlineData("keen::impact::PushBackForceConfig", true, "enum")]
+    [InlineData("keen::impact::BuffImpactConfig", false, "buff")]  // debuff-perkhits (32.37): items.debuff
+    [InlineData("BuffImpactConfig", false, "buff")]
     [InlineData("keen::impact::Float3ImpactConfig", false, null)]
     [InlineData(null, false, null)]
     public void A_config_kind_is_its_types(string? type, bool named, string? expected) =>
@@ -81,6 +83,10 @@ public class ProducerTests
         foreach (var m in new[] { "sint32", "sint32-refusal", "float", "time", "enum", "uint32", "uint32-refusal", "scaledSint32",
                                   "scaledSint32-refusal", "scaledFloat", "scaledTime", "scaledUint32", "scaledUint32-refusal" })
             Assert.Contains(m, modes);
+        Assert.Contains("buff", modes);  // debuff-perkhits (32.37): one round trip of a buff reference
+        Assert.DoesNotContain("buff-refusal", modes);
+        Assert.Null(Call("ConfigModeProbe", "buff", JsonValue.Create("game:buff_5f425faf")));  // the row's reference probe instead
+        Assert.False((bool)Call("IsWholeKind", "buff")!);
         Assert.DoesNotContain("float-refusal", modes);
         Assert.DoesNotContain("scaledTime-refusal", modes);
         Assert.Equal("scaledSint32", (string?)Call("KindOfMode", "scaledSint32-refusal"));

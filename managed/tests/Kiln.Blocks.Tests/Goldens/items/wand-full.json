@@ -17,12 +17,12 @@
     },
     {
       "key": "wand-full.heavy.projectile",
-      "guid": "d41457d2-5821-5298-8418-b7aa493ee7fa",
+      "guid": "5f9db3b8-5669-58f8-9fd0-e4366461c4cb",
       "size": 2744
     },
     {
       "key": "wand-full.special.impact",
-      "guid": "1d0f53b6-0f9e-508b-95b1-b399900cf806",
+      "guid": "fd2e228c-7a36-5362-974e-d1252c880002",
       "size": 2092
     }
   ],
@@ -60,7 +60,7 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 5,
-        "Impact.program": "d41457d2-5821-5298-8418-b7aa493ee7fa"
+        "Impact.program": "5f9db3b8-5669-58f8-9fd0-e4366461c4cb"
       }
     },
     {
@@ -68,7 +68,7 @@
       "name": "golden-items.wand-full.special.impact",
       "base": "Explosion_Player_Spell_IceBolt_1",
       "fields": {
-        "Impact.program": "1d0f53b6-0f9e-508b-95b1-b399900cf806"
+        "Impact.program": "fd2e228c-7a36-5362-974e-d1252c880002"
       }
     },
     {

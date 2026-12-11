@@ -245,8 +245,11 @@ Weakspot, Backstab, KillingBlow, Healing, ...), `DamageTypes`, `Reaction`, `Orig
 16, `Area` 32, `SkillShot` 64; most hits carry one bit, a spell's blast `Magic | Area`; `None` for a `Combat.Damage`
 hit). The same byte reaches `EntityHurtEvent`, `EntityHealEvent` and `EntityDamagedEvent` (`AttackCategory` /
 `Attacks` there too), read from the hit's own record (`HitEvent.attackCategory`, +0xDF). Kiln's building blocks mark
-their effects' hits `Other`, so a trigger on hits can tell them apart. `attacks.DisplayName()` names them for players
-("Melee", "Magic, Area", never null or empty).
+the hits of their triggered effects `Other` (an `OnHit`, `OnKill` or `OnHitTaken` effect, a status's programs, an ability's
+delivery), so a trigger on hits can tell them apart and never runs on what a trigger did. Since 0.2.0-dev.32.37 the hits of a
+spell's or a Kiln weapon's own delivery are not marked: they carry their kind (`Magic`, `Melee`; the main hit `Magic | Area`)
+as the game's spell hits do, so on-hit effects and leech run on them ([blocks.md](../modding/blocks.md), "Spell hits and
+triggers"). `attacks.DisplayName()` names them for players ("Melee", "Magic, Area", never null or empty).
 - The byte is the game's own: Kiln copies it from the hit record and never classifies a hit itself. What the game gives,
   seen on a dedicated server (lab 2026-12-11, `mods/tests/combat-status-test`, the game's own explosion templates owned by a
   lab bot): Fireball and Ice Bolt blasts are `Magic | Area` (36); the TNT blast (`Explosion_Player_Tool_TNT_T1`) is

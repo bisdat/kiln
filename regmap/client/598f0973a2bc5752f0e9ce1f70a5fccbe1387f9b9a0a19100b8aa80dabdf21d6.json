@@ -48,7 +48,7 @@
     "buffs.configs": "unproven: what a config does is the buff's program's, and one config id means different things in different programs; Kiln proves an edit's read, write and revert on this game build, never what a key means",
     "items.configs": "unproven: what a config does is the program that reads it (the equipment program, a weapon's or an ability's), and one config id means different things in different programs; Kiln proves an edit's read, write, add and revert on this game build, never what a key means"
   },
-  "proof": "kilnctl regproof --mirror (2026-12-11 17:34:10Z): mirrors the server proof of 41bef0566eef (owner ruling: no client is run for a proof); layout 499 rows the same as the server build's, 1 differ; rows ok 532/554 (22 unproven); client offline 50/54 client-local rows (provenance client-offline)",
+  "proof": "kilnctl regproof --mirror (2026-12-11 23:01:10Z): mirrors the server proof of 41bef0566eef (owner ruling: no client is run for a proof); layout 499 rows the same as the server build's, 1 differ; rows ok 533/554 (21 unproven); client offline 50/54 client-local rows (provenance client-offline)",
   "provenBy": "mirror",
   "provenance": {
     "difficultyUi.bodyHeat": "client-offline",
@@ -112,7 +112,6 @@
     "difficultyUi.worldRefreshTime": "no game code is known to read this list on this build, so an edit of it would change nothing",
     "fog.height.density": "the game replaces the height fog's density and extinction with values of its own every frame on this build, so an edit of them would change nothing",
     "fog.height.extinction": "the game replaces the height fog's density and extinction with values of its own every frame on this build, so an edit of them would change nothing",
-    "items.debuff": "no lab round trip of it on this build yet",
     "items.fuel.burnTime": "no game code reads an item's burn time on this build, only whether the item is a fuel, so an edit of it would change nothing",
     "movement.slide.downhillAcceleration": "no game code reads the slide values on this build, so an edit of them would change nothing",
     "movement.slide.downhillFactor": "no game code reads the slide values on this build, so an edit of them would change nothing",
@@ -508,7 +507,7 @@
     "items.damage.shroud": "ok",
     "items.damage.stone": "ok",
     "items.damage.wood": "ok",
-    "items.debuff": "unproven",
+    "items.debuff": "ok",
     "items.debuffDuration": "ok",
     "items.drawTime": "ok",
     "items.equipSlot": "ok",

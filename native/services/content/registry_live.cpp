@@ -29,6 +29,7 @@
 #include "../items/basestock_logic.h"   // cstock-live step 2: storage.craftingStock after the start (kiln.internal.basestock)
 #include "../combat/actionspeed_internal.h"  // attr-gear: items.attackSpeed's back-end (kiln.internal.actionspeed)
 #include "../combat/modbonus_internal.h"     // lane modattr-equip: a mod attribute's bonus on an item (kiln.internal.modbonus)
+#include "registry/buff_ref.h"
 #include "registry/drift.h"
 #include "registry/live_conv.h"
 #include "registry/live_table.h"
@@ -870,12 +871,16 @@ bool ref_guid(const std::string& reg, const Value& v, uint8_t out[16]) {
         for (const char* r : registry::kTemplateRegistries)
             if ((it = g.in->ids.find(std::string(r) + "|" + v.t)) != g.in->ids.end() && !it->second.empty()) break;
     if (it != g.in->ids.end() && !it->second.empty()) return guid_parse(it->second, out);
-    // a buff named by its 32-bit id only: its GUID is kiln.gamedata's entry's (the BuffType record holds it)
+    // a buff named by its 32-bit id only (every game buff: a BuffType record holds its id, no GUID): kiln.gamedata's entry's GUID where
+    // it has one (a clone), else 16 bytes whose FNV-1a is the id. The game keeps no GUID of a buff and only hashes a reference to one
+    // (applyBuff and getBuffType look the buff up by the FNV-1a of the reference's 16 bytes), so those bytes name the buff exactly
+    // (debuff-perkhits, 32.37: items.debuff of Burning or Poisoned was refused as "no entry of buffs in this world")
     if (reg == "buffs")
         if (const auto n = g.in->nums.find(reg + "|" + v.t); n != g.in->nums.end() && n->second) {
             Entry e;
-            if (gd_section_entry(gd_section_of(reg), std::string(), n->second, &e) && std::any_of(e.guid, e.guid + 16, [](uint8_t x) { return x != 0; }))
-                return std::memcpy(out, e.guid, 16), true;
+            if (!gd_section_entry(gd_section_of(reg), std::string(), n->second, &e)) return false;  // not a buff of this world
+            if (std::any_of(e.guid, e.guid + 16, [](uint8_t x) { return x != 0; })) return std::memcpy(out, e.guid, 16), true;
+            return registry::buffref::bytes_with_fnv(n->second, out);
         }
     return false;
 }

@@ -23,7 +23,7 @@ Since 0.2.0-dev.32.37. The blocks themselves (effects, statuses, deliveries) are
 | the spell item: name, level, rarity, perks, mana cost, charge time, damage kinds, stack of charges | [items](registries/items.md) | at each cast |
 | its cast: the timed sequence the staff plays (charge, release, cost, sounds) | [abilities](registries/abilities.md), linked by `items.ability` | at each cast |
 | what it launches: a projectile or an area template | [impacts](registries/impacts.md), linked by `items.placedTemplate` | at each release |
-| what the hit applies: the explosion's damage and status | the template's program (`items.debuff` / `items.debuffDuration` on the item: [known limits](#known-limits)) | at each hit |
+| what the hit applies: the explosion's damage and status | the template's program; the item's `items.debuff` / `items.debuffDuration` replace its status and time for the game's explosion and Fire Bolt's projectile ([items](registries/items.md)) | at each hit |
 
 A cast starts on both sides: the server runs the staff's state machine for every player, and the casting player's own game runs
 the same machine on its own copy of the data to predict the cast (charge time, cast, cost). What each side reads at the start is
@@ -319,14 +319,18 @@ cast from its own copy, so a vanilla client of a server that edits a game spell'
 - Seen in a lab (server 27235125, a lab bot, no game client): a builder spell's cast launching its projectile and hitting; its
   eternal twin doing the same at its own level, with its item of its own, an affix added and a rarity step; a cloned item's
   `placedTemplate` and `ability` launching the cloned projectile from the cloned cast; a spell's `Bonus` reaching the player
-  with a staff in hand. The lab plays the spell's cast sequence with the spell as the used item; a staff's charge needs a
+  with a staff in hand; `items.debuff` and `debuffDuration` (since 0.2.0-dev.32.37): a cloned Fireball whose blast put Burning
+  on a Vukah for the item's 7 s, and a cloned Ice Bolt on the Fireball's projectile that put Poisoned for its 4 s. The lab plays the spell's cast sequence with the spell as the used item; a staff's charge needs a
   player's held input, so the staff's own state machine was not run.
 - Not yet seen: an eternal twin not being used up (the lab's use takes no charge of the plain spell either: a staff's cast
   consumes its ammunition, which the lab's use has none of; the twin starts from a game eternal, whose own sequence the game
   shares with the plain spell, so "never used up" is the eternal item's own, as in the game), tooltips and prediction in a
   joined client.
-- `items.debuff` is unproven (its edits are refused), and a lab hit through a cloned spell's projectile explosion applied no
-  status; a Kiln block's program applies the statuses its effects name.
+- `items.debuff` (since 0.2.0-dev.32.37) applies through the game's explosion (Fireball, Ice Bolt, Acid Cone, Shroud Meteor) and
+  Fire Bolt's projectile, not through the game's zones (Blizzard, Fire Pillar, Root) or Ice Bolt I's projectile, which read their
+  status from another config ([items](registries/items.md)); a Kiln block's program applies the statuses its effects name.
+- Every hit of a spell's Kiln delivery is its caster's hit (since 0.2.0-dev.32.37): a perk's, a weapon's or a talent's `OnHit`,
+  `OnKill` and `Leech` run on its zone's ticks and second hits too, not only its main hit ([blocks.md](blocks.md#spell-hits-and-triggers)).
 - A game spell's own cast is not retimed (`ReleaseAt` needs a Kiln cast animation).
 - A spell like a game channel spell with a Kiln projectile (the held stream above) is not yet seen in a client: the copy's
   spawns are the channel's own spawn events, re-pointed when content is ready (`events[SpawnImpact#*]`). Most channels tick with

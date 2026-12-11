@@ -217,6 +217,7 @@ public sealed partial class BlocksAbilitiesTestMod : Mod
             await Triggers();
             await Eating();
             await Deliveries3237();
+            await PerkKilnHits();
         }
         catch (Exception e)
         {

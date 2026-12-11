@@ -325,7 +325,7 @@ internal static partial class Compiler
         if (channelLike) CheckChannelLike(ctx, s);
         // The game takes one charge; the rest a cast takes on its way out.
         var onCast = cast.Charges is > 1 ? [.. s.OnCast ?? [], new EffectBlock { On = EffectOn.Caster, TakesCharges = (spellItem, cast.Charges.Value - 1) }] : s.OnCast;
-        var delivery = keeps ? null : LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast, channel: channel != null, volley: (BlockIds.Derive(mod, "item", key), null));
+        var delivery = keeps ? null : LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast, channel: channel != null, volley: (BlockIds.Derive(mod, "item", key), null), ownHits: true);
         if (delivery == null && onCast is { Count: > 0 }) throw new BlockError(ctx.Block, "onCast", "onCast runs in Kiln's delivery: a spell that keeps its game spell's delivery has none");
         var em = delivery?.Emitter;
         var ring = RingOf(ctx, cast, keeps ? null : s.Delivery, s.OnCast, s.Like != null);
@@ -534,7 +534,7 @@ internal static partial class Compiler
             try
             {
                 eDelivery = LowerDelivery(ctx, low, eKey, eName, block, "eternal.delivery", onCast.Count > 0 ? onCast : null, "eternal.onCast",
-                    hits: mul is { } f ? new HitScale((float)f, false, SparesMain: true) : null, volley: (guid, null), mainAt: mainAt);
+                    hits: mul is { } f ? new HitScale((float)f, false, SparesMain: true) : null, volley: (guid, null), mainAt: mainAt, ownHits: true);
             }
             catch (BlockError err) { throw EternalError(err, s, e); }
             // a channel's copy launches one projectile: the twin's own needs a copy of its own

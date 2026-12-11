@@ -81,9 +81,9 @@ enum: Enemy, Ally, AllyOrSelf, Self, Any
 - `Icon { get; init; } -> string?` — The icon, when it is not the starter's: a `GamePerks` constant, whose icon it takes, or a PNG in the mod's folder...
 - `Modifies { get; init; } -> IDictionary<Stat, double>` — Stats changed on whoever wears or wields it: `Modifies = { [Stat.MaxHealth] = 40 }`.
 - `Name { get; init; } -> string` — The perk's name, as players read it in its tooltip.
-- `OnHit { get; init; } -> HitsRef?` — What every hit they land does to what was hit.
+- `OnHit { get; init; } -> HitsRef?` — What every hit they land does to what was hit: the game's hits and, since 0.2.0-dev.32.37, every hit of a Kiln...
 - `OnHitTaken { get; init; } -> HitsRef?` — What every hit they take does to whoever dealt it.
-- `OnKill { get; init; } -> HitsRef?` — What a hit that kills does to what it killed.
+- `OnKill { get; init; } -> HitsRef?` — What a hit that kills does to what it killed (the same hits as `PerkBlock.OnHit`).
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the perk it makes.
 - `Value { get; init; } -> string?` — The number the tooltip shows in front of the name: `"5%"`, `"12"`, `"2.5"`, `"8s"`.
 - `Was { get; init; } -> string?` — The name this block had before a rename.

@@ -2243,9 +2243,10 @@ fn run_bindings(out: &mut Out, m: &LMod) {
 
 /// An effect's `leech` (0.2.0-dev.32.37) reads the hit that triggered it, which only a wielder's onHit or onKill has (a weapon's,
 /// armour's, perk's or talent's). A spell block's programs read no hit: a leech in a spell, inline or in a named effect the spell
-/// uses, is KL341 (Kiln.Blocks refuses it when it compiles the spell), with the C# recipe for a spell's own hits.
+/// uses, is KL341 (Kiln.Blocks refuses it when it compiles the spell). The message points to a perk's leech, which runs on every hit
+/// of a spell's delivery (debuff-perkhits, 32.37: a spell's own hits are no longer marked Other), and to the C# recipe.
 fn leech_places(out: &mut Out, m: &LMod) {
-    const RECIPE: &str = "for a spell's own hits, give the spell a perk with the leech, or use the C# recipe (EntityDamagedEvent, Abilities.CauseOf, Combat.Heal: docs/kiln/modding/blocks.md, \"Leech from code\")";
+    const RECIPE: &str = "for a spell's own hits, give the caster a perk with the leech (a perk's leech runs on every hit of a spell's delivery since 0.2.0-dev.32.37), or use the C# recipe (EntityDamagedEvent, Abilities.CauseOf, Combat.Heal: docs/kiln/modding/blocks.md, \"Leech from code\")";
     let files: Vec<&LFile> = m.files.iter().filter(|f| f.kind == "blocks").collect();
     // named effects (the "effects" map of every blocks file) that leech, anywhere inside them
     fn leeches(node: &Node) -> bool {

@@ -118,7 +118,8 @@ table comes from the game's data (tools/bufftags: attributes a buff lowers, the 
 damage type); a buff it misses gets its game name's tags. Cleanse by kind: `await Abilities.RemoveBuffsTagged(target,
 BuffTag.Poison)` (debuff slots by default). The next N hits of a buff's holder: `Abilities.OnHitDealtWhile(buff, h => ...,
 new HitDealtOptions { Hits = 3, Attacks = AttackCategories.Melee, Consume = true })` -> `BuffHitDealt` (Holder, Target, Hit,
-Count, Last); game hits only (not `Combat.Damage`, not blocks' effects; `CountKilnHits = true` for those too), per
+Count, Last); game hits and Kiln spells' delivery hits only (not `Combat.Damage`, not blocks' triggered effects, statuses or
+abilities; `CountKilnHits = true` for those too), per
 application, one per creature hit (a weak spot's two damage events are one hit: `EntityDamagedEvent.RootTarget`). Heals
 received while a buff is on: `Abilities.AddHealingReceivedWhile(buff, 0.25)`; per entity `Combat.AddHealingReceived(entity,
 share)`, `Combat.HealingReceivedOf(entity)` (not regeneration); Kiln's mod attribute `Attributes.HealingReceived`

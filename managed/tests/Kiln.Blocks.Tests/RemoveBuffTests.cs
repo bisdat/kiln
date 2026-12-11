@@ -65,6 +65,13 @@ public sealed class RemoveBuffTests
     [InlineData(0xc6a35bfeu)]
     public void AnIdBecomesSixteenBytesWithThatHash(uint id) => Assert.Equal(id, Abilities.IdOf(Abilities.GuidWithId(id)));
 
+    /// <summary>The registry's live back-end makes the same 16 bytes for a buff it knows by its id alone (kiln.content
+    /// registry/buff_ref.h, items.debuff; registry_live_spells_test pins them too): one reference per buff from managed code, a
+    /// server and its clients.</summary>
+    [Fact]
+    public void TheRegistryAndManagedCodeMakeOneReferencePerBuff() =>
+        Assert.Equal("4b525960676e757c838a91981b8f20f4", Convert.ToHexStringLower(Abilities.GuidWithId(0x5f425fafu).ToByteArray()));
+
     [Fact]
     public void BadArgumentsThrowArgumentException()
     {

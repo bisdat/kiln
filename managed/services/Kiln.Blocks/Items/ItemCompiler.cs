@@ -495,7 +495,7 @@ internal static partial class Compiler
         var projectiles = Math.Max(1, moves.Shots) * each;
         var lowered = LowerDelivery(ctx, low, $"{key}.{slot}", $"{name}.{slot}", a.Delivery, $"{slot}.delivery", primary: main,
             hits: new HitScale(projectiles > 1 ? 1f / projectiles : 1f, overcharge),
-            volley: (null, BlockIds.Derive(mod, "sequence", $"{key}.{slot}")));
+            volley: (null, BlockIds.Derive(mod, "sequence", $"{key}.{slot}")), ownHits: true);
         var seqName = $"{mod}.{name}.{slot}";
         // The attack's VFX takes the place of the motion's first VFX event, at its time.
         var seqFields = a.Cast.Vfx is { } vfx ? VfxData.Notifier(ctx, VfxData.Lower(ctx, vfx, $"{slot}.cast.vfx", Slot.HandR), seqName) : new JsonObject();
@@ -837,7 +837,7 @@ internal static partial class Compiler
                 }
                 if (am.Delivery != null)
                 {
-                    var flight = LowerDelivery(ctx, low, key, name, am.Delivery, "ammo.delivery", volley: (d.Guid, null));
+                    var flight = LowerDelivery(ctx, low, key, name, am.Delivery, "ammo.delivery", volley: (d.Guid, null), ownHits: true);
                     d.Refs["equipment.placedEntity"] = flight.PlacedEntity.ToString();
                     d.Fields["equipment.placedEntityLocalSpawnVelocity.z"] = (double)flight.Speed;
                 }
