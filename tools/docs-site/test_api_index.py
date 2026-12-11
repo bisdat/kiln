@@ -241,6 +241,31 @@ class Base(unittest.TestCase):
         return out
 
 
+class Mirror(unittest.TestCase):
+    """GameAttributes.Ids / .Guids: a nested class of constants named after its parent's members is one line."""
+
+    @staticmethod
+    def model(n, extra=None):
+        names = ["A%02d" % i for i in range(n)]
+        parent = ai.TypeInfo("Kiln.Catalog", "Kiln.Catalog")
+        parent.members = [ai.parse_api_line("static readonly Kiln.Catalog.%s -> Kiln.EntityId" % x) for x in names]
+        ids = ai.TypeInfo("Kiln.Catalog.Ids", "Kiln.Catalog.Ids")
+        ids.members = [ai.parse_api_line("const Kiln.Catalog.Ids.%s = %d -> uint" % (x, i)) for i, x in enumerate(names + (extra or []))]
+        ids.lines = ["- one line per constant"]
+        for m in ids.members:
+            m.since = ai.UPCOMING
+        ids.since = ai.UPCOMING
+        ai._mirror(ids, {"Kiln.Catalog": parent, "Kiln.Catalog.Ids": ids})
+        return ids
+
+    def test_a_class_of_constants_named_after_its_parents_members_is_one_line(self):
+        self.assertEqual(self.model(25).lines, ["- 25 `const uint` members, one for each `Catalog` member of the same name (`Catalog.Ids.A00`)"])
+
+    def test_a_short_one_or_one_with_other_names_keeps_its_lines(self):
+        self.assertEqual(self.model(5).lines, ["- one line per constant"])
+        self.assertEqual(self.model(25, extra=["Other"]).lines, ["- one line per constant"])
+
+
 class Files(Base):
     def test_one_file_per_assembly_named_by_its_entry(self):
         self.assertEqual(sorted(self.files), ["Api.md", "INDEX.md", "Items.md", "native.md"])      # Lab: lab members only, no file

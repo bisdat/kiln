@@ -796,7 +796,28 @@ def build_model(asm, folder, tree, docs, ledger, upcoming, experimental):
             t.since = t.entry.since
             t.summary = docs.text(docs.find(t.entry))
         _members(t, docs)
+    for t in types.values():
+        _mirror(t, types)
     return types
+
+
+MIRROR_MIN = 20                # constants: a nested class of at least this many, all named after its parent's members
+
+
+def _mirror(t, types):
+    """A nested class of constants that repeats its declaring type's member names (GameAttributes.Ids.X, GameAttributes.Guids.X
+    beside GameAttributes.X) is one line, not one per constant: the parent's lines already name and explain each one."""
+    parent = types.get(t.key.rsplit(".", 1)[0]) if "." in t.key else None
+    ms = t.members
+    if parent is None or len(ms) < MIRROR_MIN or not all(m.kind == "field" and "const" in m.mods for m in ms):
+        return
+    names = {m.name for m in parent.members}
+    rets = {short(m.ret) for m in ms}
+    if len(rets) != 1 or not all(m.name in names for m in ms):
+        return
+    mk = mark(min((m.since for m in ms), key=since_key), t.since)
+    t.lines = ["- %d `const %s` members, one for each `%s` member of the same name (`%s.%s`)%s" % (
+        len(ms), rets.pop(), parent.name, t.name, ms[0].name, " `%s`" % mk if mk else "")]
 
 
 def _param_names(plist):
