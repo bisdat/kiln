@@ -40,3 +40,15 @@ test("keepRowWhole scrolls a row cut by the list's edge back into it, and leaves
   keepRowWhole(above, el(80, 124)); // cut at the top
   expect(above.scrollTop).toBe(28);
 });
+
+test("keepRowWhole also scrolls the column around the list for a row its edge cuts", () => {
+  const el = (top: number, bottom: number, scrollTop = 0) => Object.assign({ getBoundingClientRect: () => ({ top, bottom }) }, { scrollTop }) as unknown as HTMLElement;
+  const list = el(100, 400, 10);
+  const column = el(0, 350, 30);
+  keepRowWhole(list, el(330, 374), column); // whole in the list, 24 px past the column's bottom (2 px margin)
+  expect(list.scrollTop).toBe(10);
+  expect(column.scrollTop).toBe(56);
+  const away = el(0, 350, 30);
+  keepRowWhole(el(100, 400, 10), el(500, 544), away);
+  expect(away.scrollTop).toBe(30);
+});

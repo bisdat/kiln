@@ -47,7 +47,7 @@ import { formatLocale, useT } from "../../i18n";
 import { MoreDot, moreLabel, useBarGenie } from "./barMore";
 import { MOD_DETAILS_ID, ModDetails, type ModDetailsActions } from "./ModDetails";
 import { neighbourKey, nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
-import { keepRowWhole, revealDetail } from "./detailsView";
+import { keepRowWhole, revealDetail, scrollParentOf } from "./detailsView";
 
 /** More rows than this: the filter shows. */
 const FILTER_FROM = 6;
@@ -363,14 +363,17 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     const row = list?.querySelector<HTMLElement>("li.inspected");
     if (!list || !row) return;
     revealDetail(list, row, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
-    // while it shows: the list can get shorter under the row (the undo strip after a switch, the window), and a row in
-    // sight is kept whole in it (a row the player has scrolled away stays away; only the list itself scrolls)
+    // while it shows: the list can get shorter under the row, or pushed down in a short window's scrolling column (the
+    // undo strip after a switch, the window), and a row in sight is kept whole (one the player scrolled away stays away)
     if (typeof ResizeObserver === "undefined") return;
+    const column = scrollParentOf(list);
     const ro = new ResizeObserver(() => {
       const r = list.querySelector<HTMLElement>("li.inspected");
-      if (r) keepRowWhole(list, r);
+      if (r) keepRowWhole(list, r, column);
     });
     ro.observe(list);
+    const box = list.closest<HTMLElement>(".k-mods");
+    if (box) ro.observe(box);
     return () => ro.disconnect();
   }, [inspectedKey]);
   const keys = (e: KeyboardEvent) => {

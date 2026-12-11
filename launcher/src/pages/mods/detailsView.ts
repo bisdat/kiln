@@ -43,11 +43,14 @@ export function revealDetail(list: HTMLElement, row: HTMLElement, panel: HTMLEle
   column.scrollTop += shiftToShow(both.bottom - both.top <= view.bottom - view.top ? both : r, view);
 }
 
-/** The list changed size while the panel shows `row`: a row partly cut off by the list's edge is scrolled back whole into
- *  the list's view; a row wholly out of it (scrolled away by the player) is left where it is. */
-export function keepRowWhole(list: HTMLElement, row: HTMLElement): void {
-  const r = row.getBoundingClientRect();
-  const v = list.getBoundingClientRect();
-  if (r.bottom <= v.top || r.top >= v.bottom) return;
-  list.scrollTop += shiftToShow(r, v, 2);
+/** The list (or the strip above it) changed size while the panel shows `row`: a row partly cut off by the list's edge, or
+ *  by the edge of the column that scrolls around it (`column`, a short window), is scrolled back whole into sight, the
+ *  list first; a row wholly out of sight (scrolled away by the player) is left where it is. */
+export function keepRowWhole(list: HTMLElement, row: HTMLElement, column: HTMLElement | null = null): void {
+  const cut = (view: Span) => {
+    const r = row.getBoundingClientRect();
+    return r.bottom > view.top && r.top < view.bottom ? shiftToShow(r, view, 2) : 0;
+  };
+  list.scrollTop += cut(list.getBoundingClientRect());
+  if (column) column.scrollTop += cut(column.getBoundingClientRect());
 }
