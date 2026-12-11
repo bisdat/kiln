@@ -1,6 +1,6 @@
-// Long tasks: a store fed by `kiln://task`, <TaskProgress/> (the cone pack: pyrometric cones bend one per step, in
-// place of a progress bar), the header's <TaskTray/> (a label and three small cones), and `runTask(start)` which awaits
-// a TaskId command's result:
+// Long tasks: a store fed by `kiln://task`, <TaskProgress/> (the step track: one slim channel per step, in place of a
+// progress bar), the header's <TaskTray/> (a label and a small track), and `runTask(start)` which awaits a TaskId
+// command's result:
 //   const receipt = await runTask(() => runtimeInstall(gameId, version), { done: "Installed" });
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -104,21 +104,53 @@ export async function runTask<R = unknown>(start: () => Promise<TaskId>, opts: R
   }
 }
 
-/** One cone: upright, bending (this step) or slumped (done). */
-export function Cone({ state }: { state: "" | "bend" | "done" }) {
-  return <span className={"k-cone" + (state ? ` ${state}` : "")} aria-hidden><i className="lo" /><i className="up" /></span>;
+/** How one step stands: waiting, running (this one), done, failed or canceled. */
+export type PipState = "pending" | "active" | "done" | "failed" | "canceled";
+
+/** One step of a track: a slim channel, empty while it waits, molten ember while it runs, gold when done, iron red when
+ *  it failed or was canceled (ui.css, "steps"). Decoration: the text beside it says the same. */
+export function StepPip({ state = "pending" }: { state?: PipState }) {
+  return <span className={"k-step" + (state === "pending" ? "" : ` ${state}`)} aria-hidden><i /></span>;
 }
 
-/** The cone pack: `count` cones, those before `step` slumped, the one at `step` bending. */
-export function Cones({ step, count = 3, small }: { step: number; count?: number; small?: boolean }) {
+export interface StepTrackProps {
+  /** The running step (0-based): the steps before it are done; -1 = none has started; `count` or more = all done. */
+  step: number;
+  count?: number;
+  small?: boolean;
+  /** It ended badly: the step at `step` shows it in red instead of running. */
+  end?: "failed" | "canceled";
+  /** What the steps are for (the task's or the step's name). Given, the track is a progress bar for assistive technology
+   *  and its tooltip says "Step 2 of 3: <label>"; without one it is decoration (the text beside it says it). */
+  label?: string;
+  /** The steps only show that work goes on (they step along on a timer): no "Step n of m" is claimed, the label is named. */
+  indeterminate?: boolean;
+}
+
+/** The step track: `count` steps, those before `step` done, the one at `step` running (or `end`). */
+export function StepTrack({ step, count = 3, small, end, label, indeterminate }: StepTrackProps) {
+  const t = useT();
+  const done = Math.min(Math.max(step, 0), count);
+  let a11y: Record<string, unknown> = { "aria-hidden": true };
+  if (label !== undefined) {
+    const n = Math.min(done + 1, count);
+    const text = indeterminate ? label
+      : step >= count ? t("ui.taskProgress.stepsDone", { label })
+      : step < 0 ? t("ui.taskProgress.stepWaiting", { label })
+      : end === "failed" ? t("ui.taskProgress.stepFailed", { n, count, label })
+      : end === "canceled" ? t("ui.taskProgress.stepCanceled", { n, count, label })
+      : t("ui.taskProgress.stepOf", { n, count, label });
+    a11y = { role: "progressbar", "aria-label": label, "aria-valuemin": 0, "aria-valuemax": count, title: text,
+      ...(indeterminate ? {} : { "aria-valuenow": done, "aria-valuetext": text }) };
+  }
   return (
-    <span className={small ? "k-cones-s" : "k-cones"} aria-hidden>
-      {Array.from({ length: count }, (_, i) => <Cone key={i} state={i < step ? "done" : i === step ? "bend" : ""} />)}
+    <span className={small ? "k-steps k-steps-s" : "k-steps"} {...a11y}>
+      {Array.from({ length: count }, (_, i) => <StepPip key={i} state={i < step ? "done" : i === step ? (end ?? "active") : "pending"} />)}
     </span>
   );
 }
 
-/** Which cone bends for a task: by its progress, or stepping along while it has none. */
+/** Which step runs for a task: by its progress, or stepping along while it has none. */
 export function useTaskStep(task: Task | undefined): number {
   const [tick, setTick] = useState(0);
   const indet = !!task && !finished(task) && (task.progress === null || task.progress === undefined);
@@ -134,7 +166,7 @@ export function useTaskStep(task: Task | undefined): number {
   return Math.min(2, Math.floor((task.progress ?? 0) * 3));
 }
 
-/** A determinate bar, kept for callers outside the cone pack. */
+/** A determinate bar, kept for callers outside the step track. */
 export function ProgressBar({ value }: { value: number | null | undefined }) {
   const v = value ?? 0;
   return (
@@ -144,7 +176,7 @@ export function ProgressBar({ value }: { value: number | null | undefined }) {
   );
 }
 
-/** One task: title, cones, message, cancel. Pass a task or its id. */
+/** One task: title, step track, message, cancel. Pass a task or its id. */
 export function TaskProgress({ task, taskId, cancel = true }: { task?: Task; taskId?: TaskId; cancel?: boolean }) {
   const t = useT();
   const fromStore = useTasks((s) => (taskId ? s.tasks[taskId] : undefined));
@@ -152,11 +184,14 @@ export function TaskProgress({ task, taskId, cancel = true }: { task?: Task; tas
   const step = useTaskStep(tk);
   if (!tk) return null;
   const running = !finished(tk);
+  // a task that ended badly shows the step it stopped at: by its progress, else the first
+  const ended = tk.state === "failed" || tk.state === "canceled" ? tk.state : undefined;
+  const at = ended ? Math.min(2, Math.floor((tk.progress ?? 0) * 3)) : step;
   const word = tk.state === "done" ? t("ui.taskProgress.done") : tk.state === "failed" ? t("ui.taskProgress.failed") : tk.state === "canceled" ? t("ui.taskProgress.canceled") : null;
   return (
     <div className="k-task" role="status" aria-label={word ? t("ui.taskProgress.titleState", { title: tk.title, state: word }) : tk.title}>
       <div className="k-task-head">
-        <Cones step={step} small />
+        <StepTrack step={at} end={ended} small label={tk.title} indeterminate />
         <span className="k-ellipsis" style={{ flex: 1 }}>{tk.title}</span>
         {word && <span className={`k-word-sm k-tone-${tk.state === "done" ? "ok" : tk.state === "failed" ? "err" : "idle"}`}>{word}</span>}
         {running && tk.progress !== null && tk.progress !== undefined && <span className="k-task-pct">{Math.round(tk.progress * 100)}%</span>}
@@ -167,7 +202,7 @@ export function TaskProgress({ task, taskId, cancel = true }: { task?: Task; tas
   );
 }
 
-/** The header's tasks: the running task's name and three small cones; opens the list. Nothing shows while idle. */
+/** The header's tasks: the running task's name and a small step track; opens the list. Nothing shows while idle. */
 export function TaskTray() {
   const t = useT();
   const { tasks, order, clearFinished } = useTasks();
@@ -191,7 +226,7 @@ export function TaskTray() {
       <button type="button" className={"k-tray-btn" + (lead ? "" : " idle")} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog"
         aria-label={lead ? t("ui.taskProgress.tasksLabel", { label }) : t("ui.taskProgress.tasks")} title={label}>
         <span className="k-sc">{label}</span>
-        {lead && <Cones step={step} small />}
+        {lead && <StepTrack step={step} small />}
       </button>
       {open && (
         <div className="k-tray-pop" role="dialog" aria-label={t("ui.taskProgress.tasks")}>

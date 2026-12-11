@@ -534,7 +534,7 @@ window, Play. The mod is in the list on Play, switched on.
   either the game, or "Kiln did not find Enshrouded…" with Add a folder and Look again.
 - **Install Kiln on Play**: the game is there but Kiln is not: the mouth is lit and says Install; it (and the Install
   Kiln link) opens one confirm (`InstallKilnModal`: the version, Install), which runs the Runtime page's install task
-  (`shell/runtimeChange.ts`: the newest client bundle, default parts) with its cones in place of the links. When it is
+  (`shell/runtimeChange.ts`: the newest client bundle, default parts) with its step track in place of the links. When it is
   done, `profile_ensure_default` makes "My mods" and activates it when there is no profile at all, and Play is ready
   ("No mods yet.", the list says how to add one). ShroudForge's switch stays on Runtime (typed).
 - **Drop a mod anywhere** (`shell/drop.tsx`): files dragged over the window (Tauri's drag-drop events; HTML5 drag

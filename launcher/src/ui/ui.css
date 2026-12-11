@@ -377,27 +377,48 @@
 .k-toast-close:hover { color: var(--k-text-0); background: var(--k-warm-2); }
 @keyframes k-toast { from { transform: translateY(16px); opacity: 0; } }
 
-/* ---------------------------------------------------------------- cones (pyrometric cones: progress) */
-.k-cone { position: relative; display: block; flex: none; width: 16px; height: 46px; transform-origin: 50% 100%; transition: transform .85s var(--k-spring); }
-.k-cone i { position: absolute; left: 0; display: block; width: 16px; background: #6e5544; transition: background .5s, transform .85s var(--k-spring); }
-.k-cone .lo { bottom: 0; height: 24px; clip-path: polygon(0 100%, 100% 100%, 82% 0, 18% 0); }
-.k-cone .up { bottom: 24px; height: 22px; clip-path: polygon(18% 100%, 82% 100%, 50% 0); transform-origin: 50% 100%; }
-.k-cone.bend { transform: rotate(14deg); }
-.k-cone.bend .up { transform: rotate(58deg); background: var(--k-ember-400); }
-.k-cone.bend .lo { background: #d9682a; }
-.k-cone.done { transform: rotate(30deg); }
-.k-cone.done .up { transform: rotate(112deg); background: var(--k-gold-400); }
-.k-cone.done .lo { background: #ffa74d; }
-.k-cones { display: flex; align-items: flex-end; gap: 18px; height: 52px; padding-left: 2px; }
-.k-cones-s { display: flex; align-items: flex-end; justify-content: flex-end; gap: 7px; height: 24px; width: 34px; transform: scale(.5); transform-origin: 100% 100%; }
-.k-cones-s .k-cone { margin: 0; }
+/* ---------------------------------------------------------------- steps (the step track: progress in steps)
+   One slim channel per step, cut from the start bar's well (base.css .k-start-bar): empty while the step waits, molten
+   ember with a soft sheen while it runs, gold once it is done, iron red when it failed (solid) or was canceled (hollow).
+   <StepTrack> is the row, <StepPip> one step; where a pip stands alone (the stage track, the wizard's list, Play's boot
+   stages) its surroundings size it. Reduced motion: the rule at the end of this file stops the sheen and the fill. */
+.k-steps { display: inline-flex; align-items: center; flex: none; gap: 4px; }
+.k-steps-s { gap: 3px; }
+.k-step { position: relative; display: block; flex: none; width: 28px; height: 8px; border-radius: 4px; overflow: hidden;
+  background: linear-gradient(rgba(10, 6, 4, .9), rgba(24, 14, 9, .85)); transition: box-shadow .5s var(--k-out);
+  box-shadow: inset 0 2px 3px rgba(0, 0, 0, .55), 0 0 9px rgba(255, 143, 69, 0); }
+.k-steps-s .k-step { width: 10px; height: 5px; border-radius: 3px; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 7px rgba(255, 143, 69, 0); }
+/* the rim lies over the fill, so a hollow (canceled) step keeps its edge; a waiting step's is the strongest, so it shows */
+.k-step::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--k-line-hot); pointer-events: none; }
+.k-step.active::after, .k-step.done::after, .k-step.failed::after { box-shadow: inset 0 0 0 1px var(--k-line-strong); }
+.k-step > i { position: absolute; inset: 0; border-radius: inherit; transform: scaleX(0); transform-origin: 0 50%;
+  background: linear-gradient(rgba(255, 255, 255, .26), rgba(255, 255, 255, 0) 62%), var(--k-ember-400);
+  transition: transform .6s var(--k-out), background-color .45s; }
+.k-step.active > i, .k-step.done > i, .k-step.failed > i, .k-step.canceled > i { transform: scaleX(1); }
+.k-step.active { box-shadow: inset 0 2px 3px rgba(0, 0, 0, .55), 0 0 9px rgba(255, 143, 69, .55); }
+.k-steps-s .k-step.active { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 7px rgba(255, 143, 69, .6); }
+.k-step.active > i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 62%; translate: -125% 0;
+  background: linear-gradient(90deg, rgba(255, 243, 228, 0), rgba(255, 243, 228, .6), rgba(255, 243, 228, 0)); animation: k-step-sheen 1.9s ease-in-out infinite; }
+@keyframes k-step-sheen { 0% { translate: -125% 0; } 62%, 100% { translate: 205% 0; } }
+.k-step.done > i { background-color: var(--k-gold-500); }
+.k-step.failed > i { background-color: var(--k-err); }
+.k-step.failed { box-shadow: inset 0 2px 3px rgba(0, 0, 0, .55), 0 0 8px rgba(255, 125, 102, .4); }
+.k-steps-s .k-step.failed { box-shadow: inset 0 1px 2px rgba(0, 0, 0, .55), 0 0 6px rgba(255, 125, 102, .45); }
+.k-step.canceled > i { background-color: var(--k-err); opacity: .34; }
+.k-step.canceled::after { box-shadow: inset 0 0 0 1px var(--k-err); }
+@media (forced-colors: active) {
+  .k-step { background: Canvas; box-shadow: none; }
+  .k-step::after { box-shadow: inset 0 0 0 1px CanvasText; }
+  .k-step > i { background: Highlight; }
+  .k-step.failed > i, .k-step.canceled > i { background: Mark; }
+  .k-step > i::after { display: none; }
+}
 .k-task { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: var(--k-radius-s); background: var(--k-bg-3); min-width: 0; }
 .k-task-head { display: flex; gap: 10px; align-items: center; font-size: 16.5px; color: var(--k-text-0); min-width: 0; }
-.k-task-head .k-cones-s { transform: scale(.42); width: 30px; }
 .k-task-msg { font-size: 15px; color: var(--k-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-task-pct { font-family: var(--k-font-mono); font-stretch: 90%; font-size: 14px; color: var(--k-text-2); }
 .k-tray { position: relative; display: flex; align-items: center; }
-.k-tray-btn { display: flex; align-items: flex-end; gap: 8px; border: 0; background: none; padding: 4px 2px; cursor: pointer; color: var(--k-ember-300); }
+.k-tray-btn { display: flex; align-items: center; gap: 8px; border: 0; background: none; padding: 4px 2px; cursor: pointer; color: var(--k-ember-300); }
 .k-tray-btn .k-sc { font-size: 16px; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .k-tray-btn.idle { color: var(--k-ash-1h); }
 .k-tray-pop { position: absolute; right: 0; top: calc(100% + 10px); width: 360px; z-index: 40; padding: 8px; display: flex; flex-direction: column; gap: 6px;
@@ -405,7 +426,7 @@
   box-shadow: inset 0 0 0 1px var(--k-line-strong), 0 24px 60px rgba(0, 0, 0, .65); animation: k-pop .32s var(--k-spring) backwards; }
 .k-app[data-render] .k-tray-pop { box-shadow: inset 0 0 0 1px var(--k-line-strong); } /* as .k-upd-pop (update.css) */
 .k-tray-head { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 4px; }
-/* kept for pages that show a determinate bar outside the cone pack */
+/* kept for pages that show a determinate bar outside the step track */
 .k-progress { height: 4px; border-radius: 2px; background: var(--k-bg-3); overflow: hidden; position: relative; }
 .k-progress-bar { position: absolute; inset: 0 auto 0 0; background: var(--k-ember-400); transition: width .2s; }
 

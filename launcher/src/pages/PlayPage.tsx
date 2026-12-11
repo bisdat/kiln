@@ -33,7 +33,7 @@ import { buildLine, buildTip, currentBuild } from "../shell/gameBuild";
 import { channelNotice } from "../api/channel";
 import { useUpdate } from "../api/update";
 import { rich, t, useT } from "../i18n";
-import { ArchText, Banner, Button, Cones, Field, KeyValue, Modal, PathPicker, TaskProgress, errorText, toast } from "../ui";
+import { ArchText, Banner, Button, Field, KeyValue, Modal, PathPicker, StepTrack, TaskProgress, errorText, toast } from "../ui";
 import { BuildPackNote, StartModal, UnknownBuild, useStartSetup, useStartWord } from "../components/GameStart";
 import { PreferSystem32Notice, clearPreferSystem32Dismissed } from "../components/PreferSystem32Banner";
 import { WithoutModsNote, withoutModsLines } from "../components/WithoutModsNote";
@@ -249,7 +249,7 @@ function PlayFor({ game, ctl, onAdded }: { game: GameInstall; ctl: PlayControl; 
             <ol className="k-boot" aria-label={t("play.bootStages")}>
               {stages.map((stage, i) => (
                 <li key={stage.id}>
-                  <Cones step={i < stageAt ? 1 : i === stageAt ? 0 : -1} count={1} />
+                  <StepTrack step={i < stageAt ? 1 : i === stageAt ? 0 : -1} count={1} />
                   <span className="k-sc" style={{ color: i <= stageAt ? "var(--k-text-0)" : "var(--k-text-2)" }}>{stage.label}</span>
                 </li>
               ))}

@@ -1,9 +1,9 @@
-// The Servers list's cells (ServersPage.tsx): a server's state (or the flow that runs on it, live: the word, the cones,
+// The Servers list's cells (ServersPage.tsx): a server's state (or the flow that runs on it, live: the word, the step track,
 // the running step and its time, the idea taken from mockup B), its players, its health (steps per second from the
 // tick stats), its Kiln and the Update word, where it runs, and its quick actions with the ··· menu.
 import { MoreHorizontal } from "lucide-react";
 import type { ServerStatus } from "../../api/commands";
-import { Badge, Button, Cones, Menu, Sparkline, type MenuItem, type Tone } from "../../ui";
+import { Badge, Button, Menu, Sparkline, StepTrack, type MenuItem, type Tone } from "../../ui";
 import { useT, type TFunction } from "../../i18n";
 import { openServerPath } from "./ServerFolder";
 import { runnerLabel, type ServerInstanceX } from "./serverApi";
@@ -81,9 +81,8 @@ export function StateCell({ row, now, since }: { row: ServerRow; now: number; si
       <span className="k-sact-cell k-srow-live" title={line ?? flow.title} data-flow={flow.kind}>
         <span className="k-srow-live-top">
           <Badge tone="ember">{flowWord(flow, step, t)}</Badge>
-          <span className="k-srow-cones" style={{ ["--n" as string]: many ? flow.steps.length : 3 }}>
-            <Cones step={many ? Math.max(0, i) : Math.floor(now / 900) % 3} count={many ? flow.steps.length : 3} small />
-          </span>
+          <StepTrack step={many ? Math.max(0, i) : Math.floor(now / 900) % 3} count={many ? flow.steps.length : 3} small
+            label={step?.label ?? flow.title} indeterminate={!many || i < 0} />
           <span className="k-mono k-muted k-srow-time">{elapsed(now - (step?.startedAt ?? flow.startedAt))}</span>
         </span>
         <span className="k-srow-live-step">{label}</span>

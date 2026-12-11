@@ -5252,7 +5252,12 @@
       "andMore": "{title} e mais {count}",
       "tasks": "Tarefas",
       "tasksLabel": "Tarefas: {label}",
-      "clearFinished": "Limpar concluídas"
+      "clearFinished": "Limpar concluídas",
+      "stepOf": "Etapa {n} de {count}: {label}",
+      "stepWaiting": "Aguardando: {label}",
+      "stepFailed": "Etapa {n} de {count} falhou: {label}",
+      "stepCanceled": "Etapa {n} de {count} cancelada: {label}",
+      "stepsDone": "{label}: todas as etapas concluídas"
     },
     "toast": {
       "times": " ({count} vezes)",

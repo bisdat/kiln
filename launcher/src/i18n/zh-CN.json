@@ -5623,7 +5623,12 @@
       "andMore": "{title}，另有 {count} 项",
       "tasks": "任务",
       "tasksLabel": "任务：{label}",
-      "clearFinished": "清除已完成项"
+      "clearFinished": "清除已完成项",
+      "stepOf": "第 {n} 步，共 {count} 步：{label}",
+      "stepWaiting": "等待中：{label}",
+      "stepFailed": "第 {n} 步（共 {count} 步）失败：{label}",
+      "stepCanceled": "第 {n} 步（共 {count} 步）已取消：{label}",
+      "stepsDone": "{label}：所有步骤已完成"
     },
     "toast": {
       "times": " （{count} 次）",

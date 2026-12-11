@@ -5252,7 +5252,12 @@
       "andMore": "{title} und {count} weitere",
       "tasks": "Aufgaben",
       "tasksLabel": "Aufgaben: {label}",
-      "clearFinished": "Fertige entfernen"
+      "clearFinished": "Fertige entfernen",
+      "stepOf": "Schritt {n} von {count}: {label}",
+      "stepWaiting": "Wartet: {label}",
+      "stepFailed": "Schritt {n} von {count} fehlgeschlagen: {label}",
+      "stepCanceled": "Schritt {n} von {count} abgebrochen: {label}",
+      "stepsDone": "{label}: alle Schritte erledigt"
     },
     "toast": {
       "times": " ({count}-mal)",

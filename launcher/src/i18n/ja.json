@@ -5146,7 +5146,12 @@
       "andMore": "{title} ほか {count} 件",
       "tasks": "タスク",
       "tasksLabel": "タスク: {label}",
-      "clearFinished": "完了済みを消去"
+      "clearFinished": "完了済みを消去",
+      "stepOf": "ステップ {n}/{count}: {label}",
+      "stepWaiting": "待機中: {label}",
+      "stepFailed": "ステップ {n}/{count} が失敗: {label}",
+      "stepCanceled": "ステップ {n}/{count} をキャンセル: {label}",
+      "stepsDone": "{label}: すべてのステップが完了"
     },
     "toast": {
       "times": "（{count} 回）",

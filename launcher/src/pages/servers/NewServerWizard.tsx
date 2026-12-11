@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { create } from "zustand";
 import type { RuntimeBundle } from "../../api/commands";
-import { Badge, Button, Cone, Field, Modal, NumberInput, PathPicker, Select, TextInput, Toggle, toast } from "../../ui";
+import { Badge, Button, Field, Modal, NumberInput, PathPicker, Select, StepPip, TextInput, Toggle, toast } from "../../ui";
 import { useT } from "../../i18n";
 import type { ServerInstanceX, ServerSpecX } from "./serverApi";
 import { cancelStep, elapsed, markShown, retryFlow, runFlow, useServerFlows, type Flow, type FlowStep } from "./serverActions";
@@ -270,7 +270,7 @@ function stepSub(s: FlowStep, t: ReturnType<typeof useT>): string {
   return line ?? (s.state === "running" ? t("servers.activity.waiting") : t(`servers.activity.step.${s.state}`));
 }
 
-/** The install's steps with their cones, lines and times; the clock; the result or why it failed. */
+/** The install's steps with their marks, lines and times; the clock; the result or why it failed. */
 function Progress({ flow, halfMade }: { flow: Flow; halfMade: boolean }) {
   const t = useT();
   const running = flow.state === "running";
@@ -296,7 +296,7 @@ function Progress({ flow, halfMade }: { flow: Flow; halfMade: boolean }) {
           const took = s.startedAt ? (s.endedAt ?? now) - s.startedAt : null;
           return (
             <li key={s.key} className={`k-wiz-step ${s.state}`} aria-label={`${i + 1}. ${s.label}: ${t(`servers.activity.step.${s.state}`)}`}>
-              <span className="k-wiz-cone" aria-hidden><Cone state={s.state === "done" ? "done" : s.state === "running" ? "bend" : ""} /></span>
+              <span className="k-wiz-pip" aria-hidden><StepPip state={s.state === "done" ? "done" : s.state === "running" ? "active" : s.state === "failed" || s.state === "canceled" ? s.state : "pending"} /></span>
               <span className="k-wiz-step-name">
                 <span>{s.label}</span>
                 <small title={stepSub(s, t)}>{stepSub(s, t)}{s.state === "running" && s.progress != null && s.progress > 0 ? ` (${Math.round(s.progress * 100)}%)` : ""}</small>
