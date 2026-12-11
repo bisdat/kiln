@@ -719,7 +719,8 @@ internal static partial class Compiler
     }
 
     /// <summary>A status's shield and controls (since 0.2.0-dev.32.37): a root is <c>move-speed: -1</c> in what it modifies (a stun roots too: a player has no hold
-    /// yet); a shield or a stun has its program signal Kiln when it starts and ends (<see cref="StatusControls"/>), and a shield's OnAbsorb is a program of its own.</summary>
+    /// yet); a shield, a stun, <c>invisible</c>, <c>shelter</c> or <c>breakOnAction</c> has its program signal Kiln when it starts and ends
+    /// (<see cref="StatusControls"/>), and a shield's OnAbsorb is a program of its own.</summary>
     private static (StatusBlock Status, uint? Signal) StatusControlsOf(BlockContext ctx, Lowered low, string key, string name, StatusBlock s)
     {
         if (!Enum.IsDefined(s.Controls)) throw new BlockError(ctx.Block, "controls", $"{s.Controls} is not a control: none, root or stun");
@@ -730,7 +731,7 @@ internal static partial class Compiler
                 throw new BlockError(ctx.Block, "controls", $"{s.Controls.ToString().ToLowerInvariant()} sets move-speed to -1 itself: leave move-speed out of modifies");
             status = s with { Modifies = new Dictionary<Stat, double>(s.Modifies) { [Stat.MoveSpeed] = -1 } };
         }
-        if (s.Absorbs == null && s.Controls != StatusControl.Stun) return (status, null);
+        if (s.Absorbs == null && s.Controls != StatusControl.Stun && !s.Invisible && !s.Shelter && !s.BreakOnAction) return (status, null);
         Guid? onAbsorb = null;
         DamageType[]? types = null;
         if (s.Absorbs is { } a)
@@ -748,7 +749,11 @@ internal static partial class Compiler
             }
         }
         var tag = StatusControls.TagOf(ctx.Mod.Id, key);
-        var spec = new StatusControls.Spec(ctx.Mod.Id, name, s.Absorbs?.Amount, types, onAbsorb, s.Controls == StatusControl.Stun);
+        // invisible, shelter, breakOnAction (0.2.0-dev.32.37): the same start and end signals; breakOnAction takes the buff off
+        var spec = new StatusControls.Spec(ctx.Mod.Id, name, s.Absorbs?.Amount, types, onAbsorb, s.Controls == StatusControl.Stun)
+        {
+            Invisible = s.Invisible, Shelter = s.Shelter, BreakOnAction = s.BreakOnAction, Buff = BlockIds.Derive(ctx.Mod.Id, "buff", key),
+        };
         low.AfterCommit(() => StatusControls.Add(tag, spec));
         return (status, tag);
     }

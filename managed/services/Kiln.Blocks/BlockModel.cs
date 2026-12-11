@@ -364,6 +364,24 @@ public sealed record StatusBlock : IBlock, ITweakable
     /// <summary>What it stops whoever has it doing: <see cref="StatusControl.Root"/> (no moving) or <see cref="StatusControl.Stun"/> (a creature stands and does
     /// nothing; a player is rooted). Since 0.2.0-dev.32.37.</summary>
     public StatusControl Controls { get; init; } = StatusControl.None;
+
+    /// <summary>A player who has it is invisible while it lasts: the game's own invisibility (<c>Players.SetInvisible</c>), so every client sees
+    /// it, one without Kiln too. Their body, armour, held weapon, the VFX on them and their sounds are not shown; their own Kiln client draws
+    /// them see-through so they can play. Only the look: enemies still see them; add <see cref="Shelter"/> for that. It ends with the status
+    /// (its time, a removal, <see cref="BreakOnAction"/>), the player's death or leaving, and the mod's unload. A creature is not touched.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public bool Invisible { get; init; }
+
+    /// <summary>A player who has it is no one's target while it lasts: <c>Combat.Shelter</c> (enemies lose track of them and pick another
+    /// target, and no creature's hit or debuff lands on them). It ends as <see cref="Invisible"/> does. A creature is not touched.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public bool Shelter { get; init; }
+
+    /// <summary>The status ends early when whoever has it acts: a player attacks, casts or uses an item (the game's primary, heavy and
+    /// secondary actions) or their special ability, or whoever has it deals a hit that takes health. Moving, jumping, dodging, gliding and
+    /// interacting don't count, nor does the action that applied it (anything in its first two steps). It is taken off as
+    /// <c>Abilities.RemoveBuff</c> does: its <see cref="OnExpire"/> runs. Since 0.2.0-dev.32.37.</summary>
+    public bool BreakOnAction { get; init; }
 }
 
 /// <summary>An absorb shield (temporary health) on a status: <c>Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }</c>, in JSON

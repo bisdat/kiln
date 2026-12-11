@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2124,
-    "constants": 2236,
-    "features": 460
+    "symbols": 2125,
+    "constants": 2237,
+    "features": 461
   },
   "features": {
     "abilities.attributes": true,
@@ -443,6 +443,7 @@
     "ui.screen_rows.AltarUpgrade": true,
     "ui.screen_rows.FlameAltar": true,
     "ui.screens": true,
+    "ui.self_invisible": true,
     "ui.slots.click": true,
     "ui.slots.inspect": true,
     "ui.slots.tint": true,
@@ -1023,6 +1024,7 @@
     "outline/SceneForward": "0xf8410",
     "outline/SceneSetGroups": "0xf8410",
     "outline/SetGroups": "0x114190",
+    "outline/SetTransparency": "0x1144d0",
     "outline/StaticModelReset": "0x31d524",
     "pacing/BackgroundWorkers": "0x8f10b0",
     "pacing/DefaultWorkers": "0x8f1093",
@@ -2713,6 +2715,7 @@
     "outline/inst.group": "0x78",
     "outline/inst.pose": "0x38",
     "outline/inst.resource": "0x108",
+    "outline/inst.transparency": "0x7c",
     "outline/pal.group1": "0x58",
     "outline/pal.group2": "0x5c",
     "outline/res.model": "0x38",
@@ -7308,18 +7311,21 @@
         "outline/SceneForward": "static",
         "outline/SceneSetGroups": "static",
         "outline/SetGroups": "static",
+        "outline/SetTransparency": "static",
         "outline/StaticModelReset": "static"
       },
       "constants": {
         "outline/inst.group": "static",
         "outline/inst.pose": "static",
         "outline/inst.resource": "static",
+        "outline/inst.transparency": "static",
         "outline/pal.group1": "static",
         "outline/pal.group2": "static",
         "outline/res.model": "static",
         "outline/scene.renderer": "static"
       },
       "features": {
+        "ui.self_invisible": "static",
         "ui.world_outline": "static",
         "ui.world_outline.mesh": "static"
       }

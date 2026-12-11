@@ -726,6 +726,9 @@
           }
         },
         "controls": { "enum": ["none", "root", "stun"], "description": "Since 0.2.0-dev.32.37: root (no moving: move-speed -1) or stun (a creature stands and does nothing; a player is rooted)." },
+        "invisible": { "type": "boolean", "description": "Since 0.2.0-dev.32.37: a player who has it is invisible while it lasts (the game's own invisibility: every client, one without Kiln too, draws nothing of them; their own Kiln client draws them see-through). Only the look: add shelter for enemies." },
+        "shelter": { "type": "boolean", "description": "Since 0.2.0-dev.32.37: a player who has it is no one's target while it lasts (Combat.Shelter: enemies lose track of them, and no creature's hit or debuff lands)." },
+        "breakOnAction": { "type": "boolean", "description": "Since 0.2.0-dev.32.37: the status ends when whoever has it attacks, casts, uses an item or their special ability, or deals a hit (not the action that applied it)." },
         "onHitDealt": {
           "type": "object", "required": ["effects"], "additionalProperties": false,
           "description": "Runs on what whoever has it hits (since 0.2.0-dev.32.37): the next hits hits they deal (every hit without it; a hit on a weak spot is one hit on its creature, an area hit one on each creature), of the kinds attacks names; with consume the status ends with the last. The effects' caster is whoever has the status.",

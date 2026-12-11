@@ -635,3 +635,9 @@ override Kiln.EternalRecipe.GetHashCode() -> int
 override Kiln.EternalRecipe.ToString() -> string!
 static Kiln.EternalRecipe.operator !=(Kiln.EternalRecipe? left, Kiln.EternalRecipe? right) -> bool
 static Kiln.EternalRecipe.operator ==(Kiln.EternalRecipe? left, Kiln.EternalRecipe? right) -> bool
+Kiln.StatusBlock.BreakOnAction.get -> bool
+Kiln.StatusBlock.BreakOnAction.init -> void
+Kiln.StatusBlock.Invisible.get -> bool
+Kiln.StatusBlock.Invisible.init -> void
+Kiln.StatusBlock.Shelter.get -> bool
+Kiln.StatusBlock.Shelter.init -> void

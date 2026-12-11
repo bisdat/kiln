@@ -266,3 +266,5 @@ static Kiln.Players.RespawnPointOf(Kiln.EntityId player) -> Kiln.RespawnPoint?
 static Kiln.RespawnPoint.operator !=(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool
 static Kiln.RespawnPoint.operator ==(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool
 Kiln.AimTarget.DisplayName.get -> string!
+static Kiln.Players.IsInvisible(Kiln.EntityId player) -> bool
+static Kiln.Players.SetInvisible(Kiln.EntityId player, bool invisible) -> void

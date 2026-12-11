@@ -271,6 +271,65 @@ The native loop and managed fake-table tests cover ordering, rollback, ownership
 host checks, **not** observations of live hook execution. Joined-client correction with a deliberately missing mod,
 matched server/client prediction and hosted authority/prediction separation remain unverified in game.
 
+## Invisible players (0.2.0-dev.32.37) **[dis] [refl] [data]**
+Asked for More Spells' Greater Invisibility (K14): how the game hides a character, and whether that reaches every client.
+Static only, server 27235125 and client 27234833 (the program order and the setter on all five pinned clients); not run
+in a game yet. Usage: `Players.SetInvisible`, a status's `"invisible": true` (`docs/kiln/services/players.md`,
+`docs/kiln/modding/blocks.md`).
+
+**The game's own path, replicated.**
+```
+Actor.defaultVisibleState (+0xEA9, bool; true on the 1_Player template)
+  actor_simulation_start (253; server 0x87610): if !defaultVisibleState: Actor.currentState |= 1 << Invisible (47)
+  actor_hide (265; server 0x7c280, client 0x26b080, flags 0: server and prediction): Hide.isHidden = effective state has Invisible
+Hide {isHidden +0, isLocallyHidden +1} (2 B): written by a server program, read by client-world render programs, so it has
+  the registry's replication bit (docs/re/network.md "Where usage comes from"): every client's client world gets isHidden
+actor_to_network (350): NetworkActor.currentState = Actor.currentState -> actor_network_to_client (547) -> ClientActor
+```
+Nothing clears a persistent Invisible bit of a player: the only `and` with `~(1 << 47)` in the server is the fishing
+fish's (`0x156ee0`); the other setters are sequences' `SetStateEvent` (the playback masks, gone with the sequence: spawns,
+teleports) and the enemy/wildlife/loot programs that OR it into their own actors. So Kiln writes `defaultVisibleState`
+false (raw: the game reads it in the coming step, neither saves nor sends it) and, to end it, true plus the bit cleared.
+
+**What reads it.** Every test of state 47 (`mov dl, 0x2f; call <state test>`; no direct bit test of `currentState`
++0xBFD or `bt ..., 0x2f` exists in either exe):
+
+| Exe | Program | What it does with Invisible |
+|---|---|---|
+| server, client | `actor_hide` | `Hide.isHidden` |
+| server, client | `actor_collider_from_state` | `ColliderMode.Invisible` (6). On `1_Player` mode 6 has the Default colliders (Combat; Solid + BlockCamera; Steering): hits and movement unchanged |
+| server, client | `enemy_attack_attachment` | an enemy's own attack attachments |
+| client | `fade` | the dissolve (`DynamicFade`) of entities with a `Fade` template and a `ModelComponent`; a player has `Fade` but no `ModelComponent`, so not players |
+| client | `fill_ui_healthbar` | hides an enemy's health bar; it needs `NetworkHealth`, which players lack |
+
+No AI program reads it: enemies see, target and hit an invisible player as before (Kiln.Combat's shelter is the enemy side).
+
+**What `Hide.isHidden` hides on a client** (client programs with `Hide` in their lists, in step order):
+`render_equipment_models_ag2` (627: a player's body: all 24 `RenderEquipment.modelHandles`, one per
+`keen::VisualEquippedItems`: 15 body parts, 5 armour pieces, 2 rings, `Shield`, `MainHand`, so the held weapon too),
+`dynamic_render_model` (633), `update_vfx` / `_targeted` / `_volatile` (VFX on the entity), `play_audio_component`
+(`_volatile`: its sounds), `equipment_visuals`, voxel models. `client_player_spawning` (70) sets `isHidden` while a
+player spawns; `local_player_hide` (625) sets `isLocallyHidden` when the camera is too close.
+
+**Not hidden: the name plate.** The plates are drawn by the UI from `G38UiPlayData`'s player list (+0x467890, 0x240 B per
+player; `player_ui` 663 fills it from `BasicPlayerInfos`) in the plate loop (`rules/client.PlayerNameplates`, client
+`0xb763f0`: per plate, the entity is looked up in that list, then `[entry] > distance²` skips it at `0xb7666c`). Neither
+reads `Hide` or the state, so other players still see the plate. Hiding it needs a mid hook at that compare (an entity id at
+`[rbx - 0x200]`, its distance² in xmm0), on Kiln clients only: not done in 0.2.0-dev.32.37. The same list feeds the
+compass and the map's player markers.
+
+**The invisible player's own view.** `Hide` reaches the player's own client too, so a client without Kiln shows them
+nothing of themselves. A Kiln client (`native/services/ui/self_invisible.cpp`, feature `ui.self_invisible`) puts the local
+player's `isHidden` back to 0 in an After stage on `local_player_hide` (its WRITE slot; the next program is
+`render_equipment_models_ag2`) while its `ClientActor.currentState` has the persistent Invisible bit, and gives its
+24 equipment instances the renderer's see-through amount in an After stage on `render_equipment_models_ag2`:
+`SetTransparency(Renderer*, Span<u32> handles, Span<f32> values)` (`outline/SetTransparency`, client 27234833 `0x1144d0`;
+`outline/SetGroups`' sibling, the same code on all five pinned clients): per handle `Instance(renderer, handle, 1)`, the
+float at instance `+0x7c` (`outline/inst.transparency`, right after the group byte) written when it differs and the
+instance marked dirty. `dynamic_render_model` passes it the `Transparency` component (a prop the camera fades);
+`render_equipment_models_ag2` passes 0 when it makes a model, and never again, so Kiln's value stays until the model is
+made again (an equipment change), and the stage gives it again in that step.
+
 ## Signatures
 `sigdb/symbols/server.d/players.json`, unique on server 26430253 and 26404334 and client 26430625:
 
@@ -289,3 +348,6 @@ Used from other files when present: `GetComponent`, `GetEntityTransform`, `items
 - What a client shows when the server refuses a client action: an equip (not predicted) and an inventory move (predicted). Whether holding every client action one step is noticeable (manual test).
 - Whether `Actor` and `DynamicLocomotion` in a joined client's prediction world always hold the local player, and how far they run ahead of the server (manual test).
 - Which writer sets `Blocking` for players outside the four sequences (none found in the code).
+- Invisible players (0.2.0-dev.32.37), real game: how see-through `Transparency` 0.65 looks on a player's skinned equipment
+  (the props' camera fade is the only use seen); whether a snapshot of the local player ever lands between
+  `local_player_hide` and `render_equipment_models_ag2` (a one-frame blink of the self view); the name plate (above).
