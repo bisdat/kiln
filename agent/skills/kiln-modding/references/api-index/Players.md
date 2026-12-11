@@ -804,7 +804,7 @@ enum: SetLevel, AddExperience, SetExperience, GiveSkillPoints, Unlock, Lock, Res
 - `TreeNodes { get; init; } -> int` — How many nodes the skill tree has.
 - `World { get; init; } -> bool` — The server world's singletons were found.
 
-## RespawnKind `upcoming` — What kind of respawn point a player has (the game's `keen::ecs::PlayerSpawnType`).
+## RespawnKind `upcoming` — What kind of respawn point a player has (the game's `keen::ecs::PlayerSpawnType`, mapped by name).
 enum: StartLocation, SavePoint, Base, NoRespawn
 
 ## RespawnPoint `upcoming` — Where a player respawns (`Players.RespawnPointOf`).
