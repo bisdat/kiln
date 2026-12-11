@@ -2104,8 +2104,8 @@ void selftest_programs(uintptr_t preg) {
         }
     }
     (bad ? logw : logi)("kiln.abilities selftest: %d/%zu programs in the registry pass the verifier (max stack depth %d; %d "
-                        "of them Kiln's routed copies)%s%s", ok, total, max_depth, kiln_ok, bad ? "; refused: " : "",
-                        first_bad.c_str());
+                        "of them Kiln's own copies, their calls of Kiln natives through the routers)%s%s", ok, total,
+                        max_depth, kiln_ok, bad ? "; refused: " : "", first_bad.c_str());
 }
 
 void world_setup(uintptr_t world) {

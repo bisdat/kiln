@@ -1314,8 +1314,9 @@ content changes. Nothing per tick when nobody asks.
   game's own list (the `ImpactRegistryResource` c4933fae-…), and retries programs that wait for natives whenever a
   native is registered or declared. `Abilities.Programs.Register(byte[])` does the same for raw blobs (it returns
   `waiting` while natives or the registry are missing); `Programs.Count/Info/Variables/IdOf/Refresh`. Lab:
-  `kiln.abilities selftest: 571/571 programs in the registry pass the verifier (max stack depth 25)` (create
-  `kiln/data/kiln.abilities/selftest` to run it).
+  `kiln.abilities selftest: 572/572 programs in the registry pass the verifier (max stack depth 25; …)` (server 27235125;
+  create `kiln/data/kiln.abilities/selftest` to run it). Since 0.2.0-dev.32.37 it runs once Kiln's programs are in and
+  counts Kiln's own copies among them; each program routed later is verified as it goes in (next section).
 
 ### Kiln's natives and the game's native registry (since 0.2.0-dev.32.37)
 The game's native registry takes **128 keys and cannot grow**: the ImpactSystem builds its map for 128 entries with no
@@ -1384,8 +1385,12 @@ and registers one native again and again with another argc: also under TSan; bui
 `route_tsan_test.cpp`, `natives_test.cpp`, `programs_test.cpp` (a routed program across worlds, the verifier on Kiln's
 routed copy, no router for a program that waits), `managed/tests/Kiln.Blocks.Tests/NativeRoutingTests.cs`,
 `NativesStateTests.cs`. With `kiln/data/kiln.abilities/selftest` (labs) the selftest runs once Kiln's programs are in
-and counts Kiln's routed copies; each program routed later says `kiln.abilities selftest: program …'s routed copy passes
-the verifier (max stack depth N, N as given)`. Lab
+and counts Kiln's own copies among them; each program routed later says `kiln.abilities selftest: program …'s routed copy
+passes the verifier (max stack depth N, N as given)`. Review lab (server 27235125, abilities-test natives-only with
+natives-helper and the selftest, built at b3943b80): 23 PASS, 0 FAIL, among them `PASS no key per native: 300 of 300
+more sync natives Ok (last: True ""); the game's registry 110 keys before, 110 after (of 128); 312 Kiln natives` (the
+game's 107 and the routers of 1, 2 and 6 arguments), and 11 `routed copy passes the verifier` lines, each at the depth
+the program had as given. Lab
 (server 27235125, player-free; `mods/tests/native-pool-test` with `native-pool-helper`, 50 `[ImpactNative]` natives of 1 to 6
 arguments): 16 PASS, 0 FAIL, among them `PASS the game's native registry holds 107 of the 128 keys it takes: the game's 107
 and 0 router(s), nothing per native (21 left)`, `program 6e617469-… registered …: 965 code words, max stack depth 6, 103
