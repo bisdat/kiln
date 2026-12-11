@@ -8859,7 +8859,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.14",
+      "version": "0.1.15",
       "since": "0.1.0",
       "history": [
         {
@@ -8906,6 +8906,9 @@
         },
         {
           "version": "0.1.14"
+        },
+        {
+          "version": "0.1.15"
         }
       ],
       "fields": {
@@ -21892,7 +21895,8 @@
           "taps": [
             "spawnWearCall",
             "releaseCount",
-            "releaseSpawn"
+            "releaseSpawn",
+            "castImpactCount"
           ],
           "thread": "jobWorker",
           "params": [],
@@ -21941,6 +21945,20 @@
                 "event:opaquePtr@rbx"
               ],
               "writes": []
+            },
+            {
+              "name": "castImpactCount",
+              "mode": "modify",
+              "checked": true,
+              "reads": [
+                "count:s32@eax",
+                "event:opaquePtr@rsi",
+                "subSequence:opaquePtr@rdi",
+                "frameBase:opaquePtr@rbp"
+              ],
+              "writes": [
+                "count:s32@eax"
+              ]
             }
           ]
         },
@@ -24503,6 +24521,64 @@
           "returns": "opaquePtr",
           "returnSize": 0,
           "stackArgs": 2,
+          "tapMasks": []
+        },
+        "combat.rangedStateMachine": {
+          "id": 584,
+          "since": "0.1.15",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/CastState",
+          "modes": [],
+          "taps": [
+            "castState"
+          ],
+          "thread": "jobWorker",
+          "params": [],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": [
+            {
+              "name": "castState",
+              "mode": "modify",
+              "checked": true,
+              "reads": [
+                "newState:u8@al",
+                "machine:opaquePtr@rsi",
+                "input:opaquePtr@rdi",
+                "params:opaquePtr@r14",
+                "now:u64@rbx",
+                "rowAccessor:opaquePtr@r12"
+              ],
+              "writes": [
+                "newState:u8@al"
+              ]
+            }
+          ]
+        },
+        "combat.costPay": {
+          "id": 585,
+          "since": "0.1.15",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "combat/CostPay",
+          "modes": [
+            "before",
+            "cancel"
+          ],
+          "taps": [],
+          "thread": "jobWorker",
+          "params": [
+            "costItem:opaquePtr@rcx",
+            "event:opaquePtr@rdx",
+            "iterator:opaquePtr@r8"
+          ],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
           "tapMasks": []
         }
       },

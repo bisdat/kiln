@@ -44,9 +44,9 @@
     }
   },
   "declared": {
-    "symbols": 1188,
-    "constants": 1228,
-    "features": 287
+    "symbols": 1193,
+    "constants": 1233,
+    "features": 290
   },
   "features": {
     "abilities.attributes": true,
@@ -76,6 +76,9 @@
     "combat.actor_states": true,
     "combat.attr_heals": true,
     "combat.bow_timing": true,
+    "combat.cast": true,
+    "combat.cast_refund": true,
+    "combat.cast_release": true,
     "combat.cost": true,
     "combat.damage_calc": true,
     "combat.deaths": true,
@@ -419,6 +422,8 @@
     "combat/AttrAdd": "0x1939e0",
     "combat/AttrChangeRecord": "0x18412a",
     "combat/AttrFind": "0x9a3590",
+    "combat/CastImpactCount": "0x46ac9",
+    "combat/CastState": "0x21499e",
     "combat/ClearPendingHits": "0x99f2f0",
     "combat/CostPay": "0x41b30",
     "combat/CostPayFirst": "0x41ceb",
@@ -1222,6 +1227,10 @@
     "combat/attr.flags": "0x6",
     "combat/attr.registry_map": "0x68",
     "combat/attr.storage": "0x4",
+    "combat/cast.actor": "0x390",
+    "combat/cast.iter": "0x660",
+    "combat/cast.pay_actor": "0x8",
+    "combat/cast.sm_params": "0x18",
     "combat/cost.config": "0x77",
     "combat/cost.config_home": "0x20",
     "combat/cost.ctx": "0x7f",
@@ -1282,6 +1291,7 @@
     "combat/release.actor": "0x390",
     "combat/release.params_consume": "0xe0",
     "combat/release.params_rot": "0x30",
+    "combat/release.params_velocity": "0x80",
     "combat/shelter.applied": "0x1",
     "combat/shelter.ctx_data": "0x10",
     "combat/shelter.ctx_iter": "0x30",
@@ -2755,6 +2765,29 @@
         "combat.regen": "static"
       }
     },
+    "combat-cast": {
+      "level": "static",
+      "date": "2026-12-11",
+      "evidence": "resolved offline (tools/sigport/build_record.py)",
+      "symbols": {
+        "@combat/CastImpactActor": "static",
+        "@combat/CastImpactIter": "static",
+        "@combat/CastPayActor": "static",
+        "combat/CastImpactCount": "static",
+        "combat/CastState": "static"
+      },
+      "constants": {
+        "combat/cast.actor": "static",
+        "combat/cast.iter": "static",
+        "combat/cast.pay_actor": "static",
+        "combat/cast.sm_params": "static"
+      },
+      "features": {
+        "combat.cast": "static",
+        "combat.cast_refund": "static",
+        "combat.cast_release": "static"
+      }
+    },
     "combat-costregen": {
       "level": "static",
       "date": "2026-12-11",
@@ -2924,7 +2957,8 @@
       "constants": {
         "combat/release.actor": "static",
         "combat/release.params_consume": "static",
-        "combat/release.params_rot": "static"
+        "combat/release.params_rot": "static",
+        "combat/release.params_velocity": "static"
       },
       "features": {
         "combat.release": "static"

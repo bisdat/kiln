@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
-// gate: binder creatureState (kiln.combat.release, 0.2.0-dev.32.37: two mid links inside the game's actor sequence spawner; the count register and the extra projectiles' spawn parameters are decided by Kiln.Combat's handlers, behaviour hooks D7, not game data a mod writes)
+// gate: binder creatureState (kiln.combat.release, 0.2.0-dev.32.37: two mid links inside the game's actor sequence spawner; the count register and the spawn parameters (the extras' turn and consume, every spawn's direction and launch speed) are decided by Kiln.Combat's handlers, behaviour hooks D7, not game data a mod writes)
 // kiln.combat.release (native/core/abi/services/kiln_combat_release.h; Kiln.Combat's Combat.OnRelease): the projectile
 // count and spread of a shot. Published by kiln-combat.dll next to kiln.combat.
 //
 // sigdb feature combat.release (sigdb/symbols/server.d/combat-release.json) gives the two sites in items/ActorSpawnUpdate's
 // SpawnEntityEvent branch (the count RollCount returned, each spawn of the loop), the frame's Actor slot and the spawn
-// parameters' consume byte and rotation; kiln.types gives the trigger context's and the event's fields (read when the
+// parameters' consume byte, rotation and launch velocity; kiln.types gives the trigger context's and the event's fields (read when the
 // first dispatcher is set: kiln.types loads after this plugin). release_core.h is what the links do (host-tested). The
 // links go in through kiln.gate.functions the first time a dispatcher is set (checked), never before, and stay for the
 // process; with no dispatcher the count link clears this thread's shot and returns after one atomic load, the spawn
-// link finds no shot.
+// link finds no shot. A refused release with `refund` hands its Actor to kiln.combat.cast's payment link (cast.cpp), which
+// skips the shooter's PayUsageCost payments of the same step.
 #include <windows.h>
 
 #include <atomic>
@@ -30,6 +31,10 @@
 namespace kc::release {
 void boot(const KilnApi* api, KilnOwner owner);
 }  // namespace kc::release
+namespace kc::cast {
+bool install_refunds();       // cast.cpp: tick thread, the payment link (once, checked)
+void waive(const void* actor);  // cast.cpp: worker thread, this step's payments of the Actor are skipped
+}  // namespace kc::cast
 
 namespace {
 using namespace kc::release;
@@ -49,7 +54,7 @@ bool g_available = false;
 bool g_reflected = false;
 std::atomic<bool> g_installed{false};
 std::atomic<const Dispatch*> g_dispatch{nullptr};
-std::atomic<uint64_t> c_dispatched{0}, c_changed{0}, c_extras{0}, c_other{0}, c_faults{0}, c_slow{0};
+std::atomic<uint64_t> c_dispatched{0}, c_changed{0}, c_extras{0}, c_other{0}, c_faults{0}, c_slow{0}, c_turned{0}, c_scaled{0};
 std::mutex g_mu;       // installation, the detail text
 std::string g_detail;  // why available / installed is 0
 thread_local Shot t_shot;
@@ -101,22 +106,23 @@ bool server_storage(void* program_ctx, uintptr_t world) {
 }
 
 bool seh_describe(const uint8_t* frame, const uint8_t* event, const uint8_t* sub, uint32_t shooter, int32_t game_count,
-                  KilnReleaseEvent* out) {
+                  KilnReleaseEvent* out, const void** actor_out) {
     __try {
         const uint8_t* actor = *reinterpret_cast<const uint8_t* const*>(frame + g_L.actor);
         *out = describe(g_L, actor, event, sub, shooter, game_count);
+        *actor_out = actor;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
 }
 
-bool seh_spawn(Shot* shot, const void* event, uint8_t* params) {
+uint32_t seh_spawn(Shot* shot, const void* event, uint8_t* params) {
     __try {
         return spawn(shot, event, params, g_L);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         shot->event = nullptr;
-        return false;
+        return 0;
     }
 }
 
@@ -153,8 +159,9 @@ void on_count(asu::tap_releaseCount::ModifyEvent& ev) {
         return;
     }
     KilnReleaseEvent e;
+    const void* actor = nullptr;
     if (!seh_describe(static_cast<const uint8_t*>(ev.frameBase), static_cast<const uint8_t*>(ev.event),
-                      static_cast<const uint8_t*>(ev.subSequence), shooter_of(ev.programCtx), ev.count, &e)) {
+                      static_cast<const uint8_t*>(ev.subSequence), shooter_of(ev.programCtx), ev.count, &e, &actor)) {
         if (c_faults.fetch_add(1, std::memory_order_relaxed) < 3) LOGW("an event could not be read: the game's count stood");
         return;
     }
@@ -171,11 +178,15 @@ void on_count(asu::tap_releaseCount::ModifyEvent& ev) {
         c_changed.fetch_add(1, std::memory_order_relaxed);
         ev.count = count;
     }
+    if (refunds(e, count) && actor) kc::cast::waive(actor);
 }
 
 void on_spawn(const asu::tap_releaseSpawn::Event& ev) {
     if (!t_shot.event) return;
-    if (seh_spawn(&t_shot, ev.event, static_cast<uint8_t*>(ev.params))) c_extras.fetch_add(1, std::memory_order_relaxed);
+    const uint32_t changed = seh_spawn(&t_shot, ev.event, static_cast<uint8_t*>(ev.params));
+    if (changed & kSpawnExtra) c_extras.fetch_add(1, std::memory_order_relaxed);
+    if (changed & kSpawnTurned) c_turned.fetch_add(1, std::memory_order_relaxed);
+    if (changed & kSpawnScaled) c_scaled.fetch_add(1, std::memory_order_relaxed);
 }
 
 // ---- installation (tick thread, under g_mu) ----
@@ -268,10 +279,14 @@ KilnResult KILN_CALL t_set_dispatcher(KilnReleaseFn fn, void* user) {
         g_dispatch.store(nullptr, std::memory_order_release);
         return KILN_OK;
     }
-    std::lock_guard lock(g_mu);
-    if (!reflect() || !install_links()) return KILN_ERR_UNAVAILABLE;
-    // kept for the process: a call in flight may still read the one it loaded (dispatchers change a handful of times)
-    g_dispatch.store(new Dispatch{fn, user}, std::memory_order_release);
+    {
+        std::lock_guard lock(g_mu);
+        if (!reflect() || !install_links()) return KILN_ERR_UNAVAILABLE;
+        // kept for the process: a call in flight may still read the one it loaded (dispatchers change a handful of times)
+        g_dispatch.store(new Dispatch{fn, user}, std::memory_order_release);
+    }
+    // refunds: the payment link (kiln.combat.cast's); off there (its status says why), a refused release is paid as the game would
+    (void)kc::cast::install_refunds();
     return KILN_OK;
 }
 
@@ -284,6 +299,7 @@ KilnResult KILN_CALL t_status(KilnReleaseStatus* out) {
     out->dispatcher = g_dispatch.load() != nullptr;
     out->dispatched = c_dispatched.load(), out->changed = c_changed.load(), out->extras = c_extras.load();
     out->other_world = c_other.load(), out->faults = c_faults.load(), out->slow = c_slow.load();
+    out->turned = c_turned.load(), out->scaled = c_scaled.load();
     std::lock_guard lock(g_mu);
     std::snprintf(out->detail, sizeof out->detail, "%s", g_detail.c_str());
     return KILN_OK;
@@ -298,22 +314,27 @@ bool resolve() {
         g_detail = "sigdb combat.release did not resolve on this build (items/ActorSpawnUpdate's spawn sites or its frame slots)";
         return false;
     }
-    int64_t v[5] = {};
-    static const char* const kNames[5] = {"combat/release.actor", "combat/release.params_consume", "combat/release.params_rot",
-                                          "world.storage", "storage.kind"};
-    for (int i = 0; i < 5; ++i)
+    int64_t v[6] = {};
+    static const char* const kNames[6] = {"combat/release.actor", "combat/release.params_consume", "combat/release.params_rot",
+                                          "world.storage", "storage.kind", "combat/release.params_velocity"};
+    for (int i = 0; i < 6; ++i)
         if (!cst(kNames[i], &v[i])) {
             g_detail = std::string("sigdb constant ") + kNames[i] + " is missing";
             return false;
         }
-    // the rotation is 4 floats and the consume byte lies outside it; the Actor slot is a frame displacement
-    if (v[0] == 0 || v[1] <= 0 || v[2] <= 0 || (v[1] >= v[2] && v[1] < v[2] + 16) || v[3] <= 0 || v[4] < 0) {
+    // the rotation is 4 floats, the velocity 3; the consume byte lies outside both and they do not overlap; the Actor
+    // slot is a frame displacement
+    const auto inside = [](int64_t at, int64_t from, int64_t size) { return at >= from && at < from + size; };
+    if (v[0] == 0 || v[1] <= 0 || v[2] <= 0 || v[5] <= 0 || v[1] > 0x1000 || v[2] > 0x1000 || v[5] > 0x1000 ||
+        inside(v[1], v[2], 16) || inside(v[1], v[5], 12) || inside(v[5], v[2], 16) || inside(v[2], v[5], 12) || v[3] <= 0 ||
+        v[4] < 0) {
         g_detail = "items/ActorSpawnUpdate's frame slots on this build are not the layout kiln.combat.release reads";
         return false;
     }
     g_L.actor = static_cast<int32_t>(v[0]);
     g_L.params_consume = static_cast<uint32_t>(v[1]);
     g_L.params_rot = static_cast<uint32_t>(v[2]);
+    g_L.params_vel = static_cast<uint32_t>(v[5]);
     g_world_storage = v[3];
     g_storage_kind = v[4];
     if (!asu::tap_releaseCount::is_resolved() || !asu::tap_releaseSpawn::is_resolved()) {
@@ -330,7 +351,7 @@ bool resolve() {
 void report_row() {
     const auto* caps = static_cast<const KilnCapsApi*>(g_api->service(KilnStr{KILN_CAPS_SERVICE, std::strlen(KILN_CAPS_SERVICE)}, 1));
     if (!caps || !caps->report) return;
-    const std::string text = g_available ? "a shot's projectile count and spread can be changed (the server world's actor sequence spawner)"
+    const std::string text = g_available ? "a shot's projectile count, spread, direction and launch speed can be changed (the server world's actor sequence spawner)"
                                          : g_detail;
     caps->report(g_owner, KilnStr{kRow, sizeof kRow - 1}, g_available ? KILN_CAP_AVAILABLE : KILN_CAP_UNAVAILABLE,
                  g_available ? KILN_CAP_REASON_NONE : KILN_CAP_REASON_SYMBOL_MISSING, KilnStr{text.data(), text.size()});
@@ -350,8 +371,8 @@ void boot(const KilnApi* api, KilnOwner owner) {
         g_available = resolve();
     }
     if (g_available)
-        LOGI("spawn sites resolved (Actor at rbp%+d, params consume +0x%x, rotation +0x%x); links go in with the first handler",
-             g_L.actor, g_L.params_consume, g_L.params_rot);
+        LOGI("spawn sites resolved (Actor at rbp%+d, params consume +0x%x, rotation +0x%x, velocity +0x%x); links go in with the first handler",
+             g_L.actor, g_L.params_consume, g_L.params_rot, g_L.params_vel);
     else
         LOGI("off: %s", g_detail.c_str());
     report_row();

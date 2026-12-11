@@ -17,6 +17,7 @@ killing blow, hit reaction, damage number on clients, kill credit / XP for the a
 | Action speed | `kiln.combat.speed` (`kiln_action_speed.h`), `native/services/combat/action_speed.cpp`, `sigdb/symbols/{server,client}.d/combat-speed.json`, `Kiln.ActionSpeed`; evidence `docs/re/action-speed.md` ([below](#action-speed)) |
 | Damage calculation | `kiln.combat.damage` (`kiln_combat_damage.h`), `native/services/combat/damage.cpp` / `damage_core.h`, `sigdb/symbols/server.d/combat-damage.json` (shared with the client), `Combat.OnDamageCalculated`; evidence `docs/re/combat.md` "Damage computation" ([below](#damage-calculation)) |
 | Releases (projectile count and spread) | `kiln.combat.release` (`kiln_combat_release.h`), `native/services/combat/release.cpp` / `release_core.h`, `sigdb/symbols/server.d/combat-release.json` (shared with the client), `Combat.OnRelease`; evidence `docs/re/abilities.md` (actor_spawn_entity) and the fragment's comments ([below](#releases-projectile-count-and-spread)) |
+| Spell cast phases and SpawnImpact releases | `kiln.combat.cast` (`kiln_combat_cast.h`), `native/services/combat/cast.cpp` / `cast_core.h`, `sigdb/symbols/server.d/combat-cast.json` (shared with the client), Kiln.Abilities' `SpellEvents`; evidence `docs/re/abilities.md` (section 18) and the fragment's comments ([below](#spell-cast-phases-kilncombatcast)) |
 | Player against player | `kiln.combat.hostility` (`kiln_combat_hostility.h`), `native/services/combat/hostility.cpp` / `hostility_core.h`, `sigdb/symbols/server.d/combat-pvp.json` (shared with the client), `Kiln.PlayerHostility`; evidence `docs/re/admin-protect.md` ([below](#player-against-player)) |
 
 Fails soft: the service is always published; a part that does not resolve on a build makes its functions return
@@ -1274,8 +1275,9 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
 
 Since 0.2.0-dev.32.37. `Combat.OnRelease` runs once for every spawn event of a shot that fires (a bow's arrow, a wand's
 bolt, a staff's spell, a thrown item, a creature's projectile), after the game rolled how many projectiles that event
-spawns, and lets the handler set the count, the yaw between the extra projectiles and whether they spend ammo. It is the
-hook behind "this bow fires two more arrows" and behind a mod attribute such as "extra arrows".
+spawns, and lets the handler set the count, the yaw between the extra projectiles, whether they spend ammo, where and how
+fast they launch, and whether a refused shot's costs are given back. It is the hook behind "this bow fires two more
+arrows", a mod attribute such as "extra arrows", "this staff's bolts fly twice as fast" and a homing first aim.
 
 ```csharp
 // this bow fires two more arrows with every shot, 8 degrees apart
@@ -1306,13 +1308,31 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   projectile, not a fixed template), `IsProjectile`,
   `EventConsumes` (the game's own projectiles of this event spend an arrow: regular and special arrows, not eternal
   ones), `GameCount` (the game's roll).
-- **Write:** `Count` (starts at `GameCount`; 0 fires none), `Spread` (degrees, starts at `ReleaseEvent.DefaultSpread` = 5)
-  and `Consume` (starts false). Change nothing and the shot is the game's own.
+- **Write:** `Count` (starts at `GameCount`; 0 fires none), `Spread` (degrees, starts at `ReleaseEvent.DefaultSpread` = 5),
+  `Consume` (starts false), `Direction` (a world `Vector3?`, starts null: the game's aim), `SpeedScale` (starts 1) and
+  `Refund` (starts false). Change nothing and the shot is the game's own.
+- **Direction and speed.** Each spawn of the event (the game's projectiles and the extras) carries a spawn rotation and the
+  launch velocity in its own frame (the item's `placedEntityLocalSpawnVelocity`, or the event's own `spawnVelocity`); the
+  game turns the velocity by the rotation when it creates the projectile. A `Direction` gives every spawn the rotation that
+  points its forward along it with no roll (its up as near the world's up as the direction allows; straight up or down
+  keeps the game's heading), and the extras then fan out from it by `Spread`. `SpeedScale` multiplies the launch velocity
+  (2: twice as fast, 0: dropped where it spawns, below 0: backwards). Kiln writes both into the game's own spawn, so the
+  projectile is the game's entity with that aim and speed: it replicates as it is, and its gravity, lifetime and collisions
+  stay its template's (a faster bolt also reaches further). An entity spawned with no launch velocity (a zone, an
+  explosion, a summon) only turns; a beam aims its own ray every step, so its spawn direction changes nothing.
+- **Refund.** With `Refund` true and a `Count` that ends at 0 (from a `GameCount` above 0), the shooter's cost events the
+  sequence pays in the same step (mana, stamina, fuel, a consumed charge: a staff spell pays them at the moment of its
+  release) are skipped, as if the shot had never come (`kiln.combat.cast`'s payment link, capability
+  `combat.cast_refund`; [below](#spell-cast-phases-kilncombatcast)). It starts false here (the game's rule: a shot stopped
+  after its cost stays paid); `SpellEvents.OnCast` starts it true for spells. Costs at another moment of the sequence (a
+  channel's later ticks) are paid either way.
 - **Safety limits** (what the game can represent, not a rule): `Count` is kept in 0..`ReleaseEvent.MaxCount` = 255, the
   range of the event's own 8-bit count fields and so the most the game's data can ever ask of its spawn loop (each
   projectile is a new replicated entity; the world's entity update queue holds 4096 creates per step and drops the oldest
   past that). A `Spread` that is not a finite number counts as 0, and each extra's turn is taken modulo 360 degrees (370
-  turns like 10), so no value can give a projectile an infinite or NaN rotation.
+  turns like 10), so no value can give a projectile an infinite or NaN rotation. A `Direction` that is not finite or is
+  shorter than 1e-6 is null (the game's aim); a `SpeedScale` that is not finite is 1, and a scaled velocity that would not
+  be finite keeps the game's.
 - **How the extras fly.** The game's own projectiles (`GameCount`) keep the aim. Extra projectile `j` (0, 1, 2, ...) turns
   about the shot's own up axis by +1, -1, +2, -2, ... times `Spread`, the axis the game's own yaw jitter uses, so a
   volley fans out evenly around the crosshair; the event's random orientation applies to each as well. The launch speed
@@ -1324,7 +1344,7 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   `IsSkillGated` out to multiply every arrow of the shot. A mod attribute reads the shooter: `e.Count +=
   extraArrows(e.Shooter)`.
 - **Several mods** chain by priority (highest first, then the order they were added). Each sees what the one before left
-  in `Count`, `Spread` and `Consume`; `GameCount` stays the game's. A handler that throws is skipped for that event (its
+  in `Count`, `Spread`, `Consume`, `Direction`, `SpeedScale` and `Refund`; `GameCount` stays the game's. A handler that throws is skipped for that event (its
   changes undone) and logged three times; the chain goes on.
 - **Threads.** The handler runs synchronously on the worker thread that runs the server world's action sequences, inside
   the simulation step: keep it short, no blocking, no tick-thread API (queue with `Context.Scheduler.Post`). Reading
@@ -1344,23 +1364,77 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   ...` with the first handler (two kiln.hooks mid links, installed then and never before; without a handler each returns
   after one atomic load), a dispatcher fault or a call over 0.2 ms (the first few).
 - **C table** `kiln.combat.release` v1 (`native/core/abi/services/kiln_combat_release.h`): `set_dispatcher(fn, user)`
-  (tick; one dispatcher, Kiln.Combat's) and `status` (`available`, `installed`, `dispatcher`, counters `dispatched`,
-  `changed`, `extras`, `other_world`, `faults`, `slow`, and `detail`). The dispatcher gets a `KilnReleaseEvent` (56 bytes)
-  per event: flags, shooter, weapon, ammo, sequence, required skill, event index, the game's count, the event's chance,
-  in/out `count`, `spread`, `consume`.
+  (tick; one dispatcher, Kiln.Combat's; the first one also installs `kiln.combat.cast`'s payment link for refunds) and
+  `status` (`available`, `installed`, `dispatcher`, counters `dispatched`, `changed`, `extras`, `other_world`, `faults`,
+  `slow`, `turned`, `scaled`, and `detail`). The dispatcher gets a `KilnReleaseEvent` (72 bytes) per event: flags,
+  shooter, weapon, ammo, sequence, required skill, event index, the game's count, the event's chance, in/out `count`,
+  `spread`, `consume`, `refund`, `direction[3]`, `speed_scale`.
 - **Per build** (sigdb feature `combat.release`, `sigdb/symbols/server.d/combat-release.json`): in the SpawnEntityEvent
   branch of `items/ActorSpawnUpdate`, the return of the count roll (eax = the count; rbx the event, rdi the playing
   sub-sequence, r12 the program iterator, the Actor component at a frame slot) and the call to `spawn/ActorSpawnEntity`
-  in its loop (rdx = the spawn parameters, whose rotation and consume byte Kiln changes for an extra projectile); from
+  in its loop (rdx = the spawn parameters: their rotation and consume byte Kiln changes for an extra projectile, their
+  rotation and launch velocity, `combat/release.params_velocity`, for a direction and a speed); from
   kiln.types the trigger context's used item, ammunition and sequence id, the event's template, requiredSkill, chance,
   consume and isProjectile and the event header's size. Qualified statically on server 27235125 and client 27234833
   (`native/services/combat/tests/release_sigdb_test.py`: the sites, the slots, the register contract, no branch into a
   link, and a changed register turns only this feature off).
-- **Tests.** Host: `native/services/combat/tests/run.sh` (`release_test.cpp`: the count and its clamp, 255 extras at the
-  largest finite spread all unit rotations, the event as the
-  dispatcher sees it, the k-th spawn event, the extras' yaw and consume, other events and loops untouched, one shot per
-  worker; ASan/UBSan and TSan). Managed: `managed/tests/Kiln.Contract.Tests/ReleaseTests.cs` (fake table: the event, a
-  per-weapon rule, the clamps, the chain, a throwing handler, unload, the joined client, the capability).
+- **Tests.** Host: `native/services/combat/tests/run.sh` and `cast_test.sh` (`release_test.cpp`: the count and its clamp,
+  255 extras at the largest finite spread all unit rotations, the event as the dispatcher sees it, the k-th spawn event,
+  the extras' yaw and consume, other events and loops untouched, a direction (forward along it, no roll, the heading kept
+  straight up, the extras fanned out about it, 2000 directions), a speed (scaled, backwards, a non-finite result kept as
+  the game's), the refund decision, one shot per worker; ASan/UBSan and TSan). Managed:
+  `managed/tests/Kiln.Contract.Tests/ReleaseTests.cs` (fake table: the event, a per-weapon rule, the clamps, direction,
+  speed and refund and their invalid values, the chain, a throwing handler's writes undone, unload, the joined client,
+  the capability).
+## Spell cast phases (kiln.combat.cast)
+
+Since 0.2.0-dev.32.37. The native half of Kiln.Abilities' `SpellEvents` (guide: [modding/spell-events.md](../modding/spell-events.md)):
+the start and ready of a ranged cast, the release of a sequence's SpawnImpact events, and the refund of a refused
+release's costs.
+
+- **The state machine's join.** A player's staff, wand or bow runs `keen::ranged_weapon`'s state machine once per step inside
+  `server_player_ranged_weapon` (S `0x214870`, C `0x47e840`; one caller each). Every branch meets at `movzx ecx, [rsi]; cmp al, cl`
+  (S `0x21499e`, C `0x47e96e`) with the new state in `al`. The link there (`combat/CastState`, a modify tap) dispatches the changes
+  into AimAndCharge (start) and AimAndCharge to Fire (ready) of the weapon types in the dispatcher's mask (Kiln.Abilities: Staff), and
+  writes the decision back into `al`: a refused start and an aborted ready go where the game goes when it refuses a cast's input
+  (Aim while the player aims, else Holster: from Aim that is where it was, after a cast it ends the firing state as letting go
+  would), a held charge stays AimAndCharge. No other change is dispatched or refused, so the way out of a charge (the button let
+  go, the staff put away or swapped) is always the game's and a handler cannot keep a staff stuck. A start may also set the
+  charge and fire durations: Kiln writes them into the new parameters (`r14`) and into the machine's latched copy (the game latches the
+  new ones only from Holster or to a lower state), and only the ones a handler changed. The states and fields come from kiln.types by
+  name; the parameters' slot is checked against the game's own store of them (`combat/cast.sm_params`).
+- **SpawnImpact releases.** After `RollCount` in `items/ActorSpawnUpdate`'s SpawnImpact branch (S `0x46ac9`, C `0x22aec9`,
+  `combat/CastImpactCount`): `eax` is the count for the event at `rsi`; the dispatcher may set it (0: nothing spawns). The Actor
+  (trigger context: sequence, used item, ammunition) and the program iterator are in the frame (`combat/cast.actor`,
+  `combat/cast.iter`). SpawnEntityEvent releases are `kiln.combat.release`'s ([above](#releases-projectile-count-and-spread)).
+- **Refunds.** A refused release (count 0 from a game count above 0) with `refund` 1, from either release dispatcher, waives the
+  shooter's Actor for the step. `actor_pay_usage_cost` (#262) runs after `actor_spawn_entity` (#261) in every step (both touch the
+  Actor, so the scheduler orders them by registration), and calls the payer (`combat/CostPay`, S `0x41b30`, C `0x225f30`; its one
+  caller, which reads no result) for each PayUsageCost event of the step's window. A before link there (gameFunctions
+  `combat.costPay`, cancel) reads the Actor from the payer's iterator (`combat/cast.pay_actor`) and cancels the payment of a waived
+  one: no mana, stamina, fuel or consumed charge. Pre clears the waivers (no job runs then); a client world's Actor (a host) is
+  another object, so only the server's waived shooters match. The link goes in with the first release dispatcher of either service;
+  while nothing is waived it costs one atomic load per payment. Up to 256 distinct refused shooters a step (a buffer bound; past it
+  the costs are paid and `refunds_lost` counts them).
+- **Side and threads.** The links act only on the server world's run (the row accessor's job storage is the server world's, as
+  `kiln.combat.release` checks); the prediction world and a host's client world run the game's own decision and follow the
+  server's replicated state (`NetworkRangedWeapon`, `NetworkActor`), as when the server refuses a cast its client predicted.
+  Dispatchers run on the job threads inside the step, several at once. Links go in with the first dispatcher (checked) and stay;
+  with none they return after one load.
+- **C table** `kiln.combat.cast` v1: `set_phase_dispatcher(fn, user, weapon_mask)`, `set_release_dispatcher(fn, user)`,
+  `status(out)` (availability of the phases, releases and refunds, counters including `refunds`, `payments_skipped` and
+  `refunds_lost`, the reason when off; 280 bytes). Records `KilnCastPhase` (64 bytes: phase, caster, weapon and ammunition ids,
+  weapon type, old and new state, channeling, input bits, decision, now, state start, charge and fire durations) and
+  `KilnCastRelease` (56 bytes: shooter, weapon, ammunition, sequence, event index, game count, count, spawn mode, refund, program
+  GUID).
+- **Capabilities** `combat.cast`, `combat.cast_release` and `combat.cast_refund` (kiln-combat.dll at its load): off with the reason
+  when the build's sites, the frame slots or the reflected fields do not resolve (refunds off: a refused release is paid).
+- **Tests:** `native/services/combat/tests/cast_test.cpp` (the phases, decisions, a refused start or aborted ready going where the
+  game's refusal goes from every state, the latched parameters, the release record, the refund decision, the waivers under 8
+  workers; in `run.sh` and `cast_test.sh`, ASan/UBSan and TSan), `cast_sigdb_test.py` (both exes: the sites, the register contract,
+  no branch into a link, the payer's one caller reading no result, mutations turn the features off),
+  `managed/tests/Kiln.Contract.Tests/SpellsTests.cs`.
+
 ## Usage costs and regeneration rate
 
 Since 0.2.0-dev.32.37. Two generic hooks a mod connects to its own attributes (an "attunement" that makes spells

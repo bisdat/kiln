@@ -100,6 +100,9 @@ Landings land_step(uint8_t* data, uint64_t count, const HitLayout& layout, bool 
 namespace kc::release {  // release.cpp: kiln.combat.release (Combat.OnRelease), published by this plugin too
 void boot(const KilnApi* api, KilnOwner owner);
 }  // namespace kc::release
+namespace kc::cast {  // cast.cpp: kiln.combat.cast (Spells' cast start, ready and SpawnImpact releases), published by this plugin too
+void boot(const KilnApi* api, KilnOwner owner);
+}  // namespace kc::cast
 namespace kc::res {  // costregen.cpp: kiln.combat.resources (Combat.OnCost, Combat.OnRegen), published by this plugin too
 void boot(const KilnApi* api, KilnOwner owner);
 }  // namespace kc::res
@@ -3650,6 +3653,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     kc::damage::boot(api, owner, g_hits_ok, &damage_pending_index);
     // kiln.combat.release (0.2.0-dev.32.37): a shot's projectile count and spread; links only with a handler
     kc::release::boot(api, owner);
+    kc::cast::boot(api, owner);  // kiln.combat.cast: links only once a Spells handler is set
     // kiln.combat.resources (0.2.0-dev.32.37): usage costs and regeneration rates; links only with a handler
     kc::res::boot(api, owner);
     if (!kiln::retire::attach(api, owner, &owner_retiring)) LOGI("kiln.hooks has no owner cleanup: a revoked owner's subscriptions stay");

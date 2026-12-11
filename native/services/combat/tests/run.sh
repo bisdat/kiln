@@ -129,11 +129,19 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$he
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/costregen_test.cpp" -o "$out/costregen-test-tsan"
 setarch "$(uname -m)" -R "$out/costregen-test-tsan"
 # kiln.combat.release (Combat.OnRelease, 0.2.0-dev.32.37): the shot's count, the event the dispatcher sees, the extra
-# projectiles' yaw and consume over fake memory; ASan/UBSan, then TSan (each worker's shot is its own)
+# projectiles' yaw and consume, every spawn's direction and launch speed over fake memory; ASan/UBSan, then TSan (each
+# worker's shot is its own)
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/release_test.cpp" -o "$out/release-test"
 "$out/release-test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/release_test.cpp" -o "$out/release-test-tsan"
 setarch "$(uname -m)" -R "$out/release-test-tsan"
+# kiln.combat.cast (SpellEvents.OnCastStart / OnCastReady / OnCast, 0.2.0-dev.32.37): which state changes are phases, the
+# phase and release records, what each decision does to the state and the charge parameters, the refund waivers;
+# ASan/UBSan, then TSan (the waivers are added and read on many workers)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/cast_test.cpp" -o "$out/cast-test"
+"$out/cast-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/cast_test.cpp" -o "$out/cast-test-tsan"
+setarch "$(uname -m)" -R "$out/cast-test-tsan"
 
 # Read-only environment observations: real slice-wrap coordinator and owner-draining subscriptions.
 sed -n '/^void KILN_CALL on_world_event(/,/^}/p' "$here/../combat.cpp" > "$out/environment_world_event.h"

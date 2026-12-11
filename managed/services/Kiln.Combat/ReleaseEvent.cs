@@ -6,14 +6,16 @@
 namespace Kiln;
 
 /// <summary>A handler of <see cref="Combat.OnRelease"/>: reads one shot's spawn event and may change its
-/// <see cref="ReleaseEvent.Count"/>, <see cref="ReleaseEvent.Spread"/> and <see cref="ReleaseEvent.Consume"/>. Since
+/// <see cref="ReleaseEvent.Count"/>, <see cref="ReleaseEvent.Spread"/>, <see cref="ReleaseEvent.Consume"/>,
+/// <see cref="ReleaseEvent.Direction"/>, <see cref="ReleaseEvent.SpeedScale"/> and <see cref="ReleaseEvent.Refund"/>. Since
 /// 0.2.0-dev.32.37.</summary>
 public delegate void ReleaseHandler(ref ReleaseEvent release);
 
 /// <summary>One spawn event of a shot (<see cref="Combat.OnRelease"/>): who fires, with which weapon and ammunition, from
-/// which sequence and event, how many projectiles the game rolled, and the three things a handler may change:
-/// <see cref="Count"/>, <see cref="Spread"/> and <see cref="Consume"/>. Valid only inside the handler. Since
-/// 0.2.0-dev.32.37.</summary>
+/// which sequence and event, how many projectiles the game rolled, and what a handler may change: <see cref="Count"/>,
+/// <see cref="Spread"/>, <see cref="Consume"/>, where and how fast they launch (<see cref="Direction"/>,
+/// <see cref="SpeedScale"/>) and whether a refused shot's costs are given back (<see cref="Refund"/>). Valid only inside
+/// the handler. Since 0.2.0-dev.32.37.</summary>
 /// <remarks>
 /// <para>A shot is a spawn event (the game's SpawnEntityEvent) of the shooter's action sequence. A bow's arrow is one at
 /// 0.4 s of the arrow's shot sequence; the Multi Shot skills add up to three more events a moment later, each with its own
@@ -24,6 +26,10 @@ public delegate void ReleaseHandler(ref ReleaseEvent release);
 /// (<see cref="Count"/> above GameCount) turns about its own up axis by +1, -1, +2, -2, ... times <see cref="Spread"/>
 /// degrees, so the volley fans out evenly around the aim, with the game's own per-event jitter on top, and is free
 /// unless <see cref="Consume"/> is set. <see cref="Count"/> below GameCount fires fewer (0: none).</para>
+/// <para>A <see cref="Direction"/> points every projectile of the event (the game's and the extras) along it, the extras
+/// fanning out from it by <see cref="Spread"/>; <see cref="SpeedScale"/> multiplies their launch velocity. Both are
+/// written into the game's own spawn, so the projectile is the game's entity with that aim and speed (gravity, lifetime and
+/// collisions stay its template's).</para>
 /// </remarks>
 public readonly unsafe ref struct ReleaseEvent
 {
@@ -118,6 +124,46 @@ public readonly unsafe ref struct ReleaseEvent
         set => _e->Consume = value ? (byte)1 : (byte)0;
     }
 
+    /// <summary>The world direction every projectile of the event launches along (the game's and the extras, which fan out
+    /// from it by <see cref="Spread"/>), any length; null (the start) is the game's aim. The projectile's forward points
+    /// along it with no roll (its up as near the world's up as the direction allows), and its launch velocity turns with
+    /// it. Setting a vector that is not finite, or shorter than 1e-6, sets null. An entity launched with no velocity (a
+    /// zone, an explosion, a summon) only turns; a beam aims its own ray every step, so turning its spawn changes
+    /// nothing.</summary>
+    public System.Numerics.Vector3? Direction
+    {
+        get => _e->DirectionX == 0 && _e->DirectionY == 0 && _e->DirectionZ == 0
+            ? null
+            : new System.Numerics.Vector3(_e->DirectionX, _e->DirectionY, _e->DirectionZ);
+        set
+        {
+            var v = value ?? default;
+            if (!float.IsFinite(v.X) || !float.IsFinite(v.Y) || !float.IsFinite(v.Z) || v.LengthSquared() < 1e-12f) v = default;
+            (_e->DirectionX, _e->DirectionY, _e->DirectionZ) = (v.X, v.Y, v.Z);
+        }
+    }
+
+    /// <summary>The factor of every projectile's launch velocity: 1 (the start) is the game's speed, 2 flies twice as fast,
+    /// 0 drops it where it spawns (gravity then pulls it), below 0 launches it backwards. A value that is not a finite number
+    /// counts as 1. Gravity and lifetime stay the projectile's own, so a faster bolt also flies further before its lifetime
+    /// ends.</summary>
+    public float SpeedScale
+    {
+        get => _e->SpeedScale;
+        set => _e->SpeedScale = float.IsFinite(value) ? value : 1f;
+    }
+
+    /// <summary>When the shot ends up firing nothing (<see cref="Count"/> 0 from a <see cref="GameCount"/> above 0):
+    /// true skips the shooter's costs the sequence pays in this same step (mana, stamina, fuel and a consumed charge: its
+    /// cost events at the moment of the release), as if the shot had never come. Starts false here: the game's rule, a
+    /// shot stopped after its cost stays paid. Costs at another moment of the sequence (a channel's later ticks) are paid
+    /// either way. Capability <c>combat.cast_refund</c>: off, a refused shot is paid.</summary>
+    public bool Refund
+    {
+        get => _e->Refund != 0;
+        set => _e->Refund = value ? (byte)1 : (byte)0;
+    }
+
     /// <summary>True when the playing sequence is the one with this ActorSequenceResource GUID.</summary>
     public bool IsSequence(Guid sequence) => SequenceIdOf(sequence) == _e->Sequence;
 
@@ -133,7 +179,7 @@ public readonly unsafe ref struct ReleaseEvent
 
     /// <summary>The release in one line: shooter, items, sequence and event, the game's count and what the handlers set.</summary>
     public override string ToString() =>
-        $"{Shooter} weapon {Weapon} ammo {Ammo} seq 0x{SequenceId:x8}#{EventIndex}{(IsOwnProjectile ? "" : " template")}{(IsSkillGated ? $" skill 0x{RequiredSkill:x8}" : "")}: game {GameCount}, count {Count}, spread {Spread:0.##}{(Consume ? " consume" : "")}";
+        $"{Shooter} weapon {Weapon} ammo {Ammo} seq 0x{SequenceId:x8}#{EventIndex}{(IsOwnProjectile ? "" : " template")}{(IsSkillGated ? $" skill 0x{RequiredSkill:x8}" : "")}: game {GameCount}, count {Count}, spread {Spread:0.##}{(Consume ? " consume" : "")}{(Direction is { } d ? $" direction {d}" : "")}{(SpeedScale != 1f ? $" speed x{SpeedScale:0.##}" : "")}{(Refund ? " refund" : "")}";
 }
 
 public static unsafe partial class Combat
@@ -141,8 +187,10 @@ public static unsafe partial class Combat
     /// <summary>Runs <paramref name="handler"/> once for every spawn event of a shot that fires (a bow's arrow, a wand's
     /// bolt, a staff's spell, a thrown item, a creature's projectile), with the count the game rolled: the handler may set
     /// how many projectiles it fires (<see cref="ReleaseEvent.Count"/>), the yaw between the extra ones
-    /// (<see cref="ReleaseEvent.Spread"/>) and whether they spend ammo (<see cref="ReleaseEvent.Consume"/>). Dispose the
-    /// handle to stop, or it ends when the mod unloads. Since 0.2.0-dev.32.37.</summary>
+    /// (<see cref="ReleaseEvent.Spread"/>), whether they spend ammo (<see cref="ReleaseEvent.Consume"/>), where and how fast
+    /// they launch (<see cref="ReleaseEvent.Direction"/>, <see cref="ReleaseEvent.SpeedScale"/>) and whether a refused shot's
+    /// costs are given back (<see cref="ReleaseEvent.Refund"/>). Dispose the handle to stop, or it ends when the mod unloads.
+    /// Since 0.2.0-dev.32.37.</summary>
     /// <remarks>
     /// <para>Kiln provides the event and fires what the handler decided; the rule is the mod's. With no handler, or
     /// handlers that change nothing, every shot is the game's own. "This bow fires 2 more arrows" is
@@ -190,5 +238,15 @@ public static unsafe partial class Combat
         ArgumentNullException.ThrowIfNull(handler);
         Services.RequireTickThread("Combat.OnRelease");
         return ReleaseDispatch.Add(handler, priority, ModContext.CurrentMod ?? ModContext.OwnerOf(handler));
+    }
+
+    /// <summary>Kiln's own handler after every <see cref="OnRelease"/> handler, whatever their priority (SpellEvents: a
+    /// spell handler has the last word on a spell's release). Tick thread; no mod owns it.</summary>
+    internal static IDisposable OnReleaseLast(ReleaseHandler handler)
+    {
+        Used();
+        ArgumentNullException.ThrowIfNull(handler);
+        Services.RequireTickThread("Combat.OnRelease");
+        return ReleaseDispatch.Add(handler, int.MinValue, null, last: true);
     }
 }

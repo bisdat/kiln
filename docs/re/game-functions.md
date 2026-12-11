@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.14, experimental (KILNX035)
+- Version: 0.1.15, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -521,7 +521,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `items.createPide` | Items: Create Pide | both | jobWorker | internal | taps only | `-` | `items/CreatePide` | pideSpawn, pideRarity |
 | `items.armorSlot` | Items: Armor Slot | both | jobWorker | internal | taps only | `items.gear.armor` | `items/ArmorSlot` | armorSlotBase, armorSlotEnd |
 | `gameplay.inventorySort` | Gameplay: Inventory Sort | both | jobWorker | internal | taps only | `-` | `gameplay/InventorySort` | sortTxReady, sortTake, sortPut |
-| `items.actorSpawnUpdate` | Items: Actor Spawn Update | both | jobWorker | internal | taps only | `items.tool_wear_debit` | `items/ActorSpawnUpdate` | spawnWearCall, releaseCount, releaseSpawn |
+| `items.actorSpawnUpdate` | Items: Actor Spawn Update | both | jobWorker | internal | taps only | `items.tool_wear_debit` | `items/ActorSpawnUpdate` | spawnWearCall, releaseCount, releaseSpawn, castImpactCount |
 | `items.areaDeposit` | Items: Area Deposit | both | jobWorker | internal | taps only | `-` | `items/AreaDeposit` | areaDepositStockRet |
 | `stations.clientCraftingMenuOption` | Stations: Client Crafting Menu Option | client | clientMain | internal | taps only | `stations.stock_ui` | `stations/client.AvailableOptionRet` | availableOptionRet |
 | `locks.evalLock` | Locks: Eval Lock | both | any | internal | taps only | `items.lock_sources` | `locks/LockCountRet` | lockCountRet |
@@ -535,6 +535,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `combat.seqAdvance` | Combat: Seq Advance | both | jobWorker | service | taps only | `-` | `speed/SeqAdvance` | seqClock |
 | `combat.graphWrap` | Combat: Graph Wrap | both | jobWorker | service | taps only | `-` | `speed/GraphWrap` | graphBind |
 | `combat.rangedWeaponUpdate` | Combat: Ranged Weapon Update | both | jobWorker | internal | taps only | `combat.bow_timing` | `speed/BowTiming` | bowTiming |
+| `combat.rangedStateMachine` | Combat: Ranged State Machine | both | jobWorker | internal | taps only | `combat.cast` | `combat/CastState` | castState |
+| `combat.costPay` | Combat: Usage Cost Payment | both | jobWorker | internal | before, cancel | `combat.cast_refund` | `combat/CostPay` | - |
 | `combat.animGraphSlotsUpdate` | Combat: Anim Graph Slots Update | both | jobWorker | internal | taps only | `combat.melee_sampling` | `speed/HandSlots` | handSlots |
 | `combat.sequenceEventCollider` | Combat: Sequence Event Collider | both | jobWorker | internal | taps only | `combat.melee_sampling` | `speed/ColliderCreate` | colliderCreate, colliderMove |
 | `combat.castShapeInner` | Combat: Cast Shape Inner | both | jobWorker | internal | taps only | `combat.melee_sampling` | `speed/ContactWriter` | contactWriter |
@@ -5993,6 +5995,7 @@ Scope anchor for mid-function tap(s) in items/ActorSpawnUpdate (ecsProgramUpdate
 | `spawnWearCall` | `items/SpawnWearCall` | modify | no | `items.tool_wear_debit` | durability:opaquePtr (rcx), delta:s32 (r8d), actor:entityId (r9d), programCtx:opaquePtr (r12), durAccessor:u64 (r14), frameBase:opaquePtr (rbp), stackPtr:opaquePtr (rsp) | delta:s32 (r8d) |
 | `releaseCount` | `combat/ReleaseCount` | modify | yes | `combat.release` | count:s32 (eax), event:opaquePtr (rbx), subSequence:opaquePtr (rdi), programCtx:opaquePtr (r12), frameBase:opaquePtr (rbp) | count:s32 (eax) |
 | `releaseSpawn` | `combat/ReleaseSpawn` | observe (mutates memory) | yes | `combat.release` | params:opaquePtr (rdx), event:opaquePtr (rbx) | - |
+| `castImpactCount` | `combat/CastImpactCount` | modify | yes | `combat.cast_release` | count:s32 (eax), event:opaquePtr (rsi), subSequence:opaquePtr (rdi), frameBase:opaquePtr (rbp) | count:s32 (eax) |
 
 ### `items.areaDeposit`
 
@@ -6175,6 +6178,30 @@ Scope anchor for server_player_ranged_weapon mid-function tap(s).
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
 | `bowTiming` | `speed/BowTiming` | observe (mutates memory) | yes | `combat.bow_timing` | weaponParams:opaquePtr (rax), frameBase:opaquePtr (rbp), rowAccessor:opaquePtr (r12) | - |
+
+### `combat.rangedStateMachine`
+
+Scope anchor for the ranged weapon state machine's join (Holster, Aim, AimAndCharge, Fire, FireEaseOut), called once per player and step by server_player_ranged_weapon: every branch meets where the new state is compared with the old one.
+
+- Stable id: `0x00360248`
+- Symbol: `combat/CastState` (both, jobWorker, win64)
+- Stability: internal; capability: `combat.cast`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `castState` | `combat/CastState` | modify (mutates memory) | yes | `combat.cast` | newState:u8 (al), machine:opaquePtr (rsi), input:opaquePtr (rdi), params:opaquePtr (r14), now:u64 (rbx), rowAccessor:opaquePtr (r12) | newState:u8 (al) |
+
+### `combat.costPay`
+
+The payer of one PayUsageCost sequence event (actor_pay_usage_cost calls it for each one in the step's window, its only caller, and does not read a result): reads the event's costs (its own impactValues, else the trigger's cost item's) through the usage-cost reader, lowers the actor's stamina, mana, fuel and special ability by them and uses up the item when the event consumes. kiln.combat.cast cancels it for an actor whose release a handler refused with refund in the same step (SpellEvents, Combat.OnRelease).
+
+- Stable id: `0x00360249`
+- Symbol: `combat/CostPay` (both, jobWorker, win64)
+- Stability: internal; capability: `combat.cast_refund`
+- Parameters: costItem: opaquePtr (rcx), event: opaquePtr (rdx), iterator: opaquePtr (r8)
+- Returns: `void`
 
 ### `combat.animGraphSlotsUpdate`
 

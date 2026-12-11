@@ -72,7 +72,7 @@ public sealed unsafe class ReleaseTests : FakeTableTest
         {
             Size = (uint)sizeof(ReleaseNative.Event), Flags = flags, Shooter = 1, Weapon = weapon, Ammo = Arrow,
             Sequence = ReleaseEvent.SequenceIdOf(BowShot), RequiredSkill = skill, EventIndex = index, GameCount = 1, Count = 1,
-            Spread = ReleaseNative.DefaultSpread, Chance = chance, Consume = 0,
+            Spread = ReleaseNative.DefaultSpread, Chance = chance, Consume = 0, SpeedScale = 1f,
         };
     }
 
@@ -181,6 +181,64 @@ public sealed unsafe class ReleaseTests : FakeTableTest
         Assert.Equal(0f, s.Spread);
         Assert.Equal(1, s.Consume);
         Assert.Equal(1, s.GameCount);  // the game's count stays
+    }
+
+    [Fact]
+    public void Direction_speed_and_refund_reach_the_record_and_invalid_values_are_the_game_s()
+    {
+        var mode = 0;
+        using var sub = Combat.OnRelease((ref ReleaseEvent e) =>
+        {
+            Assert.Null(e.Direction);  // the game's aim
+            Assert.Equal(1f, e.SpeedScale);
+            Assert.False(e.Refund);    // Combat.OnRelease's start: a refused shot stays paid
+            switch (mode)
+            {
+                case 0:
+                    e.Direction = new System.Numerics.Vector3(0, 2, 0);
+                    e.SpeedScale = 2.5f;
+                    e.Refund = true;
+                    e.Count = 0;
+                    Assert.Equal(new System.Numerics.Vector3(0, 2, 0), e.Direction);  // any length; native makes it a unit
+                    Assert.Contains("speed x2.5", e.ToString());
+                    break;
+                case 1:
+                    e.Direction = new System.Numerics.Vector3(float.NaN, 1, 0);
+                    e.SpeedScale = float.PositiveInfinity;
+                    break;
+                case 2:
+                    e.Direction = new System.Numerics.Vector3(1e-7f, 0, 0);
+                    e.SpeedScale = -1f;  // backwards: a value, not a rule
+                    break;
+            }
+        });
+        var s = Shot();
+        Run(ref s);
+        Assert.Equal((0f, 2f, 0f, 2.5f, (byte)1, 0), (s.DirectionX, s.DirectionY, s.DirectionZ, s.SpeedScale, s.Refund, s.Count));
+        mode = 1;
+        s = Shot();
+        Run(ref s);
+        Assert.Equal((0f, 0f, 0f, 1f), (s.DirectionX, s.DirectionY, s.DirectionZ, s.SpeedScale));
+        mode = 2;
+        s = Shot();
+        Run(ref s);
+        Assert.Equal((0f, 0f, 0f, -1f), (s.DirectionX, s.DirectionY, s.DirectionZ, s.SpeedScale));
+    }
+
+    [Fact]
+    public void A_throwing_handler_s_direction_speed_and_refund_are_undone()
+    {
+        using var good = Combat.OnRelease((ref ReleaseEvent e) => e.SpeedScale = 3f, priority: 10);
+        using var bad = Combat.OnRelease((ref ReleaseEvent e) =>
+        {
+            e.Direction = System.Numerics.Vector3.UnitX;
+            e.SpeedScale = 9f;
+            e.Refund = true;
+            throw new InvalidOperationException("boom");
+        });
+        var s = Shot();
+        Run(ref s);
+        Assert.Equal((0f, 0f, 0f, 3f, (byte)0), (s.DirectionX, s.DirectionY, s.DirectionZ, s.SpeedScale, s.Refund));
     }
 
     [Fact]
@@ -298,15 +356,19 @@ public sealed unsafe class ReleaseTests : FakeTableTest
     [Fact]
     public void The_mirrors_are_the_native_sizes()
     {
-        Assert.Equal(56, sizeof(ReleaseNative.Event));
-        Assert.Equal(232, sizeof(ReleaseNative.Status));
+        Assert.Equal(72, sizeof(ReleaseNative.Event));
+        Assert.Equal(248, sizeof(ReleaseNative.Status));
+        Assert.Equal(49, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Refund)));
+        Assert.Equal(56, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.DirectionX)));
+        Assert.Equal(68, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.SpeedScale)));
+        Assert.Equal(64, (int)Marshal.OffsetOf<ReleaseNative.Status>(nameof(ReleaseNative.Status.Turned)));
         Assert.Equal(24, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.RequiredSkill)));
         Assert.Equal(28, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.EventIndex)));
         Assert.Equal(36, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Count)));
         Assert.Equal(40, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Spread)));
         Assert.Equal(44, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Chance)));
         Assert.Equal(48, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Consume)));
-        Assert.Equal(64, (int)Marshal.OffsetOf<ReleaseNative.Status>(nameof(ReleaseNative.Status.Detail)));
+        Assert.Equal(80, (int)Marshal.OffsetOf<ReleaseNative.Status>(nameof(ReleaseNative.Status.Detail)));
         Assert.Equal(255, ReleaseEvent.MaxCount);
     }
 }

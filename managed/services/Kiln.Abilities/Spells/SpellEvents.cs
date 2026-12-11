@@ -1,0 +1,692 @@
+// SPDX-License-Identifier: MIT
+// SpellEvents (0.2.0-dev.32.37): the lifecycle of a staff spell as four synchronous, cancellable events. Start and ready come
+// from kiln.combat.cast's link at the ranged weapon state machine; releases from Combat.OnRelease (a spell's projectile
+// and fixed entities) and kiln.combat.cast's SpawnImpact link; impacts from kiln.abilities' native attachments
+// (applyDamage, applyBuff, forEachCollisionInStream) inside the delivery's program; refunds through kiln.combat.cast's
+// payment link. Evidence: docs/re/abilities.md section 18; guide docs/kiln/modding/spell-events.md.
+using System.Collections.Frozen;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Kiln;
+
+/// <summary>What <see cref="SpellEvents"/> can do on this build and what it has done (<see cref="SpellEvents.Status"/>). Since
+/// 0.2.0-dev.32.37.</summary>
+/// <param name="CastPhases">Start and ready (<see cref="SpellEvents.OnCastStart"/>, <see cref="SpellEvents.OnCastReady"/>):
+/// kiln.combat.cast's state machine link resolved.</param>
+/// <param name="ProjectileReleases">Releases of projectiles and entities (<c>Combat.OnRelease</c>).</param>
+/// <param name="ImpactReleases">Releases of SpawnImpact events (kiln.combat.cast).</param>
+/// <param name="Impacts">Impacts (kiln.abilities' native attachments).</param>
+/// <param name="Refunds">A cancelled release's costs can be given back (<see cref="SpellCastEvent.Refund"/>; capability
+/// <c>combat.cast_refund</c>, its payment link goes in with the first <see cref="SpellEvents.OnCast"/> handler).</param>
+/// <param name="Detail">Why a part is off ("" when everything is on).</param>
+/// <param name="Phases">Start and ready changes the game made while a handler listened.</param>
+/// <param name="Canceled">Of them refused, held or aborted.</param>
+/// <param name="ImpactReleaseCount">SpawnImpact releases seen.</param>
+/// <param name="Faults">Handler calls that faulted natively (the game's decision stood).</param>
+/// <param name="Refunded">Cancelled releases whose costs of the step were given back.</param>
+/// <param name="PaymentsSkipped">The cost payments those refunds skipped (a cast pays mana and its charge separately).</param>
+public sealed record SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, bool Refunds,
+    string Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults, ulong Refunded, ulong PaymentsSkipped);
+
+/// <summary>
+/// A staff spell's lifecycle as four cancellable events: <see cref="OnCastStart"/> (the charge begins),
+/// <see cref="OnCastReady"/> (charged, the release follows), <see cref="OnCast"/> (each release: a projectile, a beam, an
+/// entity at the cursor, a channel tick) and <see cref="OnImpact"/> (each hit, heal, buff or world touch of what it
+/// delivered). Handlers run synchronously on the game's job threads, inside the server world's step, possibly on several at
+/// once (each player's cast, each delivery's program): read and decide, keep shared state thread-safe, do not block, and
+/// queue other work with <c>Context.Scheduler.Post</c>. Since 0.2.0-dev.32.37.
+/// </summary>
+/// <remarks>
+/// <para>Staff spells only: a wand's bolt is the wand's own attack (no spell item) and raises none of these. A creature
+/// raises <see cref="OnCast"/> when it releases with a spell item and <see cref="OnImpact"/> for its spell items' and its
+/// Magic hits; creatures have no charge, so never start or ready.</para>
+/// <para>Cost: nothing is hooked until the first handler of a kind; with none left, each link returns after one load. The
+/// events are stack records: raising one allocates nothing (a blizzard's 90 impacts in 8 s are 90 calls, no garbage).</para>
+/// </remarks>
+/// <example>
+/// <code>
+/// // a 3 s cooldown per player, refused before anything is spent
+/// var ready = new Dictionary&lt;EntityId, long&gt;();
+/// SpellEvents.OnCastStart((ref SpellCastStartEvent e) =&gt;
+/// {
+///     lock (ready) { if (ready.TryGetValue(e.Caster, out var t) &amp;&amp; Environment.TickCount64 &lt; t) e.Cancel(); }
+/// });
+/// SpellEvents.OnCast((ref SpellCastEvent e) =&gt;
+/// {
+///     lock (ready) ready[e.Caster] = Environment.TickCount64 + 3000;
+/// });
+/// </code>
+/// </example>
+public static unsafe class SpellEvents
+{
+    // ------------------------------------------------------------------------------------------------ handlers --
+
+    internal sealed class Entry<T> : IDisposable where T : Delegate
+    {
+        public required T Handler;
+        public required int Priority;
+        public required long Order;
+        public required ModContext? Mod;
+        public required Action<Entry<T>> Remove;
+        public int Faults;
+        public volatile bool Active = true;
+        public void Dispose() => Remove(this);
+    }
+
+    internal sealed class HandlerList<T> where T : Delegate
+    {
+        public Entry<T>[] Items = [];
+        public readonly HashSet<ModContext> Watched = new(ReferenceEqualityComparer.Instance);
+    }
+
+    private static readonly object Gate = new();
+    private static long _order;
+    internal static readonly HandlerList<SpellCastStartHandler> Starts = new();
+    internal static readonly HandlerList<SpellCastReadyHandler> Readies = new();
+    internal static readonly HandlerList<SpellCastHandler> Casts = new();
+    internal static readonly HandlerList<SpellImpactHandler> Impacts = new();
+
+    /// <summary>Runs <paramref name="handler"/> when a staff spell begins to charge (see <see cref="SpellCastStartEvent"/>).
+    /// Handlers run by <paramref name="priority"/>, highest first. Dispose the handle, or it ends when the mod unloads.</summary>
+    /// <exception cref="KilnUnavailableException">The start and ready link is off on this build (<see cref="Status"/>
+    /// says why).</exception>
+    [TickThreadOnly]
+    public static IDisposable OnCastStart(SpellCastStartHandler handler, int priority = 0) =>
+        Add(Starts, handler, priority, EnsurePhases);
+
+    /// <summary>Runs <paramref name="handler"/> when a staff spell is charged, before it is released (see
+    /// <see cref="SpellCastReadyEvent"/>).</summary>
+    /// <exception cref="KilnUnavailableException">The start and ready link is off on this build.</exception>
+    [TickThreadOnly]
+    public static IDisposable OnCastReady(SpellCastReadyHandler handler, int priority = 0) =>
+        Add(Readies, handler, priority, EnsurePhases);
+
+    /// <summary>Runs <paramref name="handler"/> for each release of a spell, before anything is spawned (see
+    /// <see cref="SpellCastEvent"/>). Spell handlers run after every <c>Combat.OnRelease</c> handler.</summary>
+    /// <exception cref="KilnUnavailableException">Neither release link is on on this build.</exception>
+    [TickThreadOnly]
+    public static IDisposable OnCast(SpellCastHandler handler, int priority = 0) =>
+        Add(Casts, handler, priority, EnsureReleases);
+
+    /// <summary>Runs <paramref name="handler"/> for each impact of a spell's delivery, before the game applies it (see
+    /// <see cref="SpellImpactEvent"/>).</summary>
+    /// <exception cref="KilnUnavailableException">kiln.abilities' native attachments are off.</exception>
+    [TickThreadOnly]
+    public static IDisposable OnImpact(SpellImpactHandler handler, int priority = 0) =>
+        Add(Impacts, handler, priority, EnsureImpacts);
+
+    private static IDisposable Add<T>(HandlerList<T> list, T handler, int priority, Action ensure) where T : Delegate
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        Services.RequireTickThread("SpellEvents");
+        var mod = ModContext.CurrentMod ?? ModContext.OwnerOf(handler);
+        lock (Gate)
+        {
+            ensure();
+            var e = new Entry<T>
+            {
+                Handler = handler, Priority = priority, Order = Interlocked.Increment(ref _order), Mod = mod,
+                Remove = x => Remove(list, x),
+            };
+            var next = new System.Collections.Generic.List<Entry<T>>(list.Items) { e };
+            next.Sort((a, b) => a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority) : a.Order.CompareTo(b.Order));
+            Volatile.Write(ref list.Items, next.ToArray());
+            if (mod != null && list.Watched.Add(mod)) mod.Retiring += () => RemoveMod(list, mod);
+            EnsureTick();
+            return e;
+        }
+    }
+
+    private static void Remove<T>(HandlerList<T> list, Entry<T> e) where T : Delegate
+    {
+        e.Active = false;
+        lock (Gate)
+        {
+            Volatile.Write(ref list.Items, list.Items.Where(x => !ReferenceEquals(x, e)).ToArray());
+            ReleaseIdle();
+        }
+    }
+
+    private static void RemoveMod<T>(HandlerList<T> list, ModContext mod) where T : Delegate
+    {
+        lock (Gate)
+        {
+            list.Watched.Remove(mod);
+            foreach (var x in list.Items)
+                if (ReferenceEquals(x.Mod, mod)) x.Active = false;
+            Volatile.Write(ref list.Items, list.Items.Where(x => !ReferenceEquals(x.Mod, mod)).ToArray());
+            ReleaseIdle();
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- the links -----
+
+    private static bool _phasesSet, _impactReleaseSet;
+    private static IDisposable? _onRelease;
+    private static IDisposable[]? _attachments;
+    private static string _releaseDetail = "", _impactDetail = "";
+
+    private static bool JoinedClient => Client.Available && Client.IsRemote;
+
+    // a joined client runs no server world: its handlers are kept, nothing is installed there
+    private static void EnsurePhases()
+    {
+        if (_phasesSet || JoinedClient) return;
+        var t = SpellsNative.T;
+        if (t == null || t->SetPhaseDispatcher == null) throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: " + SpellsNative.Why());
+        if (StaffMaskOf() is not { } mask) throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: keen::ranged_weapon::WeaponType has no Staff in this build's reflection");
+        var rc = t->SetPhaseDispatcher(&PhaseDispatch, null, mask);
+        if (rc == SpellsNative.ErrWrongThread) throw new InvalidOperationException("SpellEvents must be called on the tick thread");
+        if (rc != SpellsNative.Ok) throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: " + SpellsNative.Why());
+        _phasesSet = true;
+    }
+
+    private static void EnsureReleases()
+    {
+        if ((_impactReleaseSet || _onRelease != null) || JoinedClient) return;
+        var t = SpellsNative.T;
+        if (t != null && t->SetReleaseDispatcher != null && t->SetReleaseDispatcher(&ReleaseDispatch, null) == SpellsNative.Ok)
+            _impactReleaseSet = true;
+        try
+        {
+            // Kiln's own handler (no mod owns it), after every mod's OnRelease handler whatever its priority: a spell's
+            // decision is the last word
+            _onRelease = Combat.OnReleaseLast(OnReleaseBridge);
+            _releaseDetail = "";
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+        {
+            _releaseDetail = "projectile releases: " + e.Message;
+        }
+        if (!_impactReleaseSet && _onRelease == null)
+            throw new KilnUnavailableException(SpellsNative.RowRelease, "SpellEvents.OnCast: " + SpellsNative.Why() + "; " + _releaseDetail);
+    }
+
+    private static void EnsureImpacts()
+    {
+        if (_attachments != null || JoinedClient) return;
+        var list = new System.Collections.Generic.List<IDisposable>();
+        try
+        {
+            foreach (var (hash, stage, h) in new (uint, NativeStage, NativeWrapHandler)[]
+                     {
+                         (Abilities.DamageHash, NativeStage.Before, OnApplyDamage),
+                         (ApplyBuffHash, NativeStage.Before, OnApplyBuff),
+                         (CollisionsHash, NativeStage.After, OnCollision),
+                     })
+            {
+                var r = AbilitiesDispatch.Attach(hash, 0, 0, stage, int.MinValue / 2, h, null);
+                if (!r.Ok) throw new KilnUnavailableException(AbilitiesCaps.NativesAttach, $"SpellEvents.OnImpact: {Abilities.Natives.NameOf(hash)}: {r.Reason}");
+                list.Add(r.Handle!);
+            }
+        }
+        catch
+        {
+            foreach (var d in list) d.Dispose();
+            throw;
+        }
+        _attachments = list.ToArray();
+        _impactDetail = "";
+    }
+
+    // the links go when the last handler of their kind leaves (on the tick thread; elsewhere they stay and find none)
+    private static void ReleaseIdle()
+    {
+        if (!Game.IsTickThread) return;
+        var t = SpellsNative.T;
+        if (_phasesSet && Starts.Items.Length == 0 && Readies.Items.Length == 0 && t != null && t->SetPhaseDispatcher(null, null, 0) == SpellsNative.Ok)
+            _phasesSet = false;
+        if (Casts.Items.Length == 0)
+        {
+            if (_impactReleaseSet && t != null && t->SetReleaseDispatcher(null, null) == SpellsNative.Ok) _impactReleaseSet = false;
+            _onRelease?.Dispose();
+            _onRelease = null;
+        }
+        if (Impacts.Items.Length == 0 && _attachments != null)
+        {
+            foreach (var d in _attachments) d.Dispose();
+            _attachments = null;
+        }
+    }
+
+    /// <summary>What SpellEvents can do here and what it has done. Any thread.</summary>
+    public static SpellEventsStatus Status
+    {
+        get
+        {
+            var s = SpellsNative.Read();
+            var detail = new StringBuilder();
+            if (s is { } st && SpellsNative.Detail(st) is { Length: > 0 } d) detail.Append(d);
+            else if (s == null) detail.Append(SpellsNative.Why());
+            foreach (var x in new[] { _releaseDetail, _impactDetail })
+                if (x.Length > 0) detail.Append(detail.Length > 0 ? "; " : "").Append(x);
+            return new SpellEventsStatus(s?.PhasesAvailable == 1, _releaseDetail.Length == 0 && Capabilities.Is("combat.release"),
+                s?.ReleaseAvailable == 1, AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeDetach)) != null, s?.RefundsAvailable == 1,
+                detail.ToString(), s?.Phases ?? 0, s?.Canceled ?? 0, s?.Releases ?? 0, s?.Faults ?? 0, s?.Refunds ?? 0, s?.PaymentsSkipped ?? 0);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ the catalog -----
+    // The game's Spell equipment slot's items (player spells and creatures' spell ammunition) and every item's debug name
+    // for the events' names; rebuilt on the tick thread while handlers listen (the items load a few seconds into a world).
+
+    private sealed record Catalog(FrozenSet<uint> SpellItems, FrozenDictionary<uint, string> Names, int ItemCount);
+    private static Catalog _catalog = new(FrozenSet<uint>.Empty, FrozenDictionary<uint, string>.Empty, 0);
+    private static long _catalogAt;
+
+    /// <summary>True when <paramref name="item"/> is in the game's Spell equipment slot: a staff's spell (or a creature's
+    /// spell ammunition). False until the world's items have loaded. Any thread.</summary>
+    public static bool IsSpell(ItemId item) => _catalog.SpellItems.Contains(item.Value);
+
+    internal static string NameOf(ItemId item) =>
+        item.IsNone ? DisplayNames.NoItem : DisplayNames.ItemAsShown(item.Value, _catalog.Names.GetValueOrDefault(item.Value)).Name;
+
+    internal const string NpcMagicName = "Magic";
+
+    // a spell's release or impact by its items: spell-slot ammunition (nothing before the catalog is in: a bow's arrow is
+    // ammunition too)
+    private static bool SpellAmmo(uint ammo) => ammo != 0 && _catalog.SpellItems.Contains(ammo);
+
+    // a staff's phase (the native link only hands staffs over): its ammunition is the spell; before the catalog is in, any
+    internal static bool StaffSpell(uint ammo) => ammo != 0 && (_catalog.ItemCount == 0 || _catalog.SpellItems.Contains(ammo));
+
+    private static void RefreshCatalog()
+    {
+        RefreshStates();
+        RefreshSpawnModes();
+        var now = Environment.TickCount64;
+        if (_catalog.ItemCount != 0 && now - _catalogAt < 30_000) return;
+        _catalogAt = now;
+        try
+        {
+            var all = Items.All;
+            if (all.Count == 0 || all.Count == _catalog.ItemCount) return;
+            if (SlotValue("keen::EquipmentSlotType", "Spell") is not { } spell) return;
+            _catalog = new Catalog(all.Where(i => i.EquipSlot == spell).Select(i => i.Id.Value).ToFrozenSet(),
+                all.GroupBy(i => i.Id.Value).ToFrozenDictionary(g => g.Key, g => g.First().Name), all.Count);
+        }
+        catch (Exception)
+        {
+            // kiln.items or kiln.types not there (yet): names fall back to ids, every staff ammunition counts as a spell
+        }
+    }
+
+    private static long? SlotValue(string type, string name) =>
+        GameTypes.Find(type)?.EnumValues.FirstOrDefault(v => v.Name == name) is { Name: not null } v ? v.Value : null;
+
+    // 1 << keen::ranged_weapon::WeaponType Staff, by name (the native dispatcher's mask); the contract tests swap it
+    internal static Func<uint?> StaffMaskOf = DefaultStaffMask;
+    private static uint? DefaultStaffMask() => SlotValue("keen::ranged_weapon::WeaponType", "Staff") is { } v and >= 0 and < 8 ? 1u << (int)v : null;
+
+    // keen::ranged_weapon::State's Holster and Aim (byte.MaxValue: not known yet); looked up on the tick thread with the
+    // catalog, read on the job threads
+    private static volatile int _stHolster = byte.MaxValue, _stAim = byte.MaxValue;
+    // a start whose old state is neither Holster nor Aim follows a fire (the button held for the next cast)
+    internal static bool IsFiringState(byte old)
+    {
+        var (h, a) = (_stHolster, _stAim);
+        return h != byte.MaxValue && old != h && old != a;
+    }
+
+    private static void RefreshStates()
+    {
+        if (_stHolster != byte.MaxValue) return;
+        if (SlotValue("keen::ranged_weapon::State", "Holster") is { } h and >= 0 and < byte.MaxValue &&
+            SlotValue("keen::ranged_weapon::State", "Aim") is { } a and >= 0 and < byte.MaxValue)
+        {
+            _stAim = (int)a;
+            _stHolster = (int)h;
+        }
+    }
+
+    // keen::actor::SpawnEntityTransform's names by value (built on the tick thread with the catalog; empty until then)
+    private static FrozenDictionary<byte, string> _spawnModes = FrozenDictionary<byte, string>.Empty;
+    internal static string SpawnModeName(byte value) =>
+        _spawnModes.GetValueOrDefault(value) ?? value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private static void RefreshSpawnModes()
+    {
+        if (_spawnModes.Count != 0 || GameTypes.Find("keen::actor::SpawnEntityTransform") is not { } t) return;
+        _spawnModes = t.EnumValues.Where(v => v.Value is >= 0 and <= 255).GroupBy(v => (byte)v.Value)
+            .ToFrozenDictionary(g => g.Key, g => g.First().Name);
+    }
+
+    private static uint _magicBit;
+    private static int _magicTried;
+    // bit Magic of the game's attack category mask, by name (looked up once; 0 when the reflection has none)
+    private static uint MagicBit()
+    {
+        if (Volatile.Read(ref _magicTried) != 0) return _magicBit;
+        if (SlotValue("keen::impact::AttackCategory", "Magic") is { } v and >= 0 and < 32) _magicBit = 1u << (int)v;
+        if (GameTypes.Available) Volatile.Write(ref _magicTried, 1);
+        return _magicBit;
+    }
+
+    // ----------------------------------------------------------------------------------------------- the aim ----
+    // The players' cameras read on the tick thread (PlayerStates.AimOf is tick-only): the events' Aim is the one of the
+    // step's start. A small array (one entry per player, searched in order) replaced whole each step; the job threads read
+    // the one published last.
+
+    private static (uint Player, PlayerAim Aim)[] _aims = [];
+    private static bool _aimOff;
+
+    internal static PlayerAim? AimOf(EntityId player)
+    {
+        foreach (var (id, aim) in _aims)
+            if (id == player.Value) return aim;
+        return null;
+    }
+
+    private static void RefreshAims()
+    {
+        if (_aimOff || (Starts.Items.Length == 0 && Readies.Items.Length == 0 && Casts.Items.Length == 0))
+        {
+            if (_aims.Length != 0) _aims = [];
+            return;
+        }
+        try
+        {
+            var all = Players.All;
+            var next = new (uint, PlayerAim)[all.Count];
+            var n = 0;
+            foreach (var p in all)
+                if (PlayerStates.AimOf(p.Entity) is { } a) next[n++] = (p.Entity.Value, a);
+            _aims = n == next.Length ? next : next[..n];
+        }
+        catch (KilnUnavailableException)
+        {
+            _aimOff = true;  // players.aim is off on this build: Aim stays null
+        }
+        catch (InvalidOperationException)
+        {
+            // no world in play this step: try again next one
+        }
+    }
+
+    private static int _tickHooked;
+    private static void EnsureTick()
+    {
+        if (Interlocked.Exchange(ref _tickHooked, 1) != 0) return;
+        AbilitiesDispatch.Ensure();
+        AbilitiesDispatch.Tick += _ =>
+        {
+            if (Starts.Items.Length + Readies.Items.Length + Casts.Items.Length + Impacts.Items.Length == 0) return;
+            RefreshCatalog();
+            RefreshAims();
+        };
+        RefreshCatalog();
+    }
+
+    // ------------------------------------------------------------------------------------- the dispatchers ------
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void PhaseDispatch(SpellsNative.Phase* p, void* user)
+    {
+        try
+        {
+            RunPhase(p);
+        }
+        catch
+        {
+            // never throw into native code
+        }
+    }
+
+    internal static void RunPhase(SpellsNative.Phase* p)
+    {
+        if (!StaffSpell(p->Ammo)) return;  // a staff with no spell (its out-of-ammunition attack)
+        var outer = ModContext.CurrentMod;
+        try
+        {
+            if (p->Kind == SpellsNative.PhaseStart)
+            {
+                foreach (var e in Starts.Items)
+                {
+                    if (!e.Active || e.Mod is { Alive: false }) continue;
+                    ModContext.CurrentMod = e.Mod;
+                    var (decision, charge, fire) = (p->Decision, p->ChargeNs, p->FireNs);
+                    try
+                    {
+                        var ev = new SpellCastStartEvent(p);
+                        e.Handler(ref ev);
+                    }
+                    catch (Exception ex)
+                    {
+                        (p->Decision, p->ChargeNs, p->FireNs) = (decision, charge, fire);
+                        Fault(e, "OnCastStart", ex);
+                    }
+                }
+            }
+            else if (p->Kind == SpellsNative.PhaseReady)
+            {
+                foreach (var e in Readies.Items)
+                {
+                    if (!e.Active || e.Mod is { Alive: false }) continue;
+                    ModContext.CurrentMod = e.Mod;
+                    var decision = p->Decision;
+                    try
+                    {
+                        var ev = new SpellCastReadyEvent(p);
+                        e.Handler(ref ev);
+                    }
+                    catch (Exception ex)
+                    {
+                        p->Decision = decision;
+                        Fault(e, "OnCastReady", ex);
+                    }
+                }
+            }
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ReleaseDispatch(SpellsNative.Release* r, void* user)
+    {
+        try
+        {
+            if (SpellAmmo(r->Ammo)) RunCast(new SpellCastEvent(r));
+        }
+        catch
+        {
+            // never throw into native code
+        }
+    }
+
+    private static void OnReleaseBridge(ref ReleaseEvent release)
+    {
+        if (Casts.Items.Length == 0 || !SpellAmmo(release.Ammo.Value)) return;
+        RunCast(new SpellCastEvent(release));
+    }
+
+    internal static void RunCast(SpellCastEvent ev)
+    {
+        // a cancelled spell gives its costs of the step back unless a handler says otherwise; a release a Combat.OnRelease
+        // handler already refused keeps that handler's choice
+        if (!ev.IsCanceled) ev.Refund = true;
+        var outer = ModContext.CurrentMod;
+        try
+        {
+            foreach (var e in Casts.Items)
+            {
+                if (!e.Active || e.Mod is { Alive: false }) continue;
+                ModContext.CurrentMod = e.Mod;
+                var (count, spread, direction, speed, refund) = (ev.Count, ev.Spread, ev.Direction, ev.SpeedScale, ev.Refund);
+                try
+                {
+                    e.Handler(ref ev);
+                }
+                catch (Exception ex)
+                {
+                    (ev.Count, ev.Spread, ev.Direction, ev.SpeedScale, ev.Refund) = (count, spread, direction, speed, refund);
+                    Fault(e, "OnCast", ex);
+                }
+            }
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- the impacts ----
+
+    internal const uint ApplyBuffHash = 0x91f30b26;   // FNV-1a-32("ApplyBuff"), the game's applyBuff native
+    internal const uint CollisionsHash = 0xd0a532b0;  // FNV-1a-32("ForEachCollisionInStream")
+
+    private static readonly byte[] ItemConfigName = Encoding.UTF8.GetBytes("ImpactItemConfig");
+    private static readonly byte[] HierarchyName = Encoding.UTF8.GetBytes("ImpactHierarchy");
+    private static readonly byte[] ActorName = Encoding.UTF8.GetBytes("Actor");
+    private static int _itemConfigAmmo = -1, _itemConfigUsed, _itemConfigSize, _hierarchyRoot, _hierarchySize;
+
+    // keen::ecs::ImpactItemConfig's usedItem / ammunitionItem item ids and ImpactHierarchy's rootImpactId, by name
+    private static bool Layout()
+    {
+        if (_itemConfigAmmo >= 0) return true;
+        var ic = GameTypes.Find("keen::ecs::ImpactItemConfig");
+        var info = GameTypes.Find("keen::ItemInstanceInfo");
+        var ih = GameTypes.Find("keen::ecs::ImpactHierarchy");
+        if (ic?.Field("usedItem") is not { } used || ic.Field("ammunitionItem") is not { } ammo || info?.Field("itemId") is not { } id ||
+            ih?.Field("rootImpactId") is not { } root || ic.Size is <= 0 or > 64 || ih.Size is <= 0 or > 64)
+            return false;
+        _itemConfigUsed = used.Offset + id.Offset;
+        _itemConfigSize = ic.Size;
+        _hierarchyRoot = root.Offset;
+        _hierarchySize = ih.Size;
+        _itemConfigAmmo = ammo.Offset + id.Offset;
+        return true;
+    }
+
+    // The delivery's spell, staff and caster: (spell, staff, caster); false when it is no spell's.
+    private static bool Identify(NativeCall call, bool magicHit, out uint spell, out uint staff, out EntityId caster)
+    {
+        spell = staff = 0;
+        caster = EntityId.None;
+        if (!Layout()) return false;
+        var self = call.Self;
+        Span<byte> cfg = stackalloc byte[64];
+        cfg = cfg[.._itemConfigSize];
+        if (NativeEcs.Read(call, ItemConfigName, self, cfg))
+        {
+            spell = BitConverter.ToUInt32(cfg[_itemConfigAmmo..]);
+            staff = BitConverter.ToUInt32(cfg[_itemConfigUsed..]);
+        }
+        Span<byte> h = stackalloc byte[64];
+        h = h[.._hierarchySize];
+        if (NativeEcs.Read(call, HierarchyName, self, h)) caster = new EntityId(BitConverter.ToUInt32(h[_hierarchyRoot..]));
+        if (caster.IsNone) caster = self;
+        if (SpellAmmo(spell)) return caster.IsPlayer || IsActor(call, caster);
+        spell = 0;
+        // a creature's magic hit with no spell item
+        return magicHit && !caster.IsPlayer && IsActor(call, caster);
+    }
+
+    private static bool IsActor(NativeCall call, EntityId e)
+    {
+        Span<byte> one = stackalloc byte[1];
+        return NativeEcs.Read(call, ActorName, e, one);
+    }
+
+    internal static uint Mask(ReadOnlySpan<byte> b) =>
+        b.Length >= 4 ? BitConverter.ToUInt32(b) : b.Length == 2 ? BitConverter.ToUInt16(b) : b.Length == 1 ? b[0] : 0u;
+
+    internal static Vector3? Float3(ReadOnlySpan<byte> b) =>
+        b.Length >= 12 ? new Vector3(BitConverter.ToSingle(b), BitConverter.ToSingle(b[4..]), BitConverter.ToSingle(b[8..])) : null;
+
+    private static void OnApplyDamage(ref NativeCall call)
+    {
+        if (Impacts.Items.Length == 0 || call.Decided) return;
+        var magic = MagicBit() is var m && m != 0 && (Mask(call.BytesCore(15)) & m) != 0;
+        if (!Identify(call, magic, out var spell, out var staff, out var caster)) return;
+        var kind = DamageSetup.From(call.BytesCore(14)).Healing > 0 ? SpellImpactKind.Heal : SpellImpactKind.Hit;
+        RunImpact(call, kind, caster, spell, staff);
+    }
+
+    private static void OnApplyBuff(ref NativeCall call)
+    {
+        if (Impacts.Items.Length == 0 || call.Decided) return;
+        if (!Identify(call, false, out var spell, out var staff, out var caster) || spell == 0) return;
+        RunImpact(call, SpellImpactKind.Buff, caster, spell, staff);
+    }
+
+    // After: a collision was fetched (value 1). A touch of the world (terrain, water, a wall, a prop) is one with no other
+    // entity, or (where the program does not read the other entity, as the game's fireball does not) one the game says is no
+    // combat target (argument 7, isCombatTarget). A program that reads neither is not reported.
+    private static void OnCollision(ref NativeCall call)
+    {
+        if (Impacts.Items.Length == 0 || call.ResultValue == 0) return;
+        if (call.IsConnected(0) ? !call.GetEntity(0).IsNone : !call.IsConnected(7) || Mask(call.BytesCore(7)) != 0) return;
+        if (!Identify(call, false, out var spell, out var staff, out var caster) || spell == 0) return;
+        var canceled = RunImpact(call, SpellImpactKind.Landed, caster, spell, staff);
+        if (canceled) call.Return(0);  // the program's loop ends here for this step: the delivery passes through
+    }
+
+    internal static bool RunImpact(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff)
+    {
+        var canceled = false;
+        var outer = ModContext.CurrentMod;
+        try
+        {
+            foreach (var e in Impacts.Items)
+            {
+                if (!e.Active || e.Mod is { Alive: false }) continue;
+                ModContext.CurrentMod = e.Mod;
+                try
+                {
+                    var ev = new SpellImpactEvent(call, kind, caster, spell, staff, ref canceled);
+                    e.Handler(ref ev);
+                }
+                catch (Exception ex)
+                {
+                    Fault(e, "OnImpact", ex);
+                }
+            }
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+        return canceled;
+    }
+
+    private static void Fault<T>(Entry<T> e, string what, Exception ex) where T : Delegate
+    {
+        if (Interlocked.Increment(ref e.Faults) > 3) return;
+        var text = $"SpellEvents: an {what} handler threw: {ex.GetType().Name}: {ex.Message}";
+        if (e.Mod != null) e.Mod.Log.Error(text);
+        else Backend.Current.Log(0, LogLevel.Error, text);
+    }
+
+    // the contract tests: every handler and link forgotten
+    internal static void ResetForTest()
+    {
+        lock (Gate)
+        {
+            foreach (var x in Starts.Items) x.Active = false;
+            foreach (var x in Readies.Items) x.Active = false;
+            foreach (var x in Casts.Items) x.Active = false;
+            foreach (var x in Impacts.Items) x.Active = false;
+            Starts.Items = [];
+            Readies.Items = [];
+            Casts.Items = [];
+            Impacts.Items = [];
+            _phasesSet = _impactReleaseSet = false;
+            _onRelease = null;
+            _attachments = null;
+            _aims = [];
+            _catalog = new(FrozenSet<uint>.Empty, FrozenDictionary<uint, string>.Empty, 0);
+        }
+    }
+
+    internal static void SetCatalogForTest(IEnumerable<uint> spells, IReadOnlyDictionary<uint, string> names)
+    {
+        _catalog = new(spells.ToFrozenSet(), names.ToFrozenDictionary(), Math.Max(1, names.Count));
+        _catalogAt = Environment.TickCount64;  // no refresh from the (absent) item registry for 30 s
+    }
+}

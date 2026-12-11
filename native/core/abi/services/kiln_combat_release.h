@@ -13,19 +13,38 @@
  *
  * The dispatcher runs once per event that passed those checks, after the roll, with the count the game rolled
  * (`game_count`). It may set `count` (0: the event spawns nothing; above game_count: that many more), `spread` (the yaw
- * step in degrees between the extra projectiles) and `consume` (whether the extra projectiles spend the used item as the
- * game's own do). Kiln changes the count the loop runs; the first game_count spawns are the game's own, untouched; each
+ * step in degrees between the extra projectiles), `consume` (whether the extra projectiles spend the used item as the
+ * game's own do), `direction` and `speed_scale` (where every projectile of the event launches and how fast) and `refund`
+ * (with count 0: the shooter's costs of this step are not paid). Kiln changes the count the loop runs; the first game_count spawns are the game's own, untouched; each
  * extra one turns about its own up axis (the axis the game's yaw jitter uses) by +1, -1, +2, -2, ... times spread
  * (degrees), so the game's projectile keeps the aim and the extras fan out on both sides, each with the game's own
  * jitter too, and has its consume flag cleared unless `consume` is 1. With `consume` each extra takes one of the used
  * item through the game's own removal, as the game's projectiles do; when none is left the game refuses that spawn, so
  * no extra fires free past the last arrow. Extra projectiles are entities like the game's own (the same template, items
  * and damage): they replicate to every client, vanilla clients included.
+ * Direction and speed (since 0.2.0-dev.32.37, SpellEvents). Each spawn's parameters carry the spawn rotation (a
+ * quaternion x, y, z, w; local +z is forward, +y up) and the launch velocity in the spawn's own frame (the item's
+ * placedEntityLocalSpawnVelocity, or the event's spawnVelocity): spawn/ActorSpawnEntity turns the velocity by the rotation
+ * (v' = q v q*). A non-zero `direction` gives every spawn of the event (the game's and the extras) the rotation that
+ * points local forward along it with no roll (local up as near the world's +y as the direction allows; straight up or down
+ * keeps the game's heading); the extras then fan out from it by `spread`. `speed_scale` multiplies the launch velocity
+ * (1: the game's; 0: dropped where it spawns; below 0: backwards). Kiln writes them into the spawn's parameters, so the
+ * projectile is the game's own entity with that rotation and velocity (it replicates as it is). A beam's direction is its
+ * own ray every step (MoveColliderWithRay), and an entity spawned without a launch velocity (a zone, an explosion, a
+ * summon) only turns.
+ * Refund (since 0.2.0-dev.32.37). A sequence pays its costs with PayUsageCost events (mana, stamina, fuel, the consumed
+ * charge of the used item), most at the same moment as the release they pay for. actor_pay_usage_cost runs after
+ * actor_spawn_entity in every step (both touch the Actor: the scheduler orders them by registration), so with `refund` 1
+ * and a count of 0 (from a game count above 0) Kiln skips the shooter's PayUsageCost payments of this same step, as if
+ * the release had never come (kiln.combat.cast's payment link; status.refunds there). Payments at another moment (a
+ * channel's later ticks) are paid.
  * Safety limits (what the game can represent, not a policy): count 0..KILN_RELEASE_MAX_COUNT, the range of the event's
  * own 8-bit count fields, the most the game's data can ever ask of this loop; each projectile is a new replicated entity
  * and the world's entity update queue holds 4096 creates per step (it drops the oldest past that). A spread that is not
  * a finite number counts as 0, and each extra's yaw is taken modulo 360 degrees (no step can turn a spawn's rotation
- * into an infinite or NaN one).
+ * into an infinite or NaN one). A direction that is not finite or is shorter than 1e-6 is the game's; a speed_scale that
+ * is not finite is 1, and a scaled velocity that would not be finite keeps the game's (no spawn gets a NaN or infinite
+ * rotation or velocity: they replicate).
  *
  * Not seen: events whose skill or chance check failed (they never roll a count), SpawnImpact events (melee hits, area
  * effects) and the per-target spawn events of creature attacks; spawns made by Impact programs (a projectile's
@@ -39,8 +58,8 @@
  * replace; nothing is hooked before, and with no dispatcher each link returns after one atomic load); status on any
  * thread.
  *
- * Per build (sigdb feature combat.release): the two sites, the frame's Actor slot, the spawn parameters' consume byte
- * and rotation; kiln.types: the Actor's trigger context (keen::ecs::Actor.currentAction,
+ * Per build (sigdb feature combat.release): the two sites, the frame's Actor slot, the spawn parameters' consume byte,
+ * rotation and launch velocity; kiln.types: the Actor's trigger context (keen::ecs::Actor.currentAction,
  * keen::actor::ActionSequence.triggerContext, its usedItem, usedAmmunition and sequenceRuntimeId.sequenceId,
  * keen::ItemInstanceInfo.itemId), keen::actor::SpawnEntityEvent's templateReference, requiredSkill, chance, consume and
  * isProjectile, and
@@ -86,7 +105,14 @@ typedef struct KilnReleaseEvent {
     float chance;           /* the event's chance (1: always; Multi Shot's 0.2); it already passed */
     uint8_t consume;        /* in/out: 1 = the extra projectiles spend the used item as the game's own do (only where the
                                event consumes; an extra with none left does not spawn); 0 (the start) = they are free */
-    uint8_t reserved[7];
+    uint8_t refund;         /* in/out: 1 = when the count ends at 0 (from a game_count above 0), the shooter's
+                               PayUsageCost payments of this step are skipped (mana, stamina, fuel, the consumed charge);
+                               0 (the start) = they are paid, the game's rule for a cast stopped after its cost */
+    uint8_t reserved[6];
+    float direction[3];     /* in/out: the world direction every projectile of the event launches along (x, y, z; any
+                               length); 0, 0, 0 (the start) = the game's aim. Not finite or shorter than 1e-6: the game's */
+    float speed_scale;      /* in/out: the factor of every projectile's launch velocity: 1 (the start) = the game's; not
+                               finite: 1 */
 } KilnReleaseEvent;
 
 /* The dispatcher. `release` lives on the game's stack for the call only. */
@@ -103,6 +129,8 @@ typedef struct KilnReleaseStatus {
     uint64_t other_world;   /* events seen outside the server world (a host's client world or prediction): left alone */
     uint64_t faults;        /* dispatcher calls or reads that faulted (the game's count stood) */
     uint64_t slow;          /* dispatcher calls over 0.2 ms */
+    uint64_t turned;        /* spawns given a handler's direction */
+    uint64_t scaled;        /* spawns whose launch velocity a handler's speed_scale changed */
     char detail[168];       /* why available or installed is 0 ("" when both are 1), NUL-terminated */
 } KilnReleaseStatus;
 
@@ -119,8 +147,9 @@ typedef struct KilnCombatReleaseApi {
 } KilnCombatReleaseApi;
 
 #ifdef __cplusplus
-static_assert(sizeof(KilnReleaseEvent) == 56, "KilnReleaseEvent layout (managed mirror: Kiln.Combat/ReleaseNative.cs)");
-static_assert(sizeof(KilnReleaseStatus) == 232, "KilnReleaseStatus layout (managed mirror: Kiln.Combat/ReleaseNative.cs)");
+static_assert(sizeof(KilnReleaseEvent) == 72 && offsetof(KilnReleaseEvent, direction) == 56,
+              "KilnReleaseEvent layout (managed mirror: Kiln.Combat/ReleaseNative.cs)");
+static_assert(sizeof(KilnReleaseStatus) == 248, "KilnReleaseStatus layout (managed mirror: Kiln.Combat/ReleaseNative.cs)");
 }
 #endif
 
