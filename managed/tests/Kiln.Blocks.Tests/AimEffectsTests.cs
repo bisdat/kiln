@@ -78,11 +78,12 @@ public sealed class AimEffectsTests
     [Fact]
     public void A_teleport_to_the_aim_signals_who_moves()
     {
-        var listing = Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock(), AimRange = 25 }], "tp-aim");
-        Assert.Contains("kiln.Signal(caster, teleport1)", listing);
-        var spec = Specs("tp-aim").Single();
-        Assert.Equal(EffectActions.Kind.TeleportAim, spec.Kind);
-        Assert.Equal(25f, spec.AimRange);
+        var lines = Lines(Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock(), AimRange = 25 }], "tp-aim"));
+        // the aim in the program (a signal carries no root), then the place and who moves, as a teleport to a place
+        var aim = Array.IndexOf(lines, "kiln.AimPoint(caster, teleportRange1, teleportAim1, _)");
+        Assert.True(aim >= 0 && lines[aim + 1] == "kiln.Signal(teleportAim1, teleportTo1)" && lines[aim + 2] == "kiln.Signal(caster, teleportWho1)", string.Join("\n", lines));
+        Assert.Equal([EffectActions.Kind.TeleportPlace, EffectActions.Kind.TeleportWho], Specs("tp-aim").Select(s => s.Kind).Order());
+        Assert.Contains(25f, AimCache.WantedRanges);
     }
 
     [Fact]
@@ -128,8 +129,8 @@ public sealed class AimEffectsTests
     public void A_dig_signals_its_place_and_checks_its_numbers()
     {
         var listing = Point([new EffectBlock { Dig = new DigBlock { Radius = 3, Strength = DigStrength.Tnt } }], "dig-test");
-        Assert.Contains("kiln.Signal(origin, dig1)", listing);
-        var spec = Specs("dig-test").Single();
+        Assert.Contains("kiln.Signal(caster, digBy1)\n  kiln.Signal(origin, dig1)", listing);  // who digs, then where
+        var spec = Specs("dig-test").Single(s => s.Kind == EffectActions.Kind.Dig);
         Assert.Equal(EffectActions.Kind.Dig, spec.Kind);
         Assert.Equal(3f, spec.Dig!.Radius);
         Assert.Throws<BlockError>(() => Point([new EffectBlock { Dig = new DigBlock { Radius = 0.1f } }]));

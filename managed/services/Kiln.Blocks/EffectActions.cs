@@ -119,12 +119,13 @@ public sealed record DigBlock
 internal static class EffectActions
 {
     internal const uint TagBit = 0xB1110000;
-    internal enum Kind : byte { TeleportAim, TeleportPlace, TeleportWho, Dig, TeleportRespawn, Give }
+    internal enum Kind : byte { DigBy, TeleportPlace, TeleportWho, Dig, TeleportRespawn, Give }
     internal sealed record Spec(string Mod, Kind Kind, float AimRange, TeleportBlock? Teleport, DigBlock? Dig, string? Item = null, int Count = 0);
 
     private static readonly object Gate = new();
     private static readonly Dictionary<uint, Spec> Specs = new();
     private static readonly Dictionary<uint, (ulong Step, WorldPosition At)> Places = new();  // by impact id: a TeleportPlace's place
+    private static readonly Dictionary<uint, (ulong Step, EntityId Who)> Diggers = new();      // by impact id: a DigBy's caster
     private static IDisposable? _signals;
     private static readonly HashSet<string> Warned = new();
 
@@ -171,19 +172,9 @@ internal static class EffectActions
         {
             switch (spec.Kind)
             {
-                case Kind.TeleportAim:
-                {
-                    var who = e.AsEntity;
-                    var caster = e.Impact.Root;
-                    if (who.IsNone || caster.IsNone || !Players.IsPlayer(caster)) return;
-                    if (Players.AimPoint(caster, spec.AimRange) is not { OnGround: true } aim)
-                    {
-                        Note(spec, $"teleport: {caster} has no aim on the ground within {spec.AimRange} m now");
-                        return;
-                    }
-                    Move(spec, who, aim.Position);
+                case Kind.DigBy:  // who digs: the caster, before the dig's place (a signal carries no root)
+                    lock (Gate) Diggers[e.Impact.ImpactId] = (e.Step, e.AsEntity);
                     return;
-                }
                 case Kind.TeleportPlace:
                     if (PositionOf(e.Value) is { } at)
                         lock (Gate) Places[e.Impact.ImpactId] = (e.Step, at);
@@ -197,8 +188,13 @@ internal static class EffectActions
                     return;
                 }
                 case Kind.Dig:
-                    if (PositionOf(e.Value) is { } where) Dig(spec, e.Impact.Root, where);
+                {
+                    (ulong Step, EntityId Who) by;
+                    lock (Gate)
+                        if (!Diggers.Remove(e.Impact.ImpactId, out by) || by.Step != e.Step) by = (e.Step, EntityId.None);
+                    if (PositionOf(e.Value) is { } where) Dig(spec, by.Who, where);
                     return;
+                }
                 case Kind.TeleportRespawn:
                 {
                     var who = e.AsEntity;
@@ -232,8 +228,12 @@ internal static class EffectActions
         finally
         {
             lock (Gate)
+            {
                 if (Places.Count > 64)
                     foreach (var k in Places.Where(kv => kv.Value.Step + 4 < e.Step).Select(kv => kv.Key).ToList()) Places.Remove(k);
+                if (Diggers.Count > 64)
+                    foreach (var k in Diggers.Where(kv => kv.Value.Step + 4 < e.Step).Select(kv => kv.Key).ToList()) Diggers.Remove(k);
+            }
         }
     }
 
@@ -353,7 +353,15 @@ internal sealed partial class EffectEmitter
         {
             if (!(e.AimReach > 0 && e.AimReach <= Players.MaxAimRange))
                 throw new BlockError(_ctx.Block, $"{path}.aimRange", $"{e.AimReach} must be more than 0 and at most {Players.MaxAimRange}");
-            Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportAim, e.AimReach, tp, null)), who, $"teleport{id}");
+            // the caster's aim, in the program (kiln.AimPoint): no aim on the ground, no move
+            AimCache.Want(e.AimReach);
+            var aimed = _b.V($"teleportAim{id}", ImpactType.Transform);
+            var none = _b.NewLabel();
+            AimCall(_b, Caster, _b.VFloat($"teleportRange{id}", e.AimReach), aimed, null, $"teleportAim{id}");
+            _b.IfFalse(none);
+            Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportPlace, e.AimReach, tp, null)), aimed, $"teleportTo{id}");
+            Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.TeleportWho, e.AimReach, tp, null)), who, $"teleportWho{id}");
+            _b.Mark(none);
             return;
         }
         if (tp.To == TeleportTo.Respawn)
@@ -380,6 +388,7 @@ internal sealed partial class EffectEmitter
     {
         if (!(d.Radius >= 0.25f && d.Radius <= 8f)) throw new BlockError(_ctx.Block, $"{path}.dig.radius", $"{d.Radius} must be 0.25 to 8 metres");
         if (!Enum.IsDefined(d.Strength)) throw new BlockError(_ctx.Block, $"{path}.dig.strength", $"{(int)d.Strength} is not a strength");
+        Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.DigBy, 0, null, null)), Caster, $"digBy{id}");
         Signal(EffectActions.Tag(new EffectActions.Spec(_ctx.Mod.Id, EffectActions.Kind.Dig, e.AimReach, null, d)), place, $"dig{id}");
     }
 
