@@ -6403,6 +6403,12 @@
           "kind": "improved"
         },
         {
+          "title": "Add-ons for Greeneye, Flame and ModLoader mods",
+          "text": "Data-only add-ons for another mod, such as \"HD Map and Mini Map\" for The Worst Map Mod, import as their own add-on entries (reported by HadToRegister).",
+          "area": "launcher",
+          "kind": "fix"
+        },
+        {
           "title": "Less disk work while a world loads and plays",
           "text": "Settings files are read in the background, never on the server step; the first save clean-up waits until after load-in and runs at the lowest disk priority; registry.json is written once a minute and the console folder checked once a second. Reported by HadToRegister.",
           "area": "core",
