@@ -1,0 +1,10 @@
+{
+  "id": "lab-answers-test",
+  "name": "More Spells behaviour questions lab test",
+  "version": "0.1.0",
+  "apiVersion": "0.2",
+  "entryAssembly": "LabAnswersTest.dll",
+  "side": "server",
+  "clients": "kiln",
+  "description": "Lab only (0.2.0-dev.32.37): measures four behaviours the More Spells author asked about (a refreshed status's onApply, a zone's ticks against the cast item's power, two resistances past 100%, Items.Give on a full bag against GiveOrDrop) and prints 'lab-answers: PASS|FAIL|INFO ...' and 'lab-answers: done' to kiln.log."
+}
