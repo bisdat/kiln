@@ -19,7 +19,9 @@ namespace Kiln;
 
 internal sealed record AnimalLayout
 {
-    // query status values of keen::animal::AnimalQueryStatus (Idle 0, Requested 1, WaitForResult 2, Canceled 3)
+    // query status values of keen::animal::AnimalQueryStatus (Idle 0, Requested 1, WaitForResult 2, Canceled 3); Resolve
+    // checks them by name on the running build, and a build whose numbers differ gets no layout (Animals off, with the reason)
+    // kiln-game-value: kiln.types keen::animal::AnimalQueryStatus.Idle, keen::animal::AnimalQueryStatus.WaitForResult, keen::animal::AnimalQueryStatus.Canceled
     internal const byte QueryIdle = 0, QueryWait = 2, QueryCancel = 3;
 
     // DynamicAnimal
@@ -103,6 +105,10 @@ internal sealed record AnimalLayout
                 l.ShelterSet = Path(shelter, "shelterStateSet").Offset;
             }
             l.StateNames = Names(find("keen::animal::State"));
+            // the query status numbers Reset's edits write and read must be this build's
+            if (find("keen::animal::AnimalQueryStatus") is not { } status || !QueryStatusMatches(status.EnumValues))
+                throw new InvalidOperationException(
+                    $"keen::animal::AnimalQueryStatus is not Idle {QueryIdle}, WaitForResult {QueryWait}, Canceled {QueryCancel} on this build");
             if (find("keen::animal::Needs") is { } needs)
                 foreach (var (name, value) in needs.EnumValues)
                 {
@@ -122,6 +128,18 @@ internal sealed record AnimalLayout
             why = $"the game's reflection does not have the tamed animals' layout this Kiln knows: {e.Message}";
             return null;
         }
+    }
+
+    /// <summary>True when a build's keen::animal::AnimalQueryStatus has the numbers Reset writes and reads
+    /// (<see cref="QueryIdle"/>, <see cref="QueryWait"/>, <see cref="QueryCancel"/>), by name.</summary>
+    internal static bool QueryStatusMatches(IReadOnlyList<(string Name, long Value)> values) =>
+        HasValue(values, "Idle", QueryIdle) && HasValue(values, "WaitForResult", QueryWait) && HasValue(values, "Canceled", QueryCancel);
+
+    private static bool HasValue(IReadOnlyList<(string Name, long Value)> values, string name, byte value)
+    {
+        foreach (var (n, v) in values)
+            if (n == name) return v == value;
+        return false;
     }
 
     private static GameType Need(Func<string, GameType?> find, string name) =>

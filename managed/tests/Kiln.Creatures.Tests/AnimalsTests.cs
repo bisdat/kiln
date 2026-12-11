@@ -774,3 +774,21 @@ public sealed class AnimalsTests : IDisposable
 
 [CollectionDefinition("Animals", DisableParallelization = true)]
 public sealed class AnimalsCollection;
+
+// Reset writes keen::animal::AnimalQueryStatus numbers; AnimalLayout.Resolve gives no layout on a build whose numbers
+// differ (game-values gate: an enum number comes from the running build)
+public sealed class AnimalQueryStatusTests
+{
+    private static readonly (string, long)[] Shipped = [("Idle", 0), ("Requested", 1), ("WaitForResult", 2), ("Canceled", 3)];
+
+    [Fact]
+    public void The_shipped_builds_query_status_numbers_match() => Assert.True(AnimalLayout.QueryStatusMatches(Shipped));
+
+    [Fact]
+    public void A_build_with_other_query_status_numbers_gets_no_layout()
+    {
+        Assert.False(AnimalLayout.QueryStatusMatches([("Idle", 0), ("Requested", 1), ("Queued", 2), ("WaitForResult", 3), ("Canceled", 4)]));
+        Assert.False(AnimalLayout.QueryStatusMatches([("Idle", 0), ("Requested", 1), ("WaitForResult", 2)]));  // no Canceled
+        Assert.False(AnimalLayout.QueryStatusMatches([]));
+    }
+}
