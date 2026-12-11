@@ -141,7 +141,12 @@ numbers. `Eternal` makes the twin `<name>-eternal` from one definition:
   `Spread` are the twin's too. [Overrides](#eternal-overrides) make it stronger and different.
 - `Perks`: the game unlocks them with upgrades, as on its own eternals; null keeps the starter's five. A rarity below legendary
   leaves rarity steps for players (an anvil, a [`RarityUpgradeBlock`](item-blocks.md)): give that many perk slots.
-- `Recipe`: default the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none without one).
+- `Recipe` (`EternalRecipe`): default the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none
+  without one). `needs` replaces the 20, `extra` adds to them (`"recipe": { "extra": { "Material_T4_Shroud_Liquid": 5 } }`), and
+  `station`, `makes`, `seconds`, `sheltered`, `comfort` are a recipe's. In `needs` and `extra` the spell's own block name (or
+  `"<mod>:<name>"`) is the spell's item: `"eternal": { "recipe": { "needs": { "ember": 20, "Material_T1_Twigs": 4 } } }`. (The spell's
+  own `recipe` can't need the spell: lint [KL315](lint.md#kl315-recipe-self-reference).) A block that is wrong is refused alone, with
+  its error in the mod's report; the mod's other blocks load.
 
 ## Eternal overrides
 

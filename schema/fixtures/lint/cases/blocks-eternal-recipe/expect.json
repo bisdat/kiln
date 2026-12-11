@@ -1,0 +1,4 @@
+{
+  "description": "Eternal recipes (32.37): an eternal twin's recipe names its spell by block name (no finding), and its extra items are items too; the \"<mod>.<block>\" item form (a block's game name, as the default eternal recipe names the spell) and \"<mod>.<spell>-eternal\" are the mod's own items (no KL314), another \"<mod>.<x>\" is still checked; a block's own recipe that needs the block itself is KL315.",
+  "diagnostics": []
+}

@@ -123,6 +123,35 @@ internal static partial class Compiler
         return copy;
     }
 
+    /// <summary>The twin's recipe: the game's rule for its eternals (20 of the spell at the spell's recipe's station, none without one), or the
+    /// twin's own (<see cref="EternalRecipe.Needs"/> in place of the 20, <see cref="EternalRecipe.Extra"/> on top). The spell's own block name
+    /// (or <c>&lt;mod&gt;:&lt;name&gt;</c>) is its item, <c>&lt;mod&gt;.&lt;name&gt;</c>: the spell is being compiled, so a lookup by name would
+    /// find the spell itself ("refers back to itself").</summary>
+    private static RecipeBlock? EternalRecipeOf(BlockContext ctx, SpellBlock s, EternalSpell e, string mod, string name)
+    {
+        var spellItem = new ItemRef($"{mod}.{name}");
+        var twin = e.Recipe;
+        if (twin == null)
+            return s.Recipe is { } plain ? new RecipeBlock { Station = plain.Station, Needs = new Dictionary<ItemRef, int> { [spellItem] = EternalSpell.RecipeCount } } : null;
+        ItemRef Own(ItemRef r) =>
+            string.Equals(r.Value, name, StringComparison.OrdinalIgnoreCase) || string.Equals(r.Value, $"{mod}:{name}", StringComparison.OrdinalIgnoreCase) ? spellItem : r;
+        var needs = new Dictionary<ItemRef, int>();
+        void Put(ItemRef what, int count, string field)
+        {
+            if (string.IsNullOrWhiteSpace(what.Value)) throw new BlockError(ctx.Block, $"eternal.recipe.{field}", "an item with no name");
+            if (count < 1) throw new BlockError(ctx.Block, $"eternal.recipe.{field}[{what}]", $"{count} is less than 1");
+            var k = Own(what);
+            needs[k] = needs.TryGetValue(k, out var have) ? have + count : count;
+        }
+        foreach (var (what, count) in twin.Needs ?? new Dictionary<ItemRef, int> { [spellItem] = EternalSpell.RecipeCount }) Put(what, count, "needs");
+        foreach (var (what, count) in twin.Extra ?? new Dictionary<ItemRef, int>()) Put(what, count, "extra");
+        return new RecipeBlock
+        {
+            Station = twin.Station ?? s.Recipe?.Station ?? Stations.Hand, Makes = twin.Makes, Needs = needs,
+            Seconds = twin.Seconds, Sheltered = twin.Sheltered, Comfort = twin.Comfort,
+        };
+    }
+
     /// <summary>An error in the twin's own delivery, named where the author wrote it: an effect appended after the spell's is the twin's
     /// <c>onHit</c>/<c>onImpact</c>/<c>onStart</c>/<c>onCast</c> at its own index.</summary>
     private static BlockError EternalError(BlockError err, SpellBlock s, EternalSpell e)

@@ -156,7 +156,7 @@ Kiln.EternalSpell.Perks.get -> System.Collections.Generic.IReadOnlyList<Kiln.Per
 Kiln.EternalSpell.Perks.init -> void
 Kiln.EternalSpell.Rarity.get -> Kiln.Rarity
 Kiln.EternalSpell.Rarity.init -> void
-Kiln.EternalSpell.Recipe.get -> Kiln.RecipeBlock?
+Kiln.EternalSpell.Recipe.get -> Kiln.EternalRecipe?
 Kiln.EternalSpell.Recipe.init -> void
 Kiln.Flinch.Boss = 5 -> Kiln.Flinch
 Kiln.Flinch.LongStun = 6 -> Kiln.Flinch
@@ -601,3 +601,26 @@ static Kiln.HitsDealtBlock.operator !=(Kiln.HitsDealtBlock? left, Kiln.HitsDealt
 static Kiln.HitsDealtBlock.operator ==(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
 static Kiln.Stat.HealingReceived.get -> Kiln.Stat!
 static readonly Kiln.WandMoves.Spread -> Kiln.WandMoves!
+Kiln.EternalRecipe
+Kiln.EternalRecipe.<Clone>$() -> Kiln.EternalRecipe!
+Kiln.EternalRecipe.Comfort.get -> int?
+Kiln.EternalRecipe.Comfort.init -> void
+Kiln.EternalRecipe.Equals(Kiln.EternalRecipe? other) -> bool
+Kiln.EternalRecipe.EternalRecipe() -> void
+Kiln.EternalRecipe.Extra.get -> System.Collections.Generic.IDictionary<Kiln.ItemRef, int>?
+Kiln.EternalRecipe.Extra.init -> void
+Kiln.EternalRecipe.Makes.get -> int
+Kiln.EternalRecipe.Makes.init -> void
+Kiln.EternalRecipe.Needs.get -> System.Collections.Generic.IDictionary<Kiln.ItemRef, int>?
+Kiln.EternalRecipe.Needs.init -> void
+Kiln.EternalRecipe.Seconds.get -> double?
+Kiln.EternalRecipe.Seconds.init -> void
+Kiln.EternalRecipe.Sheltered.get -> bool?
+Kiln.EternalRecipe.Sheltered.init -> void
+Kiln.EternalRecipe.Station.get -> Kiln.StationRef?
+Kiln.EternalRecipe.Station.init -> void
+override Kiln.EternalRecipe.Equals(object? obj) -> bool
+override Kiln.EternalRecipe.GetHashCode() -> int
+override Kiln.EternalRecipe.ToString() -> string!
+static Kiln.EternalRecipe.operator !=(Kiln.EternalRecipe? left, Kiln.EternalRecipe? right) -> bool
+static Kiln.EternalRecipe.operator ==(Kiln.EternalRecipe? left, Kiln.EternalRecipe? right) -> bool

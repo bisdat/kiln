@@ -572,8 +572,9 @@ public sealed record EternalSpell
     public IReadOnlyList<EffectRef>? OnStart { get; init; }
     /// <summary>What having it selected adds, as <see cref="SpellBlock.Bonus"/>. Null: the spell's.</summary>
     public IDictionary<EquipBonus, double>? Bonus { get; init; }
-    /// <summary>How it is crafted. Null: the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none when the spell has no recipe).</summary>
-    public RecipeBlock? Recipe { get; init; }
+    /// <summary>How it is crafted. Null: the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none when the spell has no recipe).
+    /// In its <see cref="EternalRecipe.Needs"/> and <see cref="EternalRecipe.Extra"/> the spell's own block name is the spell's item.</summary>
+    public EternalRecipe? Recipe { get; init; }
 
     /// <summary>The eternal a twin starts from when it names none: the Fireball's (a projectile spell with an item of its own).</summary>
     public const string DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal";
@@ -617,6 +618,26 @@ public sealed record EternalDamage
     public static implicit operator EternalDamage(DamageBlock kinds) => new() { Kinds = kinds };
     /// <summary>The spell's main damage at this amount.</summary>
     public static implicit operator EternalDamage(double amount) => new() { Amount = amount };
+}
+
+/// <summary>How an eternal twin is crafted (<see cref="EternalSpell.Recipe"/>): by default the game's rule for its eternals, 20 of the spell at the spell's recipe's
+/// station. The spell's own block name (or <c>&lt;mod&gt;:&lt;name&gt;</c>) names the spell's item here, as the default recipe does. Since 0.2.0-dev.32.37.</summary>
+public sealed record EternalRecipe
+{
+    /// <summary>Where it is crafted. Null: the spell's recipe's station, else the player's own menu (<see cref="Stations.Hand"/>).</summary>
+    public StationRef? Station { get; init; }
+    /// <summary>How many one craft gives.</summary>
+    public int Makes { get; init; } = 1;
+    /// <summary>Item and count, in place of the default (20 of the spell). Null: the default.</summary>
+    public IDictionary<ItemRef, int>? Needs { get; init; }
+    /// <summary>More items on top of <see cref="Needs"/> (or of the default 20 of the spell): <c>{ ["Material_T4_Shroud_Liquid"] = 5 }</c>.</summary>
+    public IDictionary<ItemRef, int>? Extra { get; init; }
+    /// <summary>Seconds at a timed station. Null: the station's own.</summary>
+    public double? Seconds { get; init; }
+    /// <summary>A player crafts it only under a roof. Null: the station's rule.</summary>
+    public bool? Sheltered { get; init; }
+    /// <summary>The comfort level it asks of whoever makes it.</summary>
+    public int? Comfort { get; init; }
 }
 
 /// <summary>An eternal twin's cast numbers (<see cref="EternalSpell.Cast"/>), each its own or the spell's times a factor. Since 0.2.0-dev.32.37.</summary>

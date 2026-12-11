@@ -207,6 +207,35 @@ public sealed class EternalOverrideTests
     }
 
     [Fact]
+    public void The_twins_recipe_names_its_spell_by_block_name_and_takes_extra_on_top_of_the_default()
+    {
+        static JsonObject TwinRecipe(JsonObject json) => json["recipes"]!.AsArray()[^1]!.AsObject();
+        static Dictionary<string, int> Inputs(JsonObject recipe) => recipe["inputs"]!.AsArray().ToDictionary(i => Text(i!["item"])!, i => i!["count"]!.GetValue<int>());
+        var spell = Spell(Fireball, new EternalSpell()) with { Recipe = new RecipeBlock { Station = Stations.Hand, Needs = new Dictionary<ItemRef, int> { ["Material_T1_Twigs"] = 1 } } };
+        // the spell's own block name inside the twin's recipe is the spell's item (it used to look the spell up while compiling it: "refers back to itself")
+        var (_, own, _) = Lower("ember", spell with { Eternal = new EternalSpell { Recipe = new EternalRecipe { Needs = new Dictionary<ItemRef, int> { ["ember"] = 10, ["Material_T1_Twigs"] = 3 } } } });
+        var inputs = Inputs(TwinRecipe(own));
+        Assert.Equal(10, inputs.Single(i => i.Key.EndsWith(".ember", StringComparison.Ordinal)).Value);
+        Assert.Equal(3, inputs["Material_T1_Twigs"]);
+        // extra: the default 20 of the spell and more, at the spell's recipe's station; the spell's name with the mod's prefix too
+        var (_, extra, _) = Lower("ember", spell with { Eternal = new EternalSpell { Recipe = new EternalRecipe { Extra = new Dictionary<ItemRef, int> { ["Material_T4_Shroud_Liquid"] = 5, ["golden-items:ember"] = 2 } } } });
+        var x = Inputs(TwinRecipe(extra));
+        Assert.Equal(EternalSpell.RecipeCount + 2, x.Single(i => i.Key.EndsWith(".ember", StringComparison.Ordinal)).Value);
+        Assert.Equal(5, x["Material_T4_Shroud_Liquid"]);
+        Assert.Equal(2, x.Count);
+        // the JSON form; and a count below 1 names the twin's list
+        var parsed = BlockJson.Parse<SpellBlock>("""
+            { "name": "Ember", "cast": { "manaCost": 3 }, "delivery": { "type": "projectile", "onHit": [ { "damage": { "ice": 5 } } ] },
+              "eternal": { "recipe": { "needs": { "ember": 20 }, "extra": { "Material_T1_Twigs": 4 }, "station": "hand" } } }
+            """);
+        Assert.Equal(4, parsed.Eternal!.Recipe!.Extra!["Material_T1_Twigs"]);
+        var (_, fromJson, _) = Lower("ember", parsed);
+        Assert.Equal(20, Inputs(TwinRecipe(fromJson)).Single(i => i.Key.EndsWith(".ember", StringComparison.Ordinal)).Value);
+        Assert.Equal("eternal.recipe.extra[Material_T1_Twigs]",
+            Assert.Throws<BlockError>(() => Lower("ember", spell with { Eternal = new EternalSpell { Recipe = new EternalRecipe { Extra = new Dictionary<ItemRef, int> { ["Material_T1_Twigs"] = 0 } } } })).Field);
+    }
+
+    [Fact]
     public void Errors_name_the_field()
     {
         string Field(SpellBlock s) => Assert.Throws<BlockError>(() => Lower("x", s)).Field!;

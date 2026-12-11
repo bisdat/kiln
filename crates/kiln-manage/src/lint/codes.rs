@@ -72,6 +72,7 @@ rules! {
     QUEST_REF = "KL311", "quest-reference", Warning, "a quest, step, NPC, dialogue or node a quest file names does not exist";
     NATIVE_QUEST = "KL312", "native-quest", Error, "a native quest, dialogue or NPC the boot build refuses (the mod's native data is not built)";
     BLOCK_REF = "KL314", "block-reference", Warning, "a block a blocks/*.json file names does not exist, or is the wrong kind";
+    RECIPE_SELF = "KL315", "recipe-self-reference", Error, "a block's own recipe that needs the block itself, which Kiln.Blocks refuses";
     SUMMON_ITEM_TEXT = "KL313", "summon-item-text", Warning, "a roster NPC's summon tool with a name or description of its own: the game's Survivors list shows the tool's for the NPC, so the build replaces them with the NPC's";
     VFX_BUDGET = "KL320", "vfx-budget", Error, "more VFX, meshes, mesh memory or sounds in VFX than the game has room for";
     VFX_PARAMETER = "KL321", "vfx-parameter", Error, "a VFX parameter the VFX does not have, of the wrong type, or on a field that cannot set one";

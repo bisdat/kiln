@@ -1053,7 +1053,7 @@
         "onImpact": { "$ref": "#/$defs/effects", "description": "More effects where its projectile stops, after the spell's onImpact. A projectile only. Since 0.2.0-dev.32.37." },
         "onStart": { "$ref": "#/$defs/effects", "description": "More effects at its zone's first hit, after the spell's onStart. A zone only. Since 0.2.0-dev.32.37." },
         "bonus": { "type": "object", "propertyNames": { "$ref": "#/$defs/equipBonus" }, "additionalProperties": { "type": "number" }, "description": "Default: the spell's." },
-        "recipe": { "$ref": "#/$defs/recipe", "description": "Default: 20 of the spell at its recipe's station (none when the spell has no recipe)." }
+        "recipe": { "type": "object", "description": "Default: 20 of the spell at its recipe's station (none when the spell has no recipe). In needs and extra the spell's own block name is the spell's item.", "properties": { "station": { "type": "string", "minLength": 1 }, "makes": { "type": "integer", "minimum": 1, "maximum": 65535 }, "needs": { "type": "object", "description": "Item and count, in place of the default 20 of the spell.", "additionalProperties": { "type": "integer", "minimum": 1 } }, "extra": { "type": "object", "description": "More items on top of needs (or of the default 20 of the spell). Since 0.2.0-dev.32.37.", "additionalProperties": { "type": "integer", "minimum": 1 } }, "seconds": { "type": "number", "exclusiveMinimum": 0 }, "sheltered": { "type": "boolean" }, "comfort": { "type": "integer", "minimum": 0 }, "comment": {} }, "additionalProperties": false }
       },
       "additionalProperties": false
     },

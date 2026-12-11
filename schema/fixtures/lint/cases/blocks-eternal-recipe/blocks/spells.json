@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "spells": {
+    "ember": {
+      "name": "Ember", "cast": { "manaCost": 3 },
+      "delivery": { "type": "projectile", "onHit": [ { "damage": { "fire": 5 } } ] },
+      "recipe": { "needs": { "ember": 2, "Material_T1_Twigs": 1 } }
+    },
+    "bolt": {
+      "name": "Bolt", "cast": { "manaCost": 3 },
+      "delivery": { "type": "projectile", "onHit": [ { "damage": { "ice": 5 } } ] },
+      "recipe": { "needs": { "Material_T1_Twigs": 1 } },
+      "eternal": { "recipe": { "needs": { "bolt": 20 }, "extra": { "fixture-eternal-recipe.bolt": 1, "Material_T1_Twigs": 2 } } }
+    }
+  },
+  "items": {
+    "charm": {
+      "name": "Charm",
+      "recipe": { "needs": { "fixture-eternal-recipe.bolt": 2, "fixture-eternal-recipe.bolt-eternal": 1, "fixture-eternal-recipe.nothing": 1 } }
+    }
+  }
+}

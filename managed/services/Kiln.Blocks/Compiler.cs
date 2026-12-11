@@ -579,8 +579,7 @@ internal static partial class Compiler
         if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
         if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules, "eternalItemDataRules");
         Hosted(ctx, low, eKey, guid, game, [], [], [], worn);
-        var recipe = e.Recipe ?? (s.Recipe is { } plain ? new RecipeBlock { Station = plain.Station, Needs = new Dictionary<ItemRef, int> { [new ItemRef($"{mod}.{name}")] = EternalSpell.RecipeCount } } : null);
-        if (recipe != null) DefineRecipe(ctx, low, eKey, game, recipe);
+        if (EternalRecipeOf(ctx, s, e, mod, name) is { } recipe) LowerRecipe(ctx, low, eKey, game + ".recipe", game, recipe, "eternal.recipe", null, false, recipe.Sheltered);
         return new SpellItem(guid, game, $"{mod}:{eName}".ToLowerInvariant(), e.Name ?? "Eternal " + s.Name);
     }
 
