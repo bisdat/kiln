@@ -823,9 +823,11 @@ std::vector<uint32_t> config_ids(const std::string& alias) {
 }
 
 // lane modattr-equip: a game program declares a variable of this config id, or the game's C++ reads it (the config vocabulary).
+// Before the vocabulary has seen the game's programs every id counts as declared (the registry then keeps attr-gear's rule for it).
 bool config_declared(uint32_t id) {
     configs_build();
     std::lock_guard lock(g_cfg_mu);
+    if (!g_program_count) return true;
     return g_var_type.count(id) || g_programs.count(id) || g_cpp_ids.count(id);
 }
 
