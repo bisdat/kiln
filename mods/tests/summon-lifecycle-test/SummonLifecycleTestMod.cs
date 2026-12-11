@@ -68,8 +68,8 @@ public sealed class SummonLifecycleTestMod : Mod
         return r.Ok;
     }
 
-    private static int BunniesNear(EntityId bot) =>
-        World.Position(bot) is { } at ? Spawn.FindByName(Bunny, at, 40, 200).Count : -1;
+    private static HashSet<uint> BunniesNear(EntityId bot) =>
+        World.Position(bot) is { } at ? Spawn.FindByName(Bunny, at, 40, 200).Select(e => e.Value).ToHashSet() : [];
 
     private static double Xp(EntityId bot) => Players.Find(bot)?.Attributes()?.Experience.Value ?? double.NaN;
 
@@ -96,7 +96,8 @@ public sealed class SummonLifecycleTestMod : Mod
     {
         var at = World.Position(bot)!.Value;
         var foe = await Spawn.Entity(Vukah, at with { X = at.X + 8 });
-        Combat.SetInvulnerable(foe, true);
+        await Steps(10);
+        try { Combat.SetInvulnerable(foe, true); } catch (InvalidOperationException e) { Info($"foe {foe} not made invulnerable: {e.Message}"); }
         Check(await Cast(bot, "ally"), "ally cast");
         var ally = Summons.Of(bot, Group("ally")).LastOrDefault();
         Check(!ally.IsNone && World.Exists(ally), $"an allied Vukah summon: {ally} ({Spawn.Inspect(ally)?.TemplateName})");
@@ -150,7 +151,8 @@ public sealed class SummonLifecycleTestMod : Mod
             Check(await Cast(bot, "imp-refuse"), "imp-refuse cast 2 (the cast itself runs)");
             var after = BunniesNear(bot);
             var still = Summons.Of(bot, Group("imp-refuse"));
-            Check(still.SequenceEqual(one) && after == before, $"a refused summon does not spawn: tracked {string.Join(",", still)}, bunnies near {before} -> {after}");
+            var newer = after.Where(id => !before.Contains(id)).ToList();  // a bunny may wander off: only a new one counts
+            Check(still.SequenceEqual(one) && newer.Count == 0, $"a refused summon does not spawn: tracked {string.Join(",", still)}, bunnies near {before.Count} -> {after.Count}, new {string.Join(",", newer)}");
 
             // ---- a scaled copy of a template without a ScaleComponent (orchestrator 12-11: the load failed with "no component ScaleComponent")
             Check(Blocks.Find("totem", Me) is not null, "the scaled totem block loaded");
