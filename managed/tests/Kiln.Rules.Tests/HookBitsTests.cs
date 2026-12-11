@@ -80,8 +80,9 @@ public sealed partial class HookBitsTests
         uint known = 0;
         foreach (var bit in managed.Values) known |= bit;
         Assert.Equal(0u, RulesNet.PredictedHooks & ~known);
-        Assert.Equal(4, BitOperations.PopCount(RulesNet.PredictedHooks));  // steer, no-clip, fall speed, landing
-        Assert.Equal(RulesNative.HookGlideSteer | RulesNative.HookNoClip | RulesNative.HookFallSpeed | RulesNative.HookLanding,
+        Assert.Equal(5, BitOperations.PopCount(RulesNet.PredictedHooks));  // steer, no-clip, fall speed, landing, flight key
+        Assert.Equal(RulesNative.HookGlideSteer | RulesNative.HookNoClip | RulesNative.HookFallSpeed | RulesNative.HookLanding |
+                     RulesNative.HookFlightKey,
             RulesNet.PredictedHooks);
     }
 }

@@ -123,6 +123,16 @@ enum {
                                                      accelerations at 5000 m/s^2 instead of 120 m/s and 100 m/s^2. Without
                                                      it every caller keeps the earlier bounds. Server world and the
                                                      client's prediction world (kiln:rules carries it with the values) */
+    /* since 0.2.0-dev.32.37 (HOOK_FLIGHT_KEY) */
+    KILN_RULES_FLIGHT_KEY = 0x1000000u,           /* CHARACTER_FLIGHT takes off by the player's flight key instead of a jump: it
+                                                     arms only while FLIGHT_ON is set too. Without FLIGHT_ON the character
+                                                     moves as in the game (a jump is a jump), and a flight in progress ends
+                                                     (it falls). NOCLIP is not affected. Server world and the client's
+                                                     prediction world (Kiln.Rules sends it only to a game that confirmed
+                                                     HOOK_FLIGHT_KEY) */
+    KILN_RULES_FLIGHT_ON = 0x2000000u,            /* with FLIGHT_KEY: the player turned flight on with the flight key. Airborne,
+                                                     the character takes off as with CHARACTER_FLIGHT alone; on the ground it
+                                                     walks, runs and sprints as in the game until it leaves the ground */
 };
 
 /* KilnRulesPlayer.active_altar_placement: ordinary object and hammer placement within a single active altar. */
@@ -231,6 +241,8 @@ enum {
     /* since 0.2.0-dev.32.17: not a hook. landing() reads collision readiness on this build and side (feature
      * rules.landing, and the build's reflection agrees on MovementCollider and TeleportCount); set from on_ready */
     KILN_RULES_HOOK_LANDING = 0x10000000u,
+    /* since 0.2.0-dev.32.37: character flight's hooks read FLIGHT_KEY and FLIGHT_ON (only ever set with HOOK_FLIGHT) */
+    KILN_RULES_HOOK_FLIGHT_KEY = 0x20000000u,
 };
 
 /* map_reveal modes (client) */

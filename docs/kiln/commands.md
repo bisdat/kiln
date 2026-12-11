@@ -224,7 +224,9 @@ hosting a co-op world, or a world played offline. `Creative.Set(player, on)` doe
   Creative is active; `/creative status <player>` lists that player's effects. The same Admin node still applies.
   Names and grouping are in [Modular Creative effects](services/rules.md#modular-creative-effects).
   `on` restores the captured entry preset values, **not** hard-coded full-strength defaults; `off` withdraws Creative's
-  grant, not other owners' grants. Unknown, excluded or denied `on` requests do not mutate the set.
+  grant, not other owners' grants. Unknown, excluded or denied `on` requests do not mutate the set. Since
+  0.2.0-dev.32.37 the player's choice is kept (`<configDir>/rules/creative-choices.json`, by character or Steam id) and
+  applied again whenever creative mode is turned on for them ([Kept choices](services/rules.md#creative-menu)).
 - Who may: admins (the server user group's kick/ban right, or a permissions.json rule). In a world a game hosts, the
   host's group has every right, so the host may. In a world played offline the game's chat works since
   0.2.0-dev.32.11 ([Offline worlds](chat-history.md#offline-worlds)); a console file (`kiln/control/console/<name>.cmd`
@@ -253,10 +255,14 @@ hosting a co-op world, or a world played offline. `Creative.Set(player, on)` doe
   and kiln.log has `kiln.rules: creative: <name> took ...`.
 - `/creative time <time>`: jumps the world's clock forward to a time of day (`7`, `07:30`, `7pm`, `dusk`).
 - `/creative flight off|unlimited|buildingarea [player]`: character flight for a player in creative mode (jump to take off,
-  hold jump to climb, sneak to sink, sprint for speed). Off on every server until its `rules.json` sets
+  or Kiln's flight key with the Flight key take-off picked in Settings > Kiln > Character flight; hold jump or up to
+  climb, sneak or down to sink, sprint for speed). The pick is kept like the effects. Off on every server until its `rules.json` sets
   `"allowCharacterFlight": true`; refused with the reason otherwise (docs/kiln/services/rules.md "Character flight").
-- While Creative Mode (Nexus 146) runs in the same game through kiln-flame, `/creative on`, `give`, `time`, `cycle` and
-  `flight` and effect mutations are refused and `/creative status` says so: its own menu applies.
+- While Creative Mode (Nexus 146) runs in the same game through kiln-flame (since 0.2.0-dev.32.37; before, everything
+  here was refused): every command works, and the player picks which mod does what with `/creative effect <name> off`
+  (kept). Kiln's `character-flight` and `no-clip` start off unless the player turned them on themselves, so Creative
+  Mode's own flight flies them. The chat line and kiln.log say which mod flies them. `/creative status` starts with a
+  note that both run ([services/rules.md](services/rules.md#creative-menu)).
 - `/creative cycle normal|stopped|fast`: the day and night cycle for the whole world until it is set back or the server
   restarts: stopped (the sun stands still, sleeping doesn't move it), fast (a whole day and night in about 90 s).
 - The same in the game's **creative menu** (F7, or Creative in the pause menu; docs/kiln/services/rules.md "Creative

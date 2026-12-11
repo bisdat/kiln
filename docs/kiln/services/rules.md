@@ -356,7 +356,8 @@ its Combat protection is unavailable; a pending grace is not reported as working
 A later preset file edit takes effect on the next Creative off/on; live `rules.json` policy changes still apply now.
 Off removes granting fields (null/no opinion), never inserts false/zero/`CharacterFlightMode.Off` as a veto against
 other owners. Existing explicit preset denials are retained. Entry defaults and toggles are session-only and are
-forgotten on off, leave/entity replacement, world close and Flame handoff. A fully excluded/capped custom preset
+forgotten on off, leave/entity replacement and world close. The player's own switches are also kept across sessions
+(since 0.2.0-dev.32.37; "Kept choices" under the Creative menu). A fully excluded/capped custom preset
 still tracks its Creative session for leave cleanup, even though its effective rule values are the game's defaults.
 
 | Name (stable command/API name) | Fields restored/withdrawn together | Built-in entry |
@@ -415,8 +416,8 @@ menu without effect rows. Nothing from a rejected row is shown, reads stay withi
 or a new suffix version without breaking this client's Creative menu. Zero to three final transport padding bytes are
 accepted, including an old state without a suffix. A new client sends opcode 9 (`Effect`) only after support is advertised; `Item` is the stable effect ID,
 `Count` is exactly 0/1, all unrelated request fields retain their neutral defaults. Old clients ignore the suffix and
-continue using the unchanged requests. Server identity, queue/rate bounds, client trust confirmations and Flame idle
-checks are unchanged. No sensitive message or player-data field is repurposed.
+continue using the unchanged requests. Server identity, queue/rate bounds and client trust confirmations are
+unchanged (the Flame idle checks are gone since 0.2.0-dev.32.37). No sensitive message or player-data field is repurposed.
 
 ## Creative menu
 Creative mode's tools beyond the rules, in one Kiln screen: **F7** in the game (Kiln menu > Keys changes it), or
@@ -486,16 +487,39 @@ the category, the d-pad reaches everything and the inspector follows the focus.
   rarity and options); clicking an empty slot, or one holding the same item, puts it there (the rest goes where the game
   puts it); **Put back** cancels. The server checks that the slot is in your own backpack. This is pick-and-click: Kiln's
   overlay has no drag gesture (see "Limits"), and it cannot drop onto the game's own inventory screen.
-- **Creative Mode (Nexus 146) in the same game**: when kiln-flame runs Creative Mode (`kiln.flame` says
-  `running("creative")`), Kiln's creative mode stays idle: no `/creative on`, no menu key or pause entry (Creative
-  Mode's own menu serves), no takes, time or cycle changes, and kiln.rules installs none of its creative hooks (free
-  crafting, kept consumables, the storage upgrade, map reveal, craft buttons, character flight). kiln.log says it once
-  (`Creative Mode (the Flame mod "creative") runs in this game: Kiln's creative hooks stay off ...`), and
-  `/creative status` starts with it. A dedicated server running it tells Kiln clients (state bit `Idle`) and their menu
-  says so. A Creative Mode that kiln.flame reports with no symbol file for this game build and no recipes in the folder
-  it reads (`symbols("creative")` = none: it switched its game features off) does not count: Kiln's creative mode stays
-  available and kiln.log, `/creative status` and `/creative on` say why; with recipes only it stays idle and the refusal
-  says what to do ([engines/flame.md](../engines/flame.md) "Creative Mode and Kiln's own creative features").
+- **Creative Mode (Nexus 146) in the same game** (since 0.2.0-dev.32.37; before, Kiln's creative mode went idle): when
+  kiln-flame runs Creative Mode (`kiln.flame` says `running("creative")`), Kiln's creative mode runs beside it, the
+  same way it runs beside any mod that leaves a rule at the game's default. `/creative on`, the menu, takes, time and
+  cycle all work, and kiln.rules installs its creative hooks over Creative Mode's. Each hook acts only for a player
+  whose Kiln rules carry that effect. **The player picks the overlaps**: `/creative effect <name> off` (or the menu's
+  switch) leaves that effect to Creative Mode. The choice is kept (see "Kept choices" below). The one default Kiln
+  picks for them:
+
+  | Effect | Default while Creative Mode runs | Why |
+  |---|---|---|
+  | `character-flight`, `no-clip` | **off**, unless the player turned it on themselves (a kept choice) | both mods would fly the character; Creative Mode's own flight flies them |
+  | every other effect (free crafting, kept consumables, stamina, map reveal, ...) | as the creative preset has it | each is transparent where the player switches it off |
+
+  The flight default is applied once per creative session, when creative mode turns on (or when Creative Mode is first
+  seen). The player is told in chat, and kiln.log says which mod flies them: `creative: Creative Mode (Flame) runs
+  here too, so Kiln's character flight is off for <name>: Creative Mode's flight flies them`, or `... Kiln's character
+  flight stays on for <name> (their choice): Kiln flies them`. Turning Kiln's flight on (`/creative effect
+  character-flight on`, `/creative flight unlimited`) is the player's explicit choice. It is kept, and the reply asks
+  them to switch Creative Mode's flight off so only one mod flies them. kiln.log and `/creative status` start with the
+  note `Creative Mode (the Flame mod "creative") runs in this game too: ...`. The state bit `Idle` is no longer sent
+  (an older client's menu still reads it). A Creative Mode that kiln.flame reports with no symbol file for this game
+  build and no recipes in the folder it reads (`symbols("creative")` = none: it switched its game features off) does
+  not count, and kiln.log and `/creative status` say why. With recipes only it counts as running, and the status says
+  what to do if its menu does not open ([engines/flame.md](../engines/flame.md) "Creative Mode and Kiln's own creative
+  features").
+- **Kept choices** (since 0.2.0-dev.32.37): every effect a player switches on or off (`/creative effect`, `/creative
+  flight`, the menu's switches and flight chips; `Creative.SetEffect`, `Creative.SetFlight`) is kept in
+  `<configDir>/rules/creative-choices.json`, by the player's character (else their Steam id: the same key as NoClip's
+  return book). The choices are applied again whenever creative mode is turned on for them, in any session. An effect
+  they never touched follows the preset. A kept "on" that the server's `rules.json` now denies stays as the preset has
+  it, and kiln.log says why. Lab characters (one session's id) and players who cannot be told apart keep nothing. The
+  file holds at most 4096 players, and the oldest choices go first. A file that cannot be read or written is logged:
+  the choice holds for the session only.
 
 `/creative` requests `FreeCrafting` and `KeepConsumables` (`PlayerRules.CreativeExtras`) wherever the server's
 `creative.json` says nothing about them. Both are native hooks inside the game's own transactions (kiln.rules,
@@ -529,8 +553,9 @@ the hooked function, turns that one hook off):
   `UseItem_Food_Liquid_Buff`, `UseItem_Bandage_buff`, ...), SpawnImpact 15 (`UseItem_Potion_Health`, `UseItem_Food_Heal`,
   ...), SpawnEntityEvent 34, PayUsageCost 40, PlaceVoxelObjectEvent 1.
 - **When they are installed**: at the first world (any kind), not at boot: kiln-flame fills `kiln.flame` in its
-  `on_ready`, after this service's, so only then can kiln.rules tell whether Creative Mode runs. The inventory payment
-  (free crafting, the storage upgrade) is hooked at the same time, or not at all while Creative Mode runs.
+  `on_ready`, after this service's, so only then can kiln.rules tell whether Creative Mode runs (logged). The inventory
+  payment (free crafting, the storage upgrade) is hooked at the same time. Since 0.2.0-dev.32.37 this also happens
+  while Creative Mode runs: the hooks answer only for players whose Kiln rules carry the effect.
 - **Craft buttons** (client): every crafting menu (the inventory, a crafting station, an NPC crafter, the altar) enables
   Craft and Craft x10 only when its own dry run of the recipe (the recipe function on a transaction the menu always rolls
   back) answers "ready". While the local player has FREE_CRAFTING (sent by the server with the other client rules, or the
@@ -631,7 +656,7 @@ ammunition True, kept food and potions True`, `kept consumables: the consume rem
 return to 0x42665 and 0x41255, food and potions to 0x76189)`, the full creative test again `49 PASS` (free crafting,
 gear options, takes, time, cycle, falls) with the hooks installed at the first world. Gear across a save and a restart:
 three weapons into a chest, autosave (`saves: world written: revision 3041`), restart, read back: `level 6, perks 4/4,
-gem slot True, Epic; level 4, perks 2/4; level 2, perks 0/4`. Creative Mode in the same server (kiln-flame starting a
+gem slot True, Epic; level 4, perks 2/4; level 2, perks 0/4`. Creative Mode in the same server, before 0.2.0-dev.32.37 (kiln-flame starting a
 stand-in Flame mod `creative`, Kiln's own test DLL from `native/plugins/compat/tests`): `[flame:creative] ... FlameStartRuntime
 returned`, then `Creative Mode (the Flame mod "creative") runs in this game: Kiln's creative hooks stay off`, `/creative on
 is refused while Creative Mode runs`, `taking items is refused`, `the time of day and the cycle are refused`, `kiln.rules
@@ -839,7 +864,8 @@ kiln.log: `kiln-rules.dll] glider steering: actor_rotation's pitch step at rva 0
 
 Channel versions must match exactly: a v2 or v3 peer still joins, but receives no v4 rules messages and gets no server-side
 predicted movement changes. Character flight also waits for that connection to confirm its flight hooks are available;
-a missing client pattern or local Creative Mode withdraws flight without disabling the other rules.
+a missing client pattern withdraws flight without disabling the other rules (since 0.2.0-dev.32.37 a local Creative Mode
+no longer does: Kiln's flight is the player's choice there).
 
 ## No glider, fall speed
 Since 0.2.0-dev.32.12 (`native/services/rules/falls.cpp`, the math in `fall_math.h`; docs/re/rules.md 7.2 and 7.3).
@@ -1039,13 +1065,76 @@ menu, `/creative flight unlimited|buildingarea|off [player]` or `Creative.SetFli
 ask for it too (an explicit `Off` wins, then the widest mode). Like the glider it runs in the player's prediction, so
 it is held back until the game confirms its flight hooks on Kiln's v4 rules channel.
 
-How it plays: jump (or walk off a ledge) and the character takes off; hold **jump** to climb, **sneak** to sink,
+How it plays (with the default take-off, **Jump**): jump (or walk off a ledge) and the character takes off; hold **jump** to climb, **sneak** to sink,
 **sprint** for speed (8 m/s up or down, x2.5 with sprint; across, the game's own movement speed). It hovers with no
 input. Sneak sinks while the key is held, whether the game's sneak key is set to toggle or to hold, and the game's own
 sneak mode (which that key switches) changes nothing in the flight (since 0.2.0-dev.28; GitHub issue #25). Sinking onto the ground lands it; touching the ground otherwise keeps flying (low hover). Opening the glider,
 water, climbing, death, the rule ending, or leaving the building zone in `BuildingArea` mode ends it in the air and the
 character falls (creative mode's invulnerability covers the landing). A teleport in flight (fast travel, a bed) does
 not end it: the flight goes with the character (see "NoClip", what ends it), and it still lands and ends as above.
+
+### Take-off: Jump or the flight key (since 0.2.0-dev.32.37)
+Each player picks how character flight takes off, in **Settings > Kiln > Character flight** (Kiln's client config
+`character-flight`, `kiln/config/character-flight-client.json`, `"takeoff": "Jump" | "FlightKey"`). The creative menu's
+Character flight panel shows the same pick as chips under **Take off**:
+
+| Take-off | What it does |
+|---|---|
+| **Jump** (the default) | as above: airborne, the character takes off. A jump always starts a flight while flight is on. |
+| **Flight key** | Kiln's flight key turns flight on and off, so a jump stays a jump. While it is off the character walks, runs, jumps and glides as in the game. While it is on the character walks and sprints on the ground as usual and takes off as soon as it leaves the ground (a jump, a ledge). **Up** and **down** climb and sink, as do jump and sneak. Pressing the key in the air ends the flight and the character falls. Turning the key on does not lift the character by itself: press up or jump (see below why). |
+
+The keys are in **Kiln menu > Keys**, category "Character flight", rebindable to a key or a controller button or chord:
+
+| Key | Id | Default | Works |
+|---|---|---|---|
+| Flight on or off, controller | `kiln.flight.toggle` | **RB + left stick click** (`Pad:RB+LS`), the same chord as Creative Mode's (Nexus 146) flight key | only while the flight key take-off is in effect |
+| Flight on or off, keyboard | `kiln.flight.toggle.keyboard` | **F6** (the function row, with Kiln's F7 creative menu and F9 ShroudForge) | only while the flight key take-off is in effect |
+| Fly up | `kiln.flight.up` | controller **Y** (`Pad:Y`) | only while the flight key has flight on |
+| Fly down | `kiln.flight.down` | controller **B** (`Pad:B`) | only while the flight key has flight on |
+
+What the game still gets:
+
+- **The two toggles** fire only while the flight key take-off is in effect: the player's pick, or a server rule set's
+  `CharacterFlightTakeoff = FlightKey`. With the default Jump take-off they do nothing, and RB + left stick and F6
+  reach the game (and Creative Mode) as before. A press is kept from the game only when it turns Kiln's flight on or
+  off (the server's rules carry flight by the flight key). Otherwise the press still reaches the game, so Creative
+  Mode's own flight key on the same chord keeps working. RB is held for the chord and always reaches the game.
+- **Up and down** are switched off whenever the flight key does not have flight on, so B and Y keep their game actions
+  then. While it is on, Y and B are Kiln's during play, on the ground too (Y jumps, which takes off; B sneaks). The
+  game's dodge and its other Y and B actions come back when the key turns flight off. The game's own menus and screens
+  still get B and Y.
+
+Up and down press the game's own Jump and Sneak in this game's input (`kiln.client.game_input`, `GameAction.Jump` and
+the new `GameAction.Sneak`), so they reach the server in the replicated input like a held key. There is no extra
+message per press and nothing the server has to trust. Sneak is the key as held: with the game's sneak set to toggle,
+B toggles sneaking on the ground as the game's sneak key does (the flight ignores the sneak mode, issue #25). The
+sticks move and turn as in the game. A toast says what the key did ("Flight on", "Flight off"), or why it did nothing:
+character flight is not on for you here, or this server takes off by jumping. While Creative Mode runs in the same
+game, a press that does nothing for Kiln says nothing, because it was Creative Mode's flight key.
+
+**No automatic lift.** Turning the key on leaves the character on the ground. The request was to walk, run and
+sprint on the ground while flight is on, so a lift would undo that. A jump pressed by Kiln at that moment would also
+reach the server before the server's `FLIGHT_ON` reaches the player's game: it would be a plain jump, and a second
+press in the air opens the glider. Up (Y) or jump takes off at once, with flight already armed on both sides.
+
+Server authority is unchanged: the server's rules decide whether there is a flight at all (`CharacterFlight`, the
+server's `allowCharacterFlight`, `BuildingArea` bounds). The client sends only its take-off pick and whether its key
+is on (kiln:rules message 4, `FlightInput`), and the server folds them into the flags it publishes to both worlds
+(`KILN_RULES_FLIGHT_KEY`, `KILN_RULES_FLIGHT_ON`). A client claiming its key is on where the rules carry no flight
+changes nothing (`FLIGHT_ON` is only ever published with `CHARACTER_FLIGHT` and `FLIGHT_KEY`), and claiming the Jump
+take-off where a rule set asks for the flight key changes nothing either. The worst a client can do is fly less.
+Flight leaving the rules (turned off, a building area left, another server) turns the key off again, so flight never
+starts by itself later. A rule set may pick the take-off for its players: `PlayerRules.CharacterFlightTakeoff`
+(`Jump`, `FlightKey`; JSON `"characterFlightTakeoff": "FlightKey"`). When rule sets disagree, an explicit `FlightKey`
+wins, then an explicit `Jump`. With no rule's opinion the player's own pick applies.
+`EffectiveRules.CharacterFlightTakeoff` is the take-off in effect. A rule set's `FlightKey` works for a player who
+picked Jump too: their game turns the toggles on when the server's rules carry `KILN_RULES_FLIGHT_KEY`, and message 4
+carries the key's state whatever the pick.
+
+Older peers: a server without the flight key (before 0.2.0-dev.32.37) drops message 4 unread, and its players take off
+by jumping (the toast says so). A client without it never reports the hook bit (`KILN_RULES_HOOK_FLIGHT_KEY`), and the
+server publishes the Jump take-off for it, with `characterFlightTakeoffUnavailable` in `EffectiveRules.Denied`. A
+hosting game's own player sets its input in-process.
 
 `BuildingArea` checks the server's real flame-altar bounds each tick and publishes the resulting flight bit to both
 worlds. It needs readable bases and a player position; without either it stays off. It never trusts the actor's
@@ -1090,8 +1179,9 @@ using var set = Rules.Apply(player, new PlayerRules { NoClip = true });   // or 
 ```
 - `NoClip.Available` (the capability `rules.noclip`): this game build has the collision hook and character flight's
   hooks. `NoClip.Set(player, true)` throws `KilnUnavailableException` without it; `Capabilities.Why("rules.noclip")`
-  says why (a build without the signatures, character flight's hooks off, or the Creative Mode mod running: it flies the
-  character itself, and Kiln's flight steps aside for it).
+  says why (a build without the signatures, or character flight's hooks off). With the Creative Mode mod running, Kiln's
+  NoClip starts off in creative mode unless the player turned it on themselves (see "Creative Mode (Nexus 146) in the
+  same game").
 - `NoClip.SetQuietly(player, on)` (since 0.2.0-dev.32.9, mod API 0.2.37; PR #170 by bisdat) turns Kiln's switch on or off
   without the routine activation and deactivation chat notices. `NoClip.Set(player, on)` and `/noclip` keep their
   notices. Both return the same `NoClipResult`, including its message, and follow the same permission, policy, rule
@@ -1372,7 +1462,8 @@ Kiln.Rules follows [the API contract](../modding/contract.md). `Rules`, `Creativ
 - NoClip judges open space from the voxels (terrain and building blocks) at the character's knees, waist and head.
   Props are not voxels: ended inside a prop, the game's own collision decides (it pushes a character out of small
   overlaps). A place whose voxels the server has not loaded counts as not free.
-- NoClip does not work while the Creative Mode mod runs (Kiln's flight steps aside for that mod's own).
+- With the Creative Mode mod running, Kiln's creative flight and NoClip start off unless the player turned them on.
+  Both mods flying one character at once is the player's choice, and the reply says to switch one off.
 - A client predicts its own costs and stamina: it may show a short dip that the server's rules undo.
 - Building outside a base also depends on the game's undo record for that player (docs/re/rules.md 2.2).
 
@@ -1387,10 +1478,10 @@ search pattern of a signature the way the resolver does, and each exe against it
 rules addresses and values must match the record; an exe with no record must resolve every rules feature.
 
 ### Creative mode review follow-up
-Creative Mode is reserved while kiln-flame reports it pending or entered; once seen, Kiln stays idle even if that
-start later fails, since hooks may already exist. A late detection makes installed creative detours pass through,
-retires Kiln's active creative rule sets on the next server tick, ends Kiln-owned character flights, and releases the
-clock speed last held by the creative tools if no later writer changed it. The menu and flight key also refuse locally.
+Creative Mode counts as running while kiln-flame reports it pending or entered; once seen, it stays seen even if that
+start later fails. Until 0.2.0-dev.32.37 Kiln then went idle (creative rule sets retired, hooks passed through). Since
+then nothing stands aside for it as a whole: a late detection only applies the flight default above to each player in
+creative mode, once per creative session.
 The backpack grid shows initialized player Generic slots up to `genericSlotCount` (at most 96). Placement refuses a
 foreign or locked slot, other items, occupied gear and full stacks; the game's transaction rechecks slot contents
 when it executes. Requests remain bounded to one stack, the existing give gate, and the bounded request inbox.

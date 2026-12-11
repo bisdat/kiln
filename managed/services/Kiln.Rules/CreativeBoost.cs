@@ -47,7 +47,6 @@ public static partial class Creative
         Game.AssertTickThread();
         if (!double.IsFinite(strength) || strength < 1 || strength > GlideBoostRule.StrengthLimit)
             return new(false, IsOn(player), $"The glider boost strength is 1 to {GlideBoostRule.StrengthLimit:0}.");
-        if (CreativeFlame.Running) return new(false, false, CreativeFlame.Note + ".");
         if (!Sets.TryGetValue(player, out var set) || !set.Active)
             return new(false, false, "Creative mode must be on before changing the glider boost strength.");
         var wanted = GlideBoostRule.CleanStrength(strength);

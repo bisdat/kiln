@@ -16,7 +16,6 @@
 #include <vector>
 
 namespace kiln_rules_creative {
-bool idle() { return false; }
 bool flame_creative() { return false; }
 }  // namespace kiln_rules_creative
 

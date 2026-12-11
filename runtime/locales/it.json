@@ -1576,7 +1576,7 @@
       },
       "character_flight": {
         "label": "Volo del personaggio",
-        "help": "Vola liberamente: salta per decollare, tieni premuto salto per salire, accovacciati per scendere."
+        "help": "Vola liberamente: salta per decollare (o usa il tasto di volo, da scegliere in Decollo), tieni premuto salto per salire, accovacciati per scendere."
       },
       "no_clip": {
         "label": "Senza collisioni",
@@ -1709,7 +1709,14 @@
       "off": "Spento",
       "unlimited": "Illimitato",
       "building": "Solo aree di costruzione",
-      "help": "Salta per decollare, tieni premuto salto per salire, accovacciati per scendere, scatta per andare veloce; scendendo fino a terra atterri. Tasto: {key} (menu Kiln > Tasti)."
+      "help": "Salta per decollare, tieni premuto salto per salire, accovacciati per scendere, scatta per andare veloce; scendendo fino a terra atterri. Tasto: {key} (menu Kiln > Tasti).",
+      "takeoff": {
+        "caption": "Decollo",
+        "jump": "Salto",
+        "key": "Tasto di volo",
+        "jump_help": "Un salto (o un passo oltre un bordo) avvia il volo. È una tua impostazione, salvata in questo gioco (Impostazioni > Kiln > Volo del personaggio).",
+        "key_help": "{toggle} attiva e disattiva il volo, così un salto resta un salto. Attivo, cammini e scatti a terra e voli appena la lasci; {up} sale, {down} scende (anche salto e furtività). Tasti: menu Kiln > Tasti."
+      }
     },
     "time": {
       "caption": "Ora del giorno",
@@ -2097,6 +2104,21 @@
       "description": "Da una mod che il tuo gioco non è riuscito a caricare. Non si perde nulla: il server conserva l'oggetto vero.",
       "from": "{item} dalla mod {mod} (ID {id}). Il tuo gioco non è riuscito a caricarlo, quindi qui non si può usare. Non si perde nulla: il server conserva l'oggetto vero.",
       "from_unknown": "Da una mod che il tuo gioco non ha (ID {id}). Qui non si può usare. Non si perde nulla: il server conserva l'oggetto vero."
+    }
+  },
+  "flight": {
+    "key": {
+      "category": "Volo del personaggio",
+      "toggle": "Volo sì o no, controller (decollo con tasto di volo)",
+      "toggle_keyboard": "Volo sì o no, tastiera (decollo con tasto di volo)",
+      "up": "Vola in alto (con il volo attivato dal tasto)",
+      "down": "Vola in basso (con il volo attivato dal tasto)"
+    },
+    "toast": {
+      "on": "Volo attivo: lascia il suolo per volare; {up} sale, {down} scende.",
+      "off": "Volo disattivato: un salto è di nuovo un salto.",
+      "no_flight": "Il volo del personaggio non è attivo per te qui.",
+      "jump_here": "Qui il volo del personaggio decolla con un salto: il Kiln del server è più vecchio, o una sua regola chiede il salto."
     }
   }
 }

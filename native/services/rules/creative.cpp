@@ -175,7 +175,7 @@ void sweep_step(void* fow) {
 constexpr int32_t kFogPriority = 0;  // this service's fogDiscover subscriptions; call_downstream runs those below it
 
 void hk_fog_before(gf::rules::fogDiscover::BeforeEvent& ev) {
-    if (idle() || t_in_sweep) return;
+    if (t_in_sweep) return;
     const uint32_t mode = g_map_mode.load(std::memory_order_relaxed);
     const float r = creative_math::fog_range(mode, g_map_radius.load(std::memory_order_relaxed), ev.range);
     if (r == ev.range) return;
@@ -188,7 +188,7 @@ void hk_fog_before(gf::rules::fogDiscover::BeforeEvent& ev) {
 }
 
 void hk_fog_after(gf::rules::fogDiscover::AfterEvent& ev) {
-    if (idle() || t_in_sweep || ev.unwinding()) return;  // unwinding: no more discovers inside the game's fault
+    if (t_in_sweep || ev.unwinding()) return;  // unwinding: no more discovers inside the game's fault
     if (g_map_mode.load(std::memory_order_relaxed) == KILN_RULES_MAP_WHOLE && ev.fow) sweep_step(ev.fow);
 }
 
@@ -196,8 +196,8 @@ bool sync_fog_subs() {
     std::lock_guard lock(g_fog_sub_mu);
     if (!g_fog_managed) return true;
     const uint32_t mode = g_map_mode.load(std::memory_order_acquire);
-    const bool want_before = !idle() && mode == KILN_RULES_MAP_RADIUS;
-    const bool want_after = !idle() && mode == KILN_RULES_MAP_WHOLE;
+    const bool want_before = mode == KILN_RULES_MAP_RADIUS;
+    const bool want_after = mode == KILN_RULES_MAP_WHOLE;
     if (want_after && !g_subs.fog_after) {
         g_subs.fog_after = gf::rules::fogDiscover::after<&hk_fog_after>(g_owner, kFogPriority, 0, "rules/client.FogDiscover");
         if (!g_subs.fog_after) {
@@ -231,7 +231,6 @@ bool read_operator(void* tx, uint32_t* out) {
 
 // The operator crafts from its own inventory and has FREE_CRAFTING.
 bool craft_free(void* tx, uint32_t owner) {
-    if (idle()) return false;
     uint32_t op = 0;
     if (!tx || g_tx_operator <= 0 || !read_operator(tx, &op)) return false;
     if (!op || op != owner) return false;
@@ -271,7 +270,6 @@ uintptr_t g_ammo_ret = 0, g_cost_ret = 0, g_buff_ret = 0, g_remove_at = 0;
 const KilnHooksApi* g_remove_hooks = nullptr;  // kiln.hooks (its read_original), looked up once at install: never on a call
 
 bool keep_removal(Result12* out, uintptr_t ret, uint32_t owner, uint32_t count) {
-    if (idle()) return false;
     __try {
         if (!out || !ret || (ret != g_ammo_ret && ret != g_cost_ret && ret != g_buff_ret) || count != 1) return false;
         KilnRulesPlayer r{};
@@ -291,7 +289,7 @@ bool keep_removal(Result12* out, uintptr_t ret, uint32_t owner, uint32_t count) 
 // (a Greeneye mod's included). Behind another module's detour over the function's entry that calls its trampoline, the game's
 // call is found on this thread's stack (kiln_call_site.hpp), never guessed. Only for a call that could be one of the three.
 uintptr_t removal_site(uintptr_t ret, uint32_t count) {
-    if (idle() || count != 1 || ret == g_ammo_ret || ret == g_cost_ret || ret == g_buff_ret) return ret;
+    if (count != 1 || ret == g_ammo_ret || ret == g_cost_ret || ret == g_buff_ret) return ret;
 #ifdef _WIN32
     return kiln::game_caller(g_remove_hooks, ret, g_remove_at);  // ret in the game's code (the common case): ret, no walk
 #else
@@ -310,7 +308,10 @@ std::atomic<bool> g_flame_off{false};  // seen started without symbols for this 
 
 }  // namespace
 
-bool idle() { return g_flame.load(std::memory_order_relaxed); }
+// Since 0.2.0-dev.32.37 Kiln's creative hooks no longer stand aside for Creative Mode as a whole (idle() and its guards are
+// gone): they go in over its own and act only for players whose Kiln rules carry the effect, and which effects a player
+// keeps is their choice (Kiln.Rules: /creative effect <name> off, kept per player; Kiln's character flight starts off
+// while Creative Mode runs). flame_creative() is still asked once, for the log.
 
 bool flame_creative() {
     if (g_flame.load()) return true;
@@ -335,8 +336,9 @@ bool flame_creative() {
         }
     }
     if (!g_flame.exchange(true))
-        logf(KILN_LOG_INFO, "Creative Mode (the Flame mod \"creative\") runs in this game: Kiln's creative hooks stay off "
-                            "(free crafting, kept consumables, storage upgrade, map reveal, craft buttons, character flight)");
+        logf(KILN_LOG_INFO, "Creative Mode (the Flame mod \"creative\") runs in this game too: Kiln's creative hooks go in over "
+                            "its own and act only for effects a player has on in Kiln's creative mode (each player picks the "
+                            "overlaps with /creative effect <name> off; Kiln's character flight starts off while it runs)");
     return true;
 }
 
@@ -368,11 +370,7 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     auto note = [&off](const char* s) { off += off.empty() ? s : std::string(", ") + s; };
     const bool client = api->side() == KILN_SIDE_CLIENT;
     uint32_t hooks = 0;
-    if (flame_creative()) {
-        note(client ? "free crafting, kept consumables, map reveal, craft buttons (Creative Mode runs)"
-                    : "free crafting, kept consumables (Creative Mode runs)");
-        return 0;
-    }
+    (void)flame_creative();  // logged once; since 0.2.0-dev.32.37 nothing stands aside for it here
 
     // free crafting: both payers, or neither (a recipe of either kind must not stay paid while the other is free)
     const uintptr_t pay = gf::rules::inventoryPay::address();
@@ -512,12 +510,11 @@ KilnResult KILN_CALL creative_status(KilnRulesCreative* out) {
 
 // kiln-items.dll's crafting-menu dry run (stations.cpp: hk_preview_apply, craft_preview_impl), on the thread that runs the
 // menu's query, and its client world's Pre: 1 while the local player crafts free (FREE_CRAFTING in its client rules: sent
-// by the server over kiln:rules, or set by the hosting game itself) and Kiln's creative hooks are not standing aside for
-// Creative Mode; 0 otherwise. A server player's rules never count here (the menu is the local player's). `answered` 1:
+// by the server over kiln:rules, or set by the hosting game itself; also while Creative Mode runs, since 0.2.0-dev.32.37);
+// 0 otherwise. A server player's rules never count here (the menu is the local player's). `answered` 1:
 // kiln-items answered one dry run's material payment "paid", counted (KilnRulesCreative.craft_ui) when this returns 1.
 // Private (not a service ABI), as kiln_stations_craft_preview is the other way round.
 extern "C" KILN_EXPORT int KILN_CALL kiln_rules_free_crafting_preview(int answered) {
-    if (kiln_rules_creative::idle()) return 0;
     KilnRulesPlayer r{};
     if (!kiln_rules_bridge::local_rules(&r) || (r.flags & KILN_RULES_FREE_CRAFTING) == 0) return 0;
     if (answered) kiln_rules_creative::S.craft_ui.fetch_add(1, std::memory_order_relaxed);

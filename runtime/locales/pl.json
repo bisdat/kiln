@@ -1456,7 +1456,7 @@
       },
       "character_flight": {
         "label": "Lot postaci",
-        "help": "Lataj swobodnie: skocz, by wystartować, przytrzymaj skok, by się wznosić, skradaj się, by opadać."
+        "help": "Lataj swobodnie: skocz, by wystartować (albo użyj klawisza lotu, wybieranego w sekcji Start), przytrzymaj skok, by się wznosić, skradaj się, by opadać."
       },
       "no_clip": {
         "label": "Brak kolizji",
@@ -1589,7 +1589,14 @@
       "off": "Wył.",
       "unlimited": "Bez ograniczeń",
       "building": "Tylko obszary budowy",
-      "help": "Skocz, aby wystartować, przytrzymaj skok, aby się wznosić, skradaj się, aby opadać, biegnij dla szybkości; opadnięcie na ziemię to lądowanie. Klawisz: {key} (menu Kiln > Klawisze)."
+      "help": "Skocz, aby wystartować, przytrzymaj skok, aby się wznosić, skradaj się, aby opadać, biegnij dla szybkości; opadnięcie na ziemię to lądowanie. Klawisz: {key} (menu Kiln > Klawisze).",
+      "takeoff": {
+        "caption": "Start",
+        "jump": "Skok",
+        "key": "Klawisz lotu",
+        "jump_help": "Skok (lub zejście z krawędzi) rozpoczyna lot. To twoje własne ustawienie, zapisane w tej grze (Ustawienia > Kiln > Lot postaci).",
+        "key_help": "{toggle} włącza i wyłącza lot, więc skok pozostaje skokiem. Gdy jest włączony, chodzisz i biegasz po ziemi, a latasz, gdy tylko ją opuścisz; {up} wznosi, {down} obniża (także skok i skradanie). Klawisze: menu Kiln > Klawisze."
+      }
     },
     "time": {
       "caption": "Pora dnia",
@@ -2151,6 +2158,21 @@
       "description": "Z moda, którego twoja gra nie mogła wczytać. Nic nie przepada: serwer przechowuje prawdziwy przedmiot.",
       "from": "{item} z moda {mod} (ID {id}). Twoja gra nie mogła go wczytać, więc nie można go tu użyć. Nic nie przepada: serwer przechowuje prawdziwy przedmiot.",
       "from_unknown": "Z moda, którego twoja gra nie ma (ID {id}). Nie można go tu użyć. Nic nie przepada: serwer przechowuje prawdziwy przedmiot."
+    }
+  },
+  "flight": {
+    "key": {
+      "category": "Lot postaci",
+      "toggle": "Lot wł./wył., kontroler (start klawiszem lotu)",
+      "toggle_keyboard": "Lot wł./wył., klawiatura (start klawiszem lotu)",
+      "up": "Leć w górę (gdy klawisz lotu włączył lot)",
+      "down": "Leć w dół (gdy klawisz lotu włączył lot)"
+    },
+    "toast": {
+      "on": "Lot włączony: opuść ziemię, aby lecieć; {up} wznosi, {down} obniża.",
+      "off": "Lot wyłączony: skok znów jest skokiem.",
+      "no_flight": "Lot postaci nie jest tu dla ciebie włączony.",
+      "jump_here": "Tutaj lot postaci startuje skokiem: Kiln serwera jest starszy lub jedna z jego zasad wymaga skoku."
     }
   }
 }

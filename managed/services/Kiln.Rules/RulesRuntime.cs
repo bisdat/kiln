@@ -287,7 +287,9 @@ internal static unsafe class RulesRuntime
             matching = SetsList.Where(s => s.Active && s.Scope.Covers(player, at))
                 .Select(s => ((RuleSet?)s, ReferenceEquals(s, replace) ? replacement! : NoClipMath.WithoutSpent(s.Rules, s.Id, s.Version, spent))).ToList();
         }
-        var rules = RulesCrafting.Supported(RulesMath.Combine(player, matching, _limits));
+        var key = CanPredictFlightKey(player);
+        var input = key ? RulesNet.FlightInputOf(player) : default;
+        var rules = WithFlightKey(RulesCrafting.Supported(RulesMath.Combine(player, matching, _limits, input.Takeoff)), input, key);
         if (rules.CharacterFlight != CharacterFlightMode.BuildingArea) return rules;
         try
         {
@@ -297,6 +299,22 @@ internal static unsafe class RulesRuntime
         {
             return rules;  // no verified building zone: flight stays off
         }
+    }
+
+    /// <summary>The flight key for <paramref name="rules"/> (combined with the player's own take-off pick): a player
+    /// whose game has no Kiln with the flight key (<paramref name="keyReady"/> false) takes off by jumping, also where a
+    /// rule set asks for the key (said in Denied as <c>characterFlightTakeoffUnavailable</c> while flight is on);
+    /// otherwise flight is on while the player's game says the flight key turned it on.</summary>
+    internal static EffectiveRules WithFlightKey(EffectiveRules rules, RulesNet.FlightInput input, bool keyReady)
+    {
+        if (rules.CharacterFlightTakeoff != CharacterFlightTakeoff.FlightKey) return rules;
+        if (!keyReady)
+            return rules with
+            {
+                CharacterFlightTakeoff = CharacterFlightTakeoff.Jump,
+                Denied = rules.CharacterFlight == CharacterFlightMode.Off ? rules.Denied : [.. rules.Denied, "characterFlightTakeoffUnavailable"],
+            };
+        return rules with { FlightOn = input.On && rules.CharacterFlight != CharacterFlightMode.Off };
     }
 
     internal static EffectiveRules InFlightArea(EffectiveRules rules, WorldPosition? at, IReadOnlyList<PlayerBase> bases) =>
@@ -504,6 +522,12 @@ internal static unsafe class RulesRuntime
 
     internal static bool CanPredictFlight(EntityId player) => ClientOf(player) is RulesClient.Host or RulesClient.Simulated ||
         Network.Available && RulesNet.FlightReady(Network.PeerOf(player));
+
+    // The flight key changes when the player's game predicts a take-off: only for a game that flies and confirmed the
+    // hooks read the flight key (kiln:rules message 2, since 0.2.0-dev.32.37). Another game takes off by jumping.
+    internal static bool CanPredictFlightKey(EntityId player) => ClientOf(player) is RulesClient.Host or RulesClient.Simulated
+        ? (RulesNative.Hooks & RulesNative.HookFlightKey) != 0
+        : CanPredictFlight(player) && Network.Available && RulesNet.FlightKeyReady(Network.PeerOf(player));
 
     // Glider steering changes the glide the player's game predicts: on a dedicated server only for a game that confirmed
     // its steering hook (kiln:rules message 2). A hosting game is both worlds in one process with the same hooks.
@@ -780,6 +804,15 @@ internal static unsafe class RulesRuntime
             return false;
         }
     }
+
+    /// <summary>The player's stable key (their character, else their Steam id; NoClipReturns.KeyOf), or null while it is
+    /// not known (the character comes with the join) or cannot be told apart. Creative's kept choices use it; a lab
+    /// character's key lasts one session only, so it answers null for one.</summary>
+    internal static string? PlayerKeyOf(EntityId e) =>
+        KeyProbe is { } probe ? probe(e) : ReturnKeyOf(e, out _) is { } key && !key.StartsWith("lab-character/", StringComparison.Ordinal) ? key : null;
+
+    /// <summary>Tests: replaces <see cref="PlayerKeyOf"/>.</summary>
+    internal static Func<EntityId, string?>? KeyProbe;
 
     // A player's key, or null with `wait` when their character is not known yet (a player still joining).
     private static string? ReturnKeyOf(EntityId e, out bool wait)

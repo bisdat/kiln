@@ -1687,7 +1687,7 @@
           "size": 72
         }
       },
-      "sha256": "b6e973cd96f867ca9b43d98c0e117458f23bff0b00ca6229715e559e823ca894"
+      "sha256": "70ddc1263925baea53e4287b13237d0812e35e66a6f40390b06c4c84d2d03bbf"
     },
     "native/core/abi/services/kiln_client_skill_input.h": {
       "function_macros": [],
@@ -9184,7 +9184,7 @@
           "size": 280
         }
       },
-      "sha256": "c3b2ad9188af8c7b42968601a009de3f70415e03ec9bbb3f5db8e14240caca06"
+      "sha256": "83b77df7a43b4bd5756e44984585bb2b3b3d644673eed1acd2d8c4fdba4ce55a"
     },
     "native/core/abi/services/kiln_saves.h": {
       "function_macros": [],
@@ -14613,7 +14613,7 @@
     "src/services/kiln_client.rs": "76d3a26b8c1dce6a03621ce0d2f10392113fda59a2ac83a5d837939641e73b13",
     "src/services/kiln_client_build_cursor.rs": "8cf7d6e7daacba7a82acb96587ee3bd83b60d20e8864c4b4e2e0e45341269ef2",
     "src/services/kiln_client_crosshair.rs": "09a1563a385122b9a6c5952bc016876c03c4c72a31fe41ef76ccff8702a27dda",
-    "src/services/kiln_client_game_input.rs": "f3c09a9f48c6039ed583293afa8f640c9f44b2a816164cecba22638211c07a2a",
+    "src/services/kiln_client_game_input.rs": "f426c47edd3aab1c3ee8f708a88b7edbf2b291955978c550edfc1743875cd537",
     "src/services/kiln_client_skill_input.rs": "125cc4cba2d3500ec8968e9f439eed401ebafd3f65615b89d5b2a4e95c7e96f5",
     "src/services/kiln_combat.rs": "50fd6a0c704bfdcda83e65184d2c443b47e63d91f43eec947cb87757c1fd1532",
     "src/services/kiln_combat_damage.rs": "2dde09c4e2270751f57bb3c50b3c5904f2c395d5043a86e90a5533ab01c90073",
@@ -14679,7 +14679,7 @@
     "src/services/kiln_render.rs": "eb7c925eae61757ffc60ef7a9dc4680a17c6eac90c4e61957deac3a383c5bb83",
     "src/services/kiln_repl.rs": "8c2db82ccb6fe51694e7afc836137c9505b03378d7dc3952a24356b1952b3974",
     "src/services/kiln_routines.rs": "0fc673ffd0779da62c111ea49bd1d31c40c47edbf6a6ca6659d5f49bdf959c21",
-    "src/services/kiln_rules.rs": "0f0af53cb016649643c10260e6a0891ce8e055712c4f62979a305d1fe739ce03",
+    "src/services/kiln_rules.rs": "edfaf1d8d077e85250688b7981b3cb0cf9872851ca20483e7cd7ca4d36b80a3c",
     "src/services/kiln_saves.rs": "5fd5115e53d4752eb34066f5ffde817ecaa7d3d252643a8baa0c1b8e7ecbfdbd",
     "src/services/kiln_screen.rs": "032f65c777b06cad73efa46a9e2d7ca01ee41e65b6582507951b855bd387ae4b",
     "src/services/kiln_settings.rs": "c2b371407f1abf45cdc8e813343cd7d11b6933efbd63b83409e0ddefc4b87626",

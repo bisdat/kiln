@@ -13,6 +13,12 @@
 //  - a BuildingFlying entity Kiln did not put there (the building spark) is left alone.
 // The vertical input: Jump climbs, Sneak sinks, Sprint makes both faster; the horizontal part stays the game's.
 //
+// The take-off (since 0.2.0-dev.32.37): by default a jump (any airborne step) takes off. With the flight key
+// (KILN_RULES_FLIGHT_KEY) the rule arms only while the player has turned flight on with it (KILN_RULES_FLIGHT_ON):
+// off, a jump is a jump and a flight in progress ends (the character falls); on, the character walks, runs and sprints
+// on the ground as in the game and takes off as soon as it leaves the ground. character_flight() decides; next_state
+// takes its answer as `armed`.
+//
 // NoClip (KILN_RULES_NOCLIP; noclip.cpp skips the collision step of a character in this flight) is the same flight with
 // three differences: it takes off at once, from the ground and from water too (a character with no collision cannot
 // walk: it would fall through the world); water does not end it; and it never lands, because without the collision
@@ -36,6 +42,10 @@ struct Actor {
     bool climbing = false;   // Climbing 34, Attached 36
     bool near_zone = false;  // IsNearBuildingZone 54
 };
+
+// The character-flight rule arms now: the rule (KILN_RULES_CHARACTER_FLIGHT), and with the flight key (`key`,
+// KILN_RULES_FLIGHT_KEY) only while the player turned flight on (`on`, KILN_RULES_FLIGHT_ON).
+inline bool character_flight(bool rule, bool key, bool on) { return rule && (!key || on); }
 
 // The rule allows flight now.
 inline bool allowed(bool armed, bool base_only, const Actor& a) {

@@ -35,11 +35,12 @@ int64_t fake_clock() { return g_now.load(std::memory_order_relaxed); }
 void advance_ms(int64_t ms) { g_now.fetch_add(ms * 1'000'000, std::memory_order_relaxed); }
 
 // client 26430625's keen::ecs::PlayerInputType numbers (sigdb client.game_input)
-constexpr gi::Bits kBits{0, 1, 2, 3, 5, 6, 7, 30, 31, 32, 50, 51, 52};
+constexpr gi::Bits kBits{0, 1, 2, 3, 5, 6, 7, 30, 31, 32, 50, 51, 52, 55};
 constexpr uint64_t B(int n) { return uint64_t{1} << n; }
 constexpr uint32_t A(int a) { return 1u << a; }
 enum { P = KILN_GAME_ACTION_PRIMARY_ATTACK, S = KILN_GAME_ACTION_SECONDARY_ATTACK, BL = KILN_GAME_ACTION_BLOCK,
-       DO = KILN_GAME_ACTION_DODGE, JU = KILN_GAME_ACTION_JUMP, IN = KILN_GAME_ACTION_INTERACT };
+       DO = KILN_GAME_ACTION_DODGE, JU = KILN_GAME_ACTION_JUMP, IN = KILN_GAME_ACTION_INTERACT,
+       SN = KILN_GAME_ACTION_SNEAK };
 
 gi::Layout layout() {
     gi::Layout l{};
@@ -204,7 +205,7 @@ void test_bits() {
     check(gi::decode(l, B(5)) == A(IN) && gi::decode(l, B(6) | B(7)) == 0, "decode: ContextualAction is interact");
     check(gi::decode(l, B(4) | B(40) | B(53)) == 0, "decode: building, undo and sprint bits are no action");
     const uint64_t all = ~uint64_t{0} >> 8;
-    check(gi::decode(l, all) == (A(P) | A(S) | A(BL) | A(DO) | A(JU) | A(IN)), "decode: every action");
+    check(gi::decode(l, all) == (A(P) | A(S) | A(BL) | A(DO) | A(JU) | A(IN) | A(SN)), "decode: every action");
 
     // a held physical primary past the hold threshold: down + hold; Press keeps it down without the hold
     check(gi::apply(l, B(0) | B(2) | B(53), A(P), 0) == (B(0) | B(51) | B(52) | B(53)),
@@ -214,6 +215,10 @@ void test_bits() {
     check(gi::apply(l, B(5) | B(7), 0, A(IN)) == 0 && gi::apply(l, B(7), A(IN), 0) == B(5), "interact: family 5-7, down 5");
     check(gi::apply(l, 0, A(BL) | A(JU), A(DO)) == (B(30) | B(32)), "press and release of several actions");
     check(gi::apply(l, B(31), 0, 0) == B(31), "no answer: the word as it was");
+    // since 0.2.0-dev.32.37: SNEAK is the game's Sneak bit alone (character flight's flight key sinks with it)
+    check(gi::decode(l, B(55)) == A(SN) && gi::apply(l, 0, A(SN), 0) == B(55) && gi::apply(l, B(55) | B(32), 0, A(SN)) == B(32),
+          "sneak: down and family are Sneak (55), nothing else");
+    check(KILN_GAME_ACTION_SNEAK == 6 && KILN_GAME_ACTION_COUNT == 7, "sneak is appended (6), the count follows");
     gi::Bits bad = kBits;
     bad.jump = 64;
     gi::Layout x{};
@@ -837,14 +842,14 @@ void names_per_build() {
     check(old_ok && missing.empty() && old.mainhand == 0 && old.mainhand_tap == 1 && old.mainhand_hold == 2 &&
               old.mainhand_release == 3 && old.contextual == 5 && old.contextual_tap == 6 && old.contextual_hold == 7 &&
               old.block == 30 && old.evade == 31 && old.jump == 32 && old.ranged_arm == 50 && old.ranged_shoot == 51 &&
-              old.ranged_shoot_tap == 52,
+              old.ranged_shoot_tap == 52 && old.sneak == 55,
           "names: client 26430625's numbers (the ones sigdb fixed before)", missing);
     fake_types::use(fake_types::kNew);  // client 27054636 (= server 27054986's reflection)
     gi::Bits cur{};
     const bool cur_ok = gi::resolve_bits(fake_types::types(), &cur, &missing);
     check(cur_ok && cur.block == 30 && cur.evade == 31 && cur.jump == 32 && cur.ranged_arm == 51 &&
-              cur.ranged_shoot == 52 && cur.ranged_shoot_tap == 53,
-          "names: client 27054636: RangedCombatArm 51, Shoot 52, Shoot_Tap 53");
+              cur.ranged_shoot == 52 && cur.ranged_shoot_tap == 53 && cur.sneak == 56,
+          "names: client 27054636: RangedCombatArm 51, Shoot 52, Shoot_Tap 53, Sneak 56");
     gi::Layout l{};
     gi::make_layout(cur, &l);
     check(gi::decode(l, B(51)) == A(KILN_GAME_ACTION_SECONDARY_ATTACK) && gi::decode(l, B(50)) == 0 &&
@@ -857,7 +862,7 @@ void names_per_build() {
         {"keen::ecs::PlayerInputType", {{"MainhandAction", 0}, {"MainhandAction_Tap", 1}, {"MainhandAction_Hold", 2},
                                         {"MainhandAction_Release", 3}, {"ContextualAction", 5}, {"ContextualAction_Tap", 6},
                                         {"ContextualAction_Hold", 7}, {"Block", 30}, {"Evade", 31}, {"Jump", 32},
-                                        {"RangedCombatArm", 51}, {"RangedCombatShoot", 52}}},
+                                        {"RangedCombatArm", 51}, {"RangedCombatShoot", 52}, {"Sneak", 56}}},
     };
     fake_types::use(kNoShootTap);
     missing.clear();

@@ -83,6 +83,24 @@ int main() {
     check(allowed_noclip(true, wet) && !allowed_noclip(true, dead) && !allowed_noclip(false, air) && noclip_takeoff(kWalking) &&
           !noclip_takeoff(kBuildingFlying) && !noclip_takeoff(6), "NoClip's own conditions");
 
+    // the flight key (since 0.2.0-dev.32.37): the rule arms only while the player turned flight on with it
+    check(character_flight(true, false, false) && character_flight(true, false, true), "jump take-off (no key): the rule alone arms");
+    check(!character_flight(true, true, false) && character_flight(true, true, true), "flight key: armed only while turned on");
+    check(!character_flight(false, true, true) && !character_flight(false, false, false), "no rule: never armed, key or not");
+    {
+        const bool off = character_flight(true, true, false), on = character_flight(true, true, true);
+        check(next_state(kFalling, kFalling, true, off, false, air, 0) == kFalling, "flight key off: a jump is a jump (no take-off)");
+        check(next_state(kWalking, kWalking, true, on, false, ground, 0) == kWalking,
+              "flight key on, on the ground: the game's walking, running and sprinting");
+        check(next_state(kFalling, kFalling, true, on, false, air, 0) == kBuildingFlying, "flight key on, airborne: take off");
+        check(next_state(kBuildingFlying, kBuildingFlying, true, off, false, air, 0) == kFalling,
+              "flight key turned off in the air: the flight ends (it falls)");
+        check(next_state(kBuildingFlying, kBuildingFlying, true, on, false, ground, -kClimb) == kWalking,
+              "flight key on: sinking onto the ground lands, and flight stays on for the next take-off");
+        check(next_state(kWalking, kWalking, true, off, false, ground, 0, true) == kBuildingFlying,
+              "the flight key does not touch NoClip: it still takes off at once");
+    }
+
     check(climb(true, false, false) == kClimb && climb(false, true, false) == -kClimb && climb(true, true, false) == 0,
           "jump climbs, sneak sinks, both hold");
     check(climb(true, false, true) == kClimb * kFast && climb(false, false, true) == 0, "sprint is faster, alone it adds nothing");

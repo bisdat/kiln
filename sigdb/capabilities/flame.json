@@ -18,7 +18,7 @@
       ],
       "evidence": [
         "native/plugins/flame/include/kiln_flame.h:5-14",
-        "managed/services/Kiln.Rules/CreativeFlame.cs:20"
+        "managed/services/Kiln.Rules/CreativeFlame.cs:23"
       ],
       "confidence": "guess",
       "note": "the flame plugin (creative flame rules)"

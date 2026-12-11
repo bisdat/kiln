@@ -60,8 +60,7 @@ uint64_t faults();
 namespace kiln_rules_creative {
 // True when Creative Mode (the Flame mod "creative") runs in this process (kiln.flame; logged once, stays true).
 bool flame_creative();
-bool idle();  // lock-free cached result; refreshed at tick boundaries
-// Installs what this build has, nothing while Creative Mode runs; `off` collects what is off (for status). Returns
+// Installs what this build has (since 0.2.0-dev.32.37 also while Creative Mode runs); `off` collects what is off (for status). Returns
 // KILN_RULES_HOOK_* bits. Called at the first world (kiln.flame answers only after every plugin's on_ready).
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off);
 // rules.cpp's payment hook asks this for every payment that is not the storage upgrade's: true = answer "paid".
@@ -79,13 +78,13 @@ void reset();                // forget local identity and flight ownership befor
 // flight ownership is forgotten and when only the cached local identity is.
 void world(uint32_t event, uint32_t kind, uint32_t session, bool stops_seen);
 void refresh();
-// Character flight's three hooks (flight.cpp; feature rules.flight), nothing while Creative Mode runs. Returns
+// Character flight's three hooks (flight.cpp; feature rules.flight), also while Creative Mode runs. Returns
 // KILN_RULES_HOOK_FLIGHT or 0 (`off` says why). Called with the creative hooks, at the first world.
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off);
 void counters(uint64_t* takeoffs, uint64_t* landings, uint64_t* ends, uint64_t* faults);
 // For noclip.cpp, on a program thread: `dyn` (an entity's DynamicLocomotion) is in a flight Kiln started, and the rules
 // of `ctx`'s entity carry NoClip now (the server world's per-entity rules, or the local player's in a joined client's
-// prediction). Fills `entity`. False while Creative Mode runs and before flight's hooks are installed.
+// prediction). Fills `entity`. False before flight's hooks are installed.
 bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity, bool* faulted = nullptr);
 }  // namespace kiln_rules_flight
 

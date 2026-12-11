@@ -102,9 +102,13 @@ the folder it looked in. Host scenario `flame-manifest-id-differs`.
 
 ## Creative Mode and Kiln's own creative features
 
-Creative Mode hooks the same game systems as Kiln's creative rules (building cost, flight, time of day). The policy
-([universal-loader.md](../universal-loader.md) 3.6): Kiln's own feature yields while the third-party mod runs. Kiln's
-features find out through `kiln.flame` (`running("creative")`). This reports true after a faulted start too, because
+Creative Mode hooks the same game systems as Kiln's creative rules (building cost, flight, time of day). Until
+0.2.0-dev.32.37 Kiln's own creative features yielded while it ran ([universal-loader.md](../universal-loader.md) 3.6).
+Since then both run, as Kiln's creative mode does beside any mod that leaves a rule at the game's default. Each player
+picks the overlaps with `/creative effect <name> off` (kept per player). The one default Kiln picks: its character
+flight and NoClip start off unless the player turned them on, so only Creative Mode's flight flies them, and chat and
+kiln.log say which mod does ([services/rules.md](../services/rules.md#creative-menu)). Kiln's features find out
+through `kiln.flame` (`running("creative")`). This reports true after a faulted start too, because
 the failed entry may already have installed hooks or launched threads.
 
 A Creative Mode that cannot do its job does not count. kiln.rules (`native/services/rules/creative.cpp`) and Kiln.Rules
@@ -117,9 +121,9 @@ A Creative Mode that cannot do its job does not count. kiln.rules (`native/servi
   (`Creative Mode (the Flame mod "creative") is in the profile, but it has no symbol file for this game build (...) and
   no recipes: by its own rule it switches its game features off, so Kiln's creative mode is available ...`).
 - `recipes` (no symbol file for the build, recipes there): the mod may resolve the build and hook the same functions,
-  so Kiln's creative mode stays idle; every refusal (`/creative`, the menu) adds that it has no symbol file for this
-  build and, if its menu does not open, to switch it off in the Kiln profile to use Kiln's `/creative`.
-- `found`, or an older kiln-flame without `symbols()`: idle, as before.
+  so it counts as running (the flight default applies). `/creative status` adds that it has no symbol file for this
+  build and that it switched itself off if its menu does not open.
+- `found`, or an older kiln-flame without `symbols()`: running.
 
 The answer is taken once, before the mod starts; the mod's log text is never read.
 

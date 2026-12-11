@@ -568,7 +568,7 @@ internal static class CreativeNet
         RetryPlaces();
         CreativeMap.Tick();
         CreativeBoost.Tick();
-        if (CreativeFlame.Running) Creative.StepAside();  // also runs when only /creative cycle was used, with no rule sets
+        Creative.FlameDefaults();  // with Creative Mode (Flame) here: Kiln's flight starts off unless the player chose it
         for (var i = 0; i < 32; i++)
         {
             (int Session, Action Action) work;

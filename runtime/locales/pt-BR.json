@@ -972,7 +972,7 @@
       },
       "character_flight": {
         "label": "Voo do personagem",
-        "help": "Voe livremente: pule para decolar, segure pular para subir, agache para descer."
+        "help": "Voe livremente: pule para decolar (ou use a tecla de voo, escolhida em Decolagem), segure pular para subir, agache para descer."
       },
       "no_clip": {
         "label": "Sem colisão",
@@ -1105,7 +1105,14 @@
       "off": "Desativado",
       "unlimited": "Ilimitado",
       "building": "Só em áreas de construção",
-      "help": "Pule para decolar, segure o pulo para subir, agache para descer, corra para ganhar velocidade; descer até o chão faz pousar. Tecla: {key} (menu do Kiln > Teclas)."
+      "help": "Pule para decolar, segure o pulo para subir, agache para descer, corra para ganhar velocidade; descer até o chão faz pousar. Tecla: {key} (menu do Kiln > Teclas).",
+      "takeoff": {
+        "caption": "Decolagem",
+        "jump": "Pular",
+        "key": "Tecla de voo",
+        "jump_help": "Um pulo (ou sair de uma borda) inicia o voo. É a sua própria configuração, salva neste jogo (Configurações > Kiln > Voo do personagem).",
+        "key_help": "{toggle} liga e desliga o voo, então um pulo continua sendo um pulo. Ligado, você anda e corre no chão e voa assim que sai dele; {up} sobe, {down} desce (pular e agachar também). Teclas: menu do Kiln > Teclas."
+      }
     },
     "time": {
       "caption": "Hora do dia",
@@ -1475,6 +1482,21 @@
       "description": "De um mod que seu jogo não conseguiu carregar. Nada se perde: o servidor guarda o item real.",
       "from": "{item} do mod {mod} (ID {id}). Seu jogo não conseguiu carregá-lo, então ele não pode ser usado aqui. Nada se perde: o servidor guarda o item real.",
       "from_unknown": "De um mod que seu jogo não tem (ID {id}). Não pode ser usado aqui. Nada se perde: o servidor guarda o item real."
+    }
+  },
+  "flight": {
+    "key": {
+      "category": "Voo do personagem",
+      "toggle": "Voo ligado ou desligado, controle (decolagem pela tecla de voo)",
+      "toggle_keyboard": "Voo ligado ou desligado, teclado (decolagem pela tecla de voo)",
+      "up": "Voar para cima (com o voo ligado pela tecla)",
+      "down": "Voar para baixo (com o voo ligado pela tecla)"
+    },
+    "toast": {
+      "on": "Voo ligado: saia do chão para voar; {up} sobe, {down} desce.",
+      "off": "Voo desligado: um pulo é um pulo de novo.",
+      "no_flight": "O voo do personagem não está ligado para você aqui.",
+      "jump_here": "Aqui o voo do personagem decola com um pulo: o Kiln do servidor é mais antigo ou uma regra dele pede o pulo."
     }
   }
 }

@@ -84,6 +84,8 @@ internal static partial class CreativeMenu
     private static readonly string[] RarityKeys =
         ["creative.rarity.common", "creative.rarity.uncommon", "creative.rarity.rare", "creative.rarity.epic", "creative.rarity.legendary"];
     private static readonly string[] FlightKeys = ["creative.flight.off", "creative.flight.unlimited", "creative.flight.building"];
+    // CharacterFlightTakeoff, in its order (since 0.2.0-dev.32.37)
+    private static readonly string[] TakeoffKeys = ["creative.flight.takeoff.jump", "creative.flight.takeoff.key"];
     // CreativeMap.Choices, in its order
     private static readonly string[] MapKeys = ["creative.map.game", "creative.map.r200", "creative.map.r400", "creative.map.whole"];
     private static readonly string[] CycleKeys = ["creative.cycle.normal", "creative.cycle.stopped", "creative.cycle.fast"];
@@ -91,7 +93,7 @@ internal static partial class CreativeMenu
     private static readonly string[] TimeChips = ["00:00", "03:00", "06:00", "09:00", "12:00", "15:00", "18:00", "21:00"];
 
     private static int _namesGeneration = int.MinValue;
-    private static string[] _chipNames = [], _rarityNames = [], _flightNames = [], _mapNames = [], _cycleNames = [], _tabNames = [];
+    private static string[] _chipNames = [], _rarityNames = [], _flightNames = [], _takeoffNames = [], _mapNames = [], _cycleNames = [], _tabNames = [];
     private static UiHint[] _itemHints = [], _pageHints = [], _keyHints = [], _keyPageHints = [];
 
     // The words in the language Kiln's UI shows (render thread; made again only when it changes).
@@ -102,6 +104,7 @@ internal static partial class CreativeMenu
         _chipNames = Chips.Select(c => KilnText.T(c.Key)).ToArray();
         _rarityNames = RarityKeys.Select(k => KilnText.T(k)).ToArray();
         _flightNames = FlightKeys.Select(k => KilnText.T(k)).ToArray();
+        _takeoffNames = TakeoffKeys.Select(k => KilnText.T(k)).ToArray();
         _mapNames = MapKeys.Length == CreativeMap.Choices.Length ? MapKeys.Select(k => KilnText.T(k)).ToArray() : CreativeMap.Names;
         _cycleNames = CycleKeys.Select(k => KilnText.T(k)).ToArray();
         _tabNames = [KilnText.T("creative.tab.items"), KilnText.T("creative.tab.powers"), KilnText.T("creative.tab.world")];
@@ -274,11 +277,6 @@ internal static partial class CreativeMenu
     {
         var k = Kit.Begin(ui);
         var area = k.ContentArea;
-        if (CreativeFlame.Running)
-        {
-            k.EmptyState(area, CreativeFlame.Note + ".");
-            return;
-        }
         lock (Lock)
         {
             if (_seenConnection != _connectionVersion)
@@ -1388,7 +1386,26 @@ internal static partial class CreativeMenu
             Send(FlightRequest(pick));
         }
         var key = KeyBindings.All.FirstOrDefault(b => b.Id == FlightKeyId)?.Key.ToString() ?? "none";
-        return bottom + k.U(10) + Para(k, x0, bottom + k.U(10), x1 - x0, KilnText.T("creative.flight.help", ("key", key)), 19, UiToken.Muted) + k.U(8);
+        y = bottom + k.U(10) + Para(k, x0, bottom + k.U(10), x1 - x0, KilnText.T("creative.flight.help", ("key", key)), 19, UiToken.Muted) + k.U(8);
+        return Takeoff(k, x0, x1, y);
+    }
+
+    // How character flight takes off (since 0.2.0-dev.32.37): the player's own pick (Settings > Kiln > Character flight,
+    // character-flight-client.json) as chips, and what the flight key and the up and down keys are. Answers the bottom.
+    private static float Takeoff(UiKit k, float x0, float x1, float y)
+    {
+        y = k.Divider(x0, x1, y + k.U(6), T("creative.flight.takeoff.caption"));
+        var now = (int)Kiln.FlightKeys.Takeoff;
+        var (pick, bottom) = ChipRow(k, "##creative.flight.takeoff", _takeoffNames, now, x0, x1, y);
+        if (pick >= 0 && pick != now) Kiln.FlightKeys.SetTakeoff((CharacterFlightTakeoff)pick);
+        // the keys as the Keys page writes them ("RB + LS", "F6"); an unbound one is left out
+        string Bound(string id) => KeyBindings.Find(id)?.Key is { IsNone: false } key ? KeyLayout.Show(key) : "";
+        var toggle = string.Join(" / ", new[] { Bound(Kiln.FlightKeys.ToggleId), Bound(Kiln.FlightKeys.KeyboardToggleId) }.Where(k => k.Length > 0));
+        var help = Kiln.FlightKeys.Takeoff == CharacterFlightTakeoff.FlightKey
+            ? KilnText.T("creative.flight.takeoff.key_help", ("toggle", toggle.Length > 0 ? toggle : "-"),
+                ("up", Bound(Kiln.FlightKeys.UpId)), ("down", Bound(Kiln.FlightKeys.DownId)))
+            : T("creative.flight.takeoff.jump_help");
+        return bottom + k.U(10) + Para(k, x0, bottom + k.U(10), x1 - x0, help, 19, UiToken.Muted) + k.U(8);
     }
 
     // ================================================================================================ World ======

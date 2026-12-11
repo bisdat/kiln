@@ -21,7 +21,7 @@ public static partial class Creative
     private static readonly Dictionary<EntityId, RuleSet> Sets = new();
 
     /// <summary>Whether <paramref name="player"/> is in creative mode.</summary>
-    public static bool IsOn(EntityId player) => Sets.TryGetValue(player, out var s) && s.Active && !CreativeFlame.Running;
+    public static bool IsOn(EntityId player) => Sets.TryGetValue(player, out var s) && s.Active;
 
     /// <summary>The players in creative mode.</summary>
     public static IReadOnlyList<EntityId> Players => Sets.Where(kv => kv.Value.Active).Select(kv => kv.Key).ToArray();
@@ -36,13 +36,13 @@ public static partial class Creative
         if (!on)
         {
             Defaults.Remove(player);
+            FlameChecked.Remove(player);
             if (!Sets.Remove(player, out var set) || !set.Active) return new(true, false, $"{name} is not in creative mode.");
             set.Dispose();
             CreativeServer.Push(player);
             Tell(player, "Creative mode is off: the game's own costs, vitals and flight rules are back. A flight outside a base ends and sets you down on the ground.");
             return new(true, false, $"Creative mode off for {name}.");
         }
-        if (CreativeFlame.Running) return new(false, false, CreativeFlame.Note + ".");
         if (IsOn(player)) return new(true, true, $"{name} is already in creative mode.");
         var client = Rules.ClientOf(player);
         if (client is not (RulesClient.Kiln or RulesClient.Host or RulesClient.Simulated))
@@ -83,12 +83,15 @@ public static partial class Creative
         {
             ModContext.CurrentMod = outer;
         }
+        if (made is not null) ApplyChoices(player, made);  // what the player switched on or off before (kept)
+        var flame = made is not null ? FlameDefault(player) : null;
         var now = RulesRuntime.Fresh(player);
         CreativeServer.Push(player);
-        Tell(player, $"Creative mode is on: {Describe(player, now)}. For throwaway or creative worlds: it grants no levels, XP, skill points or unlocks.");
+        Tell(player, $"Creative mode is on: {Describe(player, now)}. For throwaway or creative worlds: it grants no levels, XP, skill points or unlocks." +
+                     (flame is not null ? " " + flame : ""));
         return new(true, true, $"Creative mode on for {name}: {Describe(player, now, name + "'s")}" +
                                (now.Denied.Count > 0 ? $" (this server's rules.json denies {string.Join(", ", now.Denied)})" : "") +
-                               (CreativeFlame.SwitchedOff is { } off ? $". {off}." : ""));
+                               (CreativeFlame.SwitchedOff is { } off ? $". {off}." : "") + (flame is not null ? ". " + flame : ""));
     }
 
     /// <summary>Sets how <paramref name="player"/>'s character flies in creative mode (<see cref="PlayerRules.CharacterFlight"/>
@@ -100,7 +103,6 @@ public static partial class Creative
         Game.AssertTickThread();
         var name = NameOf(player);
         if (!Enum.IsDefined(mode)) return new(false, IsOn(player), "unknown flight mode");
-        if (CreativeFlame.Running) return new(false, false, CreativeFlame.Note + ".");
         if (!Sets.TryGetValue(player, out var set) || !set.Active) return new(false, false, $"{name} is not in creative mode.");
         if (mode != CharacterFlightMode.Off && !RulesRuntime.CanPredictFlight(player))
             return new(false, true, $"Character flight stays off for {name}: their game has not confirmed matching flight hooks.");
@@ -126,13 +128,14 @@ public static partial class Creative
                 : "this server's rules.json does not allow it (allowCharacterFlight)";
             return new(false, true, $"Character flight stays off for {name}: {why}.");
         }
-        RulesRuntime.Log(LogLevel.Info, $"creative: character flight for {name}: {mode}");
-        return new(true, true, mode switch
+        Choose(player, "character-flight", mode != CharacterFlightMode.Off, mode);
+        RulesRuntime.Log(LogLevel.Info, $"creative: character flight for {name}: {mode}" + FlameFlightNote(name, mode != CharacterFlightMode.Off, log: true));
+        return new(true, true, (mode switch
         {
-            CharacterFlightMode.Unlimited => $"Character flight on for {name}: jump to take off, hold jump to climb, sneak to sink, sprint for speed; land by sinking onto the ground.",
+            CharacterFlightMode.Unlimited => $"Character flight on for {name}: take off by jumping (or with the flight key, if picked in Settings > Kiln > Character flight), hold jump to climb, sneak to sink, sprint for speed; land by sinking onto the ground.",
             CharacterFlightMode.BuildingArea => $"Character flight on for {name} inside building areas: leaving one in the air ends the flight.",
             _ => $"Character flight off for {name}.",
-        });
+        }) + FlameFlightNote(name, mode != CharacterFlightMode.Off, log: false));
     }
 
     /// <summary>One line on who is in creative mode and which hooks work on this build.</summary>
@@ -140,7 +143,7 @@ public static partial class Creative
     {
         var line = CreativeStatusText.Line(Players.Select(NameOf).ToList(), Rules.Status()) + " " + CreativeStatusText.MapLine(MapRows());
         if (CreativeStatusText.BoostLine(BoostRows()) is { Length: > 0 } boost) line += " " + boost;
-        if (CreativeFlame.Running) return CreativeFlame.Note + ". " + line;
+        if (CreativeFlame.Running) return CreativeFlame.Note + ". " + line;  // both run: the note says how they share
         return CreativeFlame.SwitchedOff is { } off ? off + ". " + line : line;
     }
 
@@ -151,6 +154,7 @@ public static partial class Creative
         Sets.Clear();
         Defaults.Clear();
         BoostWanted.Clear();
+        FlameChecked.Clear();
         CreativeTools.WorldClosed();
         CreativeNet.WorldClosed();
     }
@@ -193,12 +197,112 @@ public static partial class Creative
         return rows;
     }
 
-    // A late Flame start must also retire rules that were granted before it arrived.
-    internal static void StepAside()
+    // ------------------------------------------------------------------- kept choices, Creative Mode alongside ------
+
+    /// <summary>The kept choices (<see cref="CreativeChoices"/>): &lt;configDir&gt;/rules/creative-choices.json.</summary>
+    internal static CreativeChoices Choices = new(() => Path.Combine(RulesPresets.Folder, CreativeChoices.FileName))
     {
-        CreativeTools.StepAside();
-        foreach (var player in Players) Set(player, false);
+        Failed = why => RulesRuntime.Log(LogLevel.Warn, $"creative: kept choices not written ({why}); they hold for this session"),
+    };
+
+    // The players whose flight default (Creative Mode alongside) was looked at in this creative session.
+    private static readonly HashSet<EntityId> FlameChecked = new();
+
+    // The player chose an effect on or off: kept for the next time creative mode is turned on for them.
+    private static void Choose(EntityId player, string effect, bool on, CharacterFlightMode? flight = null)
+    {
+        if (!Choices.Put(RulesRuntime.PlayerKeyOf(player), NameOf(player), effect, on, flight) && Choices.Problem is { } why)
+            RulesRuntime.Log(LogLevel.Warn, $"creative: {NameOf(player)}'s choice of {effect} holds for this session only ({why})");
     }
+
+    // Creative mode was turned on: the effects the player switched on or off before, as they left them. An effect the
+    // server's rules now lock stays as the preset has it (said in the log).
+    private static void ApplyChoices(EntityId player, RuleSet set)
+    {
+        if (Choices.Get(RulesRuntime.PlayerKeyOf(player)) is not { } kept) return;
+        var applied = new List<string>();
+        foreach (var effect in CreativeEffects.All)
+        {
+            if (!kept.Effects.TryGetValue(effect.Name, out var on)) continue;
+            var restore = Defaults.GetValueOrDefault(player) ?? set.Rules;
+            if (on && effect.Name == "character-flight" && kept.Flight is { } mode and not CharacterFlightMode.Off &&
+                restore.CharacterFlight is not (null or CharacterFlightMode.Off))
+                Defaults[player] = restore = restore with { CharacterFlight = mode };
+            if (on && LockReason(player, set, effect, restore) is { } why)
+            {
+                RulesRuntime.Log(LogLevel.Info, $"creative: {NameOf(player)} kept {effect.Name} on, but it stays as the preset has it: {why}");
+                continue;
+            }
+            var next = effect.Edit(set.Rules, restore, on);
+            if (next != set.Rules) Update(set, next);
+            applied.Add($"{effect.Name} {(on ? "on" : "off")}");
+        }
+        if (applied.Count > 0) RulesRuntime.Log(LogLevel.Info, $"creative: {NameOf(player)}'s kept choices: {string.Join(", ", applied)}");
+    }
+
+    // The flight effects: both mods would fly the character.
+    private static readonly string[] FlightEffects = ["character-flight", "no-clip"];
+
+    /// <summary>With Creative Mode (the Flame mod) in this game, every player in creative mode gets Kiln's one default
+    /// for it once per creative session: Kiln's character flight and NoClip are off unless the player turned them on
+    /// themselves (a kept choice), so only one mod flies them. Everything else stays as the player has it: which mod does
+    /// the rest is theirs to pick with /creative effect. Tick thread (CreativeNet's tick, also for a late start).</summary>
+    [TickThreadOnly]
+    internal static void FlameDefaults()
+    {
+        if (!CreativeFlame.Running) return;
+        foreach (var player in Players)
+            if (!FlameChecked.Contains(player) && FlameDefault(player) is { } told)
+            {
+                Tell(player, told);
+                CreativeServer.Push(player);
+            }
+    }
+
+    // The default for one player (null: nothing to say). Turns Kiln's flight effects off unless the player chose them.
+    private static string? FlameDefault(EntityId player)
+    {
+        if (!CreativeFlame.Running || !Sets.TryGetValue(player, out var set) || !set.Active || !FlameChecked.Add(player)) return null;
+        var kept = Choices.Get(RulesRuntime.PlayerKeyOf(player));
+        var name = NameOf(player);
+        var off = new List<string>();
+        var chosen = new List<string>();
+        foreach (var effectName in FlightEffects)
+        {
+            var effect = CreativeEffects.Find(effectName)!;
+            if (!effect.Requested(set.Rules)) continue;
+            if (kept is not null && kept.Effects.TryGetValue(effectName, out var on) && on)
+            {
+                chosen.Add(effect.Label.ToLowerInvariant());
+                continue;
+            }
+            var restore = Defaults.GetValueOrDefault(player) ?? set.Rules;
+            var next = effect.Edit(set.Rules, restore, false);
+            if (next != set.Rules) Update(set, next);
+            off.Add(effect.Label.ToLowerInvariant());
+        }
+        if (off.Count > 0)
+        {
+            RulesRuntime.Log(LogLevel.Info, $"creative: Creative Mode (Flame) runs here too, so Kiln's {string.Join(" and ", off)} is off for " +
+                                            $"{name}: Creative Mode's flight flies them (/creative effect character-flight on hands flight to Kiln)");
+            return $"Creative Mode (the Flame mod) runs here too, so Kiln's {string.Join(" and ", off)} is off: Creative Mode's own " +
+                   "flight flies you. To fly with Kiln instead, switch Creative Mode's flight off and use /creative effect character-flight on (kept).";
+        }
+        if (chosen.Count > 0)
+        {
+            RulesRuntime.Log(LogLevel.Info, $"creative: Creative Mode (Flame) runs here too; Kiln's {string.Join(" and ", chosen)} stays on for " +
+                                            $"{name} (their choice): Kiln flies them");
+            return $"Creative Mode (the Flame mod) runs here too; Kiln's {string.Join(" and ", chosen)} stays on as you chose, so Kiln flies " +
+                   "you. Switch Creative Mode's flight off so only one mod flies you.";
+        }
+        return null;
+    }
+
+    // What the player is told (and the log) when they turn a flight effect on or off while Creative Mode runs.
+    private static string FlameFlightNote(string name, bool on, bool log) => !CreativeFlame.Running ? ""
+        : log ? on ? $" (Creative Mode runs too: Kiln flies {name} now, by their choice)" : $" (Creative Mode runs too: its flight flies {name})"
+        : on ? " Creative Mode runs here too: Kiln flies you now; switch Creative Mode's flight off so only one mod flies you."
+        : " Creative Mode runs here too: its own flight is yours to use.";
 
     /// <summary>A player's rules in one line as creative mode says them (the chat line, the command's reply, the menu):
     /// glider steering their game has not confirmed is said to be held back, since their glide flies as before.</summary>

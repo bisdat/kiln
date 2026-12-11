@@ -12,9 +12,7 @@
 #include <cstdlib>
 
 namespace kiln_rules_creative {
-bool test_idle = false;
-bool idle() { return test_idle; }
-bool flame_creative() { return test_idle; }
+bool flame_creative() { return false; }
 }  // namespace kiln_rules_creative
 
 namespace {
@@ -290,12 +288,6 @@ int main() {
     check(collider[kEnabled] == 0, "a collider the game had switched off itself stays off after return");
     collider[kEnabled] = 1;
 
-    kiln_rules_creative::test_idle = true;
-    step();
-    check(seen_enabled == 1, "while Creative Mode runs, NoClip skips nothing");
-    kiln_rules_creative::test_idle = false;
-    f::note_flying(3, dyn);  // (the idle state hook was not run: ownership is as before)
-
     actor[7] = true;  // Dead
     c.rax = flight_math::kBuildingFlying;
     run_state(c);
@@ -388,7 +380,7 @@ int main() {
         reinterpret_cast<uint8_t*>(stack[1])[0x59] = static_cast<uint8_t>(c.rax);
         actor[0] = false;
     };
-    auto clean = [&] { f::reset(); n::reset(); kiln_rules_creative::test_idle = false; };
+    auto clean = [&] { f::reset(); n::reset(); };
     e = 3; rule.flags = KILN_RULES_NOCLIP;
 
     // a teleport while NoClip is on, which then ends it
@@ -478,13 +470,6 @@ int main() {
     check(c.rax == flight_math::kFalling, "and falls when its NoClip ends");
     e = 3;
 
-    // while Creative Mode runs, Kiln adopts nothing: that mod's flight is its own
-    clean(); set_rule(3, &rule); std::memset(rec[1], 0, 128); use(rec[1]);
-    takeoff();
-    kiln_rules_creative::test_idle = true;
-    move_to(rec[1], rec[2]);
-    c.rax = flight_math::kBuildingFlying; run_state(c);
-    check(c.rax == flight_math::kBuildingFlying && !f::flown_recently(3, rec[2]), "while Creative Mode runs, a moved record is not taken");
     set_rule(3, nullptr); clean(); use(dyn); dyn[0x59] = flight_math::kFalling;
 
     // install, the ways it stays out
