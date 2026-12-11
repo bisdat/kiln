@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <atomic>
 #include <thread>
 #include <vector>
 
@@ -63,6 +64,11 @@ static void math_tests() {
     CHECK(pb::fraction_for(100.0f, 0) == 0.0f, "no max: no ticks");
     CHECK(pb::fraction_for(0.0f, 400) == 0.0f, "spacing 0: no ticks");
     CHECK(pb::fraction_for(NAN, 400) == 0.0f, "NaN: no ticks");
+    CHECK(pb::fraction_for(0.1f, 100) == 0.0f && pb::fraction_for(1e-30f, 100) == 0.0f &&
+              pb::fraction_for(1.0f, 1000000) == 0.0f,
+          "more than KILN_UI_PLAYERBARS_MAX_TICKS ticks: none (the widget's float loop would stall)");
+    CHECK(near(pb::fraction_for(100.0f / KILN_UI_PLAYERBARS_MAX_TICKS, 100), 1.0f / KILN_UI_PLAYERBARS_MAX_TICKS),
+          "exactly KILN_UI_PLAYERBARS_MAX_TICKS ticks: drawn");
     CHECK(near(pb::spacing_for(0.25f, 400), 100.0f), "the game's fraction back to units");
     CHECK(pb::spacing_for(-1.0f, 400) == 0.0f && pb::spacing_for(INFINITY, 400) == 0.0f, "garbage fraction reads as none");
     CHECK(pb::valid_spacing(0.0f) && pb::valid_spacing(50.0f), "0 and 50 are valid spacings");
@@ -178,12 +184,52 @@ static void cue_tests() {
     CHECK(!q.pending() && !q.take(), "dropped after the frame budget without a HUD draw");
 }
 
+// The UI thread commits frames and takes cues while mod threads copy snapshots and queue cues (run under TSan too).
+static void concurrency_tests() {
+    pb::Live live;
+    pb::CueQueue q;
+    std::atomic<bool> done{false};
+    std::atomic<int> posted{0};
+    q.request();  // at least one cue is waiting for the first frame
+    std::thread ui([&] {
+        pb::Staged st;
+        for (int i = 0; i < 3000; ++i) {
+            st.clear();
+            KilnUiPlayerBarSnapshot r{};
+            r.bar = KILN_UI_PLAYERBAR_FOCUS;
+            r.value = i;
+            r.max = 3000;
+            st.put(r);
+            if (q.pending() && q.take()) posted.fetch_add(1);
+            live.commit(st);
+            q.frame_end();
+        }
+        done = true;
+    });
+    bool sane = true;
+    uint64_t last = 0;
+    while (!done) {
+        q.request();
+        KilnUiPlayerBarSnapshot rows[4]{};
+        uint32_t n = 0;
+        uint64_t frame = 0;
+        live.copy(rows, 4, &n, &frame);
+        if (frame < last || (frame > 0 && (rows[KILN_UI_PLAYERBAR_FOCUS].frame != frame ||
+                                           rows[KILN_UI_PLAYERBAR_FOCUS].value != static_cast<int32_t>(frame) - 1)))
+            sane = false;
+        last = frame;
+    }
+    ui.join();
+    CHECK(sane && posted.load() > 0, "concurrent copies see whole frames in order; cues queued from another thread post");
+}
+
 int main() {
     layout_tests();
     math_tests();
     override_tests();
     live_tests();
     cue_tests();
+    concurrency_tests();
     if (g_failed) {
         std::fprintf(stderr, "ui_playerbars_test: %d failed\n", g_failed);
         return 1;

@@ -16,6 +16,19 @@ public sealed unsafe class SpecialAbilityTests
     }
 
     [Fact]
+    public void ResultCodesAreTheCoresKilnResult()
+    {
+        var d = Path.GetDirectoryName(Source());
+        while (d is not null && !File.Exists(Path.Combine(d, "VERSION"))) d = Path.GetDirectoryName(d);
+        Assert.NotNull(d);
+        var header = File.ReadAllText(Path.Combine(d!, "native", "core", "abi", "kiln_api.h"));
+        Assert.Matches($@"\bKILN_ERR_UNAVAILABLE\s*=\s*{SpecialAbilityNative.Unavailable}\s*,", header);
+        Assert.Matches($@"\bKILN_ERR_REVOKED\s*=\s*{SpecialAbilityNative.Revoked}\s*,", header);
+    }
+
+    private static string Source([System.Runtime.CompilerServices.CallerFilePath] string path = "") => path;
+
+    [Fact]
     public void RecordMapsWorldFiredAndValues()
     {
         var full = SpecialAbilityNative.ToFull(new SpecialAbilityNative.Record

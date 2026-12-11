@@ -90,6 +90,24 @@ public sealed class UiPlayerBarsFakeTests
     }
 
     [Fact]
+    public void TickSpacingFinerThan512TicksPerBarDrawsNone()
+    {
+        using var h = new KilnHarness();
+        h.Step();
+        h.Run(() => Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, 0.1f));  // 1000 ticks on a 100 bar
+        h.UiPlayerBars.Frame(Bar(PlayerBar.Focus, 630, 40, 100));
+        var focus = h.Run(() => Ui.PlayerBars.TryGet(PlayerBar.Focus, out var x) ? x : default);
+        Assert.True(focus.TickSpacingSet);
+        Assert.Equal(0f, focus.TickSpacing);
+        Assert.Equal(0.1f, h.Run(() => Ui.PlayerBars.GetTickSpacing(PlayerBar.Focus)));
+
+        h.Run(() => Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, 0.2f));  // 500 ticks: drawn
+        h.UiPlayerBars.Frame(Bar(PlayerBar.Focus, 630, 40, 100));
+        focus = h.Run(() => Ui.PlayerBars.TryGet(PlayerBar.Focus, out var x) ? x : default);
+        Assert.Equal(0.2f, focus.TickSpacing);
+    }
+
+    [Fact]
     public void FocusFullCuePlaysOnceOnTheNextHudFrame()
     {
         using var h = new KilnHarness();

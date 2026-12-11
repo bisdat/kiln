@@ -88,7 +88,8 @@
       "2": { "wrap": "method" },
       "3": { "wrap": "method" },
       "4": { "wrap": "method" },
-      "5": { "wrap": "test", "nowarn": ["KILN121: TestKit offline harness example"] }
+      "5": { "wrap": "members" },
+      "6": { "wrap": "test", "nowarn": ["KILN121: TestKit offline harness example"] }
     } },
     "docs/kiln/services/special-ability.md": { "cover": "all", "fences": {
       "1": { "wrap": "method", "method": "public override void OnLoad()" },

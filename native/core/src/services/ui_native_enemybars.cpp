@@ -639,9 +639,9 @@ bool ensure_ready(std::string* why) {
     }
 
     if (!ok) {
+        // A raw hook that went in stays in and must keep calling the game's function: g_orig_* stay as they are (the
+        // hooks pass straight through while g_ready is -1).
         g_gf_subs->reset();
-        g_orig_game_ui_frame = nullptr;
-        g_orig_do_cached = nullptr;
         g_why = "installing ui.enemy_bars hooks failed";
         g_ready.store(-1, std::memory_order_release);
         if (why) *why = g_why;

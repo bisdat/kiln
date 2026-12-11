@@ -51,9 +51,11 @@ int n = Abilities.SpecialAbility.CopyRecent(got, ref cursor);
 
 `FireLocal()` on a game client makes the game send its own notification for the local player the next time its focus
 update runs: the weapon glows and plays its sound. Pair it with `Ui.PlayerBars.PlayFocusFullCue()` for the HUD's sound.
+Call it once per moment you want shown (each call is one notification), for example when focus crosses the cost of a
+special: [player-bars.md](player-bars.md#a-ready-cue-at-your-own-cost) has the whole recipe.
 
 ```csharp
-// a special costs 25 focus here: show "ready" when the player can use one
+// focus just crossed what a special costs with this mod: play the game's own "ready" glow and sound
 if (Abilities.SpecialAbility.Available)
     Abilities.SpecialAbility.FireLocal();
 ```
@@ -65,8 +67,14 @@ runs for). Rules:
   which the game does not use afterwards); focus, its max, costs and the bar stay as they are. The game then sends its
   own notification, built from its own data.
 - The game's update runs every step while the entity's focus started the step below its max. At full focus the game
-  has already sent its notification, and a fire waits until focus drops below the max again.
-- A request not taken within 2 seconds is dropped.
+  has already sent its notification, so a fire there is not taken (the game's test cannot pass) and is dropped after 2
+  seconds, as is any request not taken within 2 seconds (no special-ability weapon, no such entity in that world).
+- Each `Fire`/`FireLocal` call is one notification: two calls in a row make two, on two steps.
+- `FireLocal` works on any server, a vanilla one included: the prediction storage runs on your client, and nothing is
+  sent to the server. `Fire(entity, SpecialAbilityWorld.Server)` only does something where the server world runs (a
+  dedicated server, or a host), and nobody sees the server's notification.
+- Firing cannot make the game play its feedback *instead of* at a full bar: the game still notifies when focus reaches
+  its max.
 
 ## Through gameFunctions
 

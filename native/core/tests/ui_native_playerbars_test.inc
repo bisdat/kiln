@@ -21,6 +21,8 @@ float g_tick_seen[5]{};
 int g_post_calls = 0;
 uint64_t g_post_type = 0;
 bool g_draw_mana = true;
+bool g_throw_focus = false;  // the game's widget throws while it draws the focus bar
+int g_frame_calls = 0;
 
 using FrameFn = void (*)(void*, void*);
 using BarFn = void* (*)(void*, void*, const void*);
@@ -37,6 +39,7 @@ void set_bar(int i, int32_t value, int32_t max, float tick) {
 void* fake_bar(void* out, void* bar, const void*) {
     const int i = static_cast<int>((static_cast<uint8_t*>(bar) - &g_bars[0][0]) / 0xd8);
     std::memcpy(&g_tick_seen[i], static_cast<uint8_t*>(bar) + kTick, 4);
+    if (g_throw_focus && i == 3) throw 7;
     const float rect[4] = {100.0f, 600.0f + 10.0f * i, 260.0f, 6.0f};
     std::memcpy(out, rect, sizeof rect);
     return out;
@@ -44,6 +47,7 @@ void* fake_bar(void* out, void* bar, const void*) {
 
 // The game's UI frame: the HUD draws health, mana (unless hidden), stamina, a mount's bar and the focus bar.
 void fake_frame(void*, void*) {
+    ++g_frame_calls;
     const int order[5] = {0, 1, 2, 4, 3};
     for (int i : order) {
         if (i == 1 && !g_draw_mana) continue;
@@ -91,6 +95,22 @@ void install_sigdb() {
 
 std::set<std::string> g_features;
 
+// Points the raw hooks kiln.ui.playerbars installed at the fake game functions; returns the GameUiFrame hook.
+FrameFn wire() {
+    FrameFn hk_frame = nullptr;
+    for (const auto& r : fake::raws) {
+        if (r.target == kSymFrame) {
+            *r.original = reinterpret_cast<void*>(&fake_frame);
+            hk_frame = reinterpret_cast<FrameFn>(r.fn);
+        }
+        if (r.target == kSymBar) {
+            *r.original = reinterpret_cast<void*>(&fake_bar);
+            g_bar_hook = reinterpret_cast<BarFn>(r.fn);
+        }
+    }
+    return hk_frame;
+}
+
 void native_playerbars_tests() {
     const auto* T = playerbars_table();
     CHECK(T && T->header.size == sizeof(KilnUiPlayerBarsApi) && T->header.version == KILN_UI_PLAYERBARS_VERSION,
@@ -129,17 +149,7 @@ void native_playerbars_tests() {
               "playerbars: bad bar / spacing refused");
         CHECK(T->copy(nullptr, 1, nullptr, nullptr) == KILN_ERR_INVALID_ARGUMENT, "playerbars: copy needs out_count");
     }
-    FrameFn hk_frame = nullptr;
-    for (const auto& r : fake::raws) {
-        if (r.target == kSymFrame) {
-            *r.original = reinterpret_cast<void*>(&fake_frame);
-            hk_frame = reinterpret_cast<FrameFn>(r.fn);
-        }
-        if (r.target == kSymBar) {
-            *r.original = reinterpret_cast<void*>(&fake_bar);
-            g_bar_hook = reinterpret_cast<BarFn>(r.fn);
-        }
-    }
+    FrameFn hk_frame = wire();
     CHECK(hk_frame && g_bar_hook, "playerbars: GameUiFrame and ResourceBar hooked");
     if (!hk_frame || !g_bar_hook) return;
 
@@ -235,6 +245,80 @@ void native_playerbars_tests() {
         CHECK(T->prepare(&st) == KILN_OK && st.cue_ready == 0 && T->focus_full_cue(0) == KILN_ERR_UNAVAILABLE,
               "playerbars: without ui.focus_full_cue the cue is unavailable, the bars are not");
     }
+
+    // 9. A spacing finer than KILN_UI_PLAYERBARS_MAX_TICKS ticks per bar draws none (the widget's float loop would
+    //    stall on a tiny step and hang the UI thread); 1/512 of the max still draws.
+    hk_frame = wire();
+    CHECK(hk_frame && g_bar_hook, "playerbars 9: hooks wired");
+    if (!hk_frame || !g_bar_hook) return;
+    const KilnOwner o3 = fake::owner("fine_ticks");
+    set_bar(0, 300, 400, 0.0f);
+    set_bar(1, 120, 200, 0.125f);
+    set_bar(2, 90, 100, 0.0f);
+    set_bar(3, 40, 100, 0.0f);
+    set_bar(4, 5, 10, 0.5f);
+    CHECK(T->set_tick_spacing(o3, KILN_UI_PLAYERBAR_FOCUS, 0.1f) == KILN_OK, "o3: focus every 0.1 (1000 ticks)");
+    hk_frame(sys10, nullptr);
+    T->copy(rows, 4, &n, &frame);
+    CHECK(g_tick_seen[3] == 0.0f && rows[KILN_UI_PLAYERBAR_FOCUS].tick_spacing == 0.0f &&
+              (rows[KILN_UI_PLAYERBAR_FOCUS].flags & KILN_UI_PLAYERBAR_SNAP_TICKS_SET),
+          "playerbars: more than 512 ticks: none drawn, reported as 0 with the mod's override set");
+    CHECK(T->set_tick_spacing(o3, KILN_UI_PLAYERBAR_FOCUS, 100.0f / KILN_UI_PLAYERBARS_MAX_TICKS) == KILN_OK,
+          "o3: focus at exactly 512 ticks");
+    hk_frame(sys10, nullptr);
+    CHECK(g_tick_seen[3] > 0.0f, "playerbars: 512 ticks are drawn");
+
+    // 10. The game's widget throws mid-draw: the fraction is the game's again, the frame is not published, and the
+    //     next frame works (the depth counters are balanced).
+    CHECK(T->set_tick_spacing(o3, KILN_UI_PLAYERBAR_FOCUS, 50.0f) == KILN_OK, "o3: focus every 50");
+    T->copy(rows, 4, &n, &frame);
+    const uint64_t frame_before_throw = frame;
+    g_throw_focus = true;
+    bool threw = false;
+    try {
+        hk_frame(sys10, nullptr);
+    } catch (int) {
+        threw = true;
+    }
+    g_throw_focus = false;
+    float focus_tick = -1.0f;
+    std::memcpy(&focus_tick, g_bars[3] + kTick, 4);
+    T->copy(rows, 4, &n, &frame);
+    CHECK(threw && std::fabs(g_tick_seen[3] - 0.5f) < 1e-6f && focus_tick == 0.0f && frame == frame_before_throw,
+          "playerbars: a throwing draw gets the game's fraction back and publishes nothing");
+    hk_frame(sys10, nullptr);
+    T->copy(rows, 4, &n, &frame);
+    CHECK(frame == frame_before_throw + 1 && (rows[KILN_UI_PLAYERBAR_FOCUS].flags & KILN_UI_PLAYERBAR_SNAP_VISIBLE) &&
+              rows[KILN_UI_PLAYERBAR_FOCUS].tick_spacing == 50.0f,
+          "playerbars: the frame after the throw is published");
+
+    // 11. One raw hook goes in and the next fails: the service is unavailable, and the hook that went in keeps calling
+    //     the game's function (a null continuation would swallow the game's UI frame).
+    fake::reset();
+    playerbars_reset_for_tests();
+    install_sigdb();
+    g_features = {"ui.player_bars"};
+    env().feature_open = [](const char* n) { return n && g_features.count(n) != 0; };
+    const auto saved_hook_raw = env().hook_raw;
+    env().hook_raw = [](uintptr_t t, const char* label, int32_t priority, void* fn, void** original) -> KilnResult {
+        if (t != kSymFrame) return KILN_ERR_INTERNAL;
+        fake::raws.push_back({t, label, fn, original, priority});
+        *original = reinterpret_cast<void*>(&fake_frame);
+        return KILN_OK;
+    };
+    {
+        KilnUiPlayerBarsStatus st{};
+        st.size = sizeof st;
+        CHECK(T->prepare(&st) == KILN_ERR_UNAVAILABLE && st.ready == 0, "playerbars: a failed install is unavailable");
+    }
+    env().hook_raw = saved_hook_raw;
+    FrameFn half = nullptr;
+    for (const auto& r : fake::raws)
+        if (r.target == kSymFrame) half = reinterpret_cast<FrameFn>(r.fn);
+    g_bar_hook = &fake_bar;  // the widget itself (its hook never went in)
+    g_frame_calls = 0;
+    if (half) half(sys10, nullptr);
+    CHECK(half && g_frame_calls == 1, "playerbars: the installed GameUiFrame hook still calls the game's frame");
     playerbars_reset_for_tests();
 }
 

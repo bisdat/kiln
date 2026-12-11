@@ -63,7 +63,8 @@ public readonly struct PlayerBarAnchor
     /// <summary>The bar's max as the HUD drew it (the bar's full width).</summary>
     public int Max { get; init; }
 
-    /// <summary>The tick spacing drawn, in the bar's value units; 0 = no ticks.</summary>
+    /// <summary>The tick spacing drawn, in the bar's value units; 0 = no ticks (also when a mod's spacing was finer than
+    /// max / 512).</summary>
     public float TickSpacing { get; init; }
 
     /// <summary>The game's own tick spacing for this bar in this frame, in value units (the mana bar: the selected
@@ -141,7 +142,9 @@ public static partial class Ui
         /// <paramref name="spacing"/> (in the bar's value units; 0 = no ticks, which also hides the mana bar's own). The
         /// game's tick fraction is changed only while the game draws the bar and put back right after: no game state
         /// changes. Kept per mod (the most recent mod's applies) until <see cref="ClearTickSpacing"/> or the mod unloads.
-        /// Any thread.</summary>
+        /// One plain tick per multiple: the widget has no major ticks. A spacing that would put more than 512 ticks on the
+        /// bar (below max / 512) draws none (<see cref="PlayerBarAnchor.TickSpacing"/> 0): a finer step would stall the
+        /// game's tick loop. Any thread.</summary>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="bar"/> is not defined, or
         /// <paramref name="spacing"/> is negative, NaN or infinite.</exception>
         /// <exception cref="KilnUnavailableException"><see cref="Available"/> is false.</exception>
@@ -369,7 +372,9 @@ internal static unsafe class PlayerBarsRuntime
         var rc = t->SetTickSpacing(UiValueBridge.OwnerOf(mod), (uint)bar, spacing);
         if (rc == PlayerBarsNative.Ok) return;
         if (rc == PlayerBarsNative.Revoked) throw new InvalidOperationException("mod is unloading");
-        if (rc == PlayerBarsNative.Unavailable) throw new KilnUnavailableException(Ui.PlayerBars.Capability, PlayerBarsNative.NoService);
+        if (rc == PlayerBarsNative.Unavailable)
+            throw new KilnUnavailableException(Ui.PlayerBars.Capability, Capabilities.Why(Ui.PlayerBars.Capability) is { Length: > 0 } w
+                ? w : "kiln.ui.playerbars is not ready");
         throw new ArgumentOutOfRangeException(nameof(spacing), spacing, "spacing refused");
     }
 

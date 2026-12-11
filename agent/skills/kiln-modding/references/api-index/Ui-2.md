@@ -139,7 +139,7 @@ enum: Health, Mana, Stamina, Focus
 - `Max { get; init; } -> int` — The bar's max as the HUD drew it (the bar's full width).
 - `ScreenPosition { get; init; } -> Vector2` — The bar's top-left corner in window pixels (the frame's viewport origin + canvas x pixels per unit, as...
 - `ScreenSize { get; init; } -> Vector2` — The bar's width and height in window pixels.
-- `TickSpacing { get; init; } -> float` — The tick spacing drawn, in the bar's value units; 0 = no ticks.
+- `TickSpacing { get; init; } -> float` — The tick spacing drawn, in the bar's value units; 0 = no ticks (also when a mod's spacing was finer than max / 512).
 - `TickSpacingSet { get; init; } -> bool` — True when a mod's `PlayerBars.SetTickSpacing` drew this bar's ticks.
 - `Value { get; init; } -> int` — The bar's value as the HUD drew it.
 - `WasSeen { get; init; } -> bool` — True when the bar was drawn at least once since the client world started; the rectangle is then the last one drawn.

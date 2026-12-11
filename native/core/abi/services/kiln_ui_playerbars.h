@@ -12,7 +12,9 @@
  * set_tick_spacing overrides one bar's spacing in the bar's own value units (ticks at every multiple of `spacing`;
  * 0 = no ticks); the override is written just before the game draws the bar and the game's own fraction is put back
  * right after, so nothing of the game's state changes. Overrides are per mod owner, the most recent one wins, and an
- * owner's go when it clears them or unloads.
+ * owner's go when it clears them or unloads. The widget steps across the bar in float increments of (width x fraction),
+ * so a spacing that would draw more than KILN_UI_PLAYERBARS_MAX_TICKS ticks (spacing < max / MAX_TICKS) draws none
+ * (tick_spacing 0 in the snapshot): a far finer step would stall the widget's loop and hang the UI thread.
  *
  * focus_full_cue: queues the HUD's own "focus full" event (the game posts it when focus reaches its max); the focus bar
  * consumes it in the next UI frame and plays its own focus-full sound. Presentation only: no game value changes. A
@@ -32,6 +34,7 @@ extern "C" {
 #define KILN_UI_PLAYERBARS_VERSION 1u
 #define KILN_UI_PLAYERBARS_REASON_MAX 160
 #define KILN_UI_PLAYERBARS_CUE_FRAMES 120u
+#define KILN_UI_PLAYERBARS_MAX_TICKS 512u /* the most ticks a mod's spacing draws across one bar */
 
 /* The bars (KilnUiPlayerBarSnapshot.bar, set_tick_spacing's bar). */
 #define KILN_UI_PLAYERBAR_HEALTH 0u
@@ -81,7 +84,8 @@ typedef struct KilnUiPlayerBarsApi {
     KilnResult(KILN_CALL* prepare)(KilnUiPlayerBarsStatus* status);
     /* Copies the four bars, indexed by KILN_UI_PLAYERBAR_* (capacity rows at most); out_frame may be NULL. */
     KilnResult(KILN_CALL* copy)(KilnUiPlayerBarSnapshot* out, uint32_t capacity, uint32_t* out_count, uint64_t* out_frame);
-    /* spacing >= 0 and finite, in the bar's value units; 0 = no ticks. KILN_ERR_UNAVAILABLE when not prepared. */
+    /* spacing >= 0 and finite, in the bar's value units; 0 = no ticks (also: finer than max / MAX_TICKS at draw time).
+     * KILN_ERR_UNAVAILABLE when not prepared. */
     KilnResult(KILN_CALL* set_tick_spacing)(KilnOwner owner, uint32_t bar, float spacing);
     /* Drops this owner's spacing for the bar (the next most recent owner's, or the game's, applies). */
     KilnResult(KILN_CALL* clear_tick_spacing)(KilnOwner owner, uint32_t bar);

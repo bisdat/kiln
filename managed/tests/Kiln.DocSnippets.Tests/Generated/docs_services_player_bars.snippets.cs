@@ -42,7 +42,7 @@ namespace DocSnippets.docs_services_player_bars_3
     {
         public async Task Run()
         {
-#line 61 "docs/kiln/services/player-bars.md"
+#line 63 "docs/kiln/services/player-bars.md"
 // one segment per special when a special costs 25 focus
 if (Ui.PlayerBars.Available)
     Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, 25);
@@ -59,7 +59,7 @@ namespace DocSnippets.docs_services_player_bars_4
     {
         public async Task Run()
         {
-#line 81 "docs/kiln/services/player-bars.md"
+#line 91 "docs/kiln/services/player-bars.md"
 if (Capabilities.Is(Ui.PlayerBars.CueCapability))
     Ui.PlayerBars.PlayFocusFullCue();
 #line default
@@ -69,6 +69,36 @@ if (Capabilities.Is(Ui.PlayerBars.CueCapability))
 
 namespace DocSnippets.docs_services_player_bars_5
 {
+    public sealed partial class Snippet : Mod
+    {
+#line 102 "docs/kiln/services/player-bars.md"
+const int Cost = 50;  // what a special costs with your mod
+int _lastFocus;
+
+public override void OnLoad()
+{
+    if (Ui.PlayerBars.Available)
+        Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, Cost);
+}
+
+// call from your per-frame overlay or a client tick handler
+void CheckReady()
+{
+    if (!Ui.PlayerBars.TryGet(PlayerBar.Focus, out var focus)) return;
+    bool crossed = focus.Value / Cost > _lastFocus / Cost && focus.Value < focus.Max;  // at max the game does its own
+    _lastFocus = focus.Value;
+    if (!crossed) return;
+    if (Abilities.SpecialAbility.Available)
+        Abilities.SpecialAbility.FireLocal();  // the weapon's glow and its sound
+    if (Capabilities.Is(Ui.PlayerBars.CueCapability))
+        Ui.PlayerBars.PlayFocusFullCue();      // the HUD's focus-full sound
+}
+#line default
+    }
+}
+
+namespace DocSnippets.docs_services_player_bars_6
+{
     using Kiln.TestKit;
     using Xunit;
     public sealed partial class SnippetTest
@@ -76,7 +106,7 @@ namespace DocSnippets.docs_services_player_bars_5
         public void Run()
         {
 #pragma warning disable KILN121
-#line 95 "docs/kiln/services/player-bars.md"
+#line 138 "docs/kiln/services/player-bars.md"
 using var h = new KilnHarness();
 h.Step();
 h.Run(() => Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, 25));

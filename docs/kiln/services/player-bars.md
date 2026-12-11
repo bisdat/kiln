@@ -53,9 +53,11 @@ Log.Info($"frame {frame}: mana ticks every {mana.GameTickSpacing} (the selected 
 
 ## Tick marks (`SetTickSpacing`)
 
-The widget draws tick marks across a bar at every multiple of a spacing. The game uses it on the mana bar only (one
-tick per cast of the selected spell); health, stamina and focus have none. `SetTickSpacing(bar, spacing)` draws the
-game's own ticks at every multiple of `spacing`, in the bar's value units; `0` draws none (it also hides the mana bar's).
+The widget draws tick marks across a bar at every multiple of one spacing. In the game itself **only the mana bar has
+ticks** (one per cast of the selected spell: the spell's mana cost); health, stamina and focus never get any, and there
+are no major ticks (no "every 100, a bigger one every 5" pattern exists in the widget on any measured build).
+`SetTickSpacing(bar, spacing)` draws those same ticks on any of the four bars at every multiple of `spacing`, in the
+bar's value units; `0` draws none (it also hides the mana bar's).
 
 ```csharp
 // one segment per special when a special costs 25 focus
@@ -66,21 +68,62 @@ Ui.PlayerBars.ClearTickSpacing(PlayerBar.Focus);
 ```
 
 Kiln writes the spacing into the bar only while the game draws it and puts the game's own value back as soon as the
-widget returns: no game state changes. Spacings are kept per mod; the most recent mod's applies, and a mod's go when it
+widget returns (also when the draw fails): no game state changes. A spacing that would put more than 512 ticks on the
+bar (finer than max / 512) draws none and the anchor reports `TickSpacing` 0: the widget steps across the bar in float
+increments, and a much finer step would never reach the end and hang the game. Spacings are kept per mod; the most recent mod's applies, and a mod's go when it
 clears them or unloads. `GetTickSpacing(bar)` returns the one that applies (null: the game's), and each anchor reports
 the spacing drawn (`TickSpacing`, `TickSpacingSet`) and the game's own (`GameTickSpacing`).
 
 ## The HUD's focus-full cue (`PlayFocusFullCue`)
 
-When focus reaches its max the game's HUD posts a "focus full" HUD event; the focus bar takes it and plays its
-focus-full sound. `PlayFocusFullCue()` posts the same event: the focus bar plays its own sound in the next UI frame. It
-changes no value; the bar's full look follows its value. A cue the HUD does not take within about 120 UI frames (no
-HUD) is dropped. The weapon glow and its sound are a different notification: [special-ability.md](special-ability.md).
+The game's "focus full" feedback is three separate things, and only two of them are events:
+
+- **The HUD's focus-full sound.** When focus reaches its max, a watcher in the HUD posts a "focus full" HUD event; the
+  focus bar takes it and plays its focus-full sound. `PlayFocusFullCue()` posts the same event, so the focus bar plays
+  its own sound in the next UI frame. It changes no value. A cue the HUD does not take within about 120 UI frames (no
+  HUD) is dropped.
+- **The weapon glow and its sound.** A different notification, sent by the game's focus update:
+  [special-ability.md](special-ability.md) (`Abilities.SpecialAbility.FireLocal`).
+- **The bar's full pulse.** Not an event: the widget draws it whenever the bar's value is at its max. No call can make a
+  bar that is not full look full.
 
 ```csharp
 if (Capabilities.Is(Ui.PlayerBars.CueCapability))
     Ui.PlayerBars.PlayFocusFullCue();
 ```
+
+## A "ready" cue at your own cost
+
+GitHub #259's case: a mod makes specials cheaper than a full bar and wants the bar to show how many fit, and the game's
+own "ready" feedback when one more fits. Ticks at the cost segment the bar; when focus crosses the next multiple of the
+cost, `FireLocal` plays the weapon glow and its sound and `PlayFocusFullCue` the HUD's sound:
+
+```csharp
+const int Cost = 50;  // what a special costs with your mod
+int _lastFocus;
+
+public override void OnLoad()
+{
+    if (Ui.PlayerBars.Available)
+        Ui.PlayerBars.SetTickSpacing(PlayerBar.Focus, Cost);
+}
+
+// call from your per-frame overlay or a client tick handler
+void CheckReady()
+{
+    if (!Ui.PlayerBars.TryGet(PlayerBar.Focus, out var focus)) return;
+    bool crossed = focus.Value / Cost > _lastFocus / Cost && focus.Value < focus.Max;  // at max the game does its own
+    _lastFocus = focus.Value;
+    if (!crossed) return;
+    if (Abilities.SpecialAbility.Available)
+        Abilities.SpecialAbility.FireLocal();  // the weapon's glow and its sound
+    if (Capabilities.Is(Ui.PlayerBars.CueCapability))
+        Ui.PlayerBars.PlayFocusFullCue();      // the HUD's focus-full sound
+}
+```
+
+All of it is client side and presentation only, so it works on any server, a vanilla one included. The game still plays
+its own feedback when the bar reaches its max.
 
 ## Only a client can prove
 

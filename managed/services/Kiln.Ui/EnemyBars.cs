@@ -212,11 +212,12 @@ internal static unsafe class EnemyBarsNative
     internal const uint SnapHostile = 1u << 3;
     internal const uint SnapClamped = 1u << 4;
 
+    // KilnResult (native/core/abi/kiln_api.h): the codes kiln.ui.enemybars returns.
     internal const int Ok = 0;
-    internal const int InvalidArgument = -1;
-    internal const int NotFound = -2;
-    internal const int Unavailable = -3;
-    internal const int Revoked = -5;
+    internal const int InvalidArgument = 1;  // KILN_ERR_INVALID_ARGUMENT
+    internal const int NotFound = 2;         // KILN_ERR_NOT_FOUND
+    internal const int Unavailable = 3;      // KILN_ERR_UNAVAILABLE
+    internal const int Revoked = 6;          // KILN_ERR_REVOKED
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct NativeSnapshot

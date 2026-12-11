@@ -84,7 +84,7 @@ struct Pending {
     int32_t value = 0;
     int32_t max = 0;
     bool overridden = false;
-    float spacing = 0.0f;
+    float spacing = 0.0f;  // the mod's spacing drawn (0 when it was too fine for the bar: no ticks)
 };
 
 thread_local int t_frame_depth = 0;
@@ -229,7 +229,7 @@ void bar_before(void* out, void* bar, const void* style) {
         if (env().write(tick_at, &frac, sizeof frac)) {
             p.restore = true;
             p.overridden = true;
-            p.spacing = spacing;
+            p.spacing = frac > 0.0f ? spacing : 0.0f;
         }
     }
     if (g_cue.pending() && g_cue.take()) post_cue();  // the HUD draws: UiApp and its UI data are live
@@ -262,7 +262,7 @@ void bar_after(bool unwinding = false) {
     row.game_tick_spacing = pb::spacing_for(p.game_fraction, p.max);
     if (p.overridden) {
         row.flags |= KILN_UI_PLAYERBAR_SNAP_TICKS_SET;
-        row.tick_spacing = p.max > 0 ? p.spacing : 0.0f;
+        row.tick_spacing = p.spacing;
     } else {
         row.tick_spacing = row.game_tick_spacing;
     }
@@ -270,12 +270,16 @@ void bar_after(bool unwinding = false) {
     p.bar = -1;
 }
 
+// The raw hooks (host tests and any build without gameFunctions). An exception that leaves the game's function closes
+// the frame or the bar as unwinding (the tick fraction is put back, nothing partial is published); exceptions already
+// in flight when the hook was entered (a draw from a destructor) do not count.
 void KILN_PB_FASTCALL hk_frame(void* sys10, void* p2) {
     GameUiFrameFn orig = g_orig_frame;
     if (!orig) return;
     frame_before(sys10);
     struct Close {
-        ~Close() { frame_after(std::uncaught_exceptions() > 0); }
+        int in_flight = std::uncaught_exceptions();
+        ~Close() { frame_after(std::uncaught_exceptions() > in_flight); }
     } close;
     orig(sys10, p2);
 }
@@ -285,7 +289,8 @@ void* KILN_PB_FASTCALL hk_bar(void* out, void* bar, const void* style) {
     if (!orig) return out;
     bar_before(out, bar, style);
     struct Close {
-        ~Close() { bar_after(std::uncaught_exceptions() > 0); }
+        int in_flight = std::uncaught_exceptions();
+        ~Close() { bar_after(std::uncaught_exceptions() > in_flight); }
     } close;
     return orig(out, bar, style);
 }
@@ -304,10 +309,10 @@ bool ensure_ready(std::string* why) {
         return again == 1;
     }
     std::string err;
+    // A raw hook that went in stays in (kiln.hooks has no removal here) and must keep calling the game's function, so
+    // g_orig_* stay as they are: the hooks pass straight through while g_ready is -1.
     auto fail = [&](const std::string& reason) {
         g_gf->reset();
-        g_orig_frame = nullptr;
-        g_orig_bar = nullptr;
         g_why = reason;
         g_ready.store(-1, std::memory_order_release);
         if (why) *why = g_why;

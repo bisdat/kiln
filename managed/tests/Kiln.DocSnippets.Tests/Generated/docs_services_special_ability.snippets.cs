@@ -37,8 +37,8 @@ namespace DocSnippets.docs_services_special_ability_3
     {
         public async Task Run()
         {
-#line 56 "docs/kiln/services/special-ability.md"
-// a special costs 25 focus here: show "ready" when the player can use one
+#line 58 "docs/kiln/services/special-ability.md"
+// focus just crossed what a special costs with this mod: play the game's own "ready" glow and sound
 if (Abilities.SpecialAbility.Available)
     Abilities.SpecialAbility.FireLocal();
 #line default

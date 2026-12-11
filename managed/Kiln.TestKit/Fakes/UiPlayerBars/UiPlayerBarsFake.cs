@@ -48,7 +48,7 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
         [Service, Ui.PlayerBars.Capability, Ui.PlayerBars.CueCapability],
         "Scripted UI frames publish the four bars' canvas/screen rectangles, value/max and visibility (a bar left out of a " +
         "frame keeps its last rectangle, not visible); per-mod tick spacing (most recent wins, cleared on unload) is " +
-        "reported as drawn spacing; focus-full cues are counted when the next frame draws. Not modelled: the game's " +
+        "reported as drawn spacing (none when finer than max / 512); focus-full cues are counted when the next frame draws. Not modelled: the game's " +
         "widget, its tick drawing or the HUD event list."));
 
     private static bool TryState(out KilnHarness harness, out UiPlayerBarsFakeState state)
@@ -63,6 +63,13 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
         state = null!;
         return false;
     }
+
+    // As the core draws a mod's spacing (ui_playerbars_core.h fraction_for): none without a max, and none when the bar
+    // would get more than KILN_UI_PLAYERBARS_MAX_TICKS (512) ticks.
+    internal const int MaxTicks = 512;
+
+    internal static float Drawn(float spacing, int max) =>
+        spacing > 0 && max > 0 && spacing / max >= 1f / MaxTicks ? spacing : 0f;
 
     internal static void PruneLocked(KilnHarness h, UiPlayerBarsFakeState st)
     {
@@ -121,7 +128,7 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
     {
         if (bar >= PlayerBarsNative.Bars || !float.IsFinite(spacing) || spacing < 0) return FakeTables.InvalidArgument;
         if (!TryState(out var h, out var st) || FakeTables.Off(Ui.PlayerBars.Capability)) return FakeTables.Unavailable;
-        if (owner != 0 && h.EnemyBarsOwnerRevoked(owner)) return PlayerBarsNative.Revoked;
+        if (owner != 0 && h.EnemyBarsOwnerRevoked(owner)) return FakeTables.Revoked;
         lock (st.Gate)
         {
             st.Overrides[bar].RemoveAll(e => e.Owner == owner);
@@ -134,7 +141,8 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
     private static int ClearTick(ulong owner, uint bar)
     {
         if (bar >= PlayerBarsNative.Bars) return FakeTables.InvalidArgument;
-        if (!TryState(out _, out var st)) return FakeTables.Ok;
+        if (!TryState(out var h, out var st)) return FakeTables.Ok;
+        if (owner != 0 && h.EnemyBarsOwnerRevoked(owner)) return FakeTables.Revoked;
         lock (st.Gate) st.Overrides[bar].RemoveAll(e => e.Owner == owner);
         return FakeTables.Ok;
     }
@@ -162,7 +170,7 @@ internal sealed unsafe class UiPlayerBarsFake : IKitFake
     private static int Cue(ulong owner)
     {
         if (!TryState(out var h, out var st) || FakeTables.Off(Ui.PlayerBars.CueCapability)) return FakeTables.Unavailable;
-        if (owner != 0 && h.EnemyBarsOwnerRevoked(owner)) return PlayerBarsNative.Revoked;
+        if (owner != 0 && h.EnemyBarsOwnerRevoked(owner)) return FakeTables.Revoked;
         lock (st.Gate) st.CuesQueued = 1;
         return FakeTables.Ok;
     }
@@ -229,7 +237,7 @@ public sealed class HarnessUiPlayerBars(KilnHarness harness)
                     ScreenY = b.CanvasPosition.Y * ppu,
                     ScreenW = b.CanvasSize.X * ppu,
                     ScreenH = b.CanvasSize.Y * ppu,
-                    TickSpacing = set ? (b.Max > 0 ? st.Overrides[i][^1].Spacing : 0) : b.GameTickSpacing,
+                    TickSpacing = set ? UiPlayerBarsFake.Drawn(st.Overrides[i][^1].Spacing, b.Max) : b.GameTickSpacing,
                     GameTickSpacing = b.GameTickSpacing,
                     Frame = st.Frame,
                 };

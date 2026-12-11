@@ -114,6 +114,10 @@
           "members": 3
         },
         {
+          "name": "abilities.special_full",
+          "members": 2
+        },
+        {
           "name": "gems.craft",
           "members": 4
         },
@@ -1953,6 +1957,10 @@
           "members": 1
         },
         {
+          "name": "ui.focus_full_cue",
+          "members": 1
+        },
+        {
           "name": "ui.gemforge.inspect",
           "members": 2
         },
@@ -1963,6 +1971,10 @@
         {
           "name": "ui.item_detail",
           "members": 2
+        },
+        {
+          "name": "ui.player_bars",
+          "members": 1
         },
         {
           "name": "ui.slots.click",

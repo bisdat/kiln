@@ -3,6 +3,7 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, unused_imports)]
 use crate::*;
 pub const KILN_UI_PLAYERBARS_CUE_FRAMES: u32 = 120;
+pub const KILN_UI_PLAYERBARS_MAX_TICKS: u32 = 512;
 pub const KILN_UI_PLAYERBARS_REASON_MAX: i32 = 160;
 pub const KILN_UI_PLAYERBARS_SERVICE: &[u8] = b"kiln.ui.playerbars\0";
 pub const KILN_UI_PLAYERBARS_VERSION: u32 = 1;

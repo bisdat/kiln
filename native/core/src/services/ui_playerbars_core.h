@@ -56,11 +56,17 @@ inline int bar_of_style(const Layout& l, uintptr_t bundle, uintptr_t style) {
 
 inline bool valid_spacing(float s) { return std::isfinite(s) && s >= 0.0f && s <= kMaxSpacing; }
 
-// The widget's tick fraction for `spacing` value units on a bar whose width spans `max` (0 = no ticks).
+// The smallest fraction a mod's spacing is drawn with: at most KILN_UI_PLAYERBARS_MAX_TICKS ticks per bar. The widget
+// walks the bar in float steps of (width x fraction) until it passes the end (docs/re/game-ui.md, "Ticks"); a step
+// below the float spacing of x never advances, so a tiny fraction would loop forever on the UI thread.
+constexpr float kMinFraction = 1.0f / static_cast<float>(KILN_UI_PLAYERBARS_MAX_TICKS);
+
+// The widget's tick fraction for `spacing` value units on a bar whose width spans `max` (0 = no ticks, also when the
+// spacing is so fine that the bar would get more than KILN_UI_PLAYERBARS_MAX_TICKS ticks).
 inline float fraction_for(float spacing, int32_t max) {
     if (!(spacing > 0.0f) || max <= 0 || !std::isfinite(spacing)) return 0.0f;
     const float f = spacing / static_cast<float>(max);
-    return std::isfinite(f) && f > 0.0f ? f : 0.0f;
+    return std::isfinite(f) && f >= kMinFraction ? f : 0.0f;
 }
 
 // The spacing in value units a game fraction draws (0 = no ticks; a garbage fraction reads as none).

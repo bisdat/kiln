@@ -36,6 +36,14 @@ g++ "${flags[@]}" -Werror -I"$here/../../../core/abi" "$here/jump_test.cpp" -o "
 # kiln.special_ability: the game's focus-full test, fire requests and the ring (kiln#259)
 g++ "${flags[@]}" -Werror -I"$here/../../../core/abi" "$here/special_full_test.cpp" -o "$out/special_full_test"
 "$out/special_full_test"
+# ... and under TSan (the ring and the fire requests from job threads); TSan needs ASLR off on newer kernels
+g++ -std=c++20 -O1 -g -pthread -Wall -Wextra -Werror -fsanitize=thread -I"$here/../../../core/abi" \
+    "$here/special_full_test.cpp" -o "$out/special_full_test-tsan"
+if command -v setarch >/dev/null && setarch "$(uname -m)" -R true 2>/dev/null; then
+  setarch "$(uname -m)" -R "$out/special_full_test-tsan"
+else
+  "$out/special_full_test-tsan"
+fi
 "$out/jump_test"
 # Character display text through the qualified kiln.items name reader (no engine pointers in the public API).
 g++ "${flags[@]}" -Werror -I"$here/../../../core/abi" "$here/character_name_test.cpp" -o "$out/character_name_test"

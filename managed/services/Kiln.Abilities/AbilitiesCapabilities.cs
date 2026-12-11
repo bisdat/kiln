@@ -78,8 +78,15 @@ internal static class AbilitiesCaps
         ReportNatives();
         // Abilities.SpecialAbility (0.2.0-dev.32.37, kiln#259): kiln-players' kiln.special_ability; the row itself is the sigdb
         // feature, lowered here when the service is not there to serve it
-        if (!SpecialAbilityNative.Present)
-            ServiceCaps.LowerOff(Abilities.SpecialAbility.Capability, CapabilityReason.ServiceOlder, SpecialAbilityNative.NoService);
+        try
+        {
+            if (!SpecialAbilityNative.Present)
+                ServiceCaps.LowerOff(Abilities.SpecialAbility.Capability, CapabilityReason.ServiceOlder, SpecialAbilityNative.NoService);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException)
+        {
+            ModLog.Warn($"kiln.abilities: {Abilities.SpecialAbility.Capability} was not lowered: {e.Message}");
+        }
         try
         {
             // gems.sockets (sigdb, both sides): served by kiln.items v7 on a server, by kiln.ui.values on a client

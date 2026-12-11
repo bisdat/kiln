@@ -272,7 +272,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 ### KilnUiPlayerBarsApi — 56 bytes
 - kiln_ui_playerbars.h `KilnUiPlayerBarsApi.prepare` @8 `upcoming` — Checks the sigdb feature ui.player_bars and installs the hooks on first use; status is filled either way.
 - kiln_ui_playerbars.h `KilnUiPlayerBarsApi.copy` @16 `upcoming` — Copies the four bars, indexed by KILN_UI_PLAYERBAR_* (capacity rows at most); out_frame may be NULL.
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_tick_spacing` @24 `upcoming` — spacing >= 0 and finite, in the bar's value units; 0 = no ticks.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_tick_spacing` @24 `upcoming` — spacing >= 0 and finite, in the bar's value units; 0 = no ticks (also: finer than max / MAX_TICKS at draw...
 - kiln_ui_playerbars.h `KilnUiPlayerBarsApi.clear_tick_spacing` @32 `upcoming` — Drops this owner's spacing for the bar (the next most recent owner's, or the game's, applies).
 - kiln_ui_playerbars.h `KilnUiPlayerBarsApi.get_tick_spacing` @40 `upcoming` — The spacing set by a mod (*out_set 1) or 0 with *out_set 0.
 - kiln_ui_playerbars.h `KilnUiPlayerBarsApi.focus_full_cue` @48 `upcoming` — Queues the HUD's own focus-full event for the next UI frame.

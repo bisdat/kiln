@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // kiln.special_ability's pure logic (special_full_logic.h): the game's test, fire requests and the ring.
+#include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <thread>
 
@@ -117,6 +119,30 @@ int main() {
     a.join();
     b.join();
     CHECK(ordered && shared.last() == 10000, "concurrent records: unique increasing sequence numbers");
+
+    // Fire requests added on one thread (a mod's Fire) while two job threads run the test: every request is taken
+    // exactly once (also run under TSan by run.sh).
+    Fires racing;
+    Ring sink;
+    constexpr int kRequests = 2000;
+    std::atomic<int> forced{0};
+    std::atomic<bool> added{false};
+    std::thread adder([&] {
+        for (int i = 0; i < kRequests; ++i) racing.add({1, 3, KILN_SPECIAL_WORLD_PREDICTION, UINT64_MAX});
+        added.store(true);
+    });
+    auto job = [&] {
+        bool r = false;
+        while (!added.load() || racing.pending() != 0) {
+            if (decide({10, 11, 100, KILN_SPECIAL_WORLD_PREDICTION, 3}, racing, sink, 1000, &r)) forced.fetch_add(1);
+        }
+    };
+    std::thread j1(job), j2(job);
+    adder.join();
+    j1.join();
+    j2.join();
+    CHECK(forced.load() == kRequests && racing.pending() == 0 && sink.last() == static_cast<uint64_t>(kRequests),
+          "concurrent fires: each request forces exactly one run");
 
     if (g_failed) {
         std::fprintf(stderr, "special_full_test: %d failed\n", g_failed);

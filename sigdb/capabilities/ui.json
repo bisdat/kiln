@@ -2587,7 +2587,7 @@
       "writes": [
         {
           "what": "per-bar tick spacing written into the game's bar while the game draws it (put back right after), and the HUD's focus-full event posted on request",
-          "at": "native/core/abi/services/kiln_ui_playerbars.h:78"
+          "at": "native/core/abi/services/kiln_ui_playerbars.h:81"
         }
       ],
       "api": [
@@ -2606,7 +2606,7 @@
         "KilnUiPlayerBarsApi.focus_full_cue"
       ],
       "evidence": [
-        "native/core/abi/services/kiln_ui_playerbars.h:31",
+        "native/core/abi/services/kiln_ui_playerbars.h:33",
         "native/core/src/services/ui_values_service.cpp:1065"
       ],
       "confidence": "checked",
@@ -2637,12 +2637,12 @@
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:325"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:330"
         },
         {
           "symbol": "ui/ResourceBar",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:341"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:346"
         }
       ],
       "writes": [
