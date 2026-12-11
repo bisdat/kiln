@@ -62,6 +62,10 @@ fi
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined \
     -I"$here/../../../core/abi" "$here/speed_test.cpp" -o "$out/speed-test"
 "$out/speed-test"
+# ... and under TSan (since 0.2.0-dev.32.37: set_rates_n against the bow site's staff and wand reads)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread \
+    -I"$here/../../../core/abi" "$here/speed_test.cpp" -o "$out/speed-test-tsan"
+setarch "$(uname -m)" -R "$out/speed-test-tsan"
 # the melee sampler bound to its sites (since 0.2.0-dev.31.31): hook bodies over fakes, ASan/UBSan, then TSan (threads)
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined \
     -I"$here/../../../core/abi" "$here/sampler_test.cpp" -o "$out/sampler-test"

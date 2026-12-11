@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 
+#include <atomic>
 #include <chrono>
 
 #include "../sampler_bind.h"
@@ -808,6 +809,33 @@ static void cast_hook() {
 }
 
 
+// set_rates_n from the tick thread while job threads read staff and wand rates (the bow site's reads): a reader sees one
+// table's value or the other's, never a torn or another player's (run under TSan by run.sh's speed-test-tsan)
+static void cast_rates_threads() {
+    RateTable t;
+    bool any = false;
+    const KilnEntity who[2] = {5, 6};
+    const float a_d[5] = {1, 1, 1, 2.0f, 3.0f}, a_r[10] = {1, 1, 1, 4.0f, 5.0f, 1, 1, 1, 6.0f, 7.0f};
+    const float b_d[5] = {1, 1, 1, 8.0f, 9.0f}, b_r[10] = {1, 1, 1, 1.5f, 2.5f, 1, 1, 1, 3.5f, 4.5f};
+    CHECK(t.set_n(5, a_d, who, a_r, 2, &any));
+    std::atomic<bool> stop{false};
+    std::atomic<int> bad{0};
+    std::vector<std::thread> readers;
+    for (int i = 0; i < 3; ++i)
+        readers.emplace_back([&] {
+            while (!stop.load(std::memory_order_relaxed)) {
+                const float s5 = t.rate(5, KILN_ACTION_STAFF), w6 = t.rate(6, KILN_ACTION_WAND), s7 = t.rate(7, KILN_ACTION_STAFF);
+                if (s5 != 4.0f && s5 != 1.5f && s5 != 2.0f && s5 != 8.0f) bad.fetch_add(1);
+                if (w6 != 7.0f && w6 != 4.5f && w6 != 3.0f && w6 != 9.0f) bad.fetch_add(1);
+                if (s7 != 2.0f && s7 != 8.0f) bad.fetch_add(1);
+            }
+        });
+    for (int i = 0; i < 2000; ++i) CHECK(t.set_n(5, (i & 1) ? a_d : b_d, who, (i & 1) ? a_r : b_r, 2, &any));
+    stop = true;
+    for (auto& th : readers) th.join();
+    CHECK(bad.load() == 0);
+}
+
 // ---- CATT's lab numbers for bows: 1.5x on a 1.0 s charge and 0.5 s fire gave 0.667 s and 0.333 s ----
 static void bow_one_and_a_half() {
     CHECK(divide_duration(1'000'000'000, 1.5f) == 666'666'667);
@@ -1307,6 +1335,7 @@ int main() {
     bindings_capacity_and_threads();
     bow_hook();
     cast_hook();
+    cast_rates_threads();
     bow_one_and_a_half();
     sampler();
     cost();
