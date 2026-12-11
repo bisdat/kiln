@@ -120,7 +120,7 @@ internal sealed partial class EffectEmitter
                 break;
             case ConeBlock c:
             {
-                if (c.Vfx is { } coneVfx) e.PlaceVfx(coneVfx, null, origin, "Delivery", $"{path}.vfx");
+                if (c.Vfx is { } coneVfx) e.ConeVfx(c, coneVfx, origin, path);
                 Action<int, ProgramBuilder.Label>? aim = null;
                 // The aperture is the whole angle. The chord test works up to 360, but its strict comparison would miss
                 // a target exactly behind at 360 (and accumulate rounding near it): a full circle has no aim filter.
@@ -379,6 +379,33 @@ internal sealed partial class EffectEmitter
         if (z.Moves is { } m) Move(m, place, at, (float)(m.Speed * z.TickEvery), id + 50, $"{path}.moves");
         _b.Goto(tick);
         _b.Mark(done);
+    }
+
+    /// <summary>Where a cone's VFX shows, in metres along its aim from the hand: <see cref="ConeBlock.VfxAhead"/>, else the middle of
+    /// the cone for a VFX that draws at a radius of its own (an area VFX), else the hand (a breath or a spray, made to start there).
+    /// A cone all around (360) has its middle at the caster.</summary>
+    internal static float ConeVfxAhead(ConeBlock c, bool fills) => c.VfxAhead ?? (fills && c.Angle < 360 ? c.Range / 2 : 0);
+
+    /// <summary>The radius an area VFX draws at on a cone: the cone's half-width where it shows (its range all around), at least
+    /// 0.5 m and at most half its range.</summary>
+    internal static float ConeVfxRadius(ConeBlock c, float ahead) => c.Angle >= 360 ? c.Range
+        : Math.Clamp(ahead * MathF.Tan(MathF.Min(c.Angle, 170) * MathF.PI / 360), 0.5f, c.Range / 2);
+
+    // A cone's VFX, placed along its aim (the delivery's own transform, which faces where the caster aims) and turned with it.
+    private void ConeVfx(ConeBlock c, VfxRef vfx, int origin, string path)
+    {
+        if (c.VfxAhead is { } a && !(float.IsFinite(a) && a >= 0 && a <= c.Range))
+            throw new BlockError(_ctx.Block, $"{path}.vfxAhead", $"{a} must be from 0 to the cone's range ({c.Range}): metres along its aim");
+        var fills = VfxData.DrawsAtRadius(VfxData.Lower(_ctx, vfx, $"{path}.vfx"));
+        var ahead = ConeVfxAhead(c, fills);
+        var at = origin;
+        if (ahead > 0)
+        {
+            at = _b.V("coneVfxAt", ImpactType.Transform);
+            _b.Call("applyOffset", null, at, origin, _b.V("coneVfxOffset", ImpactType.Float3, Float3(0, 0, ahead)), null, null);
+            _b.Pop();
+        }
+        PlaceVfx(vfx, null, at, "Delivery", $"{path}.vfx", fills ? ConeVfxRadius(c, ahead) : null);
     }
 
     /// <summary>The most copies of a zone's VFX along a line or around a ring: what one zone spawns at a time.</summary>

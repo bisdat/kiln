@@ -568,3 +568,5 @@ override Kiln.StunDiminish.GetHashCode() -> int
 override Kiln.StunDiminish.ToString() -> string!
 static Kiln.StunDiminish.operator !=(Kiln.StunDiminish? left, Kiln.StunDiminish? right) -> bool
 static Kiln.StunDiminish.operator ==(Kiln.StunDiminish? left, Kiln.StunDiminish? right) -> bool
+Kiln.ConeBlock.VfxAhead.get -> float?
+Kiln.ConeBlock.VfxAhead.init -> void

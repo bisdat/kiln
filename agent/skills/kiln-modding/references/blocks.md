@@ -171,6 +171,8 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
   16; `Vfx = ... with { Loop = true, Seconds = 1 }` replays a short VFX every Seconds until the zone ends (zones only; a game VFX
   needs Seconds; elsewhere an error).
   A game VFX with a `duration` parameter follows `VfxRef.Seconds` (by GUID, or by name with tint/size/parameters set).
+- **Cones**: the `Vfx` faces the aim from the hand; `VfxAhead` (m along the aim) moves it out: needed for an area VFX (a storm)
+  unless the catalog knows it has a `radius` (then the middle, at the cone's half-width, by default).
 - **Chains**: `Targets = DeliveryTargets.Enemy | Ally | AllyOrSelf | Self | Any` (replaces `Affects`); `Jumps = 0` = one
   target, `AllyOrSelf` falls back on the caster.
 - **Summons**: `Side = Faction.PlayerAlly` (allied summon of any template; JSON `"side": "playerAlly"`); `Style = new

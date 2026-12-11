@@ -187,6 +187,35 @@ public sealed class DeliveryChannelZoneTests
         Assert.Equal(2, vm.Spawns.Count);
     }
 
+    private static Vm Cone(ConeBlock c)
+    {
+        var mod = new ModBlocks("cone-test", 1);
+        var ctx = new BlockContext(mod, "spell cold") { Low = new Lowered(mod) };
+        var (_, blob, _, _) = EffectEmitter.DeliveryProgram(ctx, "cold", c, "delivery", null, "onCast", false);
+        var vm = new Vm(blob) { Low = ctx.Low };
+        vm.Run(steps: 4, dt: 0.05);
+        return vm;
+    }
+
+    [Fact]
+    public void A_cones_vfx_goes_out_along_its_aim_when_it_is_an_area_vfx_or_asked_to()
+    {
+        // a VFX Kiln knows nothing of (a breath, a spray): at the hand, as before
+        Assert.Equal(Vector3.Zero, Assert.Single(Cone(new ConeBlock { Range = 10, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }).Spawns).At);
+        // asked: that far along the aim (the More Spells author's cone of cold with a snowstorm)
+        Assert.Equal(new Vector3(0, 0, 5), Assert.Single(Cone(new ConeBlock { Range = 10, VfxAhead = 5, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }).Spawns).At);
+        // a game VFX with a radius: the cone's middle, drawn at its half-width there
+        var radiusVfx = Vfx.GameLayouts.First(l => l.Find("radius") is { Type: VfxParameterType.Float } && VfxData.Refusal(l) == null);
+        var vm = Cone(new ConeBlock { Range = 10, Angle = 60, Vfx = new VfxRef(radiusVfx.Vfx.ToString()), Effects = [new EffectBlock { Heal = 1 }] });
+        Assert.Equal(new Vector3(0, 0, 5), Assert.Single(vm.Spawns).At);
+        var carrier = vm.Low!.Json["templates"]!.AsArray().Single()!;
+        var r = radiusVfx.Find("radius")!;
+        Assert.Equal(BitConverter.SingleToUInt32Bits(5 * MathF.Tan(MathF.PI / 6)), (uint)carrier["fields"]![$"VfxParametersTemplateComponent.parameters.data[{r.Offset / 4}]"]!);
+        Assert.Equal(0f, EffectEmitter.ConeVfxAhead(new ConeBlock { Range = 8, Angle = 360, Effects = [] }, fills: true));
+        var e = Assert.Throws<BlockError>(() => Cone(new ConeBlock { Range = 10, VfxAhead = 12, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }));
+        Assert.Equal("delivery.vfxAhead", e.Field);
+    }
+
     [Fact]
     public void Only_a_zone_loops_its_vfx()
     {
