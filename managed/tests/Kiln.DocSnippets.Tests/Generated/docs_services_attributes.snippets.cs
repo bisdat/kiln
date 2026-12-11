@@ -57,7 +57,7 @@ namespace DocSnippets.docs_services_attributes_3
     {
         public async Task Run()
         {
-#line 144 "docs/kiln/services/attributes.md"
+#line 148 "docs/kiln/services/attributes.md"
 // the server world's thread (a dedicated server or a host)
 var crit = player.Attribute(GameAttributes.CritChance);          // AttributeValue?: the effective value, after formulas
 Log.Info($"{crit}");                                              // "Critical Strike Chance: 12%"
@@ -79,7 +79,7 @@ namespace DocSnippets.docs_services_attributes_4
     {
         public async Task Run()
         {
-#line 167 "docs/kiln/services/attributes.md"
+#line 171 "docs/kiln/services/attributes.md"
 var sheet = player.Attributes();                       // PlayerAttributeSheet?: every row, any side
 Log.Info($"{sheet!.CritChanceMelee}");                 // "Melee Critical Strike Chance: 6%"
 double armour = sheet.PhysicalArmor.Value;             // the number, in game units

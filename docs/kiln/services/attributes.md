@@ -96,6 +96,10 @@ var swift = Blocks.Define("swift", new StatusBlock
 });
 ```
 
+- A stat's tooltip text follows its attribute: `stat.DisplayName` is the attribute's name for `Stat.Of` and the premades
+  added in 0.2.0-dev.32.37 ("Melee Critical Strike Chance"; the older premades keep their key's words, "Move Speed"), and
+  `stat.DisplayChange(value)` writes a change in the attribute's unit: "+5", "+10%", "+0.8 m/s", "-0.2 s", "+0.1". Perk
+  and affix tooltips use both.
 - `Stat.Of(id)` picks the kind from the attribute: `StatKind.Resist` for a DamageSusceptibility attribute (the game
   subtracts, so 0.25 is a quarter less damage), `StatKind.Points` for an integer one (whole numbers), else
   `StatKind.Share` (a number added: 0.1 is 10% for a multiplier, 0.1 m/s for a speed). `Stat.Of(id, kind)` picks

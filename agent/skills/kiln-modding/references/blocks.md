@@ -41,7 +41,8 @@ name (`"Movement_SwimRun"`, `":points"` picks the kind) or `"0x..."`. New premad
 `SpellChargeTime`, `DrawTime`, `CritChanceMelee`/`Ranged`/`Magic`, `CritDamageBonus`, `Stagger` (+ per kind), weapon-class
 damage (`BowDamage`...), `DamageVs*` per enemy family, `SkillshotDamage`, `ParryPower`. `Stat.SprintSpeed` adds m/s and
 `Stat.Parry` a flat base (both obsolete; `SprintSpeedMetersPerSecond`, `ParryBase`). ManaRechargeMod does nothing on
-players. Page: `docs/kiln/services/attributes.md`.
+players. `stat.DisplayChange(v)` writes a change in its attribute's unit ("+0.8 m/s", "-0.2 s", "+10%"). Page:
+`docs/kiln/services/attributes.md`.
 
 **Block kinds of your own (dev.28+).** `Blocks.RegisterKind` adds a kind other mods write in C# or `blocks/*.json`;
 Kiln lowers it into items, weapons, spells, statuses and effects. A plan waits as `PendingContent` until content is
