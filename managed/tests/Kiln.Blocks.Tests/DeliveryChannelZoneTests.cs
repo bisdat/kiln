@@ -175,17 +175,18 @@ public sealed class DeliveryChannelZoneTests
     public void A_looping_zone_vfx_plays_again_when_it_ends_and_goes_with_the_zone()
     {
         // a 1 s VFX on a 3 s zone that hits every 0.4 s: played at 0, then at the first hit after each play has ended (1.2 and 2.4 s), two pillars
-        // each; what still plays when the zone ends is destroyed
+        // each; every carrier has a despawn link to the zone's entity, so what still plays when the zone ends goes with it (nothing destroyed by id)
         var vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 4, Width = 2, Seconds = 3, TickEvery = 0.4, Vfx = new VfxRef(Pillar) { Seconds = 1, Loop = true },
             Effects = [new EffectBlock { Heal = 1 }] }, [], carrierLife: 1);
         Assert.Equal([0, 0, 24, 24, 48, 48], vm.Spawns.Select(x => x.Step));
-        Assert.Equal(vm.Spawns.TakeLast(2).Select(x => x.Id), vm.Destroyed);
+        Assert.All(vm.Spawns, x => Assert.True(x.WithSelf));
+        Assert.Empty(vm.Destroyed);
         var carrier = Assert.Single(vm.Low!.Json["templates"]!.AsArray());
         Assert.Equal(1.0, (double)carrier!["fields"]!["LifeTime.lifeTime"]!);
         // without a loop: once, for the zone's time
         vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 4, Width = 2, Seconds = 3, TickEvery = 0.4, Vfx = new VfxRef(Pillar), Effects = [new EffectBlock { Heal = 1 }] }, [], carrierLife: 3);
         Assert.Equal(2, vm.Spawns.Count);
-        Assert.Empty(vm.Destroyed);
+        Assert.All(vm.Spawns, x => Assert.True(x.WithSelf));
     }
 
     [Fact]
@@ -404,7 +405,7 @@ public sealed class DeliveryChannelZoneTests
         public readonly List<(int Step, uint Who, int Amount)> Heals = [];
         public readonly List<Vector3> Moves = [];
         public readonly List<byte> SpawnFactions = [];
-        public readonly List<(int Step, uint Id, Vector3 At)> Spawns = [];
+        public readonly List<(int Step, uint Id, Vector3 At, bool WithSelf)> Spawns = [];
         public readonly List<uint> Destroyed = [];
         public double CarrierLife = double.PositiveInfinity;
         public Lowered? Low;
@@ -542,7 +543,7 @@ public sealed class DeliveryChannelZoneTests
                 {
                     var id = 200u + (uint)Spawns.Count;
                     Put(a[0], id);
-                    Spawns.Add((_step, id, Vec(a[6])));
+                    Spawns.Add((_step, id, Vec(a[6]), Get(a[2]) != 0));   // a[2]: addDespawnLink
                     SpawnFactions.Add((byte)Get(a[12]));
                     if (double.IsFinite(CarrierLife)) _ends[id] = _now + (long)Math.Round(CarrierLife * 1e9);
                     break;

@@ -287,7 +287,8 @@ Since 0.2.0-dev.32.37 a zone has a shape, can move, and can start with a burst:
   stretch of `VfxSpacing` metres (its `Width` by default, at least 1 m), so a 10 m wall of fire 2 m wide burns at 1, 3, 5, 7
   and 9 m. A ring whose VFX has no `radius` of its own shows copies around its middle circle, its width apart; given a
   `VfxSpacing`, a ring or a circle shows copies that far apart (a circle on its edge). At most 16, spread evenly over the
-  shape; one carrier template, each copy living as long as the zone.
+  shape; one carrier template, each copy living as long as the zone and linked to its entity (the game's despawn link), so
+  the VFX goes with the zone, also when it ends early.
 - **Its VFX's length**: a game VFX plays as long as it was made to, which may be shorter than the zone (a ring that fades
   after 1 s, a shield's 10 s on a 20 s zone). `Vfx.Loop` (`"vfx": { "name": ..., "loop": true }`) plays it again each time
   it ends until the zone does, every copy; each play lasts the VFX's `Seconds` (null: its own length), and what still plays

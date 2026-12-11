@@ -315,7 +315,8 @@ internal sealed partial class EffectEmitter
             _b.Pop();
         }
         // its VFX: one in the middle, or copies along a line or around a ring (since 0.2.0-dev.32.37), each on a carrier that lives as long as the zone,
-        // or as long as the VFX plays when it loops (spawned again when it is gone)
+        // or as long as the VFX plays when it loops (spawned again when it is gone); every carrier goes when the zone's entity does (a despawn link), so
+        // a loop's last plays end with the zone, and a zone that ends early takes its VFX with it
         var shows = z.Vfx is { } vfx ? ZoneVfx(z, vfx, moving, path) : null;
         if (shows != null && !moving) shows.Place(this, place);
         var end = _b.V("end", ImpactType.Time);
@@ -379,8 +380,6 @@ internal sealed partial class EffectEmitter
         if (z.Moves is { } m) Move(m, place, at, (float)(m.Speed * z.TickEvery), id + 50, $"{path}.moves");
         _b.Goto(tick);
         _b.Mark(done);
-        // a loop's last plays go with the zone
-        if (shows is { Loop: true }) shows.End(this);
     }
 
     /// <summary>The most copies of a zone's VFX along a line or around a ring: what one zone spawns at a time.</summary>
@@ -445,12 +444,13 @@ internal sealed partial class EffectEmitter
                     e._b.Call("applyOffset", null, at, place, e._b.V($"zoneVfxOffset{i}", ImpactType.Float3, Float3(Offsets[i].X, Offsets[i].Y, Offsets[i].Z)), null, null);
                     e._b.Pop();
                 }
-                var entity = e.PlaceCarrier(Vfx, null, at, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}");
+                var entity = e.PlaceCarrier(Vfx, null, at, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}", withSelf: true);
                 if (_copies.Count < Offsets.Count) _copies.Add((at, entity));
             }
         }
 
-        /// <summary>A copy whose play has ended (its carrier is gone) plays again where it was.</summary>
+        /// <summary>A copy whose play has ended (its carrier is gone) plays again where it was. An id the game gave something else in the meantime
+        /// only delays it: nothing is ever destroyed by its id.</summary>
         public void Again(EffectEmitter e)
         {
             for (var i = 0; i < _copies.Count; i++)
@@ -458,22 +458,8 @@ internal sealed partial class EffectEmitter
                 var playing = e._b.NewLabel();
                 e._b.Call("isValidEntity", null, _copies[i].Entity);
                 e._b.IfTrue(playing);
-                e.PlaceCarrier(Vfx, null, _copies[i].At, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}");
+                e.PlaceCarrier(Vfx, null, _copies[i].At, "Delivery", Path, Carrier, i == 0 ? null : $"carrierEntityDelivery{i}", withSelf: true);
                 e._b.Mark(playing);
-            }
-        }
-
-        /// <summary>What still plays when the zone ends goes with it.</summary>
-        public void End(EffectEmitter e)
-        {
-            foreach (var (_, entity) in _copies)
-            {
-                var gone = e._b.NewLabel();
-                e._b.Call("isValidEntity", null, entity);
-                e._b.IfFalse(gone);
-                e._b.Call("destroyEntity", null, entity);
-                e._b.Pop();
-                e._b.Mark(gone);
             }
         }
     }
