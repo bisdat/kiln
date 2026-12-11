@@ -7,8 +7,23 @@ Kiln.StatKind
 Kiln.StatKind.Points = 0 -> Kiln.StatKind
 Kiln.StatKind.Resist = 2 -> Kiln.StatKind
 Kiln.StatKind.Share = 1 -> Kiln.StatKind
+Kiln.StationAction.SetTimeLeft = 6 -> Kiln.StationAction
+Kiln.StationCycleStartedEvent
+Kiln.StationCycleStartedEvent.Base.get -> Kiln.BaseId
+Kiln.StationCycleStartedEvent.BaseIndex.get -> int
+Kiln.StationCycleStartedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.StationCycleStartedEvent.Position.get -> Kiln.WorldPosition
+Kiln.StationCycleStartedEvent.Recipe.get -> uint
+Kiln.StationCycleStartedEvent.Station.get -> Kiln.EntityId
+Kiln.StationCycleStartedEvent.TimeLeft.get -> System.TimeSpan?
+Kiln.StationCycleStartedEvent.Workshop.get -> uint
+Kiln.StationInfo.TimeLeft.get -> System.TimeSpan?
+Kiln.StationInfo.TimeLeft.init -> void
+const Kiln.Stations.TimeLeftCapability = "stations.time_left" -> string!
+override Kiln.StationCycleStartedEvent.ToString() -> string!
 static Kiln.Stat.Of(Kiln.AttributeId attribute) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.AttributeId attribute, Kiln.StatKind kind) -> Kiln.Stat!
+static Kiln.Stations.SetTimeLeft(Kiln.EntityId station, System.TimeSpan left) -> System.Threading.Tasks.Task<Kiln.StationResult!>!
 static readonly Kiln.Stat.BackstabDamage -> Kiln.Stat!
 static readonly Kiln.Stat.BowDamage -> Kiln.Stat!
 static readonly Kiln.Stat.CritChanceMagic -> Kiln.Stat!
@@ -50,3 +65,5 @@ static readonly Kiln.Stat.ThrowingDamage -> Kiln.Stat!
 static readonly Kiln.Stat.TwoHandedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.UnarmedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
+static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
+static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan

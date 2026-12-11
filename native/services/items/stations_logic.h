@@ -4,10 +4,12 @@
 // behind the events and the event ring. The game side is stations.cpp.
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -73,11 +75,14 @@ inline FillGuard fill_guard(uint32_t flags, uint32_t asked, uint32_t selected, b
     return FillGuard::Pass;
 }
 
+constexpr int64_t kMaxTimeLeft = int64_t{1} << 61;  // ~73 years: the furthest SET_TIME_LEFT puts a cycle's end
 inline bool request_valid(const KilnStationRequest& r) {
     if (r.size < KILN_STATION_REQUEST_V1 || r.size > sizeof(KilnStationRequest) || r.station == 0) return false;
     if (r.size != KILN_STATION_REQUEST_V1 && r.size < sizeof(KilnStationRequest)) return false;
     for (uint32_t x : r.reserved)
         if (x) return false;
+    // 0.2.0-dev.32.37: time_left_ns (reserved[1..2] before) is SET_TIME_LEFT's only
+    if (r.action != KILN_STATION_SET_TIME_LEFT && r.time_left_ns != 0) return false;
     for (const auto& c : r.choices)
         if (c.reserved[0] || c.reserved[1] || c.reserved[2]) return false;
     constexpr uint32_t all = KILN_STATION_FILL_ADD | KILN_STATION_FILL_EXACT | KILN_STATION_DRY_RUN | KILN_STATION_NO_WATER |
@@ -108,6 +113,9 @@ inline bool request_valid(const KilnStationRequest& r) {
     case KILN_STATION_SELECT:
         return (r.flags & ~(KILN_STATION_KEEP_STOPPED | KILN_STATION_ALLOW_LOCKED)) == 0 && r.crafts == 0 && r.keep_count == 0 &&
                r.player == 0 && fill_chests_ok(r) && (!request_names_chests(r) || r.chest_count == 0);  // recipe 0 clears
+    case KILN_STATION_SET_TIME_LEFT:  // 0.2.0-dev.32.37
+        return r.flags == 0 && r.crafts == 0 && r.recipe == 0 && !any_choice(r.choices) && r.keep_count == 0 && r.player == 0 &&
+               r.time_left_ns >= 0 && r.time_left_ns <= kMaxTimeLeft && fill_chests_ok(r) && (!request_names_chests(r) || r.chest_count == 0);
     default:
         return false;
     }
@@ -1137,6 +1145,7 @@ inline KilnBaseId smallest_id(const KilnBaseId* ids, uint32_t n) {
 struct Snap {
     uint8_t state = 0, stopped = 0;
     uint32_t selected = 0, running = 0, workshop = 0;
+    int64_t start = 0;  // recipeStart at the last look (KILN_STATION_EV_CYCLE_STARTED; not part of ==)
     int32_t base = -1;
     KilnVec3 pos{};
     bool operator==(const Snap& o) const {
@@ -1341,6 +1350,62 @@ inline std::string craft_trace_text(const CraftTrace& t, uint32_t op, uint32_t r
     if (rc == 0) std::snprintf(end, sizeof end, "; made");
     else std::snprintf(end, sizeof end, "; not made (game code %d)", static_cast<int>(rc));
     return std::string(head) + body + end;
+}
+
+// ---- a cycle's time (since 0.2.0-dev.32.37, stations.time_left; docs/re/stations.md section 17) ----
+// The game's own code: Running completes when now >= recipeStart + D (D = the recipe's duration x the world's speed, no pause
+// term); a start sets recipeStart = now; a pause stores recipePauseDuration = now - recipeStart and a resume sets recipeStart =
+// now - recipePauseDuration. So the time left of a cycle is recipeStart + D - now while Running and D - recipePauseDuration
+// while Paused, and one write of the one field that holds it gives the cycle any time left: the game's own completion,
+// replication (the client's row carries recipeStart) and the save then follow.
+struct CycleSeen {
+    uint8_t state = 0;
+    uint32_t running = 0;
+    int64_t start = 0, pause = 0, now = 0;
+    int64_t duration = 0;  // D: the running recipe's duration at the world's speed, as factory_station computes it
+};
+inline bool cycle_time_ok(int64_t t) { return t != INT64_MAX && t != INT64_MIN; }
+// The time to the end of the cycle in progress as the game counts it, for station_read's left_ns: Running start + D - now (at
+// least 0: the game ends it in its next step), Paused D - pause, OutputFull 0; -1 when it cannot be told (no cycle, no clock
+// yet, a saturated time).
+inline int64_t cycle_time_left(const CycleSeen& s) {
+    if (s.running == 0 || s.duration <= 0 || !cycle_time_ok(s.start) || !cycle_time_ok(s.pause)) return -1;
+    if (s.state == KILN_STATION_STATE_OUTPUT_FULL) return 0;
+    if (s.state == KILN_STATION_STATE_PAUSED) return std::max<int64_t>(0, s.duration - s.pause);
+    if (s.state != KILN_STATION_STATE_RUNNING || s.now <= 0 || !cycle_time_ok(s.now)) return -1;
+    if (s.start > INT64_MAX - s.duration) return -1;
+    const int64_t end = s.start + s.duration;
+    return end <= s.now ? 0 : end - s.now;  // now > 0: no overflow
+}
+// What KILN_STATION_SET_TIME_LEFT writes: recipeStart' = now + left - D (Running) or recipePauseDuration' = D - left (Paused),
+// left in [0, kMaxTimeLeft]. ok false: no cycle whose time counts (OutputFull: its time is up), no clock, a saturated time.
+struct TimeLeftWrite {
+    bool ok = false;
+    bool pause = false;  // the field: recipePauseDuration (else recipeStart)
+    int64_t value = 0;
+};
+inline TimeLeftWrite time_left_write(const CycleSeen& s, int64_t left) {
+    TimeLeftWrite w;
+    if (s.running == 0 || s.duration <= 0 || !cycle_time_ok(s.start) || !cycle_time_ok(s.pause)) return w;
+    left = std::clamp<int64_t>(left, 0, kMaxTimeLeft);
+    if (s.state == KILN_STATION_STATE_RUNNING) {
+        if (s.now <= 0 || !cycle_time_ok(s.now) || s.now > INT64_MAX - kMaxTimeLeft) return w;
+        w.value = s.now + left - s.duration;
+        if (w.value == s.now) --w.value;  // never the step's time: that is how a game start reads (cycle_started)
+    } else if (s.state == KILN_STATION_STATE_PAUSED) {
+        w.pause = true;
+        w.value = s.duration - left;
+    } else {
+        return w;
+    }
+    w.ok = true;
+    return w;
+}
+// KILN_STATION_EV_CYCLE_STARTED, seen in the Pre after the step (now = that step's program time): Running with recipeStart ==
+// now, a start the last look did not see. A resume sets recipeStart = now - recipePauseDuration (not now, unless it had not
+// run at all); a SET_TIME_LEFT write is never the step's time (time_left_write moves it 1 ns).
+inline bool cycle_started(uint8_t state, uint32_t running, int64_t start_before, int64_t start, int64_t now) {
+    return state == KILN_STATION_STATE_RUNNING && running != 0 && now > 0 && start == now && start != start_before;
 }
 
 }  // namespace kitems::stations

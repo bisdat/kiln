@@ -44,9 +44,9 @@
     }
   },
   "declared": {
-    "symbols": 1159,
+    "symbols": 1165,
     "constants": 1204,
-    "features": 281
+    "features": 282
   },
   "features": {
     "abilities.attributes": true,
@@ -291,6 +291,7 @@
     "stations.read": true,
     "stations.stock_overlay": true,
     "stations.stock_overlay_guard": true,
+    "stations.time_left": true,
     "survivors.assignment.layout": true,
     "taming.native": true,
     "taming.native_flow": true,
@@ -955,6 +956,8 @@
     "stations/BaseStockForPlayerReach": "0x20bddc",
     "stations/FactoryComplete": "0xefb70",
     "stations/FactoryInfoInvalidate": "0x242530",
+    "stations/FactoryPause": "0xea8a0",
+    "stations/FactoryResume": "0x112cd0",
     "stations/FactorySpeed": "0x948c30",
     "stations/FactoryStart": "0xeffb0",
     "stations/FactoryStationUpdate": "0xf78a0",
@@ -5142,7 +5145,11 @@
         "@stations/BaseAtPosition.fields": "static",
         "@stations/BaseStockForPlayer.fields": "static",
         "@stations/FactoryComplete.craft": "static",
+        "@stations/FactoryPause.elapsed": "static",
+        "@stations/FactoryResume.restart": "static",
         "@stations/FactorySpeed.fields": "static",
+        "@stations/FactoryStationUpdate.end": "static",
+        "@stations/FactoryStationUpdate.pause_resume": "static",
         "@stations/FactoryStationUpdate.timing": "static",
         "@stations/FindInputCategory.fields": "static",
         "@stations/InventoryPay.count": "static",
@@ -5166,6 +5173,8 @@
         "stations/BaseStockForPlayerReach": "static",
         "stations/FactoryComplete": "static",
         "stations/FactoryInfoInvalidate": "static",
+        "stations/FactoryPause": "static",
+        "stations/FactoryResume": "static",
         "stations/FactorySpeed": "static",
         "stations/FactoryStart": "static",
         "stations/FactoryStationUpdate": "static",
@@ -5239,7 +5248,8 @@
         "stations.output_sources": "static",
         "stations.read": "static",
         "stations.stock_overlay": "static",
-        "stations.stock_overlay_guard": "static"
+        "stations.stock_overlay_guard": "static",
+        "stations.time_left": "static"
       }
     },
     "survivors": {

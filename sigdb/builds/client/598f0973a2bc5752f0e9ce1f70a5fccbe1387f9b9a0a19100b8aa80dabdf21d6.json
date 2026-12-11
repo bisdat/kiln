@@ -19,9 +19,9 @@
     }
   },
   "declared": {
-    "symbols": 2077,
+    "symbols": 2083,
     "constants": 2196,
-    "features": 447
+    "features": 448
   },
   "features": {
     "abilities.attributes": true,
@@ -364,6 +364,7 @@
     "stations.stock_overlay": true,
     "stations.stock_overlay_guard": true,
     "stations.stock_ui": true,
+    "stations.time_left": true,
     "steam.achievement_guard": true,
     "survivors.assignment.layout": true,
     "taming.native": true,
@@ -1347,6 +1348,8 @@
     "stations/BaseStockForPlayerReach": "0x475e7c",
     "stations/FactoryComplete": "0x331a80",
     "stations/FactoryInfoInvalidate": "0x4ac470",
+    "stations/FactoryPause": "0x32d160",
+    "stations/FactoryResume": "0x355730",
     "stations/FactorySpeed": "0xeb1250",
     "stations/FactoryStart": "0x331ec0",
     "stations/FactoryStationUpdate": "0x339e60",
@@ -8538,7 +8541,11 @@
         "@stations/BaseAtPosition.fields": "static",
         "@stations/BaseStockForPlayer.fields": "static",
         "@stations/FactoryComplete.craft": "static",
+        "@stations/FactoryPause.elapsed": "static",
+        "@stations/FactoryResume.restart": "static",
         "@stations/FactorySpeed.fields": "static",
+        "@stations/FactoryStationUpdate.end": "static",
+        "@stations/FactoryStationUpdate.pause_resume": "static",
         "@stations/FactoryStationUpdate.timing": "static",
         "@stations/FindInputCategory.fields": "static",
         "@stations/InventoryPay.count": "static",
@@ -8562,6 +8569,8 @@
         "stations/BaseStockForPlayerReach": "static",
         "stations/FactoryComplete": "static",
         "stations/FactoryInfoInvalidate": "static",
+        "stations/FactoryPause": "static",
+        "stations/FactoryResume": "static",
         "stations/FactorySpeed": "static",
         "stations/FactoryStart": "static",
         "stations/FactoryStationUpdate": "static",
@@ -8635,7 +8644,8 @@
         "stations.output_sources": "static",
         "stations.read": "static",
         "stations.stock_overlay": "static",
-        "stations.stock_overlay_guard": "static"
+        "stations.stock_overlay_guard": "static",
+        "stations.time_left": "static"
       }
     },
     "stations-client-view": {

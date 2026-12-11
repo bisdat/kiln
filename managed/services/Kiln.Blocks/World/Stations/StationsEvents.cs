@@ -79,6 +79,48 @@ public sealed class StationStateChangedEvent : KilnEvent, IEntityEvent
         $"station {Station}: {Before} -> {After}{(Stopped ? " (stopped)" : Resumed ? " (resumed)" : "")} selected 0x{SelectedAfter:x8}{(ByMod is null ? "" : $" by {ByMod}")}{(Player is { } p ? $" by player {p}" : "")}";
 }
 
+/// <summary>The game started a cycle at a production station (since 0.2.0-dev.32.37, mod API 0.2.56): the station's next craft
+/// of <see cref="Recipe"/> began (a resume after a pause is no start), seen in the server step after the game's (one step
+/// late). The hook for a cycle-time rule of a mod's own, such as a per-base speed: <see cref="Stations.SetTimeLeft"/> with
+/// <see cref="TimeLeft"/> divided by the factor. Polled like <see cref="StationStateChangedEvent"/> (a read of every station
+/// per step while anything listens to the station events); not for a cycle that was running when the watch began.</summary>
+[ServerOnly]
+public sealed class StationCycleStartedEvent : KilnEvent, IEntityEvent
+{
+    static StationCycleStartedEvent() => StationsCore.EnsureProducers();
+
+    internal StationCycleStartedEvent(EntityId station, uint workshop, uint recipe, WorldPosition position, int baseIndex, BaseId @base, TimeSpan? left)
+    {
+        Station = station;
+        Workshop = workshop;
+        Recipe = recipe;
+        Position = position;
+        BaseIndex = baseIndex;
+        Base = @base;
+        TimeLeft = left;
+    }
+
+    /// <summary>The station.</summary>
+    public EntityId Station { get; }
+    /// <summary>The station's workshop.</summary>
+    public uint Workshop { get; }
+    /// <summary>The recipe of the cycle that started (<see cref="Stations.Recipe"/>).</summary>
+    public uint Recipe { get; }
+    /// <summary>Where the station stands.</summary>
+    public WorldPosition Position { get; }
+    /// <summary>The record index this session of the base it stands in; -1 when none.</summary>
+    public int BaseIndex { get; }
+    /// <summary>The base it stands in; <see cref="BaseId.None"/> when none.</summary>
+    public BaseId Base { get; }
+    /// <summary>The cycle's time left when the event was made (<see cref="StationInfo.TimeLeft"/>: the recipe's duration at the
+    /// world's speed, less the step it already ran); null when it could not be read.</summary>
+    public TimeSpan? TimeLeft { get; }
+    /// <summary>True when <paramref name="entity"/> is the station.</summary>
+    public bool Involves(EntityId entity) => entity == Station;
+    /// <summary>The event in one line, for a log.</summary>
+    public override string ToString() => $"station {Station} started recipe 0x{Recipe:x8} ({TimeLeft?.TotalSeconds:0.###} s left, base #{BaseIndex})";
+}
+
 /// <summary>A production station appeared in the world (placed, or found by the watch's first scans). Since 0.2.0-dev.29.14.</summary>
 [ServerOnly]
 public sealed class StationPlacedEvent : KilnEvent, IEntityEvent
@@ -342,6 +384,7 @@ internal static partial class StationsCore
     {
         if (Interlocked.Exchange(ref _producers, 1) != 0) return;
         foreach (var t in new[] { typeof(StationStateChangedEvent), typeof(StationPlacedEvent), typeof(StationRemovedEvent), typeof(BasesChangedEvent),
+                     typeof(StationCycleStartedEvent),
                      typeof(StationCraftedEvent), typeof(StationPlayerActionEvent) })
             EventProducers.Register(t, Stations.EventsCapability, WhyEventsOff);
         StartPump();
@@ -377,7 +420,8 @@ internal static partial class StationsCore
     internal static void PumpOnce()
     {
         var watch = Events.HasSubscribers<StationStateChangedEvent>() || Events.HasSubscribers<StationPlacedEvent>() ||
-                    Events.HasSubscribers<StationRemovedEvent>() || Events.HasSubscribers<BasesChangedEvent>();
+                    Events.HasSubscribers<StationRemovedEvent>() || Events.HasSubscribers<BasesChangedEvent>() ||
+                    Events.HasSubscribers<StationCycleStartedEvent>();
         if (watch != _watching)
         {
             if (Backend.Watch(watch) == StationsNative.Ok || !watch) _watching = watch;
@@ -455,6 +499,12 @@ internal static partial class StationsCore
                 break;
             case StationsNative.EvPlaced:
                 Events.Post(new StationPlacedEvent(station, e.Workshop, pos, e.BaseIndex, baseId));
+                break;
+            case StationsNative.EvCycleStarted:  // 0.2.0-dev.32.37: the time left read now (one read per start)
+                TimeSpan? left = null;
+                if (Backend.StationRead(e.Station, out var read) == StationsNative.Ok && (read.Flags & StationsNative.FlagTimeLeft) != 0)
+                    left = TimeSpan.FromTicks(Math.Max(0, read.LeftNs) / 100);
+                Events.Post(new StationCycleStartedEvent(station, e.Workshop, e.RunningAfter, pos, e.BaseIndex, baseId, left));
                 break;
             case StationsNative.EvRemoved:
                 Events.Post(new StationRemovedEvent(station, e.Workshop, pos, e.BaseIndex, baseId));
