@@ -252,7 +252,10 @@ internal static partial class KilnApis
         "M:Kiln.Combat.GetMaxHealth(Kiln.EntityId)", // Combat.GetMaxHealth(EntityId): via Combat.MaxHealthCall(EntityId, Combat.MaxHealthOp, int, string)
         "M:Kiln.Combat.Heal(Kiln.EntityId,System.Int32)", // Combat.Heal(EntityId, int): Services.RequireTickThread
         "M:Kiln.Combat.Kill(Kiln.EntityId,Kiln.EntityId,Kiln.DamageOptions)", // Combat.Kill(EntityId, EntityId, DamageOptions?): via Combat.Hit(EntityId, int, EntityId, DamageOptions, bool)
+        "M:Kiln.Combat.OnCost(Kiln.CostHandler,System.Int32)", // Combat.OnCost(CostHandler, int): Services.RequireTickThread
         "M:Kiln.Combat.OnDamageCalculated(Kiln.DamageCalculationHandler,System.Int32)", // Combat.OnDamageCalculated(DamageCalculationHandler, int): Services.RequireTickThread
+        "M:Kiln.Combat.OnRegen(Kiln.RegenHandler,System.Int32)", // Combat.OnRegen(RegenHandler, int): Services.RequireTickThread
+        "M:Kiln.Combat.OnRelease(Kiln.ReleaseHandler,System.Int32)", // Combat.OnRelease(ReleaseHandler, int): Services.RequireTickThread
         "M:Kiln.Combat.RaiseMaxHealth(Kiln.EntityId,System.Int32)", // Combat.RaiseMaxHealth(EntityId, int): via Combat.MaxHealthCall(EntityId, Combat.MaxHealthOp, int, string)
         "M:Kiln.Combat.ReleaseMaxHealth(Kiln.EntityId)", // Combat.ReleaseMaxHealth(EntityId): via Combat.MaxHealthCall(EntityId, Combat.MaxHealthOp, int, string)
         "M:Kiln.Combat.SetHealth(Kiln.EntityId,System.Int32)", // Combat.SetHealth(EntityId, int): Services.RequireTickThread

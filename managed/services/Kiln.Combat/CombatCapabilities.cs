@@ -92,9 +92,13 @@ internal static class CombatStartup
         HostilityCaps.Rows.Ensure();  // player against player (since 0.2.0-dev.31.33): combat.pvp, combat.pvp.masks
         ShelterCaps.Rows.Ensure();    // Combat.Shelter (0.2.0-dev.32.1): combat.shelter, lowered without its table
         DamageCaps.Rows.Ensure();     // Combat.OnDamageCalculated (0.2.0-dev.32.9): combat.damage_calc, lowered without its table
+        ModAttributeCaps.Rows.Ensure();  // Attributes.Define (0.2.0-dev.32.37): combat.mod_attributes, lowered without its table
+        ReleaseCaps.Rows.Ensure();    // Combat.OnRelease (0.2.0-dev.32.37): combat.release, lowered without its table
+        ResourcesCaps.Rows.Ensure();  // Combat.OnCost / OnRegen (0.2.0-dev.32.37): combat.cost, combat.regen_rate, lowered without its table
         try
         {
             ActionSpeedRelay.Start();
+            ModAttributeRelay.Start();  // kiln:attributes (0.2.0-dev.32.37): in every hello, before any mod defines an attribute
         }
         catch (Exception e)
         {
