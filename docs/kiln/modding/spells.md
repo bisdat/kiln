@@ -112,6 +112,14 @@ with it. What the block says replaces those parts.
   `Damage` gives its damage kinds (the power follows from `Level`). This is how a Shroud Beam or a Meteor of the mod's own is made
   today, with the game's channel and meteor behaviour.
 - A delivery of Kiln's launches Kiln's projectile from the game spell's cast.
+- **Like a game channel spell** (since 0.2.0-dev.32.37; any `Ammo_..._Channel_...` item, as the Bonestorm
+  `Ammo_T2_Spell_Bone_Channel_lvl15` or a Lightning channel) with a `projectile` delivery: a held stream. A channel spawns from
+  its own cast, not from what the item places, so the spell gets a copy of that cast whose every spawn launches the Kiln
+  projectile from the staff along the aim (homing as the delivery says). The channel's rhythm (the Bonestorm's four a second),
+  its hold and its payments stay the game's: each payment takes `ManaCost` (and a charge; `Charges = 0`: none). Refused by
+  name: a beam channel (`..._Beam_Channel_...`: it spawns once a hold; for a held Kiln beam use `Cast.Channel` and a
+  `BeamBlock`), another delivery kind, `Count` other than 1, and `Cast.Animation`, `ReleaseAt` or a cast `Vfx`. An eternal twin
+  with its own delivery gets its own copy.
 - Without `Cast.Animation` the game spell's cast plays, and without `Cast.ChargeSeconds` its charge time stays. `ReleaseAt`, a cast
   VFX, `Charges = 0` and moves need an animation Kiln knows (`fast-bolt`, `lob`): a game spell's own cast is not retimed.
 - Its tooltip rows stay, each following its config (the mana cost row follows `ManaCost`); a bonus adds its row.
@@ -320,6 +328,9 @@ cast from its own copy, so a vanilla client of a server that edits a game spell'
 - `items.debuff` is unproven (its edits are refused), and a lab hit through a cloned spell's projectile explosion applied no
   status; a Kiln block's program applies the statuses its effects name.
 - A game spell's own cast is not retimed (`ReleaseAt` needs a Kiln cast animation).
+- A spell like a game channel spell with a Kiln projectile (the held stream above) is not yet seen in a client: the copy's
+  spawns are the channel's own spawn events, re-pointed when content is ready (`events[SpawnImpact#*]`). Most channels tick with
+  SpawnImpact events: `SpellEvents.OnCast` sees each tick, `Combat.OnRelease` (SpawnEntityEvent releases) does not.
 - A held cast (`Cast.Channel`, a beam held like the game's Shroud Beam) is refused together with `Like`, `Delivery =
   GameDelivery.Keep`, `Cast.ChargeSeconds` and `Eternal`, each with the reason. The staff holds a cast only for an item the
   game's data calls channelled, which is the game's channel spell's item, so a held spell starts from it: it can't be like

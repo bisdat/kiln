@@ -4,8 +4,8 @@
 // Blob kinds (offsets relative to the field itself, verified offline by tools/kfc on every resource type):
 //   BlobArray {i32 rel, u32 count}, BlobString {i32 rel, u32 len}, BlobOptional {i32 rel; 0 = empty},
 //   BlobVariant {u32 type hash, i32 rel (from the rel field, +4), u32 size}.
-// Path grammar: "a.b[3].c", "[Type#k]" / "[Type]" (k-th element of a variant array whose type is Type), "[*]" (every
-// element), "[<guid>]" (the element whose `guid` field is that GUID), "Component#k" (templates: a component by its type
+// Path grammar: "a.b[3].c", "[Type#k]" / "[Type]" (k-th element of a variant array whose type is Type), "[Type#*]" (every
+// element of that type), "[*]" (every element), "[<guid>]" (the element whose `guid` field is that GUID), "Component#k" (templates: a component by its type
 // name), and below a keen::impact::Configurations a config by alias / 0x id ("impactValues.ManaCost.scaleFactor").
 #include <windows.h>
 
@@ -492,6 +492,20 @@ bool resolve(Root kind, Node root, const std::string& path, std::vector<Resolved
             // [Type#k] / [Type]
             std::string want = tk.s;
             uint32_t nth = 0;
+            // [Type#*]: every element of that type (none: true with nothing, as [*] over an empty list), each named [Type#k]
+            if (want.size() > 2 && want.compare(want.size() - 2, 2, "#*") == 0) {
+                want.resize(want.size() - 2);
+                uint32_t k = 0;
+                for (size_t i = 0; i < els.size(); ++i) {
+                    if (!variant_is(els[i], want)) continue;
+                    State s2 = st;
+                    s2.node = els[i];
+                    s2.path = st.path + "[" + variant_brief(els[i]) + "#" + std::to_string(k++) + "]";
+                    next.push_back(std::move(s2));
+                }
+                emptied = emptied || k == 0;
+                continue;
+            }
             if (const size_t h = want.find('#'); h != std::string::npos) {
                 if (!parse_u32(want.substr(h + 1), &nth)) {
                     *err = "bad index [" + tk.s + "]";

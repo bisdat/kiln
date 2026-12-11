@@ -624,6 +624,37 @@ bool assets_ok(const KilnAssetsApi* A) {
     return A && A->header.size >= offsetof(KilnAssetsApi, resource_data) + sizeof(void*) && A->resource_data;
 }
 
+// "base": "item:<name>": the sequence that item casts (its first, sequences[0].sequence). A spell like a game channel spell
+// with a delivery of Kiln's clones that spell's own cast and re-points its spawn events (32.37, Kiln.Blocks DefineSpell).
+// *ready: the item is there, so a failure won't change with time.
+const GEntry* sequence_of_item(const std::string& item, bool* ready, std::string* err) {
+    const Entry* e = reg(KILN_CONTENT_ITEMS).lookup(item);
+    const GRegistry& I = greg(KILN_GD_ITEMS);
+    if (!e) {
+        *err = "unknown item " + item;
+        return nullptr;
+    }
+    *ready = true;
+    if (!I.type) {
+        *err = "item configurations are not available on this build";
+        return nullptr;
+    }
+    std::vector<Resolved> at;
+    std::string why;
+    if (!resolve(Root::Plain, Node{I.type, e->addr}, "sequences[0].sequence", &at, &why) || at.size() != 1) {
+        *err = "the item " + item + " casts no sequence" + (why.empty() ? "" : " (" + why + ")");
+        return nullptr;
+    }
+    uint8_t g[16] = {};
+    if (!rd(at[0].node.addr, g, 16)) {
+        *err = "the item " + item + " is not readable";
+        return nullptr;
+    }
+    const GEntry* s = greg(KILN_GD_SEQUENCES).get(fnv1a(g, 16));
+    if (!s) *err = "the item " + item + " casts the sequence " + guid_text(g) + ", which is not in the sequence registry";
+    return s;
+}
+
 void register_sequence(Def& d, uintptr_t world) {
     GRegistry& S = greg(KILN_GD_SEQUENCES);
     const TType* st = type_named("keen::actor::ActorSequenceResource");
@@ -640,9 +671,14 @@ void register_sequence(Def& d, uintptr_t world) {
         for (GEntry& e : S.entries)
             if (std::memcmp(e.guid, d.guid, 16) == 0) e.clone = true;
     }
-    const GEntry* base = S.lookup(d.base);
+    const bool by_item = d.base.rfind("item:", 0) == 0;
+    bool item_ready = false;
+    std::string base_err = "unknown base sequence " + d.base;
+    const GEntry* base = by_item ? sequence_of_item(d.base.substr(5), &item_ready, &base_err) : S.lookup(d.base);
     if (!base) {
-        d.state = "error", d.problem = "unknown base sequence " + d.base;
+        // as a template's "item:" base: the game's items come with the registries, clones_tick tries again until they are there
+        const bool wait = by_item && !item_ready && reg(KILN_CONTENT_ITEMS).entries.empty();
+        d.state = wait ? "waiting" : "error", d.problem = base_err;
         return;
     }
     KilnAssetKey key{};
