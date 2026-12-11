@@ -586,10 +586,13 @@ public static unsafe class SpellEvents
         RunImpact(call, SpellImpactKind.Buff, caster, spell, staff);
     }
 
-    // After: a collision was fetched (value 1). One with no entity is the world (terrain, water, a wall).
+    // After: a collision was fetched (value 1). A touch of the world (terrain, water, a wall, a prop) is one with no other
+    // entity, or (where the program does not read the other entity, as the game's fireball does not) one the game says is no
+    // combat target (argument 7, isCombatTarget). A program that reads neither is not reported.
     private static void OnCollision(ref NativeCall call)
     {
-        if (Impacts.Items.Length == 0 || call.ResultValue == 0 || !call.IsConnected(0) || !call.GetEntity(0).IsNone) return;
+        if (Impacts.Items.Length == 0 || call.ResultValue == 0) return;
+        if (call.IsConnected(0) ? !call.GetEntity(0).IsNone : !call.IsConnected(7) || Mask(call.BytesCore(7)) != 0) return;
         if (!Identify(call, false, out var spell, out var staff, out var caster) || spell == 0) return;
         var canceled = RunImpact(call, SpellImpactKind.Landed, caster, spell, staff);
         if (canceled) call.Return(0);  // the program's loop ends here for this step: the delivery passes through
