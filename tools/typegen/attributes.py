@@ -5,6 +5,7 @@
     python3 tools/typegen/attributes.py extract --game <client dir> [--scan-guids] tools/typegen/data/attributes.json
     python3 tools/typegen/attributes.py emit tools/typegen/data/attributes.json managed/Kiln.Api/GameAttributes.g.cs
     python3 tools/typegen/attributes.py check --game <dir> [tools/typegen/data/attributes.json]   # a new game build
+    python3 tools/typegen/attributes.py --check --game <dir>                                     # the same
 
 `extract` reads a client install read-only (the exe for the reflection, the .kfc for the data):
   - keen::AttributeContainerResource: every attribute's id, debug name, group (= ECS component keen::ecs::<root>),
@@ -744,6 +745,10 @@ def cmd_check(a):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--check" in argv:  # the form playerstates.py takes: attributes.py --check --game <dir>
+        argv.remove("--check")
+        argv.insert(0, "check")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("extract")

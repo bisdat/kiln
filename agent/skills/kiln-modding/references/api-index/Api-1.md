@@ -1,4 +1,4 @@
-# Api (Kiln.Api): part 1 of 2
+# Api (Kiln.Api): part 1 of 4
 
 ## ActionKind `0.2.28` — What an action speed applies to (`Kiln.ActionSpeed`, in Kiln.Combat), and the kind of a held item (`GameInputSample.HeldKind`, in Kiln.Client).
 enum: Melee, Bow, Tool
@@ -6,6 +6,57 @@ enum: Melee, Bow, Tool
 ## AdvancedApiAttribute — An advanced API: the mod's manifest needs `advanced: true` (analyzer rule).
 
 ## AnyThreadAttribute — Safe to call from any thread.
+
+## AttributeFormat `upcoming` — What an attribute's number means, and so how it shows (`AttributeFormats.Display`, the way the game's Attributes screen shows it).
+enum: Number, Points, Share, Multiplier, Percent, Susceptibility, Milliseconds, Seconds, MetersPerSecond
+
+## AttributeFormats `upcoming` — Values as the game's Attributes screen shows them.
+- `static Display(AttributeFormat format, double value) -> string` — `value` in `format`: "120", "+10%", "+25%", "5%", "20%", "0.5 s", "4:00 min", "8 m/s".
+
+## AttributeId `upcoming` — One of the game's attributes: its id, FNV-1a-32 of the attribute's 16 GUID bytes (the number the game's attribute registry, its programs and `GameAttributes` carry).
+- `AttributeId()`
+- `AttributeId(uint Value)`
+- `DisplayName { get; } -> string` — The name players see, never null or empty: the Attributes screen's label where the game has one (in the game's text...
+- `DisplayNameIn(string? language) -> string` — The name in `language` ("de-de"; null or "" for the game's text language), as `AttributeId.DisplayName`.
+- `DisplayNameSource { get; } -> DisplayNameSource` — Where `AttributeId.DisplayName` comes from: `DisplayNameSource.Game` for the game's text of a screen label...
+- `DisplayValue(double value) -> string` — A value of this attribute as the game's Attributes screen shows it ("+25%", "0.5 s", "8 m/s"), by its...
+- `static FromGuidBytes(ReadOnlySpan<byte> guid) -> AttributeId` — The id the game gives the attribute with these 16 GUID bytes (as stored in the game's data).
+- `Guid { get; } -> Guid` — The GUID that refers to this attribute in game data and in blocks: the game's own where its data names one, else a...
+- `static implicit operator AttributeId(Guid attribute) -> AttributeId` — An attribute's GUID, hashed as the game hashes it (`AttributeId.Of`).
+- `static implicit operator AttributeId(uint id) -> AttributeId` — An attribute id (`GameAttributes.Ids.X`).
+- `static implicit operator uint(AttributeId id) -> uint` — The id, for every API that takes a `uint` attribute id.
+- `Info { get; } -> AttributeInfo?` — The catalog record of this attribute (`GameAttributes`): its name, group, value type, format, GUID and where the...
+- `IsKnown { get; } -> bool` — True when `AttributeId.Info` is known.
+- `IsNone { get; } -> bool` — True for `AttributeId.None`.
+- `Name { get; } -> string` — The game's debug name ("CritChance_Adder_Melee"), the `GameAttributes` member's name; "0x\<id>" for an id the...
+- `static readonly None -> AttributeId` — No attribute (0).
+- `static Of(Guid attribute) -> AttributeId` — The id the game gives the attribute with this GUID: FNV-1a-32 of its 16 bytes.
+- `static Parse(string text) -> AttributeId` — An attribute named as text: its debug name (`"CritChance_Adder_Melee"`, any case), `"0xaca624c1"`, `"aca624c1"`...
+- `static TryParse(string? text, out AttributeId id) -> bool` — `AttributeId.Parse` that answers false instead of throwing.
+- `Value { get; init; } -> uint` — The id; 0 is none.
+
+## AttributeInfo `upcoming` — One of the game's attributes as Kiln's catalog knows it (`GameAttributes`, generated from the game by tools/typegen/attributes.py).
+- `DisplayName { get; } -> string` — The name players see, never null or empty: the Attributes screen's label (the game's text, in its text language on a...
+- `DisplayNameIn(string? language) -> string` — The name in `language` ("de-de"; null or "" for the game's text language): the game's text of the screen label in...
+- `DisplayNameSource { get; } -> DisplayNameSource` — Where `AttributeInfo.DisplayName` comes from.
+- `DisplayValue(double value) -> string` — A value of this attribute as the Attributes screen shows it (`AttributeFormats.Display`).
+- `Format { get; } -> AttributeFormat` — What the number means and how it shows (`AttributeInfo.DisplayValue`).
+- `Formula { get; } -> string?` — The game's formula of the slot, as text ("Clamp(((CritChance_Base * CritChance_Multiplier) + ...)"); null when the...
+- `Group { get; } -> string` — The group: the ECS component the attribute lives in (`keen::ecs::<Group>`), named after its first attribute...
+- `Guid { get; } -> Guid` — The GUID that refers to the attribute in game data and blocks (a stand-in when `AttributeInfo.GuidIsStandIn`).
+- `GuidIsStandIn { get; } -> bool` — True when no game data names the attribute by GUID and `AttributeInfo.Guid` is Kiln's stand-in: 16 bytes with the...
+- `Id { get; } -> AttributeId` — The attribute's id.
+- `IsWhole { get; } -> bool` — True for whole-number attributes (`AttributeValueType.Int32` and `AttributeValueType.UInt32`): a modifier of one...
+- `Name { get; } -> string` — The game's debug name ("CritChance_Adder_Melee"), also the `GameAttributes` member's name.
+- `OnClient { get; } -> bool` — True when a joined client can see the value: the game sends it in NetworkPlayerAttributes (the Attributes screen).
+- `OnPlayer { get; } -> bool` — True when players carry the attribute's group.
+- `PlayerDefault { get; } -> double?` — The value on a fresh player (the game's player template, 1_Player) before gear, skills, buffs and the Flame level...
+- `ScreenField { get; } -> string?` — The field of the game's Attributes screen component (keen::ecs::NetworkPlayerAttributes) that shows this attribute...
+- `Slot { get; } -> int` — The attribute's slot in its group's component (0 is the group's own attribute, often computed from the others by...
+- `ValueType { get; } -> AttributeValueType` — How the game stores the value.
+
+## AttributeValueType `upcoming` — How the game stores an attribute's value: its group's value type (every attribute of a group has the same).
+enum: Int32, UInt32, Float32
 
 ## BootContext `0.2.3` — What `Mod.OnBoot` gets: the mod's boot-author frame.
 - `GameData { get; } -> IReadOnlyGameData` — The offline view of the game's data.
@@ -428,115 +479,3 @@ enum: Default, Allow, Deny
 - `static IsTickThread { get; } -> bool` — True on the server-world tick thread, where game state may be touched.
 - `static KilnVersion { get; } -> string` — The version of the Kiln that is running.
 - `static Language { get; } -> string` — The language mod texts are shown in, as a lower-case tag: `"en-us"`, `"de-de"`, `"pt-br"` (the game's own language...
-
-## GameEvents — The game's ECS events of one step, and posting events into its queue (kiln.types).
-- `static Each(GameType type, Action<ReflectedValue> handler) -> int` `0.2.13` — `GameEvents.Each` for a type resolved once (`GameTypes.Find`, `GameTypes.Events`): no name lookup at all.
-- `static Each(string type, Action<ReflectedValue> handler) -> int` — Every event of `type` the server world produced in the step that just ended (call it in `Context.Tick.Post`).
-- `static Post(GameType type, IReadOnlyDictionary<string, object?> fields) -> bool` `0.2.13` — `GameEvents.Post` for a type resolved once.
-- `static Post(string type, IReadOnlyDictionary<string, object?> fields) -> bool` — Posts an event with the named fields set (checked; unnamed fields, including timeStamp, are 0).
-
-## GameField — A field of a reflected struct.
-- `GameField()`
-- `GameField(string Name, GameType Type, int Offset)`
-- `Name { get; init; } -> string` — The field's name.
-- `Offset { get; init; } -> int` — Where the field starts, in bytes, in the struct that declares it.
-- `Type { get; init; } -> GameType` — The field's type.
-
-## GameLogEvents — Lines of the game's own log.
-- `Line -> Action<LogLevel, string>?` — One game log line (without trailing newline), on the tick thread, a step or so after it was written.
-
-## GamePixelFormat `0.2.13` — The game's pixel formats (`keen::PixelFormat`), with the game's numbers: the value a texture resource stores is the enum value.
-enum: None, R4G4UnormPack8, R4G4B4A4UnormPack16, B4G4R4A4UnormPack16, R5G6B5UnormPack16, B5G6R5UnormPack16, R5G5B5A1UnormPack16, B5G5R5A1UnormPack16, A1R5G5B5UnormPack16, R8Unorm, R8Snorm, R8Uscaled, R8Sscaled, R8Uint, R8Sint, R8Srgb, R8G8Unorm, R8G8Snorm, R8G8Uscaled, R8G8Sscaled, R8G8Uint, R8G8Sint, R8G8Srgb, R8G8B8Unorm, R8G8B8Snorm, R8G8B8Uscaled, R8G8B8Sscaled, R8G8B8Uint, R8G8B8Sint, R8G8B8Srgb, B8G8R8Unorm, B8G8R8Snorm, B8G8R8Uscaled, B8G8R8Sscaled, B8G8R8Uint, B8G8R8Sint, B8G8R8Srgb, R8G8B8A8Unorm, R8G8B8A8Snorm, R8G8B8A8Uscaled, R8G8B8A8Sscaled, R8G8B8A8Uint, R8G8B8A8Sint, R8G8B8A8Srgb, B8G8R8A8Unorm, B8G8R8A8Snorm, B8G8R8A8Uscaled, B8G8R8A8Sscaled, B8G8R8A8Uint, B8G8R8A8Sint, B8G8R8A8Srgb, A8B8G8R8UnormPack32, A8B8G8R8SnormPack32, A8B8G8R8UscaledPack32, A8B8G8R8SscaledPack32, A8B8G8R8UintPack32, A8B8G8R8SintPack32, A8B8G8R8SrgbPack32, A2R10G10B10UnormPack32, A2R10G10B10SnormPack32, A2R10G10B10UscaledPack32, A2R10G10B10SscaledPack32, A2R10G10B10UintPack32, A2R10G10B10SintPack32, A2B10G10R10UnormPack32, A2B10G10R10SnormPack32, A2B10G10R10UscaledPack32, A2B10G10R10SscaledPack32, A2B10G10R10UintPack32, A2B10G10R10SintPack32, R16Unorm, R16Snorm, R16Uscaled, R16Sscaled, R16Uint, R16Sint, R16Sfloat, R16G16Unorm, R16G16Snorm, R16G16Uscaled, R16G16Sscaled, R16G16Uint, R16G16Sint, R16G16Sfloat, R16G16B16Unorm, R16G16B16Snorm, R16G16B16Uscaled, R16G16B16Sscaled, R16G16B16Uint, R16G16B16Sint, R16G16B16Sfloat, R16G16B16A16Unorm, R16G16B16A16Snorm, R16G16B16A16Uscaled, R16G16B16A16Sscaled, R16G16B16A16Uint, R16G16B16A16Sint, R16G16B16A16Sfloat, R32Uint, R32Sint, R32Sfloat, R32G32Uint, R32G32Sint, R32G32Sfloat, R32G32B32Uint, R32G32B32Sint, R32G32B32Sfloat, R32G32B32A32Uint, R32G32B32A32Sint, R32G32B32A32Sfloat, R64Uint, R64Sint, R64Sfloat, R64G64Uint, R64G64Sint, R64G64Sfloat, R64G64B64Uint, R64G64B64Sint, R64G64B64Sfloat, R64G64B64A64Uint, R64G64B64A64Sint, R64G64B64A64Sfloat, B10G11R11UfloatPack32, E5B9G9R9UfloatPack32, D16Unorm, X8D24UnormPack32, D32Sfloat, S8Uint, D16UnormS8Uint, D24UnormS8Uint, D32SfloatS8Uint, BC1RgbUnormBlock, BC1RgbSrgbBlock, BC1RgbaUnormBlock, BC1RgbaSrgbBlock, BC2UnormBlock, BC2SrgbBlock, BC3UnormBlock, BC3SrgbBlock, BC4UnormBlock, BC4SnormBlock, BC5UnormBlock, BC5SnormBlock, BC6HUfloatBlock, BC6HSfloatBlock, BC7UnormBlock, BC7SrgbBlock
-
-## GameSystem — One of the game's ECS systems, with its profiler numbers.
-- `GameSystem(int Index, string Name, ulong Rva, bool Enabled, ulong Calls, double Milliseconds, string World)`
-- `Calls { get; init; } -> ulong` — How many times it ran since the profiler started.
-- `Enabled { get; init; } -> bool` — False while the system is switched off (the game skips it).
-- `Index { get; init; } -> int` — The system's position in the list, which is sorted by name.
-- `Milliseconds { get; init; } -> double` — CPU time since the profiler started, summed over every thread.
-- `Name { get; init; } -> string` — The system's name (`stamina_depletion_sprint`).
-- `Rva { get; init; } -> ulong` — Where the system's update function is, relative to the image base.
-- `World { get; init; } -> string` — Where it ran while profiling: `"server"`, `"client"` or `"both"`; empty when it has no calls.
-
-## GameSystems — The game's ECS systems (the code it runs every step: stamina drain, durability loss, fall damage, spawners...) and their profiling data (kiln.types).
-- `static All { get; } -> IReadOnlyList<GameSystem>` — Every system, sorted by name.
-- `static Available { get; } -> bool` — Whether switching and profiling work on this build.
-- `static Find(string name) -> GameSystem?` — The system with this name; null when there is none, or kiln.types is not running.
-- `static Hook(string name, Action? before = null, Action? after = null) -> IDisposable` — Runs callbacks immediately before and after a game's system update, once per slice.
-- `static Profile(bool on) -> void` — On: starts the profiler from zero.
-- `static ProfileSeconds { get; } -> double` — How long the profiler has run (or ran), seconds.
-- `static Profiling { get; } -> bool` — True while the profiler runs.
-- `static Search(string words) -> IEnumerable<GameSystem>` — Systems whose name holds every word: `Search("fall damage")` finds fall_damage_infliction.
-- `static SetEnabled(string name, bool enabled) -> void` — Claims or releases this caller's disabling switch.
-- `static Stats() -> IReadOnlyList<GameSystem>` — The systems that ran while profiling, costliest first.
-- `static TurnAllOn() -> int` — Releases this caller's switches.
-
-## GameTexture `0.2.13` — Game texture pixels in code: decodes the bytes of a game texture (any `GamePixelFormat` kiln mode's `image.decode_texture` reads) to RGBA8 pixels, and encodes RGBA8...
-- `static ByteSize(GamePixelFormat format, int width, int height) -> int` — The bytes of one image of `width` x `height` in `format` (block formats: whole 4x4 blocks).
-- `static Decode(ReadOnlySpan<byte> data, GamePixelFormat format, int width, int height) -> byte[]` — Decodes one image of `width` x `height` pixels in `format` to RGBA8 (`width * height * 4` bytes).
-- `static DecodeMip(ReadOnlySpan<byte> mipChain, GamePixelFormat format, int width, int height, int mip) -> byte[]` — Decodes level `mip` of a mip chain: the levels one after another, largest first, as a game texture's data holds them.
-- `static Encode(ReadOnlySpan<byte> rgba, int width, int height, GamePixelFormat format) -> byte[]` — Encodes RGBA8 pixels (`width * height * 4` bytes) to `format`.
-- `static MipOffset(GamePixelFormat format, int width, int height, int mip) -> int` — Where level `mip` of a mip chain starts: the sum of `GameTexture.ByteSize` of the larger levels.
-
-## GameType — One of the game's reflected types (about 11,000 on the server, 12,600 in the game).
-- `Alignment { get; } -> int` — The type's alignment in bytes.
-- `AllFields { get; } -> IEnumerable<GameField>` — Every field, base classes first.
-- `ArrayLength { get; } -> int` — A static array's element count (0 for other kinds).
-- `Base { get; } -> GameType?` — A struct's base class, or null.
-- `Defaults { get; } -> byte[]?` — The game's default value (`GameType.Size` bytes), or null when the type has none.
-- `EnumValues { get; } -> IReadOnlyList<(string Name, long Value)>` — An enum's or bitmask's values (name, value).
-- `Field(string name) -> GameField?` — A field by name, base classes included (a derived class's field hides a base class's of the same name).
-- `FieldCount { get; } -> int` — Own fields (struct) or values (enum, bitmask).
-- `Fields { get; } -> IReadOnlyList<GameField>` — Own fields, in the game's order.
-- `Flags { get; } -> byte` — The game's flags byte for the type.
-- `Hash { get; } -> uint` — FNV-1a-32 of `GameType.QualifiedName`: the key of the game's component and event lookups.
-- `ImpactName { get; } -> string?` `0.2.3` — The name Impact scripts use for this type: `"ecs.Health"` for `keen::ecs::Health`, `"float32"` for `keen::float32`...
-- `Index { get; } -> int` — The type's position in the game's type table.
-- `Inner { get; } -> GameType?` — A struct's base class; an array's, optional's or typedef's element or target; else null.
-- `Kind { get; } -> GameTypeKind` — The game's primitive kind of the type.
-- `Name { get; } -> string` — "Health".
-- `QualifiedName { get; } -> string` — "keen::ecs::Health".
-- `Resolved { get; } -> GameType` — The type a typedef names (followed to the end), else this type.
-- `Size { get; } -> int` — The type's size in bytes.
-
-## GameTypeKind — The game's primitive kinds (kiln_types.h KILN_TYPE_*).
-enum: None, Bool, U8, S8, U16, S16, U32, S32, U64, S64, F32, F64, Enum, Bitmask8, Bitmask16, Bitmask32, Bitmask64, Typedef, Struct, StaticArray, DsArray, DsString, DsOptional, DsVariant, BlobArray, BlobString, BlobOptional, BlobVariant, ObjectReference, Guid
-
-## GameTypes — The game's reflected types: every name, size, field, base class, enum value and default value of the running build, read from the game itself (kiln.types).
-- `static All { get; } -> IEnumerable<GameType>` — Every type, in the game's order (read-only, built once per type table).
-- `static Available { get; } -> bool` — Whether the type table was found on this build.
-- `static ByHash(uint hash) -> GameType?` — The type whose `GameType.Hash` is `hash`; null when there is none or kiln.types is not running.
-- `static ByImpactName(string impactName) -> GameType?` `0.2.3` — The one type whose `GameType.ImpactName` is `impactName` exactly (ordinal, case-sensitive; a short or qualified name...
-- `static Components { get; } -> IReadOnlyList<GameType>` — The game's ECS component types (read-only, built once per type table).
-- `static Count { get; } -> int` — The number of types in the table; 0 when kiln.types is not running.
-- `static Events { get; } -> IReadOnlyList<GameType>` — The game's ECS event types (read-only, built once per type table).
-- `static Find(string name) -> GameType?` — By name: "keen::ecs::Health" exactly, or a short name ("Health", "ItemInfo") that is unique.
-- `static FindAllByImpactName(string impactName) -> IReadOnlyList<GameType>` `0.2.3` — Every type whose `GameType.ImpactName` is `impactName` exactly (ordinal), in the game's order; empty when none.
-- `static Search(string words) -> IEnumerable<GameType>` — Types whose qualified name holds every word (any order, any case): `Search("player input")`.
-- `static Status { get; } -> string` — What kiln.types found, in words ("" when everything works).
-- `static TypeOf(object? value) -> GameType?` — The reflected type of a value (EML's `types.of`): a `ReflectedValue` (a component or an event copy), a...
-
-## GameValueCodec — Reads and writes one scalar value with the game's layout and Kiln's checks.
-- `static Fits(long v, GameTypeKind kind, int size) -> bool` — Whether `v` fits a field of that kind and size.
-- `static Format(object value, GameTypeKind kind, IReadOnlyList<(string Name, long Value)>? enumValues = null) -> string` — A value as text: numbers, bools, bitmasks in hex, enums as `Name (n)`.
-- `static IsScalar(GameTypeKind k) -> bool` — True for kinds stored as plain numbers (bool, integers, floats, enums, bitmasks).
-- `static Read(ReadOnlySpan<byte> data, GameTypeKind kind, int size) -> object` — The value at `data`: bool, long (integers, enums, bitmasks), ulong (u64) or double (floats).
-- `static Read(ReadOnlySpan<byte> data, GameTypeKind kind, int size, IReadOnlyList<(string Name, long Value)>? enumValues) -> object` — Reads a scalar, preserving declared enum values when their stored bits represent a negative value.
-- `static Write(Span<byte> data, GameTypeKind kind, int size, object? value, IReadOnlyList<(string Name, long Value)>? enumValues = null, string field = "value") -> void` — Checks `value` against the field and writes it.
-
-## IEntityEvent `0.2.2` — An event about entities (a hit's target and attacker, a death's victim).
-- `Involves(EntityId entity) -> bool` — Whether the event is about `entity`: any entity it names as taking part (for a hit: the target, the part hit, the...
-
-## `IGameAttribute<TSelf, TValue>` `0.2.2` — A generated ECS component that is a game attribute (its base chain runs through `keen::ecs::AttributeComponent`: `Health`, `Stamina`, `Fuel`, ...).
-- `ValuesOf(ref TSelf self) -> Span<TValue>` — The value slots of `self`, over its own memory.
-
-## `IGameComponent<TSelf>` `0.2.2` — A generated struct that is an ECS component of the game (the dump's component list).
-
-## `IGameEvent<TSelf>` `0.2.2` — A generated struct that is an ECS event of the game (the dump's event list).
-
-## `IGameStruct<TSelf>` `0.2.2` — A struct generated from the game's reflection table (every nested type of `Kiln.Ecs` that is a struct).
-- `Hash { get; } -> uint` — The engine's type hash: FNV-1a-32 of `IGameStruct.QualifiedName`.
-- `Layout { get; } -> ulong` — The layout hash: FNV-1a-64 over the type's canonical layout text, which covers every type inside it...
-- `Name { get; } -> string` — The game's short name (for an ECS component, the name kiln.world uses).
-- `QualifiedName { get; } -> string` — The game's qualified name, such as `keen::ecs::Health`.
-- `Size { get; } -> int` — The size in bytes, the engine's and the C# struct's.

@@ -122,6 +122,7 @@ public static unsafe class AttributeValues
     [TickThreadOnly]
     public static AttributeValue? Read(EntityId entity, AttributeId attribute)
     {
+        Game.AssertTickThread();  // the world's thread (Kiln.Analyzers' tick-thread table); kiln.attributes then wants the server's
         var t = T;
         if (t == null || attribute.IsNone || entity.IsNone) return null;
         Native.Read r = default;
@@ -142,6 +143,7 @@ public static unsafe class AttributeValues
     [TickThreadOnly]
     public static AttributeValue?[] ReadMany(EntityId entity, ReadOnlySpan<AttributeId> attributes)
     {
+        Game.AssertTickThread();
         var result = new AttributeValue?[attributes.Length];
         var t = T;
         if (t == null || attributes.Length == 0 || entity.IsNone) return result;
@@ -743,6 +745,7 @@ public sealed class PlayerAttributeSheet
     /// kiln.playerstate cannot read it on this build.</summary>
     internal static unsafe PlayerAttributeSheet? ReadNow(EntityId player)
     {
+        Game.AssertTickThread();  // the world's thread: the tick thread on a server or host, the main thread on a joined client
         var layout = GameLayout();
         if (layout is null || player.IsNone) return null;
         var t = PlayerStates.T;
