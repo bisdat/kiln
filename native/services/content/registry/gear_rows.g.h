@@ -15,7 +15,7 @@ struct GearRow {
     double scale;
     bool is_signed;  // the game shows a sign (+5%) on this row on its gear
 };
-inline constexpr GearRow kGearRows[78] = {
+inline constexpr GearRow kGearRows[83] = {
     {0x9d74c0c0u, 0xf38b388cu, 0, 1, true},  // Health
     {0x6fcbc14eu, 0x61cea4c1u, 0, 1, true},  // Stamina
     {0xcdfaf8a5u, 0xda23cb46u, 0, 1, true},  // Mana
@@ -29,6 +29,8 @@ inline constexpr GearRow kGearRows[78] = {
     {0xfbf8f864u, 0xdfca9aa8u, 1, 1, true},  // CritDamage
     {0x424ee99cu, 0x49f4ff5bu, 0, 1, true},  // FrostResist
     {0x1492386bu, 0xbd98219du, 1, 8, true},  // SprintSpeed
+    {0x26a98c21u, 0x750cab3du, 0, 1, true},  // MagicalArmor
+    {0xe3b0c9ecu, 0xe7dc1705u, 0, 1, true},  // PhysicalArmor
     {0xeb9596e9u, 0xc5da2855u, 0, 1, true},  // Block
     {0x0a45cc65u, 0x8aa10b03u, 0, 1, true},  // Constitution
     {0x7c9920e6u, 0x1a537e1cu, 1, 1, true},  // CritChanceMagic
@@ -36,6 +38,7 @@ inline constexpr GearRow kGearRows[78] = {
     {0xaa7e7632u, 0x341d34c9u, 1, 1, true},  // CritChanceRanged
     {0x2449e993u, 0xa9817183u, 1, 1, true},  // CritChanceVsSoaked
     {0xed8fb868u, 0x7e65e95du, 1, 1, true},  // CritDamageVsSoaked
+    {0x89b23603u, 0xa83b19d2u, 1, 1, true},  // DamageVsAncients
     {0xd7d954a7u, 0xd7c3de83u, 1, 1, true},  // DamageVsDrak
     {0x71c6311bu, 0x90ce08a2u, 1, 1, true},  // DamageVsFell
     {0xefeb803au, 0x4e45ae43u, 1, 1, true},  // DamageVsScavenger
@@ -55,6 +58,7 @@ inline constexpr GearRow kGearRows[78] = {
     {0x65cb1473u, 0x7ac0faa2u, 1, 1, true},  // ResistShroud
     {0xe4c0dcc6u, 0xe78a8f59u, 1, 1, true},  // ResistIce
     {0xccd66550u, 0xc6810cefu, 1, 1, true},  // ResistLightning
+    {0xab37e63cu, 0xcd57cea9u, 1, 1, true},  // ResistPierce
     {0x952443dau, 0x4b140014u, 1, 1, true},  // ResistPoison
     {0x99da0000u, 0x3a756884u, 0, 1, true},  // Dexterity
     {0x632632f4u, 0x5e94ceaau, 0, 1, true},  // Endurance
@@ -80,6 +84,7 @@ inline constexpr GearRow kGearRows[78] = {
     {0x145deed5u, 0xefffd4bau, 1, 1, true},  // StaminaUseClimb
     {0x90047da6u, 0x41f607cfu, 1, 1, true},  // StaminaUseGlide
     {0xe20db1edu, 0xf15dbcc2u, 1, 1, true},  // StaminaUseSprint
+    {0xf1b836e7u, 0xc62dd7adu, 1, 1, true},  // StaminaUseSwimSprint
     {0xca0e9bccu, 0x607815b6u, 3, 1, true},  // StaminaRegenDelay
     {0x284fe87eu, 0x663b2ae5u, 0, 1, true},  // Strength
     {0x4f131323u, 0x12c905eau, 1, 1, true},  // MetalMining
