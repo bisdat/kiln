@@ -17,8 +17,13 @@ zy=$here/../../third_party/safetyhook
 "$cxx" -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -DZYDIS_STATIC_BUILD -DZYCORE_STATIC_BUILD \
     -I"$here/stubs" -I"$here/../abi" -I"$here/../src" -I"$here/../../third_party" -I"$zy" \
     -o "$out/sigdb_runtime_test" "$here/sigdb_runtime_test.cpp" "$here/../src/services/hooks_fingerprint.cpp" "$out/zydis-host.o"
-"$out/sigdb_runtime_test" "$out" "$@"
-"$cxx" -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined \
-    -I"$here/../../services/npcai/tests/stubs" -I"$here/../abi" \
-    -o "$out/npcai_hook_guard_test" "$here/npcai_hook_guard_test.cpp"
-"$out/npcai_hook_guard_test"
+# a kiln/sigdb as stage.sh and deploy-server.sh deploy it (server.d + its parts list, the composed client.d + its list):
+# every .d file loads, none is ignored or left out (sigdb_runtime_test.cpp deployed_sigdb)
+sym=$here/../../../sigdb/symbols
+dep=$out/deployed-sigdb
+rm -rf "$dep" && mkdir -p "$dep/server.d"
+cp "$sym/server.json" "$sym/client.json" "$dep/"
+cp "$sym"/server.d/*.json "$dep/server.d/"
+python3 "$here/../../../tools/sigport/sides.py" parts "$dep/server.d" > /dev/null
+python3 "$here/../../../tools/sigport/sides.py" compose client "$dep/client.d" > /dev/null
+"$out/sigdb_runtime_test" "$out" --deployed "$dep" "$@"

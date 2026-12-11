@@ -155,6 +155,7 @@ Open `kiln/logs/kiln.log` after the server has started.
 | `safe idle: no symbol definitions` | the server's symbol definitions are missing or could not be resolved |
 | `sigdb: old Kiln files found in kiln/sigdb/server.d (N files from an older install: ...)` | an update by hand left an older Kiln's files in `kiln/sigdb` (see [Old Kiln files in kiln/sigdb](#old-kiln-files-in-kilnsigdb)): delete the `kiln/sigdb` folder and upload it again from the server pack |
 | `sigdb: N of this Kiln's files are missing from kiln/sigdb/server.d` | an upload did not finish: the features in those files are off; upload the `kiln/sigdb` folder again |
+| `sigdb: kiln/sigdb/server.d/<file> loads although server.parts.json does not list it` | a file was put in `kiln/sigdb/server.d` after the upload: it loads, and this Kiln's own files win over it (see [Old Kiln files in kiln/sigdb](#old-kiln-files-in-kilnsigdb)) |
 | no kiln.log | `dinput8.dll` wasn't loaded: wrong folder, or Wine without the setting |
 | `roster: the start is stopped (pid …, exit code 0x4B02): …` | the mods add more NPCs to the roster than this server can hold, so Kiln ended the start before the world loaded (the save is untouched). **Do not restart: it stops the same way.** Remove the mods the line names (or update Kiln), then start again. `kiln/state/roster-refused.json` says the same |
 | `native: the start is stopped (pid …, exit code 0x4B03): …` | the mods' NPCs and quests could not be built at all (the line says what failed and names the mods), so Kiln ended the start before the world loaded (the save is untouched). **Do not restart: it stops the same way.** Remove or update the mods the line names, then start again; if it still stops, send `kiln/logs/kiln.log` to the mods' authors or to Kiln. `kiln/state/content-refused.json` says the same. One mod whose own quests have an error does not stop the start: that mod loads without them, and the log names it |
@@ -515,16 +516,31 @@ next to the new ones. In `kiln/sigdb/server.d` that used to switch features off 
 one that define the same game function clash, and the new file lost everything from that function on (one server lost
 all of `kiln.knowledge`, so Kindred Flame shared nothing).
 
-Since 0.2.0-dev.32.37 the pack lists its own definition files in `kiln/sigdb/server.parts.json`, and Kiln loads only
-those. Any other file there is ignored and named in `kiln/logs/kiln.log`, with one line to act on:
+Since 0.2.0-dev.32.37 the pack lists its own definition files in `kiln/sigdb/server.parts.json`, and Kiln loads
+those. Any other file there that is older than the list is ignored and named in `kiln/logs/kiln.log`, with one line to
+act on:
 
     [E] [kiln] sigdb: old Kiln files found in kiln/sigdb/server.d (3 files from an older install: ...): they are ignored.
         Delete the kiln/sigdb folder and upload it again from this Kiln's server pack (or zip)
 
 Do that when you can: nothing is broken, but the old files have no use. A file the list names that is not there (an
-upload that stopped half way) gets its own line: its features are off until you upload `kiln/sigdb` again. Without the
-list (a hand-made install), a file that defines a name another file has is left out whole, and of two such files the
-newer one is kept. `kiln/logs/sigdb-report.json`'s `definitions` section says what was ignored, left out or missing.
+upload that stopped half way) gets its own line: its features are off until you upload `kiln/sigdb` again.
+`kiln/logs/sigdb-report.json`'s `definitions` section says what was ignored, added, left out or missing.
+
+The rules, for the rarer cases:
+
+- A file that is not in the list but is newer than it (one you put there yourself, after the upload) still loads, with
+  a warning (`... loads although server.parts.json does not list it`). A file of this Kiln's wins over it.
+- Two files never both define one name (a game function, a value, a feature): of two that do, the later one used to
+  lose everything from that name on. Now one of them is left out whole: the list's file is kept, and between two files
+  that are both listed or both not, the newer one (then the later name).
+- Without a list (a hand-made install, or the list deleted), every file loads by the rule above.
+- Older and newer go by the files' write times. FTP uploads set them to the upload's time (some clients keep the times
+  from the zip instead), so the files of one upload are newer than an earlier upload's leftovers either way. When the
+  times say nothing useful (an upload that kept the zip's times over leftovers uploaded later), an old file can count
+  as newer than the list: it then loads with the warning above, and still loses every clash to this Kiln's files, so
+  no feature of this Kiln's turns off. The definition files carry no version of their own; the list is what says which
+  Kiln they belong to.
 
 ### Staged updates (0.2.0-dev.30.9)
 

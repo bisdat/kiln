@@ -118,7 +118,18 @@ unchanged (60–71 ms), now from the mapped view.
 - a top-level `"code"` object: `source` (`disk` or `live`), `note`, `base_relocations_applied`, `live_differs_bytes`,
   `live_differs_runs`, `live_patched_in_place` (places that are no hook) with `live_patched_in_place_at` (the first
   eight RVAs) and `live_differs_symbols`;
-- per symbol, `"live": {"differs_at": "<rva>", "by": "jmp to <module>+0x..."}`.
+- per symbol, `"live": {"differs_at": "<rva>", "by": "jmp to <module>+0x..."}`;
+- since 0.2.0-dev.32.37, `"definitions"`: what the core's load did with the `<side>.d` files: `side`, `parts_list`
+  (whether `<side>.parts.json` was read), `loaded` (files), `ignored` (not listed and older than the list: an older
+  install's), `added` (not listed but newer than the list: loaded), `missing` (listed, not there) and `left_out` (a file
+  that defines a name another file defines, with the name and the file that kept it).
+
+**One name, one file.** A release's `.d` folder comes with `<side>.parts.json` (`{"format": 1, "side": ..., "files":
+[...]}`), written by `tools/sigport/sides.py parts <dir>/<side>.d` or `sides.py compose`; stage.sh, deploy-server.sh
+and client.sh write it. A file that defines a symbol, constant, struct, sig, site or feature that the side file or
+another `.d` file defines is left out whole at load (docs/kiln/dedicated-servers.md "Old Kiln files in kiln/sigdb"), so
+a name given by two files of the repository would switch a whole file off on every install: `sides.py merged` reports
+it as a FAIL, and `native/core/tests/test-sigdisk.sh` loads the deployed folders and fails on any file left out.
 
 Mod fragments (`kiln.hooks` `LoadSymbols`) resolve the same way at runtime. Kiln's own hooks are armed by then, so a
 fragment report also lists the functions Kiln hooked (`by: jmp to kiln-core.dll+...`). The hooks API's `Scan` and

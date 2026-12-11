@@ -20,10 +20,11 @@ definitions match it unchanged. The client's .d set is therefore composed:
     python3 tools/sigport/sides.py list client                   show where each file comes from
 
 The parts list (<side>.parts.json beside <side>.d, {"format": 1, "side": ..., "files": [...]}) names the release's .d
-files: the core loads only those, so a file an older install left in <side>.d (an update by hand over FTP replaces
-files but deletes none) is ignored and named in kiln.log instead of clashing with this release's files
-(native/core/src/sigdb.cpp load_definitions). Every deploy of a .d folder writes it (stage.sh, deploy-server.sh,
-client.sh through compose).
+files: the core loads those, and a file an older install left in <side>.d (an update by hand over FTP replaces files
+but deletes none) is ignored and named in kiln.log instead of clashing with this release's files; an unlisted file
+newer than the list loads with a warning, and loses every clash to a listed one (native/core/src/sigdb.cpp
+load_definitions). Every deploy of a .d folder writes it (stage.sh, deploy-server.sh, client.sh through compose), so a
+deploy that copies .d files without it leaves the folder's earlier list behind.
 """
 import copy
 import json

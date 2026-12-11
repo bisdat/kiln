@@ -72,6 +72,29 @@ int main() {
     assert(relation_set(1, 3, 5, 3) == KILN_ERR_UNAVAILABLE);
     resolve();
     assert(prepare());
+    // The entity lifetime observer's refusal is final for its target: entity_support() runs per tracked creature per
+    // tick, so one refused subscribe gives one warning and is not tried again; the same target stays refused after the
+    // refusal clears; a target resolved again is tried once more (before gameFunctions: core/tests/npcai_hook_guard_test).
+    // Here, before anything links it: kiln.gate.functions installs a function's entry hook once and keeps it.
+    {
+        static int warnings = 0;
+        api.log = [](KilnOwner, int32_t level, KilnStr) { warnings += level == KILN_LOG_WARN; };
+        const uintptr_t at = g_destroy_at;
+        gf_host.fail_target = at;
+        const int refusals = gf_host.refusals.load();
+        assert(!entity_support() && !g_destroy_h && warnings == 1 && gf_host.refusals.load() == refusals + 1);
+        for (int i = 0; i < 100; ++i) assert(!entity_support());
+        assert(warnings == 1 && gf_host.refusals.load() == refusals + 1);
+        gf_host.fail_target = 0;
+        assert(!entity_support() && gf_host.refusals.load() == refusals + 1);  // the same target stays refused
+        g_destroy_at = at + 1;  // resolved again: one new try, which goes in
+        const int subs = gf_host.subscribes.load();
+        assert(entity_support() && g_destroy_h && gf_host.subscribes.load() == subs + 1 && warnings == 1);
+        unsub(g_destroy_h);
+        g_destroy_at = at;
+        g_destroy_refused_at = 0;
+        api.log = [](KilnOwner, int32_t, KilnStr) {};
+    }
     assert(g_installed == 0);
     for (auto& hook : g_h) assert(!hook);
     g_table[(3 << 8) | 5] = KILN_REL_NEUTRAL; g_table_n = 1;

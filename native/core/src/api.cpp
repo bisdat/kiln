@@ -238,6 +238,19 @@ bool service_stamp_trusted(std::string_view dll_stamp) {
     return !core.empty() && dll_stamp == core;
 }
 
+// load_one's warning about a kiln/plugins DLL of another Kiln build (empty: none). Only Kiln's own plugins (kiln_plugin)
+// export a build stamp, so one that is not the core's is most often a file an older install left in kiln/plugins (an
+// update by hand replaces files but deletes none). It loads as before, without the trust this build's own plugins get
+// (kiln.gate.functions' tiers). Nothing for a DLL without a stamp (anyone's) or under a core without build metadata
+// (it trusts no DLL, so every one would be named).
+std::string plugin_stamp_warning(std::string_view file, std::string_view dll_stamp) {
+    const std::string core = build_stamp();
+    if (core.empty() || dll_stamp.empty() || dll_stamp == core) return {};
+    return std::string(file) + ": built with another Kiln (" + std::string(dll_stamp) + "; this core is " + core +
+           "), a file an older install left in kiln/plugins? It loads without the trust of this Kiln's own plugins: "
+           "delete it, or install this Kiln again (Repair in the launcher)";
+}
+
 void service_owner_add(KilnOwner owner) {
     std::lock_guard lock(g_published_mutex);
     g_service_owners.push_back(owner);
@@ -253,7 +266,7 @@ bool grant_internal(KilnOwner owner, std::string_view dll_stamp, std::string& wh
     }
     if (dll_stamp != core) {
         why = "build stamp '" + (dll_stamp.empty() ? std::string("none") : std::string(dll_stamp)) + "' is not this core's '" +
-              core + "' (a stale or foreign service DLL: stage kiln-core.dll and kiln/services from one build)";
+              core + "' (a stale or foreign service DLL, such as a file an older install left in kiln/services: stage kiln-core.dll and kiln/services from one build)";
         return false;
     }
     service_owner_add(owner);
@@ -668,8 +681,11 @@ void load_one(const std::filesystem::path& file, const char* kind) {
         const bool in_plugins =
             have_loaded && in_plugins_dir(file, paths().plugins) &&
             in_plugins_dir(std::filesystem::path(loaded_buf), paths().plugins);
-        const bool stamp_ok = in_plugins && service_stamp_trusted(dll_build_stamp(h));
+        const std::string stamp = in_plugins ? dll_build_stamp(h) : std::string();
+        const bool stamp_ok = in_plugins && service_stamp_trusted(stamp);
         if (stamp_ok) trusted_plugin_owner_add(owner);
+        if (const std::string other = in_plugins ? plugin_stamp_warning(name, stamp) : std::string(); !other.empty())
+            KLOG_W("plugin %s", other.c_str());
         if (launch::wants_dialect_owner() && launch::is_dialect_dll(file, paths().plugins)) {
             std::string why;
             if (launch::designate(owner, stamp_ok, why))
