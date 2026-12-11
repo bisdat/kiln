@@ -6,7 +6,7 @@
 //     animal lives. The job hands the query to the feeder search's slot with status Canceled, where the game's own food
 //     program cancels it the same way the bed search does (docs/re/creatures.md 20), then makes the search forget it and
 //     starts a new feeder search. A step at a time, each edit on the live bytes and only when they are still as seen.
-//   - The watch: one pass over the tamed animals about once a second while a mod listens to AnimalHungryChangedEvent or
+//   - The watch: one pass over the tamed animals once a second while a mod listens to AnimalHungryChangedEvent or
 //     AnimalBedLostEvent, or while AutoRepair is on. Per animal it reads a few bytes in place (no copies), keeps them in a
 //     map of plain values, and posts the changes.
 //   - AutoRepair (opt-in, off by default): an animal whose feeder search has waited on the same query past the threshold
@@ -31,6 +31,7 @@ internal sealed class AnimalResetJob
     /// <summary>Set inside the hand-off's edit (the game's step), read after its answer.</summary>
     public bool TookQuery;
     public int Pumps;
+    public long StartMs;
     public readonly List<Task<WorldWriteResult>> Waiting = [];
     public readonly List<WorldWriteResult> Results = [];
     public readonly TaskCompletionSource<AnimalResult> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -39,17 +40,17 @@ internal sealed class AnimalResetJob
 /// <summary>The jobs, the watch and AutoRepair over <see cref="IAnimalGame"/>. Tick thread only.</summary>
 internal static class AnimalRuntime
 {
-    /// <summary>A Reset that is not through after this many pumps (steps) answers not ok: about 30 s.</summary>
-    internal const int ResetPumps = 900;
-    /// <summary>The watch's pass: every this many pumps (about once a second).</summary>
-    internal const int WatchEvery = 30;
+    /// <summary>A Reset that is not through after this long answers not ok.</summary>
+    internal const long ResetMs = 30_000;
+    /// <summary>The watch's pass: once a second (the server steps 30 to 60 times a second).</summary>
+    internal const long WatchMs = 1_000;
     /// <summary>AutoRepair's default threshold.</summary>
     internal static readonly TimeSpan DefaultStuck = TimeSpan.FromSeconds(60);
 
     internal static Func<long> NowMs = static () => Environment.TickCount64;
 
     private static readonly List<AnimalResetJob> Jobs = [];
-    private static int _pumps;
+    private static long _lookedMs = long.MinValue / 2;
 
     // ---- the service tick ----
 
@@ -74,16 +75,17 @@ internal static class AnimalRuntime
         Jobs.Clear();
         Watch.Clear();
         lock (RepairGate) Repairs.Clear();
-        _pumps = 0;
+        _lookedMs = long.MinValue / 2;
     }
 
     internal static int Running => Jobs.Count;
 
-    /// <summary>One step: the jobs, then (every <see cref="WatchEvery"/>) the watch. Tick thread, no mod context.</summary>
+    /// <summary>One step: the jobs, then (once a second, <see cref="WatchMs"/>) the watch. Tick thread, no mod context.</summary>
     internal static void Pump()
     {
-        _pumps++;
-        if (Jobs.Count == 0 && _pumps % WatchEvery != 0) return;
+        var now = NowMs();
+        var look = now - _lookedMs >= WatchMs;
+        if (Jobs.Count == 0 && !look) return;
         var g = AnimalCaps.Game;
         var l = g.Layout(out _);
         if (l is null)
@@ -96,7 +98,11 @@ internal static class AnimalRuntime
             try { Step(g, l, j); }
             catch (Exception e) { Finish(j, e.Message); }
         }
-        if (_pumps % WatchEvery == 0 && (Watching || AutoRepairAfter is not null)) Look(g, l);
+        if (look && (Watching || AutoRepairAfter is not null))
+        {
+            _lookedMs = now;
+            Look(g, l);
+        }
     }
 
     // ---- Reset ----
@@ -112,6 +118,7 @@ internal static class AnimalRuntime
             Animal = animal, Bed = EntityId.None, Displaced = EntityId.None,
             Query = AnimalLayout.U32(common, l.CommonQueryId),
             FoodQuery = AnimalLayout.U32(dyn, l.FoodQueryId), PathQuery = AnimalLayout.U32(dyn, l.PathQueryId),
+            StartMs = NowMs(),
         };
         var keep = keepBed ? a.Bed.Value : 0u;
         var targets = AnimalReads.Occupants(g, l);
@@ -138,9 +145,10 @@ internal static class AnimalRuntime
 
     private static void Step(IAnimalGame g, AnimalLayout l, AnimalResetJob j)
     {
-        if (++j.Pumps > ResetPumps)
+        j.Pumps++;
+        if (NowMs() - j.StartMs > ResetMs)
         {
-            Finish(j, $"the game did not end the animal's searches within {ResetPumps} steps (at {j.At})");
+            Finish(j, $"the game did not end the animal's searches within {ResetMs / 1000} s ({j.Pumps} steps, at {j.At})");
             return;
         }
         foreach (var w in j.Waiting)

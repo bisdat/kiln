@@ -55,13 +55,21 @@ public sealed class AnimalsLabMod : Mod
             return;
         }
         _running = true;
-        _ = Run(player.Position!.Value).ContinueWith(t =>
+        _ = RunAll(player.Position!.Value);
+    }
+
+    // awaited on the mod's own context, so the clean-up runs on the tick thread
+    private async Task RunAll(WorldPosition p)
+    {
+        try { await Run(p); }
+        catch (Exception e) { Fail("run", e.GetBaseException().ToString()); }
+        foreach (var made in _made)
         {
-            if (t.Exception is { } e) Fail("run", e.GetBaseException().ToString());
-            foreach (var made in _made) Spawn.Destroy(made);
-            Note($"done: {_pass} PASS, {_fail} FAIL");
-            _done = true;
-        }, TaskScheduler.Current);
+            try { Spawn.Destroy(made); }
+            catch (Exception e) { Note($"destroy {made}: {e.Message}"); }
+        }
+        Note($"done: {_pass} PASS, {_fail} FAIL");
+        _done = true;
     }
 
     private async Task Steps(int n)
@@ -155,9 +163,11 @@ public sealed class AnimalsLabMod : Mod
         var found = await Until(() => Animals.Find(cat)?.Feeders.Contains(bowl) == true, 900);
         Note($"cat after the bowl was filled: {A(Animals.Find(cat))}");
         Check(found, "the game's own feeder search finds the filled bowl", A(Animals.Find(cat)));
-        var bedded = await Until(() => Animals.Find(cat)?.HasBed == true && Animals.Find(cat2)?.HasBed == true, 900);
+        // the search picks a pillow; its path check may then drop a freshly spawned one (recorded as unreachable)
+        static bool Searched(AnimalInfo? x) => x is not null && (x.HasBed || x.UnreachableBeds.Count > 0);
+        var searched = await Until(() => Searched(Animals.Find(cat)) && Searched(Animals.Find(cat2)), 900);
         Note($"after the game's bed search: cat {A(Animals.Find(cat))}; cat2 {A(Animals.Find(cat2))}");
-        Check(bedded, "the game's own bed search gives both cats a pillow (the behaviour runs: a player is near)",
+        Check(searched, "the game's own bed search runs for both cats (a player is near): each picked a pillow",
             $"{A(Animals.Find(cat))} / {A(Animals.Find(cat2))}");
 
         // ---- AssignBed holds while the behaviour runs
@@ -180,12 +190,15 @@ public sealed class AnimalsLabMod : Mod
             "the pillow is the second cat's on both ends; its old pillow is free", $"{A(Animals.Find(cat2))} / {T(Animals.Target(pillow2))}");
         var lostSeen = await Until(() => _lost.Any(e => e.Animal == cat && e.Bed == pillow), 120);
         Check(lostSeen, "AnimalBedLostEvent for the displaced cat", string.Join("; ", _lost.Select(e => $"{e.Animal} lost {e.Bed}")));
-        var rebedded = await Until(() => Animals.Find(cat)?.Bed == pillow2, 900);
+        // its own search runs again: it picks the free pillow (the game's path check may then drop a spawned one)
+        var researched = await Until(() => Animals.Find(cat) is { } c && (c.Bed == pillow2 || c.UnreachableBeds.Contains(pillow2)), 900);
         Note($"the displaced cat after the game's search: {A(Animals.Find(cat))}");
-        Check(rebedded, "the displaced cat's own search finds the free pillow", A(Animals.Find(cat)));
+        Check(researched, "the displaced cat's own search runs again and picks the free pillow", A(Animals.Find(cat)));
 
-        // ---- a stuck feeder search, repaired by AutoRepair
-        Note($"before the stuck feeder search: {Q(cat)}");
+        // ---- a stuck feeder search, repaired by AutoRepair (the bed given by AssignBed: the game makes no path check for it)
+        r = await Animals.AssignBed(cat, pillow2);
+        Check(r.Ok, "AssignBed of the free pillow to the displaced cat", R(r));
+        Note($"before the stuck feeder search: {Q(cat)}; {A(Animals.Find(cat))}");
         World.WriteRaw(cat, "DynamicAnimal", FoodQueryAt, LostFoodQuery);
         World.WriteRaw(cat, "DynamicAnimal", FoodStatusAt, (byte)2);
         await Steps(600);
@@ -195,20 +208,30 @@ public sealed class AnimalsLabMod : Mod
             "a feeder search on a lost query stays stuck (the game never starts another)", Q(cat));
         using (Animals.AutoRepair(TimeSpan.FromSeconds(5)))
         {
-            var repaired = await Until(() => U32(cat, "DynamicAnimal", FoodQueryAt) != LostFoodQuery && Animals.Find(cat)?.Feeders.Contains(bowl) == true, 900);
-            Note($"after AutoRepair: {A(Animals.Find(cat))}; {Q(cat)}");
-            Check(repaired, "AutoRepair resets the stuck cat and its new feeder search finds the bowl", Q(cat));
-            Check(Animals.Find(cat)?.Bed == pillow2, "AutoRepair kept its bed", A(Animals.Find(cat)));
+            var bedAtRepair = EntityId.None;
+            var ended = await Until(() =>
+            {
+                if (U32(cat, "DynamicAnimal", FoodQueryAt) == LostFoodQuery) return false;
+                if (bedAtRepair.IsNone) bedAtRepair = Animals.Find(cat)?.Bed ?? EntityId.None;
+                return true;
+            }, 900);
+            Note($"AutoRepair ended the lost query: {A(Animals.Find(cat))}; {Q(cat)}");
+            Check(ended, "AutoRepair resets the stuck cat: the lost feeder query is ended", Q(cat));
+            Check(bedAtRepair == pillow2, "AutoRepair kept its bed (keepBed)", $"bed at the repair {bedAtRepair}; {A(Animals.Find(cat))}");
+            var fedAgain = await Until(() => Animals.Find(cat)?.Feeders.Contains(bowl) == true, 900);
+            Check(fedAgain, "its new feeder search finds the bowl", A(Animals.Find(cat)));
         }
         Check(Animals.AutoRepairAfter is null, "AutoRepair is off again after its dispose", $"{Animals.AutoRepairAfter}");
 
         // ---- a stuck bed search, repaired by Reset
         _lost.Clear();
+        var hadBed = Animals.Find(cat)?.Bed ?? EntityId.None;
+        Note($"before UnassignBed: {A(Animals.Find(cat))}");
         r = await Animals.UnassignBed(cat);
         Check(r.Ok && Animals.Find(cat)?.HasBed == false && Animals.Target(pillow2)?.Occupant.IsNone == true, "UnassignBed takes both ends", R(r));
         World.WriteRaw(cat, "NpcCommon", BedQueryAt, LostBedQuery);
-        Check(await Until(() => _lost.Any(e => e.Animal == cat && e.Bed == pillow2), 120), "AnimalBedLostEvent after UnassignBed",
-            string.Join("; ", _lost.Select(e => $"{e.Animal} lost {e.Bed}")));
+        Check(hadBed.IsNone || await Until(() => _lost.Any(e => e.Animal == cat && e.Bed == hadBed), 120), "AnimalBedLostEvent after UnassignBed",
+            $"had {hadBed}; events: " + string.Join("; ", _lost.Select(e => $"{e.Animal} lost {e.Bed}")));
         await Steps(600);
         Note($"after 600 steps on a lost bed query: {A(Animals.Find(cat))}; {Q(cat)}; pillow2 {T(Animals.Target(pillow2))}");
         Check(Animals.Find(cat)?.HasBed == false && U32(cat, "NpcCommon", BedQueryAt) == LostBedQuery,

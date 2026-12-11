@@ -466,14 +466,20 @@ public sealed class AnimalsTests : IDisposable
     }
 
     [Fact]
-    public void A_reset_the_game_never_takes_answers_not_ok_after_about_30_s()
+    public void A_reset_the_game_never_takes_answers_not_ok_after_30_s()
     {
+        long now = 1_000_000;
+        AnimalRuntime.NowMs = () => now;
         _g.FoodProgram = false;  // the food program never runs for it
         var cat = _g.Animal(10);
         var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
         dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;
         FakeAnimalGame.Put(dyn, L.FoodQueryId, 77);
-        var r = Run(Animals.Reset(cat), max: AnimalRuntime.ResetPumps + 5);
+        var t = Animals.Reset(cat);
+        for (var i = 0; i < 50; i++) Tick();  // 50 steps in no time: still waiting for the game
+        Assert.False(t.IsCompleted);
+        now += AnimalRuntime.ResetMs + 1;
+        var r = Run(t);
         Assert.False(r.Ok);
         Assert.Contains("did not end", r.Reason);
         Assert.Equal(910u, _g.U32(10, AnimalComponents.Common, L.CommonQueryId));  // nothing dropped behind the game's back

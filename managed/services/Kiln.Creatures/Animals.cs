@@ -97,7 +97,7 @@ public static class Animals
     /// <param name="animal">A tamed animal or pet.</param>
     /// <param name="keepBed">Keep its bed and its link to it (still forgetting unreachable beds and restarting the
     /// searches).</param>
-    /// <returns>The answer, once the game took every step of it: usually within 5 steps; up to about 30 s (then not
+    /// <returns>The answer, once the game took every step of it: usually within 5 steps; up to 30 s (then not
     /// <see cref="AnimalResult.Ok"/>) when the game does not end a query.</returns>
     /// <remarks>Putting an animal down also makes the place its home; <see cref="SetHome"/> does that part when wanted
     /// (<c>SetHome(animal, World.Position(animal))</c>). <see cref="AutoRepair"/> makes the call for every animal whose

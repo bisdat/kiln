@@ -107,7 +107,7 @@ where the game's food program cancels it with the same range query cancel, for t
 does ([re/creatures.md](../../re/creatures.md) 20). That takes a few steps: Kiln's service tick makes one change per
 step, each on the live bytes and only while they are still as it saw them (a query the game ended itself meanwhile is
 not cancelled again; a cancel the game's search trigger wrote over in the same step is made again). The answer comes
-when every step is done, usually within 5 steps; a Reset the game does not take within 900 steps (about 30 s) answers
+when every step is done, usually within 5 steps; a Reset the game does not take within 30 s answers
 not `Ok` with the step it stopped at.
 
 The game's own behaviour goes on from there: it finds a bed at its next search when one is free within its bed radius

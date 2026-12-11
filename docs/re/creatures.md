@@ -1592,6 +1592,13 @@ Helpers: FindBed step `0x48fb0`, target range query and pick `0x49830`, feeder r
   kind k when its mask is 0, has bit k, has bit 2 and 2 <= k <= 9, or has bit 10 and k > 9 (the same test in the feeder
   and the bed search).
 
-**Lab** (`mods/tests/animals-lab`, a bot player beside the animals): see the lane notes `dev32/out/animals-api-257/REVIEW.md`.
+**Lab** (`mods/tests/animals-lab/run.sh`, server 27235125, a lab bot standing beside two spawned cats, two pillows and a
+bowl; 38/38): with the player near, the game's bed search runs (it picks a pillow; its path check to a freshly spawned
+pillow sometimes fails and records it unreachable, then a later search links it), the feeder search finds the filled
+bowl, AssignBed's links hold for 300 steps with the behaviour running. A feeder query id the table does not know, with
+status 2, stays stuck (no new search for 600 steps) until AutoRepair resets the animal; a bed query id it does not know
+keeps the cat bedless beside a free pillow for 600 steps, and after Reset (5 writes: searches, links, the hand-off, the
+forget, the new feeder search) the game's search links the pillow within the same few steps. The server stepped at
+30 to 60 steps a second under load.
 **Not seen yet:** what makes a query never answer in a player's world (unloaded chunks around a fast travel are the
 likely cause); the lab makes the stuck states with a query id the table does not know.
