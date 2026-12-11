@@ -98,7 +98,7 @@ public sealed class GearStatsTests
                     [EquipBonus.StaminaRegenDelay] = -350,   // DurationMilliseconds: as written (the game's fishing sword: -350 shows -350)
                     [EquipBonus.ReviveTime] = -0.5,          // Duration: milliseconds
                     [EquipBonus.CritChanceMelee] = 0.08,     // Percentage
-                    [EquipBonus.ParryPower] = 0.7,           // Normal, rounded as the game's (0.7 shows 1), unsigned
+                    [EquipBonus.ParryBase] = 0.7,            // Normal, rounded as the game's (0.7 shows 1), unsigned
                     [EquipBonus.PhysicalArmor] = 12,         // no row in the game
                 },
             },
@@ -338,6 +338,36 @@ public sealed class GearStatsTests
             (BlockRuntime.Host, GearRuntime.ServerHere, GearRuntime.SetItemSpeed) = was;
         }
     }
+
+    // ---- the items registry --------------------------------------------------------------------------------------------
+
+#pragma warning disable KILNX031
+    private sealed class RawCells : Kiln.Registry.IRegistryCells
+    {
+        public readonly List<(string Key, object? Value)> Keys = new();
+        public readonly List<Kiln.Registry.RegistryRawValue> Have = new();
+        public bool TryGet(int field, int index, out object? value) { value = null; return false; }
+        public void Set(int field, int index, object? value) { }
+        public int Count(int listField) => 0;
+        public void ListOp(int listField, Kiln.Registry.RegistryListOp op, IReadOnlyList<object?> values) { }
+        public IReadOnlyList<Kiln.Registry.RegistryRawValue> MapCells(int mapField) => Have;
+        public void SetKey(int mapField, string key, object? value) => Keys.Add((key, value));
+    }
+
+    [Fact]
+    public void A_bonus_on_a_registry_item_sets_its_config_in_the_game_s_units_and_adds_it_where_missing()
+    {
+        var cells = new RawCells();
+        var item = new Kiln.Registry.ItemEntry(new Kiln.Registry.RegistryId("game:weapon_t5_2h_greataxe_02"), cells);
+        item.Bonus(EquipBonus.CritChanceMelee, 0.08);
+        item.Bonus(EquipBonus.SprintSpeed, 0.1);
+        Assert.Equal(("0x7a1297c6", (object?)0.08), cells.Keys[0]);
+        Assert.Equal("0x1492386b", cells.Keys[1].Key);
+        Assert.Equal(0.8, (double)cells.Keys[1].Value!, 6);
+        Assert.Throws<ArgumentException>(() => item.Bonus(EquipBonus.Strength, 1.5));
+        Assert.Null(item.Bonus(EquipBonus.Health));
+    }
+#pragma warning restore KILNX031
 
     private sealed class RowsHost : IReadyHost
     {

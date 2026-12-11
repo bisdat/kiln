@@ -38,7 +38,7 @@ inline constexpr GearRow kGearRows[78] = {
     {0xed8fb868u, 0x7e65e95du, 1, 1, true},  // CritDamageVsSoaked
     {0xd7d954a7u, 0xd7c3de83u, 1, 1, true},  // DamageVsDrak
     {0x71c6311bu, 0x90ce08a2u, 1, 1, true},  // DamageVsFell
-    {0xefeb803au, 0x4e45ae43u, 1, 1, true},  // DamageVsScavengers
+    {0xefeb803au, 0x4e45ae43u, 1, 1, true},  // DamageVsScavenger
     {0xf1d0d1fbu, 0x6825debcu, 1, 1, true},  // DamageVsVukah
     {0x8a9684ffu, 0x48d435ffu, 1, 1, true},  // DamageVsWildlife
     {0x79b1c78du, 0xd497e67au, 1, 1, true},  // DamageVsFlying
@@ -49,13 +49,13 @@ inline constexpr GearRow kGearRows[78] = {
     {0x109a7610u, 0x4efe8e7fu, 1, 1, true},  // MercilessDamage
     {0xb9885b24u, 0xe41bba22u, 1, 1, true},  // SkillshotDamage
     {0x774a1f25u, 0x047f9a26u, 1, 1, true},  // SneakDamage
-    {0x3b81eac7u, 0xcda06562u, 1, 1, true},  // BluntResist
-    {0x56345f65u, 0x65940c8bu, 1, 1, true},  // CutResist
-    {0x36ad2b3fu, 0xfd1298ecu, 1, 1, true},  // FireResist
-    {0x65cb1473u, 0x7ac0faa2u, 1, 1, true},  // ShroudResist
-    {0xe4c0dcc6u, 0xe78a8f59u, 1, 1, true},  // IceResist
-    {0xccd66550u, 0xc6810cefu, 1, 1, true},  // ShockResist
-    {0x952443dau, 0x4b140014u, 1, 1, true},  // PoisonResist
+    {0x3b81eac7u, 0xcda06562u, 1, 1, true},  // ResistBlunt
+    {0x56345f65u, 0x65940c8bu, 1, 1, true},  // ResistCut
+    {0x36ad2b3fu, 0xfd1298ecu, 1, 1, true},  // ResistFire
+    {0x65cb1473u, 0x7ac0faa2u, 1, 1, true},  // ResistShroud
+    {0xe4c0dcc6u, 0xe78a8f59u, 1, 1, true},  // ResistIce
+    {0xccd66550u, 0xc6810cefu, 1, 1, true},  // ResistLightning
+    {0x952443dau, 0x4b140014u, 1, 1, true},  // ResistPoison
     {0x99da0000u, 0x3a756884u, 0, 1, true},  // Dexterity
     {0x632632f4u, 0x5e94ceaau, 0, 1, true},  // Endurance
     {0xbc3567e0u, 0x33f9a06cu, 2, 1, true},  // ShroudTime
@@ -66,20 +66,20 @@ inline constexpr GearRow kGearRows[78] = {
     {0xe609ad5fu, 0xe22fafb9u, 1, 1, true},  // FireDamage
     {0x0fc00cf7u, 0x23a5ce74u, 1, 1, true},  // ShroudDamage
     {0x23a293eau, 0xd4a8de33u, 1, 1, true},  // IceDamage
-    {0xac8c19b0u, 0xe3d5b9afu, 1, 1, true},  // ShockDamage
+    {0xac8c19b0u, 0xe3d5b9afu, 1, 1, true},  // LightningDamage
     {0x27128c79u, 0x40274755u, 1, 1, true},  // BluntDamage
     {0xb318264au, 0x23749570u, 1, 1, true},  // CutDamage
     {0x3fe8cd82u, 0x5da07d38u, 1, 1, true},  // PierceDamage
     {0xb203df4au, 0xd797cedeu, 1, 1, true},  // SneakSpeed
     {0x7d0c6890u, 0x3ea9ff4du, 1, 1, true},  // SwimSprintSpeed
-    {0xd71ceb33u, 0x3ec16e84u, 2, 1, true},  // Oxygen
-    {0x735fbce8u, 0xcb17623bu, 0, 1, false},  // ParryPower
+    {0xd71ceb33u, 0x3ec16e84u, 2, 1, true},  // MaxOxygen
+    {0x735fbce8u, 0xcb17623bu, 0, 1, false},  // ParryBase
     {0x0168b2a4u, 0x89cd8e2bu, 2, 1, true},  // ReviveTime
     {0x44e356cdu, 0xf699969bu, 1, 1, true},  // ReviveHealing
     {0x70d3dbd8u, 0xb2e5f85au, 0, 1, true},  // Spirit
-    {0x145deed5u, 0xefffd4bau, 1, 1, true},  // ClimbStaminaUse
-    {0x90047da6u, 0x41f607cfu, 1, 1, true},  // GlideStaminaUse
-    {0xe20db1edu, 0xf15dbcc2u, 1, 1, true},  // SprintStaminaUse
+    {0x145deed5u, 0xefffd4bau, 1, 1, true},  // StaminaUseClimb
+    {0x90047da6u, 0x41f607cfu, 1, 1, true},  // StaminaUseGlide
+    {0xe20db1edu, 0xf15dbcc2u, 1, 1, true},  // StaminaUseSprint
     {0xca0e9bccu, 0x607815b6u, 3, 1, true},  // StaminaRegenDelay
     {0x284fe87eu, 0x663b2ae5u, 0, 1, true},  // Strength
     {0x4f131323u, 0x12c905eau, 1, 1, true},  // MetalMining
@@ -87,10 +87,10 @@ inline constexpr GearRow kGearRows[78] = {
     {0x9efc67e4u, 0x36a26dbcu, 1, 1, true},  // BowDamage
     {0x2c5a3379u, 0x0c3c7f02u, 1, 1, true},  // DaggerDamage
     {0x872b0f6eu, 0x49d1d9bbu, 1, 1, true},  // GreatswordDamage
-    {0xac06eca7u, 0xab4145f7u, 1, 1, true},  // OneHandDamage
+    {0xac06eca7u, 0xab4145f7u, 1, 1, true},  // OneHandedDamage
     {0x7bd16a55u, 0xf9ebfb40u, 1, 1, true},  // StaffDamage
     {0xa26ab77du, 0x4dcdd89bu, 1, 1, true},  // ThrowingDamage
-    {0x7ba1af15u, 0xde853c75u, 1, 1, true},  // TwoHandDamage
+    {0x7ba1af15u, 0xde853c75u, 1, 1, true},  // TwoHandedDamage
     {0x1067b2fcu, 0xbe455458u, 1, 1, true},  // UnarmedDamage
     {0xb761b5f4u, 0xfd1102acu, 1, 1, true},  // WandDamage
     {0xdd78acc9u, 0x5399a991u, 2, 1, false},  // WetTimeReduction

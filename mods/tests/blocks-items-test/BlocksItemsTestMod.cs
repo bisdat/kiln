@@ -935,7 +935,10 @@ public sealed class BlocksItemsTestMod : Mod
     // ---- gear numbers (0.2.0-dev.32.37, attr-gear): bonuses on any gear, a weapon's one-line fields, a wand's overcharge, spread and multishot ----
     private const string Me = "blocks-items-test";
     private static GameDataEntry Mine(string block) => Content.ItemData.Get($"{Me}.{block}") ?? throw new InvalidOperationException($"no item {block}");
-    private const int ShieldSlot = 30, ShieldImpact = 1;   // keen::EquipmentSlot Shield, keen::ImpactEquippedItems Shield
+    // the shield's entry in the player's SlotSelection.equipment: Kiln.Items' EquipmentSlot (not the game's keen::EquipmentSlot value, 30); the
+    // inventory slot it points at is any free one of the equipment inventory (an inventory has 8: SlotId.Of takes 0-7), the lab op says which;
+    // where the wearer's Equipment holds it: keen::ImpactEquippedItems Shield
+    private const int ShieldSlot = (int)EquipmentSlot.Shield, ShieldInventorySlot = 7, ShieldImpact = 1;
 
     private void GearBlocks()
     {
@@ -947,7 +950,7 @@ public sealed class BlocksItemsTestMod : Mod
         Blocks.Define("gear-shield", new WeaponBlock
         {
             Name = "Gear Shield", Class = WeaponClass.Shield,
-            Stats = new WeaponStats { Level = 5, ParryPower = 1.2, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Health] = 50, [EquipBonus.FireResist] = 0.1 } },
+            Stats = new WeaponStats { Level = 5, ParryPower = 1.2, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.Health] = 50, [EquipBonus.ResistFire] = 0.1 } },
         });
         Blocks.Define("gear-sword", new WeaponBlock { Name = "Gear Sword", Class = WeaponClass.Sword, Stats = new WeaponStats { Level = 5, AttackSpeed = 1.5, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08 } } });
         Blocks.Define("gear-bow", new WeaponBlock { Name = "Gear Bow", Class = WeaponClass.Bow, Stats = new WeaponStats { Level = 5, DrawTime = 0.8, FireTime = 0.4, ArrowSpeed = 100, ExtraArrows = 1 } });
@@ -1007,9 +1010,11 @@ public sealed class BlocksItemsTestMod : Mod
         var inv = Items.Read(wearer)!;
         var equipment = inv.Slots.First(s => s.Category == InventoryCategory.Equipment).Slot.Inventory;
         var before = Combat.GetHealth(wearer)?.Max;
-        await Items.Give(wearer, new ItemId(shield.Id), 1, slot: SlotId.Of(equipment, ShieldSlot));
+        var given = await Items.Give(wearer, new ItemId(shield.Id), 1, slot: SlotId.Of(equipment, ShieldInventorySlot));
         await Steps(4);
-        var node = equipment.Value | ((uint)ShieldSlot << 24);
+        var at = Items.Read(wearer)!.Slots.FirstOrDefault(x => !x.IsEmpty && x.Item.Value == shield.Id);
+        Check(at?.Slot == SlotId.Of(equipment, ShieldInventorySlot), $"gear: the shield went into the equipment inventory's slot {ShieldInventorySlot}: {given}, at {at?.Slot}");
+        var node = equipment.Value | ((uint)ShieldInventorySlot << 24);
         Check(GameTree.GameRequest(wearer, 8 | (ShieldSlot << 8), node), "gear: the test says the shield slot is that slot");
         await Steps(50);
         if (!Check(EquippedItem(wearer, ShieldImpact) == shield.Id, $"gear: the shield is worn: 0x{EquippedItem(wearer, ShieldImpact):x8}")) { Spawn.Destroy(wearer); return; }

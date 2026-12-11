@@ -361,8 +361,8 @@
  },
  {
   "config": "0xefeb803a",
-  "name": "DamageVsScavengers",
-  "key": "damage-vs-scavengers",
+  "name": "DamageVsScavenger",
+  "key": "damage-vs-scavenger",
   "what": "Damage against Scavengers",
   "attributes": [
    "DamageModAgainst_Faction_Scavenger"
@@ -581,8 +581,8 @@
  },
  {
   "config": "0x3b81eac7",
-  "name": "BluntResist",
-  "key": "blunt-resist",
+  "name": "ResistBlunt",
+  "key": "resist-blunt",
   "what": "Blunt resistance",
   "attributes": [
    "DamageSusceptibility_Blunt"
@@ -601,8 +601,8 @@
  },
  {
   "config": "0x56345f65",
-  "name": "CutResist",
-  "key": "cut-resist",
+  "name": "ResistCut",
+  "key": "resist-cut",
   "what": "Cutting resistance",
   "attributes": [
    "DamageSusceptibility_Cut"
@@ -621,8 +621,8 @@
  },
  {
   "config": "0x36ad2b3f",
-  "name": "FireResist",
-  "key": "fire-resist",
+  "name": "ResistFire",
+  "key": "resist-fire",
   "what": "Fire resistance",
   "attributes": [
    "DamageSusceptibility_Fire"
@@ -641,8 +641,8 @@
  },
  {
   "config": "0x65cb1473",
-  "name": "ShroudResist",
-  "key": "shroud-resist",
+  "name": "ResistShroud",
+  "key": "resist-shroud",
   "what": "Shroud resistance",
   "attributes": [
    "DamageSusceptibility_Fog"
@@ -661,8 +661,8 @@
  },
  {
   "config": "0xe4c0dcc6",
-  "name": "IceResist",
-  "key": "ice-resist",
+  "name": "ResistIce",
+  "key": "resist-ice",
   "what": "Ice resistance",
   "attributes": [
    "DamageSusceptibility_Ice"
@@ -681,9 +681,9 @@
  },
  {
   "config": "0xccd66550",
-  "name": "ShockResist",
-  "key": "shock-resist",
-  "what": "Shock (lightning) resistance",
+  "name": "ResistLightning",
+  "key": "resist-lightning",
+  "what": "Lightning (shock) resistance",
   "attributes": [
    "DamageSusceptibility_Lightning"
   ],
@@ -701,8 +701,8 @@
  },
  {
   "config": "0x380afcfb",
-  "name": "MagicalResist",
-  "key": "magical-resist",
+  "name": "ResistMagical",
+  "key": "resist-magical",
   "what": "Resistance to all magical damage",
   "attributes": [
    "DamageSusceptibility_Magical_Base"
@@ -721,8 +721,8 @@
  },
  {
   "config": "0xcbf6e0f8",
-  "name": "PhysicalResist",
-  "key": "physical-resist",
+  "name": "ResistPhysical",
+  "key": "resist-physical",
   "what": "Resistance to all physical damage",
   "attributes": [
    "DamageSusceptibility_Physical"
@@ -741,8 +741,8 @@
  },
  {
   "config": "0xab37e63c",
-  "name": "PierceResist",
-  "key": "pierce-resist",
+  "name": "ResistPierce",
+  "key": "resist-pierce",
   "what": "Piercing resistance",
   "attributes": [
    "DamageSusceptibility_Pierce"
@@ -761,8 +761,8 @@
  },
  {
   "config": "0x952443da",
-  "name": "PoisonResist",
-  "key": "poison-resist",
+  "name": "ResistPoison",
+  "key": "resist-poison",
   "what": "Poison resistance",
   "attributes": [
    "DamageSusceptibility_Poison"
@@ -1041,9 +1041,9 @@
  },
  {
   "config": "0x111dfd04",
-  "name": "MagicShockDamage",
-  "key": "magic-shock-damage",
-  "what": "Shock damage dealt with magic",
+  "name": "MagicLightningDamage",
+  "key": "magic-lightning-damage",
+  "what": "Lightning (shock) damage dealt with magic",
   "attributes": [
    "MagicDamageMod_Magical_Lightning"
   ],
@@ -1327,9 +1327,9 @@
  },
  {
   "config": "0x960fdcb4",
-  "name": "MeleeShockDamage",
-  "key": "melee-shock-damage",
-  "what": "Shock damage dealt in melee",
+  "name": "MeleeLightningDamage",
+  "key": "melee-lightning-damage",
+  "what": "Lightning (shock) damage dealt in melee",
   "attributes": [
    "MeleeDamageMod_Magical_Lightning"
   ],
@@ -1347,9 +1347,9 @@
  },
  {
   "config": "0xac8c19b0",
-  "name": "ShockDamage",
-  "key": "shock-damage",
-  "what": "Shock damage, in melee, ranged and magic alike",
+  "name": "LightningDamage",
+  "key": "lightning-damage",
+  "what": "Lightning (shock) damage, in melee, ranged and magic alike",
   "attributes": [
    "MeleeDamageMod_Magical_Lightning",
    "MagicDamageMod_Magical_Lightning",
@@ -1555,8 +1555,8 @@
  },
  {
   "config": "0xd71ceb33",
-  "name": "Oxygen",
-  "key": "oxygen",
+  "name": "MaxOxygen",
+  "key": "max-oxygen",
   "what": "Maximum oxygen",
   "attributes": [
    "Oxygen_MaxAdder"
@@ -1575,9 +1575,9 @@
  },
  {
   "config": "0x735fbce8",
-  "name": "ParryPower",
-  "key": "parry-power",
-  "what": "Parry power",
+  "name": "ParryBase",
+  "key": "parry-base",
+  "what": "Parry power, the base the parry multiplier scales",
   "attributes": [
    "ParryProficiency_Base"
   ],
@@ -1715,9 +1715,9 @@
  },
  {
   "config": "0x880e24a2",
-  "name": "RangedShockDamage",
-  "key": "ranged-shock-damage",
-  "what": "Shock damage dealt at range",
+  "name": "RangedLightningDamage",
+  "key": "ranged-lightning-damage",
+  "what": "Lightning (shock) damage dealt at range",
   "attributes": [
    "RangedDamageMod_Magical_Lightning"
   ],
@@ -1935,8 +1935,8 @@
  },
  {
   "config": "0x145deed5",
-  "name": "ClimbStaminaUse",
-  "key": "climb-stamina-use",
+  "name": "StaminaUseClimb",
+  "key": "stamina-use-climb",
   "what": "Stamina use while climbing (negative: less)",
   "attributes": [
    "StaminaDepletionMod_Climb"
@@ -1955,8 +1955,8 @@
  },
  {
   "config": "0x90047da6",
-  "name": "GlideStaminaUse",
-  "key": "glide-stamina-use",
+  "name": "StaminaUseGlide",
+  "key": "stamina-use-glide",
   "what": "Stamina use while gliding (negative: less)",
   "attributes": [
    "StaminaDepletionMod_Glider"
@@ -1975,8 +1975,8 @@
  },
  {
   "config": "0xe20db1ed",
-  "name": "SprintStaminaUse",
-  "key": "sprint-stamina-use",
+  "name": "StaminaUseSprint",
+  "key": "stamina-use-sprint",
   "what": "Stamina use while sprinting (negative: less)",
   "attributes": [
    "StaminaDepletionMod_Sprint"
@@ -1995,8 +1995,8 @@
  },
  {
   "config": "0xf1b836e7",
-  "name": "SwimSprintStaminaUse",
-  "key": "swim-sprint-stamina-use",
+  "name": "StaminaUseSwimSprint",
+  "key": "stamina-use-swim-sprint",
   "what": "Stamina use while sprint-swimming (negative: less)",
   "attributes": [
    "StaminaDepletionMod_SwimDive_Sprint"
@@ -2215,8 +2215,8 @@
  },
  {
   "config": "0xac06eca7",
-  "name": "OneHandDamage",
-  "key": "one-hand-damage",
+  "name": "OneHandedDamage",
+  "key": "one-handed-damage",
   "what": "One-handed melee damage",
   "attributes": [
    "WeaponCategoryDamageMod_Single"
@@ -2275,8 +2275,8 @@
  },
  {
   "config": "0x7ba1af15",
-  "name": "TwoHandDamage",
-  "key": "two-hand-damage",
+  "name": "TwoHandedDamage",
+  "key": "two-handed-damage",
   "what": "Two-handed melee damage",
   "attributes": [
    "WeaponCategoryDamageMod_TwoHand"

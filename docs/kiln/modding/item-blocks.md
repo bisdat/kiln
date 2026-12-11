@@ -120,14 +120,14 @@ Blocks.Define("slow-torch", new ItemBlock { Name = "Slow Torch", Tool = new Tool
 picker), `EquipBonus.Find("crit-chance-melee")` finds one by its JSON key, and each has a `DisplayName`, the game's `Attributes` it goes to, its
 row and format.
 ```csharp
-Stats = new ArmorStats { Level = 20, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08, [EquipBonus.Strength] = 3, [EquipBonus.FireResist] = 0.1 } }
+Stats = new ArmorStats { Level = 20, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08, [EquipBonus.Strength] = 3, [EquipBonus.ResistFire] = 0.1 } }
 ```
 ```jsonc
-"stats": { "level": 20, "bonus": { "crit-chance-melee": 0.08, "strength": 3, "fire-resist": 0.1 } }
+"stats": { "level": 20, "bonus": { "crit-chance-melee": 0.08, "strength": 3, "resist-fire": 0.1 } }
 ```
-- **Units.** `Whole` bonuses take whole numbers: points (`Health`, `Strength`), seconds (`ShroudTime`, `Oxygen`, `WetTimeReduction`) or
+- **Units.** `Whole` bonuses take whole numbers: points (`Health`, `Strength`), seconds (`ShroudTime`, `MaxOxygen`, `WetTimeReduction`) or
   milliseconds (`HealthRegenDelay`, `ManaRegenDelay`, `StaminaRegenDelay`; negative: sooner). The rest are numbers, a share for a `Percentage`
-  bonus (0.05 is 5%), seconds for `ReviveTime`. A resistance (`FireResist`, `CutResist`, ...) is a share of the damage taken away. A fraction
+  bonus (0.05 is 5%), seconds for `ReviveTime`. A resistance (`ResistFire`, `ResistCut`, ...) is a share of the damage taken away. A fraction
   on a whole bonus is refused by its key.
 - **The tooltip follows.** Where the game's gear shows a row for the config, the block's tooltip shows it with the number written, signed as
   the game's (`+8%`). 39 bonuses have no row in the game (the armour modifiers, the element damage of one attack kind, the stagger and draw-time
@@ -152,7 +152,7 @@ has takes the new number in its place, a new one goes after); a wand block says 
 | `ChargeTime` (`chargeTime`) | a staff's charge, seconds: a cast charges for the longer of the staff's and the spell's | 0 | "Charge Time" |
 | `FireTime` (`fireTime`) | seconds a shot or cast takes after the draw or charge | bows 0.5 | none |
 | `ArrowSpeed` (`arrowSpeed`) | a bow's arrow speed, metres per second | 75 to 100 | "Arrow Speed", the share above 75 (90: +20%) |
-| `ParryPower` (`parryPower`) | the stun a parry deals, times a power that grows with the weapon's level | 0.7; shields 1.0 | "Parry Power" |
+| `ParryPower` (`parryPower`) | the weapon's parry power: the wielder's parry base (`EquipBonus.ParryBase`), which the player's parry multiplier (`Stat.ParryPower`) scales | 0.7; shields 1.0 | "Parry Power" |
 | `AttackSpeed` (`attackSpeed`) | how much faster its attacks run, a multiplier of the class's motions (0.5 to 10), Kiln's `ActionSpeed.SetItem` | 1 | "Attack Speed": the class's seconds (daggers 0.4, one-handed and wands 0.6, two-handed 0.775) divided by it |
 | `ExtraArrows` (`extraArrows`) | a bow's extra arrows per shot, at no arrow cost | | "Multishot" |
 

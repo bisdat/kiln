@@ -213,8 +213,9 @@ public sealed record WeaponStats : IBlock
     /// the game writes it, the share above 75 (90 shows +20%). Null: the class's. Since 0.2.0-dev.32.37.</summary>
     public double? ArrowSpeed { get; init; }
 
-    /// <summary>Parry power (the game's two-handed weapons and daggers: 0.7, shields: 1.0): the stun a parry deals is this times a power that grows
-    /// with the weapon's level. The "Parry Power" row follows. Null: the class's. Since 0.2.0-dev.32.37.</summary>
+    /// <summary>The weapon's parry power as its tooltip shows it (the game's two-handed weapons and daggers: 0.7, shields: 1.0): the item config that
+    /// gives the wielder's parry base (<see cref="EquipBonus.ParryBase"/>), which the player's parry multiplier then scales; the stun a parry deals
+    /// grows with it and the weapon's level. The "Parry Power" row follows. Null: the class's. Since 0.2.0-dev.32.37.</summary>
     public double? ParryPower { get; init; }
 
     /// <summary>How much faster its attacks run, as a multiplier of the class's motions (1.25: a quarter faster), through
