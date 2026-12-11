@@ -1,5 +1,29 @@
 # Abilities (Kiln.Abilities): part 2 of 2
 
+## GemSocketChange `0.2.5` — What happened to a socket (`GemSocketChangedEvent`).
+enum: Socketed, Unsocketed, LevelChanged, Removed
+
+## GemSocketChangedEvent `0.2.5` — A gem socket of one of a player's items changed: socketed, unsocketed, upgraded or removed, however it happened (the Gem Forge, a mod, a command).
+- `After { get; } -> SocketedGem?` — The socket's gem now (null: empty, or the carrier is gone).
+- `Before { get; } -> SocketedGem?` — The socket's gem before (null: empty).
+- `Carrier { get; } -> ItemInstanceRef` — The item with the socket.
+- `Change { get; } -> GemSocketChange` — What happened.
+- `Involves(EntityId entity) -> bool` — Whether the event is about `entity` (the owner or the carrier's item entity).
+- `Owner { get; } -> EntityId` — The player whose item it is.
+- `Step { get; } -> ulong` — The step Kiln saw it in.
+
+## GemSocketKinds `0.2.5` — Kinds of gear, besides weapons, that may hold a gem (`Gems.AllowSockets`).
+enum: None, Rings, Armour, Shields, OtherGear, All
+
+## GemSocketResult `0.2.5` — The outcome of `Gems.AddSocket`.
+- `GemSocketResult(GemSocketStatus Status, ItemInstanceRef Before, ItemInstanceRef After, string Reason)`
+- `After { get; init; } -> ItemInstanceRef` — With `GemSocketStatus.Done` or `GemSocketStatus.Incomplete`: the new item (a new item entity in the same slot; the...
+- `Before { get; init; } -> ItemInstanceRef` — The item asked for.
+- `Missing { get; init; } -> IReadOnlyList<string>` — With `GemSocketStatus.Incomplete`: what the new item lacks, one entry each (`"a socket"`, `"level 34 (it has 30)"`...
+- `Reason { get; init; } -> string` — Why, in words, for anything but Done; "" for Done.
+- `Status { get; init; } -> GemSocketStatus` — What happened.
+- `Succeeded { get; } -> bool` — True when the new item has its socket and everything a re-creation keeps (read back).
+
 ## GemSocketsSetup `0.2.5` — What `Gems.AllowSockets` set up on this side.
 - `GemSocketsSetup(GemSocketKinds Kinds, bool Server, string? ServerReason, bool ForgeLists, string? ForgeReason)`
 - `ForgeLists { get; init; } -> bool` — The client part works here: the Gem Forge lists show gear of these kinds that has a socket.
