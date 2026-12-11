@@ -88,6 +88,16 @@ void icon_guid(const uint8_t guid[16], uint8_t out[16]) {
     out[15] ^= 0x2a;
 }
 
+// 937e39f4-4863-490c-96a4-b7b9b385d0ed in the game's (.NET) byte order
+const uint8_t kAttributeProgram[16] = {0xf4, 0x39, 0x7e, 0x93, 0x63, 0x48, 0x0c, 0x49, 0x96, 0xa4, 0xb7, 0xb9, 0xb3, 0x85, 0xd0, 0xed};
+
+void edit_guid(uint32_t node, uint8_t out[16]) {
+    // "kiln-edit" + the node id: a GUID no editor makes (its version nibble is 0), the same in every process
+    static const uint8_t base[16] = {'k', 'i', 'l', 'n', '-', 'e', 'd', 'i', 't', 0, 0, 0, 0, 0, 0, 0};
+    std::memcpy(out, base, 16);
+    std::memcpy(out + 12, &node, 4);
+}
+
 namespace {
 
 uint32_t link_id(const uint8_t guid[16], int k, int salt) {
@@ -165,6 +175,51 @@ bool id_map(const json& j, const char* key, std::vector<std::pair<uint32_t, doub
         }
         if (!v.is_number() && !v.is_boolean()) return *why = std::string(key) + "." + k + " must be a number", false;
         out->emplace_back(id, v.is_boolean() ? (v.get<bool>() ? 1.0 : 0.0) : v.get<double>());
+    }
+    return true;
+}
+
+// {"0x<configId>": "<guid>"}: GUID configs (AttributeReference, BuffType / Template references)
+bool ref_map(const json& j, const char* key, std::vector<std::pair<uint32_t, std::vector<uint8_t>>>* out, std::string* why) {
+    if (!j.contains(key)) return true;
+    if (!j[key].is_object()) return *why = std::string("\"") + key + "\" must be {\"0x<configId>\": \"<GUID>\"}", false;
+    for (auto& [k, v] : j[key].items()) {
+        uint32_t id = 0;
+        if (!parse_ref_hex(k, &id)) return *why = std::string(key) + ": \"" + k + "\" is not a 0x config id", false;
+        uint8_t g[16];
+        if (!v.is_string() || !guid_parse(v.get<std::string>(), g)) return *why = std::string(key) + "." + k + " must be a GUID", false;
+        out->emplace_back(id, std::vector<uint8_t>(g, g + 16));
+    }
+    return true;
+}
+
+// "attribute" (an attribute's GUID, the AttributeReference value) and "amount" (the 0x0a0c87e7 value): shorthands of refs and
+// configs; an attribute without "like" / "program" takes the game's attribute-node program as its effect
+bool attribute_shorthand(const json& j, bool has_like_or_program, std::vector<std::pair<uint32_t, std::vector<uint8_t>>>* refs,
+                         std::vector<std::pair<uint32_t, double>>* configs, bool* effect, std::string* why) {
+    if (j.contains("attribute")) {
+        // the thin name map (Kiln.Skills' TalentAttributes, the six primaries a talent tree names): every other attribute by GUID
+        static const std::pair<const char*, const char*> kNames[] = {
+            {"strength", "64810163-59a0-4b55-82b9-5bb6290b22d7"}, {"constitution", "0b1ceec5-402d-43ff-9a12-43392d53cf26"},
+            {"intelligence", "2609852d-a281-4176-804e-b2dc4b8eb8e8"}, {"spirit", "0e31beac-22c5-4572-a98a-e39dca2bd1f7"},
+            {"dexterity", "4be83310-d59c-4f6d-89dd-1e61e033db86"}, {"endurance", "6bd1a147-1ea7-441e-8c6e-6f8b68dbcbfe"}};
+        uint8_t g[16];
+        std::string a = j["attribute"].is_string() ? j["attribute"].get<std::string>() : std::string();
+        std::string lower = a;
+        for (char& c : lower) c = static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+        for (const auto& [name, guid] : kNames)
+            if (lower == name) a = guid;
+        if (!guid_parse(a, g))
+            return *why = "\"attribute\" must be Strength, Constitution, Intelligence, Spirit, Dexterity, Endurance or an attribute's GUID (its "
+                          "AttributeReference)", false;
+        std::erase_if(*refs, [](const auto& r) { return r.first == kConfigAttribute; });
+        refs->emplace_back(kConfigAttribute, std::vector<uint8_t>(g, g + 16));
+        *effect = !has_like_or_program;
+    }
+    if (j.contains("amount")) {
+        if (!j["amount"].is_number()) return *why = "\"amount\" must be a number (the 0x0a0c87e7 value: +n of the attribute)", false;
+        std::erase_if(*configs, [](const auto& c) { return c.first == kConfigAmount; });
+        configs->emplace_back(kConfigAmount, j["amount"].get<double>());
     }
     return true;
 }
@@ -248,8 +303,100 @@ bool parse_node(const json& j, NodeDef* d, std::string* why) {
             return *why = "\"unlocksAbility\" must be the ability item's GUID (its ItemId is FNV-1a of it)", false;
         d->has_ability = true;
     }
-    if (d->from.empty() && d->to.empty())
-        return *why = "a node needs a link: \"from\" (the nodes that lead to it) or \"to\"", false;
+    if (!ref_map(j, "refs", &d->refs, why)) return false;
+    if (!attribute_shorthand(j, !d->like.empty() || d->has_program, &d->refs, &d->configs, &d->attribute_effect, why)) return false;
+    if (j.contains("entry")) {
+        if (!j["entry"].is_boolean()) return *why = "\"entry\" must be true or false", false;
+        d->entry = j["entry"].get<bool>();
+    }
+    if (d->from.empty() && d->to.empty() && !d->entry)
+        return *why = "a node needs a link: \"from\" (the nodes that lead to it) or \"to\", or \"entry\": true (a section's start)", false;
+    if (d->entry && !d->has_pos && d->near_ref.empty() && d->from.empty() && d->to.empty())
+        return *why = "an entry node with no link needs a \"position\" (or \"near\" + \"offset\")", false;
+    return true;
+}
+
+bool parse_edit(const json& j, EditDef* d, std::string* why) {
+    if (!j.is_object()) return *why = "an edit is a JSON object", false;
+    auto str = [&](const char* k) { return j.contains(k) && j[k].is_string() ? j[k].get<std::string>() : std::string(); };
+    if (!parse_ref_hex(str("node"), &d->node) || d->node == 0)
+        return *why = "\"node\" must be the game node's \"0x<id>\" (a Kiln node changes through its own definition)", false;
+    static const char* const kKnown[] = {"node", "position", "move", "cost", "maxLevel", "type", "class", "like", "program", "configs",
+                                         "scales", "refs", "attribute", "amount", "texts", "displayName", "description", "perLevel",
+                                         "icon", "iconFile", "unlocksAbility", "links", "addLinks", "removeLinks", "hidden", "comment"};
+    for (auto& [k, _] : j.items()) {
+        bool known = false;
+        for (const char* n : kKnown) known |= k == n;
+        if (!known) return *why = "\"" + k + "\" is not a field of an edit", false;
+    }
+    if (j.contains("position")) {
+        if (!pair_of(j["position"], &d->x, &d->y)) return *why = "\"position\" must be [x, y] (the game's tree units)", false;
+        d->has_pos = true;
+    }
+    if (j.contains("move")) {
+        if (!pair_of(j["move"], &d->dx, &d->dy)) return *why = "\"move\" must be [dx, dy] (the game's tree units)", false;
+        d->has_move = true;
+    }
+    if (j.contains("cost")) {
+        if (!j["cost"].is_number_integer() || j["cost"].get<int64_t>() < 0 || j["cost"].get<int64_t>() > 65535)
+            return *why = "\"cost\" must be a whole number 0..65535 (skill points; per level for nodes with levels)", false;
+        d->cost = j["cost"].get<int>();
+    }
+    if (j.contains("maxLevel")) {
+        if (!j["maxLevel"].is_number_integer() || j["maxLevel"].get<int>() < 0 || j["maxLevel"].get<int>() > 7)
+            return *why = "\"maxLevel\" must be 0 (one unlock) or 1..7 (the game keeps a level in 3 bits)", false;
+        d->max_level = j["maxLevel"].get<int>();
+    }
+    if (j.contains("type")) {
+        d->type = type_of(str("type"));
+        if (d->type < 0)
+            return *why = "\"type\" must be PassiveSkill, Attribute or ActiveSkill (the game never stores a root in a character's list, so a node "
+                          "edited into a root would fail its join check once taken)", false;
+    }
+    if (j.contains("class")) {
+        d->cls = class_of(str("class"));
+        if (d->cls < 0) return *why = "\"class\" must be Warrior, Mage, Ranger or Neutral", false;
+    }
+    d->like = str("like");
+    if (j.contains("program")) {
+        if (!guid_parse(str("program"), d->program)) return *why = "\"program\" must be an ImpactProgram GUID", false;
+        d->has_program = true;
+    }
+    if (!id_map(j, "configs", &d->configs, why) || !id_map(j, "scales", &d->scales, why) || !ref_map(j, "refs", &d->refs, why)) return false;
+    if (!attribute_shorthand(j, !d->like.empty() || d->has_program, &d->refs, &d->configs, &d->attribute_effect, why)) return false;
+    if (j.contains("texts")) {
+        if (!j["texts"].is_object()) return *why = "\"texts\" must be {\"en\": {\"name\", \"description\", \"perLevel\"}, ...}", false;
+        d->texts = j["texts"];
+    } else if (j.contains("displayName") || j.contains("description")) {
+        json t = json::object();
+        if (j.contains("displayName")) t["name"] = j["displayName"];
+        if (j.contains("description")) t["description"] = j["description"];
+        if (j.contains("perLevel")) t["perLevel"] = j["perLevel"];
+        d->texts = json{{"*", t}};
+    }
+    if (j.contains("icon")) {
+        if (!guid_parse(str("icon"), d->icon)) return *why = "\"icon\" must be a UiTexture GUID (\"iconFile\" takes a PNG)", false;
+        d->has_icon = true;
+    }
+    d->icon_file = str("iconFile");
+    if (j.contains("unlocksAbility")) {
+        if (j["unlocksAbility"].is_null() || (j["unlocksAbility"].is_string() && j["unlocksAbility"].get<std::string>().empty())) {
+            d->ability = 0;
+        } else {
+            if (!guid_parse(str("unlocksAbility"), d->ability_guid))
+                return *why = "\"unlocksAbility\" must be the ability item's GUID, or null (unlocks none)", false;
+            d->ability = 1;
+        }
+    }
+    if (j.contains("links")) {
+        if (!str_list(j, "links", &d->links, why)) return false;
+        d->has_links = true;
+    }
+    if (!str_list(j, "addLinks", &d->add_links, why) || !str_list(j, "removeLinks", &d->remove_links, why)) return false;
+    if (j.contains("hidden")) {
+        if (!j["hidden"].is_boolean()) return *why = "\"hidden\" must be true or false", false;
+        d->hidden = j["hidden"].get<bool>() ? 1 : 0;
+    }
     return true;
 }
 
@@ -313,13 +460,16 @@ int ui_scale(uint8_t fmt) {
 }  // namespace
 
 Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_copy, bool texts_ok, bool shadow_ok,
-            const std::vector<LinkDef*>* link_defs) {
+            const std::vector<LinkDef*>* link_defs, const std::vector<EditDef*>* edit_defs) {
     Built R;
     const Parsed P = parse_header(v, len);
     if (!P.ok) {
         R.problems.push_back("the game's SkillTreeResource did not parse: " + P.why);
         for (Def* d : defs)
             if (d->state != kOrphaned) d->state = kError, d->error = "the game's skill tree did not parse";
+        if (edit_defs)
+            for (EditDef* e : *edit_defs)
+                if (e->state != kOrphaned) e->state = kError, e->error = "the game's skill tree did not parse";
         return R;
     }
     R.ok = true;
@@ -335,6 +485,10 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
     }
     for (uint32_t i = 0; i < P.lc; ++i) link_ids.insert(rd32(v + P.links_off + i * kLink));
     R.level_max = level_max;
+    auto vnode = [&](uint32_t id) -> const uint8_t* {
+        auto it = vindex.find(id);
+        return it == vindex.end() ? nullptr : v + P.nodes_off + it->second * kNode;
+    };
 
     // ---- pick the definitions that go in: valid, refs resolvable, in id order, within the caps ----
     std::vector<Def*> live;
@@ -396,10 +550,6 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         }
     }
     // ---- like nodes: copy their effect ----
-    auto vnode = [&](uint32_t id) -> const uint8_t* {
-        auto it = vindex.find(id);
-        return it == vindex.end() ? nullptr : v + P.nodes_off + it->second * kNode;
-    };
     // a Kiln node's "like" may name another Kiln node: resolve to its own like chain (to a game node)
     std::function<const uint8_t*(Def*, int)> like_of = [&](Def* d, int depth) -> const uint8_t* {
         if (d->node.like.empty() || depth > 8) return nullptr;
@@ -409,13 +559,245 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         auto it = by_id.find(id);
         return it == by_id.end() ? nullptr : like_of(it->second, depth + 1);
     };
+    // the game node whose effect a reference names (a Kiln node: its like chain)
+    auto effect_node = [&](const std::string& ref) -> const uint8_t* {
+        uint32_t id = 0;
+        if (ref.empty() || !resolve(ref, &id)) return nullptr;
+        if (const uint8_t* n = vnode(id)) return n;
+        auto it = by_id.find(id);
+        return it == by_id.end() ? nullptr : like_of(it->second, 0);
+    };
+    // kiln#236 "attribute" without like / program: a game node of the attribute program with both of its configs
+    const uint8_t* attr_template = nullptr;
+    for (uint32_t i = 0; i < P.nc && !attr_template; ++i) {
+        const uint8_t* n = v + P.nodes_off + i * kNode;
+        if (std::memcmp(n + F::impact, kAttributeProgram, 16) != 0) continue;
+        const uint32_t cnt = rd32(n + F::cfg_simple + 4);
+        const int64_t t = target(n, F::cfg_simple);
+        if (!cnt || !t) continue;
+        const size_t habs = static_cast<size_t>((n - v) + t);
+        bool attr = false, amount = false;
+        for (uint32_t k = 0; k < cnt; ++k) {
+            const uint8_t* h = v + habs + k * 12;
+            const size_t pay = static_cast<size_t>(static_cast<int64_t>(habs + k * 12 + 4) + rds32(h + 4));
+            const uint32_t cid = rd32(v + pay + 0x24), type = rd32(h);
+            attr |= cid == kConfigAttribute && type == kCfgAttributeRef;
+            amount |= cid == kConfigAmount;
+        }
+        if (attr && amount) attr_template = n;
+    }
+    auto def_effect = [&](Def* d) -> const uint8_t* {
+        if (const uint8_t* l = like_of(d, 0)) return l;
+        return d->node.attribute_effect ? attr_template : nullptr;
+    };
+
+    // ---- kiln#236: edits of game nodes, in mod-id order, then definition order; a later edit's field wins ----
+    std::vector<EditDef*> eds;
+    if (edit_defs)
+        for (EditDef* e : *edit_defs) {
+            if (e->state == kOrphaned) continue;
+            e->state = kDefined, e->error.clear(), e->notes.clear();
+            std::memset(e->tag, 0, sizeof e->tag);
+            if (!vindex.count(e->node)) {
+                e->state = kError;
+                e->error = by_id.count(e->node) ? "node " + hex32(e->node) + " is a Kiln node: it changes through its own definition"
+                                                : "node " + hex32(e->node) + " is not a node of the game's skill tree";
+                continue;
+            }
+            eds.push_back(e);
+        }
+    std::stable_sort(eds.begin(), eds.end(), [](const EditDef* a, const EditDef* b) {
+        if (a->owner_id != b->owner_id) return a->owner_id < b->owner_id;
+        return a->seq < b->seq;
+    });
+    struct Merged {
+        bool has_pos = false, has_move = false;
+        float x = 0, y = 0, dx = 0, dy = 0;
+        int cost = -1, max_level = -1, type = -1, cls = -1, ability = -1, hidden = -1;
+        uint8_t ability_guid[16] = {};
+        bool effect = false;  // like / program / attribute: a new effect source
+        std::string like;
+        bool has_program = false, attribute_effect = false;
+        uint8_t program[16] = {};
+        std::map<uint32_t, double> configs, scales;
+        std::map<uint32_t, std::vector<uint8_t>> refs;
+        json texts;
+        bool has_icon = false;
+        uint8_t icon[16] = {};
+        std::map<std::string, EditDef*> by;  // field -> the edit that set it last
+        int level_index = -1;                // a node edited into levels: its new slot
+    };
+    std::map<uint32_t, Merged> M;
+    for (EditDef* e : eds) {
+        Merged& m = M[e->node];
+        auto set_by = [&](const char* field) {
+            auto it = m.by.find(field);
+            if (it != m.by.end() && it->second->owner_id != e->owner_id) {
+                it->second->notes.push_back(std::string(field) + ": replaced by " + e->owner_id + "'s edit");
+                R.problems.push_back("node " + hex32(e->node) + ": " + field + " of " + it->second->owner_id + "'s edit is replaced by " +
+                                     e->owner_id + "'s (mods apply in id order)");
+            }
+            m.by[field] = e;
+        };
+        if (e->has_pos) m.has_pos = true, m.x = e->x, m.y = e->y, m.has_move = false, m.dx = m.dy = 0, set_by("position");
+        if (e->has_move) m.has_move = true, m.dx += e->dx, m.dy += e->dy;
+        if (e->cost >= 0) m.cost = e->cost, set_by("cost");
+        if (e->max_level >= 0) m.max_level = e->max_level, set_by("maxLevel");
+        if (e->type >= 0) m.type = e->type, set_by("type");
+        if (e->cls >= 0) m.cls = e->cls, set_by("class");
+        if (e->ability >= 0) m.ability = e->ability, std::memcpy(m.ability_guid, e->ability_guid, 16), set_by("unlocksAbility");
+        if (e->hidden >= 0) m.hidden = e->hidden, set_by("hidden");
+        if (!e->like.empty() || e->has_program || e->attribute_effect) {
+            set_by("effect");
+            m.effect = true;
+            m.like = e->like;
+            m.has_program = e->has_program;
+            std::memcpy(m.program, e->program, 16);
+            m.attribute_effect = e->attribute_effect;
+            m.configs.clear(), m.scales.clear(), m.refs.clear();  // the values of the new effect are this edit's
+        }
+        for (auto& [id, val] : e->configs) m.configs[id] = val;
+        for (auto& [id, val] : e->scales) m.scales[id] = val;
+        for (auto& [id, g] : e->refs) m.refs[id] = g;
+        if (e->texts.is_object() && !e->texts.empty()) m.texts = e->texts, set_by("texts");
+        if (e->has_icon) m.has_icon = true, std::memcpy(m.icon, e->icon, 16), set_by("icon");
+        e->state = kInTree;
+    }
+    std::set<uint32_t> hidden;
+    for (auto& [id, m] : M)
+        if (m.hidden == 1) hidden.insert(id);
+    auto kept = [&](uint32_t id) { return vindex.count(id) && !hidden.count(id); };
+    const uint32_t base = P.nc - static_cast<uint32_t>(hidden.size());
+    auto eff_type = [&](uint32_t id) -> int {
+        if (auto it = M.find(id); it != M.end() && it->second.type >= 0) return it->second.type;
+        const uint8_t* n = vnode(id);
+        return n ? n[F::type] : -1;
+    };
+    auto is_root = [&](uint32_t id) { return kept(id) && eff_type(id) == kRoot; };
+    // level slots (PlayerSkillsUi keeps 100 level bytes by levelIndex): the game's unused ones above its highest first, then the
+    // ones edits freed (a hidden node with levels, a node edited to maxLevel 0), so a tree without such edits keeps every slot
+    std::vector<int> pool;
+    size_t pool_at = 0;
+    {
+        std::set<int> used, had;
+        for (uint32_t i = 0; i < P.nc; ++i) {
+            const uint8_t* n = v + P.nodes_off + i * kNode;
+            if (!n[F::max_level]) continue;
+            had.insert(n[F::level_index]);
+            const uint32_t id = rd32(n + F::id);
+            auto it = M.find(id);
+            const int eff_max = it != M.end() && it->second.max_level >= 0 ? it->second.max_level : n[F::max_level];
+            if (kept(id) && eff_max > 0) used.insert(n[F::level_index]);
+        }
+        for (int k = static_cast<int>(level_max) + 1; k < 100; ++k) pool.push_back(k);
+        for (int k : had)
+            if (!used.count(k)) pool.push_back(k);  // a slot of the game's that no kept node with levels uses now
+    }
+    // game nodes edited into levels take a slot first (node id order)
+    for (auto& [id, m] : M) {
+        const uint8_t* n = vnode(id);
+        if (hidden.count(id) || m.max_level <= 0 || n[F::max_level] > 0) continue;
+        if (pool_at < pool.size()) {
+            m.level_index = pool[pool_at++];
+        } else {
+            m.by["maxLevel"]->notes.push_back("maxLevel: no level slot left (the game keeps 100 level bytes): the node stays without levels");
+            R.problems.push_back("node " + hex32(id) + ": maxLevel " + std::to_string(m.max_level) + " refused: no level slot left");
+            m.max_level = -1;
+        }
+    }
+
+    // ---- the game's links after the edits (kiln#236) ----
+    struct GLink {
+        uint32_t id, src, dst;
+        bool bidir, vanilla;
+    };
+    std::vector<GLink> glinks;
+    std::set<uint32_t> removed_vanilla;  // link ids of game links taken away
+    for (uint32_t i = 0; i < P.lc; ++i) {
+        const uint8_t* l = v + P.links_off + i * kLink;
+        const uint32_t id = rd32(l), a = rd32(l + 4), b = rd32(l + 8);
+        if (!kept(a) || !kept(b)) {
+            removed_vanilla.insert(id);
+            continue;
+        }
+        glinks.push_back({id, a, b, l[12] != 0, true});
+    }
+    auto gl_between = [&](uint32_t a, uint32_t b) {
+        for (const GLink& l : glinks)
+            if ((l.src == a && l.dst == b) || (l.src == b && l.dst == a)) return true;
+        return false;
+    };
+    auto gl_remove = [&](auto&& pred) {
+        for (auto it = glinks.begin(); it != glinks.end();) {
+            if (pred(*it)) {
+                if (it->vanilla) removed_vanilla.insert(it->id);
+                it = glinks.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    };
+    auto gl_add = [&](uint32_t src, uint32_t dst) {
+        if (gl_between(src, dst)) return;
+        uint32_t id = 0;
+        for (int salt = 0; salt < 64; ++salt) {
+            const std::string key = "kiln-edit-link:" + hex32(src) + ":" + hex32(dst) + ":" + std::to_string(salt);
+            id = fnv1a(key.data(), key.size());
+            if (id && !link_ids.count(id)) break;
+        }
+        link_ids.insert(id);
+        glinks.push_back({id, src, dst, false, false});
+    };
+    bool links_cut = false;
+    for (EditDef* e : eds) {
+        if (hidden.count(e->node)) continue;
+        auto end_of = [&](const std::string& ref, uint32_t* id) {
+            if (!resolve(ref, id)) {
+                e->notes.push_back("link " + ref + ": unknown node (left out)");
+                return false;
+            }
+            if (*id == e->node) {
+                e->notes.push_back("link " + ref + ": a node is not linked with itself");
+                return false;
+            }
+            if (vindex.count(*id) && hidden.count(*id)) {
+                e->notes.push_back("link " + ref + ": that node is hidden (left out)");
+                return false;
+            }
+            return true;
+        };
+        const uint32_t T = e->node;
+        if (e->has_links) {
+            const size_t before = glinks.size();
+            gl_remove([&](const GLink& l) { return l.src == T || l.dst == T; });
+            links_cut |= glinks.size() != before;
+            for (const auto& r : e->links) {
+                uint32_t id;
+                if (end_of(r, &id)) gl_add(id, T);
+            }
+        }
+        for (const auto& r : e->remove_links) {
+            uint32_t id;
+            if (!end_of(r, &id)) continue;
+            const size_t before = glinks.size();
+            gl_remove([&](const GLink& l) { return (l.src == T && l.dst == id) || (l.src == id && l.dst == T); });
+            if (glinks.size() == before) e->notes.push_back("removeLinks " + r + ": not linked with this node in the game's tree");
+            links_cut |= glinks.size() != before;
+        }
+        for (const auto& r : e->add_links) {
+            uint32_t id;
+            if (end_of(r, &id)) gl_add(id, T);
+        }
+    }
+
     // Native slots (13 nodes, 9 with levels on svn 1287369): the same answer in every process with the same definitions, and as stable
     // as a pure function of them can be, because a node that moves costs its players a migration (GameShadow.cs). Mods with few nodes go
     // first, then by mod id, then by node id: adding a mod displaces only nodes of mods with more nodes than it has, and a small mod
     // stays whole. Nothing is kept between runs: client and server have to agree without talking. A node gets a slot only once it hangs
     // on a game node or a native node: the game's own Reachable and connectivity check follow only native nodes' lists, so a node linked
     // only to shadow nodes could never be unlocked (and would fail the check at login). Going in link order leaves no slot unused.
-    // The rest are shadow nodes (index >= 256) when the shadow hooks are on, else they are refused.
+    // The rest are shadow nodes (index >= 256) when the shadow hooks are on, else they are refused. kiln#236: an entry node (a mod
+    // section's start) is always a shadow node, and so is what hangs only on it; a hidden game node anchors nothing.
     std::map<std::string, size_t> mod_size;
     std::vector<Def*> order;
     for (Def* d : live)
@@ -434,27 +816,41 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         uint32_t id;
         for (const auto* refs : {&d->node.from, &d->node.to})
             for (const auto& r : *refs)
-                if (resolve(r, &id)) adj[d->node.id].push_back(id), adj[id].push_back(d->node.id);
+                if (resolve(r, &id) && !hidden.count(id)) adj[d->node.id].push_back(id), adj[id].push_back(d->node.id);
     }
+    for (const GLink& l : glinks)  // an edit's link between a game node and a Kiln node anchors the Kiln node too
+        if (!l.vanilla) adj[l.src].push_back(l.dst), adj[l.dst].push_back(l.src);
+    // what hangs on an entry node without a game node between (it can only be a shadow node)
+    std::set<uint32_t> entry_part;
+    for (Def* d : order)
+        if (d->node.entry) {
+            std::vector<uint32_t> work{d->node.id};
+            entry_part.insert(d->node.id);
+            while (!work.empty()) {
+                const uint32_t cur = work.back();
+                work.pop_back();
+                for (uint32_t nb : adj[cur])
+                    if (by_id.count(nb) && entry_part.insert(nb).second) work.push_back(nb);
+            }
+        }
     std::vector<Def*> native, shadow;
     std::set<uint32_t> native_ids;
-    uint32_t next_level = level_max + 1;
     const auto max_level_of = [&](Def* d) {
         const uint8_t* like = like_of(d, 0);
         return d->node.max_level >= 0 ? d->node.max_level : (like ? like[F::max_level] : 0);
     };
-    const auto fits = [&](Def* d) { return P.nc + native.size() < 256 && (max_level_of(d) == 0 || next_level < 100); };
+    const auto fits = [&](Def* d) { return base + native.size() < 256 && (max_level_of(d) == 0 || pool_at < pool.size()); };
     const auto take = [&](Def* d) {
-        if (max_level_of(d) > 0) d->level_index = static_cast<int>(next_level++);
+        if (max_level_of(d) > 0) d->level_index = pool[pool_at++];
         native.push_back(d);
         native_ids.insert(d->node.id);
     };
     for (bool changed = true; changed;) {
         changed = false;
         for (Def* d : order) {  // from the start after each take: what hangs on it comes before the next mod's nodes
-            if (native_ids.count(d->node.id) || !fits(d)) continue;
+            if (d->node.entry || native_ids.count(d->node.id) || !fits(d)) continue;
             bool anchored = false;
-            for (uint32_t p : adj[d->node.id]) anchored |= vindex.count(p) || native_ids.count(p);
+            for (uint32_t p : adj[d->node.id]) anchored |= kept(p) || native_ids.count(p);
             if (!anchored) continue;
             take(d);
             changed = true;
@@ -464,29 +860,33 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
     std::vector<Def*> rest;
     for (Def* d : order)
         if (!native_ids.count(d->node.id)) rest.push_back(d);
-    // nothing is short of a slot: what hangs on no game node at all stays native, as a mod defined it
+    // nothing is short of a slot: what hangs on no game node at all stays native, as a mod defined it (a mod section aside)
     bool all_fit = !rest.empty();
     {
-        size_t levels = 0;
-        for (Def* d : rest) levels += max_level_of(d) > 0 ? 1 : 0;
-        all_fit = all_fit && P.nc + native.size() + rest.size() <= 256 && next_level + levels <= 100;
+        size_t levels = 0, count = 0;
+        for (Def* d : rest)
+            if (!entry_part.count(d->node.id)) levels += max_level_of(d) > 0 ? 1 : 0, ++count;
+        all_fit = all_fit && base + native.size() + count <= 256 && pool_at + levels <= pool.size();
     }
     if (all_fit || !shadow_ok) {
         std::vector<Def*> still;
         for (Def* d : rest)
-            if (fits(d)) take(d);
+            if (!entry_part.count(d->node.id) && fits(d)) take(d);
             else still.push_back(d);
         rest = std::move(still);
     }
     for (Def* d : rest) {
-        if (shadow_ok && P.nc + native.size() + shadow.size() < kMaxNodes) {
+        if (shadow_ok && base + native.size() + shadow.size() < kMaxNodes) {
             d->shadow = true;
             shadow.push_back(d);
         } else {
             d->state = kError;
-            d->error = P.nc + native.size() >= 256
+            d->error = entry_part.count(d->node.id)
+                ? (d->node.entry ? std::string("an entry node (a mod section's start) is a shadow node, and the shadow table is off on this build")
+                                 : std::string("it hangs only on an entry node (a mod section), whose nodes are shadow nodes, and the shadow table is off on this build"))
+                : base + native.size() >= 256
                 ? "the game's skill tree is full: 256 nodes (PlayerSkillsUi has one mask bit per tree index; the game uses " +
-                      std::to_string(P.nc) + ") and the shadow table is off on this build. Use a Kiln tree (Kiln.Skills)"
+                      std::to_string(base) + ") and the shadow table is off on this build. Use a Kiln tree (Kiln.Skills)"
                 : "no level slot left: PlayerSkillsUi keeps 100 level bytes (one per levelIndex; the game uses 0.." +
                       std::to_string(level_max) + ") and the shadow table is off on this build. Use maxLevel 0 or a Kiln tree";
         }
@@ -494,12 +894,20 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
     std::sort(shadow.begin(), shadow.end(), [](const Def* a, const Def* b) { return a->node.id < b->node.id; });
     std::vector<Def*> in = native;
     in.insert(in.end(), shadow.begin(), shadow.end());
-    R.free_levels = next_level <= 100 ? 100 - next_level : 0;
+    R.free_levels = static_cast<uint32_t>(pool.size() - pool_at);
     R.shadow_nodes = static_cast<uint32_t>(shadow.size());
-    const uint32_t total = P.nc + static_cast<uint32_t>(in.size());
-    for (size_t i = 0; i < in.size(); ++i) in[i]->index = static_cast<int>(P.nc + i), in[i]->state = kInTree;
+    const uint32_t total = base + static_cast<uint32_t>(in.size());
+    for (size_t i = 0; i < in.size(); ++i) in[i]->index = static_cast<int>(base + i), in[i]->state = kInTree;
     std::set<uint32_t> shadow_ids;
     for (Def* d : shadow) shadow_ids.insert(d->node.id);
+    // an edit's link with a Kiln node that is not in the tree goes
+    for (const GLink& l : glinks)
+        if (!l.vanilla && ((by_id.count(l.src) && by_id[l.src]->state != kInTree) || (by_id.count(l.dst) && by_id[l.dst]->state != kInTree)))
+            for (EditDef* e : eds)
+                if (e->node == l.src || e->node == l.dst) e->notes.push_back("a link with " + hex32(e->node == l.src ? l.dst : l.src) + ": that Kiln node is not in the tree");
+    std::erase_if(glinks, [&](const GLink& l) {
+        return !l.vanilla && ((by_id.count(l.src) && by_id[l.src]->state != kInTree) || (by_id.count(l.dst) && by_id[l.dst]->state != kInTree));
+    });
 
     // ---- links ----
     // A link that touches a shadow node goes into the global link list (the game's screen draws every link) and into
@@ -519,10 +927,14 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         const uint8_t* like = like_of(d, 0);
         x.max_level = static_cast<uint8_t>(d->node.max_level >= 0 ? d->node.max_level : (like ? like[F::max_level] : 0));
         x.index = static_cast<uint32_t>(d->index);
+        if (d->node.entry) x.from.emplace_back(0u, true);  // a section's start: reachable as a root's neighbour is
     }
-    auto is_root = [&](uint32_t id) {
-        const uint8_t* n = vnode(id);
-        return n && n[F::type] == kRoot;
+    auto place = [&](uint32_t id, uint32_t src, uint32_t dst) {
+        const bool touches_shadow = shadow_ids.count(src) || shadow_ids.count(dst);
+        if (!touches_shadow || shadow_ids.count(src)) add_out[src].push_back(id);
+        if (!touches_shadow || shadow_ids.count(dst)) add_in[dst].push_back(id);
+        if (shadow_ids.count(dst)) sn[dst].from.emplace_back(src, is_root(src));
+        if (shadow_ids.count(src)) sn[src].to.push_back(dst);
     };
     for (Def* d : in) {
         int k = 0;
@@ -534,26 +946,31 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
             }
             link_ids.insert(id);
             links.push_back({id, src, dst, d->node.bidirectional});
-            const bool touches_shadow = shadow_ids.count(src) || shadow_ids.count(dst);
-            if (!touches_shadow || shadow_ids.count(src)) add_out[src].push_back(id);
-            if (!touches_shadow || shadow_ids.count(dst)) add_in[dst].push_back(id);
-            if (shadow_ids.count(dst)) sn[dst].from.emplace_back(src, is_root(src));
-            if (shadow_ids.count(src)) sn[src].to.push_back(dst);
+            place(id, src, dst);
             ++k;
         };
         uint32_t id;
         for (const auto& r : d->node.from)
-            if (resolve(r, &id)) mk(id, d->node.id);
+            if (resolve(r, &id)) {
+                if (hidden.count(id)) R.problems.push_back(d->node.name + ": its link with " + r + " is left out: that game node is hidden");
+                else mk(id, d->node.id);
+            }
         for (const auto& r : d->node.to)
-            if (resolve(r, &id)) mk(d->node.id, id);
+            if (resolve(r, &id)) {
+                if (hidden.count(id)) R.problems.push_back(d->node.name + ": its link with " + r + " is left out: that game node is hidden");
+                else mk(d->node.id, id);
+            }
     }
+    // kiln#236: the links edits added (between game nodes, or a game node and a Kiln node)
+    for (const GLink& l : glinks)
+        if (!l.vanilla) {
+            links.push_back({l.id, l.src, l.dst, false});
+            place(l.id, l.src, l.dst);
+        }
     // G6b: links between nodes the tree has (LinkDef): one more link each, unless the two are linked already (either way)
     if (link_defs) {
         std::set<std::pair<uint32_t, uint32_t>> linked;
-        for (uint32_t i = 0; i < P.lc; ++i) {
-            const uint8_t* l = v + P.links_off + i * kLink;
-            linked.insert(std::minmax(rd32(l + 4), rd32(l + 8)));
-        }
+        for (const GLink& l : glinks) linked.insert(std::minmax(l.src, l.dst));
         for (const NewLink& l : links) linked.insert(std::minmax(l.src, l.dst));
         for (LinkDef* d : *link_defs) {
             if (d->state == kOrphaned) continue;
@@ -565,6 +982,10 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
             }
             if (a == b) {
                 d->state = kError, d->error = "a node is not linked with itself";
+                continue;
+            }
+            if (hidden.count(a) || hidden.count(b)) {
+                d->state = kError, d->error = "node " + hex32(hidden.count(a) ? a : b) + " is hidden by an edit";
                 continue;
             }
             if (shadow_ids.count(a) || shadow_ids.count(b)) {
@@ -588,9 +1009,32 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
     for (auto& [id, x] : sn) R.shadow.push_back(std::move(x));
     R.added_nodes = static_cast<uint32_t>(in.size());
     R.added_links = static_cast<uint32_t>(links.size());
+    R.removed_links = static_cast<uint32_t>(removed_vanilla.size());
+    R.hidden_nodes = static_cast<uint32_t>(hidden.size());
     R.nodes = total;
-    R.links = P.lc + R.added_links;
-    if (in.empty() && links.empty() && !force_copy) {
+    R.links = P.lc - R.removed_links + R.added_links;
+    // what an edit changes (a node whose edits set nothing is not edited)
+    for (auto& [id, m] : M)
+        if (m.has_pos || m.has_move || m.cost >= 0 || m.max_level >= 0 || m.type >= 0 || m.cls >= 0 || m.ability >= 0 || m.hidden == 1 ||
+            m.effect || !m.configs.empty() || !m.scales.empty() || !m.refs.empty() || (texts_ok && m.texts.is_object()) || m.has_icon)
+            R.edited.insert(id);
+    for (const GLink& l : glinks)
+        if (!l.vanilla) {
+            if (vindex.count(l.src)) R.edited.insert(l.src);
+            if (vindex.count(l.dst)) R.edited.insert(l.dst);
+        }
+    for (uint32_t id : removed_vanilla) {
+        for (uint32_t i = 0; i < P.lc; ++i) {
+            const uint8_t* l = v + P.links_off + i * kLink;
+            if (rd32(l) != id) continue;
+            R.edited.insert(rd32(l + 4)), R.edited.insert(rd32(l + 8));
+        }
+    }
+    R.edited_nodes = static_cast<uint32_t>(R.edited.size());
+    bool levels_changed = false;
+    for (auto& [id, m] : M) levels_changed |= m.max_level >= 0 || (m.type >= 0 && vnode(id)[F::type] == kRoot);
+    R.repair = !hidden.empty() || links_cut || !removed_vanilla.empty() || levels_changed;
+    if (in.empty() && links.empty() && R.edited.empty() && !force_copy) {
         R.bytes.assign(v, v + len);
         return R;
     }
@@ -599,30 +1043,43 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
     Out o;
     o.b.assign(v, v + len);
     const size_t A = o.append(total * kNode);
-    // the game's nodes, sub-arrays rebased to their old data
-    for (uint32_t i = 0; i < P.nc; ++i) {
-        const size_t so = P.nodes_off + i * kNode, no = A + i * kNode;
-        std::memcpy(o.b.data() + no, v + so, kNode);
-        for (size_t f : F::kBlobArrays) {
-            const int32_t rel = rds32(v + so + f);
-            if (rel) wrs32(o.b.data() + no + f, static_cast<int32_t>(static_cast<int64_t>(so + f) + rel - static_cast<int64_t>(no + f)));
+    // the game's nodes (those an edit hides left out), sub-arrays rebased to their old data
+    std::unordered_map<uint32_t, uint32_t> index_of;  // id -> index in the built tree
+    {
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < P.nc; ++i) {
+            const size_t so = P.nodes_off + i * kNode;
+            const uint32_t id = rd32(v + so);
+            if (hidden.count(id)) continue;
+            const size_t no = A + at * kNode;
+            std::memcpy(o.b.data() + no, v + so, kNode);
+            for (size_t f : F::kBlobArrays) {
+                const int32_t rel = rds32(v + so + f);
+                if (rel) wrs32(o.b.data() + no + f, static_cast<int32_t>(static_cast<int64_t>(so + f) + rel - static_cast<int64_t>(no + f)));
+            }
+            index_of[id] = at++;
         }
     }
     auto node_at = [&](uint32_t idx) { return A + idx * kNode; };
-    std::unordered_map<uint32_t, uint32_t> index_of = vindex;
     for (Def* d : in) index_of[d->node.id] = static_cast<uint32_t>(d->index);
-    // a list = old ids + new ids (re-pointed only when it grows)
+    // a list = old ids (less the links taken away) + new ids (re-pointed only when it changes)
     auto extend = [&](size_t node_off, size_t field, const uint8_t* src_node, const std::vector<uint32_t>& extra) {
         uint32_t old_n = 0;
         std::vector<uint32_t> ids;
+        bool dropped = false;
         if (src_node) {
             old_n = rd32(src_node + field + 4);
             const int64_t t = target(src_node, field);
             if (t && old_n) {
                 const size_t abs = static_cast<size_t>((src_node - v) + t);
-                for (uint32_t k = 0; k < old_n; ++k) ids.push_back(rd32(v + abs + k * 4));
+                for (uint32_t k = 0; k < old_n; ++k) {
+                    const uint32_t lid = rd32(v + abs + k * 4);
+                    if (removed_vanilla.count(lid)) dropped = true;
+                    else ids.push_back(lid);
+                }
             }
         }
+        if (src_node && !dropped && extra.empty()) return;  // unchanged: keeps its rebased list
         ids.insert(ids.end(), extra.begin(), extra.end());
         if (ids.empty()) {
             wr32(o.b.data() + node_off + field, 0);
@@ -633,14 +1090,24 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         for (size_t k = 0; k < ids.size(); ++k) wr32(o.b.data() + at + k * 4, ids[k]);
         o.set_array(node_off + field, at, static_cast<uint32_t>(ids.size()));
     };
+    static const std::vector<uint32_t> kNone;
     for (auto& [id, extra] : add_in)
-        if (auto it = vindex.find(id); it != vindex.end()) extend(node_at(it->second), F::in, vnode(id), extra);
+        if (kept(id)) extend(node_at(index_of[id]), F::in, vnode(id), extra);
     for (auto& [id, extra] : add_out)
-        if (auto it = vindex.find(id); it != vindex.end()) extend(node_at(it->second), F::out, vnode(id), extra);
+        if (kept(id)) extend(node_at(index_of[id]), F::out, vnode(id), extra);
+    if (!removed_vanilla.empty())  // a game node that only lost links (kiln#236)
+        for (uint32_t i = 0; i < P.nc; ++i) {
+            const uint8_t* src = v + P.nodes_off + i * kNode;
+            const uint32_t id = rd32(src);
+            if (hidden.count(id)) continue;
+            if (!add_in.count(id)) extend(node_at(index_of[id]), F::in, src, kNone);
+            if (!add_out.count(id)) extend(node_at(index_of[id]), F::out, src, kNone);
+        }
 
     // copies of a like node's config list with overrides; returns false when an override has no config
     auto copy_configs = [&](size_t node_off, size_t field, const uint8_t* like, const std::vector<std::pair<uint32_t, double>>& vals,
-                            const std::vector<std::pair<uint32_t, double>>& scales, std::set<uint32_t>* used,
+                            const std::vector<std::pair<uint32_t, double>>& scales,
+                            const std::vector<std::pair<uint32_t, std::vector<uint8_t>>>& refs, std::set<uint32_t>* used,
                             std::vector<std::pair<uint32_t, int64_t>>* ui_changes) {
         const uint32_t cnt = like ? rd32(like + field + 4) : 0;
         const int64_t t = like ? target(like, field) : 0;
@@ -657,6 +1124,7 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
             const uint32_t cid = rd32(v + pay + 0x24);
             for (auto& [id, _] : vals) touched |= id == cid;
             for (auto& [id, _] : scales) touched |= id == cid;
+            for (auto& [id, _] : refs) touched |= id == cid;
         }
         if (!touched) {  // share the like node's list
             o.set_array(node_off + field, habs, cnt);
@@ -698,12 +1166,37 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
                     used->insert(id);
                 }
             }
+            for (auto& [id, g] : refs) {  // kiln#236: AttributeReference, BuffType / Template reference: the GUID at +0x4c
+                if (id != cid || size < 0x5c || g.size() != 16 || (type != kCfgAttributeRef && type != kCfgTemplateRef)) continue;
+                std::memcpy(p + 0x4c, g.data(), 16);
+                used->insert(id);
+            }
         }
         o.set_array(node_off + field, nh, cnt);
     };
+    // the tooltip values of `src` with the changed configs' values (none: no list)
+    auto copy_ui = [&](size_t no, const uint8_t* src, const std::vector<std::pair<uint32_t, int64_t>>& ui_changes) {
+        if (src && rd32(src + F::ui + 4)) {
+            const uint32_t cnt = rd32(src + F::ui + 4);
+            const size_t from = static_cast<size_t>((src - v) + target(src, F::ui));
+            if (ui_changes.empty()) {
+                o.set_array(no + F::ui, from, cnt);
+            } else {
+                const size_t at = o.append(cnt * 40);
+                std::memcpy(o.b.data() + at, v + from, cnt * 40);
+                for (uint32_t k = 0; k < cnt; ++k)
+                    for (auto& [loca, val] : ui_changes)
+                        if (rd32(o.b.data() + at + k * 40) == loca) wrs32(o.b.data() + at + k * 40 + 8, static_cast<int32_t>(val));
+                o.set_array(no + F::ui, at, cnt);
+            }
+        } else {
+            wr32(o.b.data() + no + F::ui, 0);
+            wr32(o.b.data() + no + F::ui + 4, 0);
+        }
+    };
 
     // positions: absolute, or near a node (default: the first "from" node) plus an offset; Kiln nodes may sit near
-    // each other, so resolve them in a pass of their own
+    // each other, so resolve them in a pass of their own. An edited game node's new place counts for the nodes near it.
     std::unordered_map<uint32_t, std::pair<float, float>> pos;
     for (uint32_t i = 0; i < P.nc; ++i) {
         const uint8_t* nn = v + P.nodes_off + i * kNode;
@@ -711,6 +1204,11 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         std::memcpy(&px, nn + F::pos, 4);
         std::memcpy(&py, nn + F::pos + 4, 4);
         pos[rd32(nn)] = {px, py};
+    }
+    for (auto& [id, m] : M) {
+        auto& p = pos[id];
+        if (m.has_pos) p = {m.x, m.y};
+        if (m.has_move) p = {p.first + m.dx, p.second + m.dy};
     }
     std::function<std::pair<float, float>(Def*, int)> pos_of = [&](Def* d, int depth) -> std::pair<float, float> {
         if (auto it = pos.find(d->node.id); it != pos.end()) return it->second;
@@ -737,6 +1235,8 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         const size_t no = node_at(static_cast<uint32_t>(d->index));
         uint8_t* n = o.b.data() + no;
         const uint8_t* like = like_of(d, 0);
+        const uint8_t* eff = def_effect(d);
+        if (nd.attribute_effect && !eff) R.problems.push_back(nd.name + ": \"attribute\": the game's tree has no attribute node to copy the effect of");
         wr32(n + F::id, nd.id);
         const auto [x, y] = pos[nd.id];
         std::memcpy(n + F::pos, &x, 4);
@@ -745,7 +1245,7 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         const bool own_texts = texts_ok && nd.texts.is_object() && !nd.texts.empty();
         for (int s = 0; s < 3; ++s) {
             const size_t f = s == 0 ? F::name : s == 1 ? F::desc : F::perlvl;
-            const uint32_t tag = own_texts ? text_tag(nd.guid, s) : (like ? rd32(like + f) : 0);
+            const uint32_t tag = own_texts ? text_tag(nd.guid, s) : (eff ? rd32(eff + f) : 0);
             wr32(n + f, tag);
             d->tag[s] = tag;
         }
@@ -756,63 +1256,162 @@ Built build(const uint8_t* v, size_t len, std::vector<Def*>& defs, bool force_co
         if (nd.has_icon) {
             std::memcpy(n + F::icon_in, nd.icon, 16);
             std::memcpy(n + F::icon_act, nd.icon, 16);
-        } else if (like) {
-            std::memcpy(n + F::icon_in, like + F::icon_in, 16);
-            std::memcpy(n + F::icon_act, like + F::icon_act, 16);
+        } else if (eff) {
+            std::memcpy(n + F::icon_in, eff + F::icon_in, 16);
+            std::memcpy(n + F::icon_act, eff + F::icon_act, 16);
         }
         if (nd.has_program) std::memcpy(n + F::impact, nd.program, 16);
-        else if (like) std::memcpy(n + F::impact, like + F::impact, 16);
+        else if (eff) std::memcpy(n + F::impact, eff + F::impact, 16);
         std::set<uint32_t> used;
         std::vector<std::pair<uint32_t, int64_t>> ui_changes;
-        copy_configs(no, F::cfg_simple, like, nd.configs, nd.scales, &used, &ui_changes);
+        copy_configs(no, F::cfg_simple, eff, nd.configs, nd.scales, nd.refs, &used, &ui_changes);
         n = o.b.data() + no;  // the buffer may have moved
-        copy_configs(no, F::cfg_scaled, like, nd.configs, nd.scales, &used, &ui_changes);
+        copy_configs(no, F::cfg_scaled, eff, nd.configs, nd.scales, nd.refs, &used, &ui_changes);
         n = o.b.data() + no;
         for (auto& [id, _] : nd.configs)
             if (!used.count(id)) R.problems.push_back(nd.name + ": config " + hex32(id) + " is not a number config of its like node (not set)");
         for (auto& [id, _] : nd.scales)
             if (!used.count(id)) R.problems.push_back(nd.name + ": scaled config " + hex32(id) + " is not in its like node (not set)");
+        for (auto& [id, _] : nd.refs)
+            if (!used.count(id)) R.problems.push_back(nd.name + ": config " + hex32(id) + " is not a GUID config of its like node (not set)");
         // tooltip values: the like node's, with the changed configs' values
-        if (like && rd32(like + F::ui + 4)) {
-            const uint32_t cnt = rd32(like + F::ui + 4);
-            const size_t src = static_cast<size_t>((like - v) + target(like, F::ui));
-            if (ui_changes.empty()) {
-                o.set_array(no + F::ui, src, cnt);
-            } else {
-                const size_t at = o.append(cnt * 40);
-                std::memcpy(o.b.data() + at, v + src, cnt * 40);
-                for (uint32_t k = 0; k < cnt; ++k)
-                    for (auto& [loca, val] : ui_changes)
-                        if (rd32(o.b.data() + at + k * 40) == loca) wrs32(o.b.data() + at + k * 40 + 8, static_cast<int32_t>(val));
-                o.set_array(no + F::ui, at, cnt);
-            }
-        } else {
-            wr32(o.b.data() + no + F::ui, 0);
-            wr32(o.b.data() + no + F::ui + 4, 0);
-        }
-        extend(no, F::in, nullptr, add_in[nd.id]);
-        extend(no, F::out, nullptr, add_out[nd.id]);
+        copy_ui(no, eff, ui_changes);
+        auto ai = add_in.find(nd.id), ao = add_out.find(nd.id);
+        extend(no, F::in, nullptr, ai == add_in.end() ? kNone : ai->second);
+        extend(no, F::out, nullptr, ao == add_out.end() ? kNone : ao->second);
         n = o.b.data() + no;
         const uint16_t cost = static_cast<uint16_t>(nd.cost);
         std::memcpy(n + F::cost, &cost, 2);
-        n[F::type] = static_cast<uint8_t>(nd.type >= 0 ? nd.type : (like && like[F::type] ? like[F::type] : kPassive));
+        const int default_type = like && like[F::type] ? like[F::type] : nd.attribute_effect ? int{kAttribute} : int{kPassive};
+        n[F::type] = static_cast<uint8_t>(nd.type >= 0 ? nd.type : default_type);
         n[F::cls] = static_cast<uint8_t>(nd.cls >= 0 ? nd.cls : (like ? like[F::cls] : 3));
         // shadow nodes keep their max level (the screen shows it) with levelIndex 0: the game never reads their level
         n[F::max_level] = static_cast<uint8_t>(d->level_index >= 0 || d->shadow ? (nd.max_level >= 0 ? nd.max_level : (like ? like[F::max_level] : 0)) : 0);
         n[F::level_index] = static_cast<uint8_t>(d->level_index >= 0 ? d->level_index : 0);
     }
-    // new links: the game's copied, then ours
-    const size_t L = o.append((P.lc + links.size()) * kLink);
-    std::memcpy(o.b.data() + L, v + P.links_off, P.lc * kLink);
+
+    // kiln#236: the edits, written into the copies of the game's nodes
+    for (auto& [id, m] : M) {
+        if (hidden.count(id)) continue;
+        const uint8_t* src = vnode(id);
+        const size_t no = node_at(index_of[id]);
+        uint8_t* n = o.b.data() + no;
+        std::memcpy(n + F::pos, &pos[id].first, 4);
+        std::memcpy(n + F::pos + 4, &pos[id].second, 4);
+        if (m.cost >= 0) {
+            const uint16_t c = static_cast<uint16_t>(m.cost);
+            std::memcpy(n + F::cost, &c, 2);
+        }
+        if (m.type >= 0) n[F::type] = static_cast<uint8_t>(m.type);
+        if (m.cls >= 0) n[F::cls] = static_cast<uint8_t>(m.cls);
+        if (m.max_level >= 0) {
+            n[F::max_level] = static_cast<uint8_t>(m.max_level);
+            if (m.max_level == 0) n[F::level_index] = 0;
+            else if (m.level_index >= 0) n[F::level_index] = static_cast<uint8_t>(m.level_index);
+        }
+        if (m.ability == 0) std::memset(n + F::ability_ref, 0, 16), wr32(n + F::ability_id, 0);
+        if (m.ability == 1) std::memcpy(n + F::ability_ref, m.ability_guid, 16), wr32(n + F::ability_id, fnv1a(m.ability_guid, 16));
+        // the effect: another node's (like), the attribute program's, or the node's own with changed values
+        const uint8_t* eff = src;
+        if (m.effect && !m.like.empty()) {
+            eff = effect_node(m.like);
+            if (!eff) {
+                m.by["effect"]->notes.push_back("like " + m.like + ": unknown node (the node keeps its own effect)");
+                eff = src;
+            }
+        } else if (m.effect && m.attribute_effect) {
+            eff = attr_template ? attr_template : src;
+            if (!attr_template) m.by["effect"]->notes.push_back("attribute: the game's tree has no attribute node to copy the effect of");
+        }
+        if (m.has_program) std::memcpy(n + F::impact, m.program, 16);
+        else if (eff != src) std::memcpy(n + F::impact, eff + F::impact, 16);
+        if (eff != src || !m.configs.empty() || !m.scales.empty() || !m.refs.empty()) {
+            const std::vector<std::pair<uint32_t, double>> cv(m.configs.begin(), m.configs.end()), sv(m.scales.begin(), m.scales.end());
+            const std::vector<std::pair<uint32_t, std::vector<uint8_t>>> rv(m.refs.begin(), m.refs.end());
+            std::set<uint32_t> used;
+            std::vector<std::pair<uint32_t, int64_t>> ui_changes;
+            copy_configs(no, F::cfg_simple, eff, cv, sv, rv, &used, &ui_changes);
+            copy_configs(no, F::cfg_scaled, eff, cv, sv, rv, &used, &ui_changes);
+            for (auto& [cid, _] : cv)
+                if (!used.count(cid)) R.problems.push_back("node " + hex32(id) + ": config " + hex32(cid) + " is not a number config of its effect (not set)");
+            for (auto& [cid, _] : sv)
+                if (!used.count(cid)) R.problems.push_back("node " + hex32(id) + ": scaled config " + hex32(cid) + " is not in its effect (not set)");
+            for (auto& [cid, _] : rv)
+                if (!used.count(cid)) R.problems.push_back("node " + hex32(id) + ": config " + hex32(cid) + " is not a GUID config of its effect (not set)");
+            if (eff != src || !ui_changes.empty()) copy_ui(no, eff, ui_changes);
+        }
+        n = o.b.data() + no;
+        if (m.has_icon) {
+            std::memcpy(n + F::icon_in, m.icon, 16);
+            std::memcpy(n + F::icon_act, m.icon, 16);
+        } else if (eff != src) {
+            std::memcpy(n + F::icon_in, eff + F::icon_in, 16);
+            std::memcpy(n + F::icon_act, eff + F::icon_act, 16);
+        }
+        uint8_t g[16];
+        edit_guid(id, g);
+        const bool own_texts = texts_ok && m.texts.is_object() && !m.texts.empty();
+        if (own_texts) R.edit_texts.emplace_back(id, m.texts);
+        for (int s = 0; s < 3; ++s) {
+            const size_t f = s == 0 ? F::name : s == 1 ? F::desc : F::perlvl;
+            if (own_texts) wr32(n + f, text_tag(g, s));
+            else if (eff != src) wr32(n + f, rd32(eff + f));
+        }
+        if (own_texts)
+            if (auto it = m.by.find("texts"); it != m.by.end())
+                for (int s = 0; s < 3; ++s) it->second->tag[s] = text_tag(g, s);
+    }
+
+    // new links: the game's copied (less those taken away), then ours
+    const uint32_t kept_links = P.lc - static_cast<uint32_t>(removed_vanilla.size());
+    const size_t L = o.append((kept_links + links.size()) * kLink);
+    {
+        size_t k = 0;
+        for (uint32_t i = 0; i < P.lc; ++i) {
+            const uint8_t* l = v + P.links_off + i * kLink;
+            if (removed_vanilla.count(rd32(l))) continue;
+            std::memcpy(o.b.data() + L + (k++) * kLink, l, kLink);
+        }
+    }
     for (size_t k = 0; k < links.size(); ++k) {
-        uint8_t* l = o.b.data() + L + (P.lc + k) * kLink;
+        uint8_t* l = o.b.data() + L + (kept_links + k) * kLink;
         wr32(l + 0, links[k].id);
         wr32(l + 4, links[k].src);
         wr32(l + 8, links[k].dst);
         l[12] = links[k].bidir ? 1 : 0;
     }
     o.set_array(0, A, total);
-    o.set_array(8, L, static_cast<uint32_t>(P.lc + links.size()));
+    o.set_array(8, L, static_cast<uint32_t>(kept_links + links.size()));
+
+    // kiln#236: the native nodes as the game's join check walks them (the login guard's repair)
+    if (R.repair) {
+        std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> ends;  // link id -> (src, dst)
+        for (uint32_t k = 0; k < kept_links + links.size(); ++k) {
+            const uint8_t* l = o.b.data() + L + k * kLink;
+            ends[rd32(l)] = {rd32(l + 4), rd32(l + 8)};
+        }
+        for (uint32_t i = 0; i < total; ++i) {
+            const uint8_t* n = o.b.data() + A + i * kNode;
+            const uint32_t id = rd32(n);
+            if (shadow_ids.count(id)) continue;
+            RepairNode r;
+            r.id = id;
+            r.type = n[F::type];
+            r.max_level = n[F::max_level];
+            for (size_t f : {F::out, F::in}) {  // the game's walk: outgoing, then incoming
+                const uint32_t cnt = rd32(n + f + 4);
+                const int64_t t = target(n, f);
+                if (!t || !cnt) continue;
+                const size_t abs = static_cast<size_t>((n - o.b.data()) + t);
+                for (uint32_t k = 0; k < cnt; ++k) {
+                    auto it = ends.find(rd32(o.b.data() + abs + k * 4));
+                    if (it == ends.end()) continue;
+                    r.links.push_back(it->second.first == id ? it->second.second : it->second.first);
+                }
+            }
+            R.graph.push_back(std::move(r));
+        }
+    }
     R.bytes = std::move(o.b);
     return R;
 }
@@ -836,7 +1435,7 @@ json summary(const uint8_t* p, size_t len) {
     return j;
 }
 
-json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen) {
+json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen, const std::set<uint32_t>* edited) {
     json out = json::object();
     json problems = json::array();
     auto bad = [&](const std::string& s) {
@@ -848,14 +1447,29 @@ json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen) {
         out["problems"] = json::array({std::string("header: ") + (A.ok ? B.why : A.why)});
         return out;
     }
-    if (nlen < vlen || std::memcmp(v, n + 0, 0) != 0) bad("the expanded resource is shorter than the game's");
+    auto is_edited = [&](uint32_t id) { return edited && edited->count(id); };
+    if (nlen < vlen) bad("the expanded resource is shorter than the game's");
     // the game's bytes must be unchanged (except the two headers)
     if (nlen >= vlen && std::memcmp(v + 16, n + 16, vlen - 16) != 0) bad("the game's bytes changed");
-    if (B.nc < A.nc) bad("fewer nodes than the game's");
-    if (B.lc < A.lc) bad("fewer links than the game's");
-    std::set<uint32_t> blinks;
-    for (uint32_t i = 0; i < B.lc; ++i) blinks.insert(rd32(n + B.links_off + i * kLink));
-    if (A.lc <= B.lc && std::memcmp(v + A.links_off, n + B.links_off, A.lc * kLink) != 0) bad("a game link differs");
+    std::unordered_map<uint32_t, uint32_t> bindex;  // id -> index in n
+    for (uint32_t i = 0; i < B.nc; ++i) {
+        const uint32_t id = rd32(n + B.nodes_off + i * kNode);
+        if (!bindex.emplace(id, i).second) bad("node id " + hex32(id) + " twice");
+    }
+    std::map<uint32_t, const uint8_t*> blinks;  // id -> record
+    for (uint32_t i = 0; i < B.lc; ++i) blinks[rd32(n + B.links_off + i * kLink)] = n + B.links_off + i * kLink;
+    // every game link is there as it was, unless an edit took it away (one of its ends is an edited or hidden node)
+    std::set<uint32_t> gone;
+    for (uint32_t i = 0; i < A.lc; ++i) {
+        const uint8_t* l = v + A.links_off + i * kLink;
+        auto it = blinks.find(rd32(l));
+        if (it == blinks.end()) {
+            gone.insert(rd32(l));
+            if (!is_edited(rd32(l + 4)) && !is_edited(rd32(l + 8))) bad("game link " + hex32(rd32(l)) + " is missing");
+        } else if (std::memcmp(l, it->second, kLink) != 0) {
+            bad("game link " + hex32(rd32(l)) + " differs");
+        }
+    }
     auto deref = [](const uint8_t* base, size_t blen, size_t node_off, size_t f, size_t elem, std::vector<uint8_t>* outv) -> bool {
         const int32_t rel = rds32(base + node_off + f);
         const uint32_t cnt = rd32(base + node_off + f + 4);
@@ -881,34 +1495,60 @@ json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen) {
         }
         return true;
     };
-    for (uint32_t i = 0; i < A.nc && i < B.nc; ++i) {
-        const size_t ao = A.nodes_off + i * kNode, bo = B.nodes_off + i * kNode;
-        // fixed fields (everything but the five BlobArray headers)
-        uint8_t fa[kNode], fb[kNode];
-        std::memcpy(fa, v + ao, kNode);
-        std::memcpy(fb, n + bo, kNode);
-        for (size_t f : F::kBlobArrays) std::memset(fa + f, 0, 8), std::memset(fb + f, 0, 8);
-        if (std::memcmp(fa, fb, kNode) != 0) bad("node " + std::to_string(i) + " (" + hex32(rd32(v + ao)) + "): fields differ");
+    auto ids_of = [](const std::vector<uint8_t>& raw) {
+        std::vector<uint32_t> r(raw.size() / 4);
+        if (!r.empty()) std::memcpy(r.data(), raw.data(), r.size() * 4);
+        return r;
+    };
+    uint32_t game_kept = 0;
+    for (uint32_t i = 0; i < A.nc; ++i) {
+        const size_t ao = A.nodes_off + i * kNode;
+        const uint32_t id = rd32(v + ao);
+        auto bi = bindex.find(id);
+        if (bi == bindex.end()) {
+            if (!is_edited(id)) bad("game node " + hex32(id) + " is missing");
+            continue;
+        }
+        if (bi->second != game_kept++) bad("game node " + hex32(id) + " is not in the game's order");
+        const size_t bo = B.nodes_off + bi->second * kNode;
         std::vector<uint8_t> x, y;
-        if (!deref(v, vlen, ao, F::ui, 40, &x) || !deref(n, nlen, bo, F::ui, 40, &y) || x != y)
-            bad("node " + hex32(rd32(v + ao)) + ": uiValues differ");
-        for (size_t f : {F::cfg_simple, F::cfg_scaled})
-            if (!variants(v, vlen, ao, f, &x) || !variants(n, nlen, bo, f, &y) || x != y)
-                bad("node " + hex32(rd32(v + ao)) + ": configValues differ");
+        if (!is_edited(id)) {
+            // fixed fields (everything but the five BlobArray headers)
+            uint8_t fa[kNode], fb[kNode];
+            std::memcpy(fa, v + ao, kNode);
+            std::memcpy(fb, n + bo, kNode);
+            for (size_t f : F::kBlobArrays) std::memset(fa + f, 0, 8), std::memset(fb + f, 0, 8);
+            if (std::memcmp(fa, fb, kNode) != 0) bad("node " + std::to_string(i) + " (" + hex32(id) + "): fields differ");
+            if (!deref(v, vlen, ao, F::ui, 40, &x) || !deref(n, nlen, bo, F::ui, 40, &y) || x != y)
+                bad("node " + hex32(id) + ": uiValues differ");
+            for (size_t f : {F::cfg_simple, F::cfg_scaled})
+                if (!variants(v, vlen, ao, f, &x) || !variants(n, nlen, bo, f, &y) || x != y)
+                    bad("node " + hex32(id) + ": configValues differ");
+        } else {
+            if (!deref(n, nlen, bo, F::ui, 40, &y)) bad("edited node " + hex32(id) + ": uiValues out of range");
+            if (!variants(n, nlen, bo, F::cfg_simple, &y) || !variants(n, nlen, bo, F::cfg_scaled, &y))
+                bad("edited node " + hex32(id) + ": configValues out of range");
+        }
         for (size_t f : {F::in, F::out}) {
-            if (!deref(v, vlen, ao, f, 4, &x) || !deref(n, nlen, bo, f, 4, &y) || y.size() < x.size() ||
-                (!x.empty() && std::memcmp(x.data(), y.data(), x.size()) != 0))  // an empty list: no memcmp of null
-                bad("node " + hex32(rd32(v + ao)) + ": a link list lost game links");
-            for (size_t k = 0; k * 4 < y.size(); ++k)
-                if (!blinks.count(rd32(y.data() + k * 4))) bad("node " + hex32(rd32(v + ao)) + ": a link id is not in the links");
+            if (!deref(v, vlen, ao, f, 4, &x) || !deref(n, nlen, bo, f, 4, &y)) {
+                bad("node " + hex32(id) + ": a link list out of range");
+                continue;
+            }
+            // its game links stay, in order, unless taken away; every id in it is a link of the tree
+            std::vector<uint32_t> want;
+            for (uint32_t l : ids_of(x))
+                if (!gone.count(l)) want.push_back(l);
+            const std::vector<uint32_t> have = ids_of(y);
+            if (have.size() < want.size() || !std::equal(want.begin(), want.end(), have.begin()))
+                bad("node " + hex32(id) + ": a link list lost game links");
+            for (uint32_t l : have)
+                if (!blinks.count(l)) bad("node " + hex32(id) + ": a link id is not in the links");
         }
     }
-    std::set<uint32_t> ids;
-    for (uint32_t i = 0; i < B.nc; ++i) {
+    if (B.nc < game_kept) bad("fewer nodes than the game's");
+    for (uint32_t i = game_kept; i < B.nc; ++i) {
         const size_t bo = B.nodes_off + i * kNode;
         const uint32_t id = rd32(n + bo);
-        if (!ids.insert(id).second) bad("node id " + hex32(id) + " twice");
-        if (i < A.nc) continue;
         std::vector<uint8_t> y;
         if (!deref(n, nlen, bo, F::ui, 40, &y)) bad("added node " + hex32(id) + ": uiValues out of range");
         if (!variants(n, nlen, bo, F::cfg_simple, &y) || !variants(n, nlen, bo, F::cfg_scaled, &y))
@@ -919,17 +1559,18 @@ json verify(const uint8_t* v, size_t vlen, const uint8_t* n, size_t nlen) {
                 if (!blinks.count(rd32(y.data() + k * 4))) bad("added node " + hex32(id) + ": link id not in the links");
         }
         if (n[bo + F::type] == kRoot) bad("added node " + hex32(id) + " is a root");
+        if (i >= 256 && n[bo + F::type] == kRoot) bad("node " + hex32(id) + " past index 255 is a root (the game's root walk has no index bound)");
     }
-    // every added link: both ends exist, and it is in its source's out list and its target's in list
-    for (uint32_t i = A.lc; i < B.lc; ++i) {
-        const uint8_t* l = n + B.links_off + i * kLink;
-        if (!ids.count(rd32(l + 4)) || !ids.count(rd32(l + 8))) bad("added link " + hex32(rd32(l)) + ": an end is not a node");
-    }
+    // every link: both ends exist
+    for (auto& [lid, l] : blinks)
+        if (!bindex.count(rd32(l + 4)) || !bindex.count(rd32(l + 8))) bad("link " + hex32(lid) + ": an end is not a node");
     out["ok"] = problems.empty();
     out["nodes"] = B.nc;
     out["links"] = B.lc;
-    out["added"] = B.nc - A.nc;
-    out["addedLinks"] = B.lc - A.lc;
+    out["added"] = B.nc - game_kept;
+    out["addedLinks"] = B.lc + gone.size() - A.lc;
+    out["hidden"] = A.nc - game_kept;
+    out["removedLinks"] = gone.size();
     out["problems"] = problems;
     return out;
 }

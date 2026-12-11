@@ -205,7 +205,8 @@ public sealed record GameTreeStatus(bool TreeExpansion, bool LoginGuard, bool Ga
 /// <summary>A node for the game's own skill tree (drawn by the game's skill-tree screen, unlocked with the game's skill
 /// points, effects run by the game). Ids are FNV-1a of <see cref="Guid"/>, so every process with the same definition
 /// agrees; never change a released GUID. Room: the game keeps 256 nodes (13 more than its own) and 100 level slots (9
-/// more): for more, use a Kiln tree (<see cref="TalentTree"/>).</summary>
+/// more) natively; past them a node is a shadow node (Kiln keeps its state, up to 4096 nodes in all). Game nodes themselves
+/// change through <see cref="GameTree.Edit(GameNodeEdit[])"/>.</summary>
 public sealed class GameNodeDefinition
 {
     /// <summary>The node's fixed GUID. Make one once and never change it: the node's id and the saves derive from
@@ -252,6 +253,19 @@ public sealed class GameNodeDefinition
     public IReadOnlyDictionary<string, (string Name, string Description, string? PerLevel)>? Texts { get; init; }
     /// <summary>The Ability_* item the node unlocks (its activeSkillUnlockRef).</summary>
     public Guid? UnlocksAbility { get; init; }
+    /// <summary>GUID configs of the effect to change (kiln#236): config id -> GUID, e.g. the AttributeReference <c>0x36f0ee47</c> of
+    /// an attribute node, or a BuffType / template reference.</summary>
+    public IReadOnlyDictionary<uint, Guid>? References { get; init; }
+    /// <summary>The attribute the node raises, by the attribute's GUID (kiln#236). Without <see cref="Like"/> or
+    /// <see cref="Program"/> the node is an attribute node: the game's attribute-node program, with <see cref="Amount"/>.</summary>
+    public Guid? Attribute { get; init; }
+    /// <summary>The amount of the node's effect (its <c>0x0a0c87e7</c> config: +n of <see cref="Attribute"/>, a passive's share).</summary>
+    public double? Amount { get; init; }
+    /// <summary>A mod section's start (kiln#236): it needs no link, and a player can take it as one next to a root of the game's
+    /// tree. Give it a <see cref="Position"/> of its own (e.g. beside the game's tree); the nodes that hang on it form the section.
+    /// It and its section are shadow nodes (Kiln keeps their state; needs the shadow table, <see cref="GameTree.ShadowLevel"/>), drawn
+    /// on the game's SKILLS page, paid with skill points and given back at the Flame Altar like the game's.</summary>
+    public bool Entry { get; init; }
 
     /// <summary>This node's id in the game (FNV-1a of the GUID's bytes).</summary>
     public uint Id => Fnv(Guid.ToByteArray());
@@ -276,23 +290,35 @@ public sealed class GameNodeDefinition
         if (To.Count > 0) j["to"] = new JsonArray(To.Select(s => (JsonNode)s).ToArray());
         if (Like is not null) j["like"] = Like;
         if (Program is { } pg) j["program"] = pg.ToString();
-        if (Configs is { Count: > 0 }) j["configs"] = new JsonObject(Configs.Select(kv => KeyValuePair.Create($"0x{kv.Key:x8}", (JsonNode?)kv.Value)));
-        if (Scales is { Count: > 0 }) j["scales"] = new JsonObject(Scales.Select(kv => KeyValuePair.Create($"0x{kv.Key:x8}", (JsonNode?)kv.Value)));
+        if (Configs is { Count: > 0 }) j["configs"] = Map(Configs);
+        if (Scales is { Count: > 0 }) j["scales"] = Map(Scales);
+        if (References is { Count: > 0 }) j["refs"] = Map(References);
+        if (Attribute is { } at) j["attribute"] = at.ToString();
+        if (Amount is { } am) j["amount"] = am;
+        if (Entry) j["entry"] = true;
         if (Icon is { } ic) j["icon"] = ic.ToString();
         if (IconFile is not null) j["iconFile"] = IconFile;
-        if (Texts is { Count: > 0 })
-        {
-            var t = new JsonObject();
-            foreach (var (lang, (name, desc, per)) in Texts)
-            {
-                var e = new JsonObject { ["name"] = name, ["description"] = desc };
-                if (per is not null) e["perLevel"] = per;
-                t[lang] = e;
-            }
-            j["texts"] = t;
-        }
+        if (Texts is { Count: > 0 }) j["texts"] = TextsJson(Texts);
         if (UnlocksAbility is { } ab) j["unlocksAbility"] = ab.ToString();
         return j;
+    }
+
+    internal static JsonObject Map(IReadOnlyDictionary<uint, double> m) =>
+        new(m.Select(kv => KeyValuePair.Create($"0x{kv.Key:x8}", (JsonNode?)kv.Value)));
+
+    internal static JsonObject Map(IReadOnlyDictionary<uint, Guid> m) =>
+        new(m.Select(kv => KeyValuePair.Create($"0x{kv.Key:x8}", (JsonNode?)kv.Value.ToString())));
+
+    internal static JsonObject TextsJson(IReadOnlyDictionary<string, (string Name, string Description, string? PerLevel)> texts)
+    {
+        var t = new JsonObject();
+        foreach (var (lang, (name, desc, per)) in texts)
+        {
+            var e = new JsonObject { ["name"] = name, ["description"] = desc };
+            if (per is not null) e["perLevel"] = per;
+            t[lang] = e;
+        }
+        return t;
     }
 }
 
@@ -341,6 +367,10 @@ public enum GameTreeSimOp : uint
     AddRaw = 5,
     /// <summary>The login guard's strip of nodes the tree does not know.</summary>
     Strip = 6,
+    /// <summary>The login guard's repair for a tree mods edited (kiln#236): levels above a node's maxLevel cut, unlocked nodes no
+    /// root reaches taken out. <see cref="GameTreeSimResult.Stripped"/> counts both; Ok is false when the tree has no edit that needs
+    /// it.</summary>
+    Repair = 7,
 }
 
 /// <summary>The game's own skill functions' answer after one simulated step.</summary>
@@ -353,7 +383,7 @@ public sealed record GameTreeSimResult(GameTreeSimOp Op, uint Node, bool Ok, boo
     public override string ToString() =>
         $"{Op} 0x{Node:x8}: ok {Ok}, known {Known} (index {Index}), reachable before {Reachable}, rebuild {Rebuild}, " +
         $"connected {Connected}, levels valid {LevelsValid}, level {Level}, spent {Spent}, nodes {UnlockedNodes}" +
-        (Op == GameTreeSimOp.Strip ? $", stripped {Stripped}" : "");
+        (Op is GameTreeSimOp.Strip or GameTreeSimOp.Repair ? $", stripped {Stripped}" : "");
 }
 
 /// <summary>A player joined with game-tree nodes the tree does not know (a mod that added them is gone): kiln.skills
@@ -512,7 +542,8 @@ public static unsafe partial class GameTree
             var list = new List<GameNodeInfo>();
             if (JsonNode.Parse(s) is JsonArray a)
                 foreach (var n in a)
-                    list.Add(new GameNodeInfo(Guid.TryParse(n?["guid"]?.GetValue<string>(), out var g) ? g : Guid.Empty,
+                    if (n is JsonObject o && !o.ContainsKey("edit"))  // kiln#236: edits are Edits'
+                        list.Add(new GameNodeInfo(Guid.TryParse(n?["guid"]?.GetValue<string>(), out var g) ? g : Guid.Empty,
                         ParseHex(n?["id"]?.GetValue<string>()), n?["name"]?.GetValue<string>() ?? "", n?["owner"]?.GetValue<string>() ?? "",
                         n?["source"]?.GetValue<string>() ?? "", n?["state"]?.GetValue<string>() ?? "",
                         n?["index"]?.GetValue<int>() ?? -1, n?["levelIndex"]?.GetValue<int>() ?? -1, n?["error"]?.GetValue<string>()));

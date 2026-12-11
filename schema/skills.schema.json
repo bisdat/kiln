@@ -11,12 +11,16 @@
     "comment": {},
     "gameTree": {
       "$comment": "if/then/else, not anyOf: an anyOf drops the annotations of a failing alternative, so one bad node would hide the references of the others.",
-      "description": "{\"nodes\": [...]}, or the list of nodes itself.",
+      "description": "{\"nodes\": [...], \"edits\": [...]}, or the list of nodes itself.",
       "if": { "type": "array" },
       "then": { "items": { "$ref": "#/$defs/gameNode" } },
       "else": {
         "type": "object",
-        "properties": { "comment": {}, "nodes": { "type": "array", "items": { "$ref": "#/$defs/gameNode" } } },
+        "properties": {
+          "comment": {},
+          "nodes": { "type": "array", "items": { "$ref": "#/$defs/gameNode" } },
+          "edits": { "type": "array", "items": { "$ref": "#/$defs/gameEdit" }, "description": "Edits of the game's own nodes in place (kiln#236): moved, re-linked, re-costed, given levels or another effect, hidden." }
+        },
         "x-kiln-unknownKeys": "warning"
       }
     },
@@ -53,6 +57,17 @@
       "propertyNames": { "anyOf": [{ "$ref": "#/$defs/hexId" }, { "$ref": "#/$defs/guid" }], "x-kiln-message": "a config id (\"0x<id>\") or a config GUID" },
       "additionalProperties": { "type": ["number", "boolean"] }
     },
+    "refMap": {
+      "type": "object",
+      "description": "{\"0x<configId>\": \"<GUID>\"}: GUID configs of the effect (an attribute node's AttributeReference 0x36f0ee47, a BuffType or template reference).",
+      "propertyNames": { "$ref": "#/$defs/hexId", "x-kiln-message": "a config id (\"0x<id>\")" },
+      "additionalProperties": { "$ref": "#/$defs/guid" }
+    },
+    "nodeAttribute": {
+      "anyOf": [{ "enum": ["Strength", "Constitution", "Intelligence", "Spirit", "Dexterity", "Endurance"], "x-kiln-caseInsensitive": true }, { "$ref": "#/$defs/guid" }],
+      "description": "The attribute the node raises (its AttributeReference 0x36f0ee47): one of the six primaries by name, or any attribute's GUID. Without \"like\" or \"program\" the node gets the game's attribute-node program.",
+      "x-kiln-message": "an attribute: Strength, Constitution, Intelligence, Spirit, Dexterity, Endurance, or an attribute GUID"
+    },
     "programConfigs": {
       "type": "object",
       "description": "A running program's config values, by name (any case) or id: numbers, booleans, GUIDs or other strings.",
@@ -75,9 +90,10 @@
         {
           "anyOf": [
             { "required": ["from"], "properties": { "from": { "not": { "type": "array", "maxItems": 0 }, "x-kiln-message": "an empty list: a node needs a link, \"from\" (the nodes that lead to it) or \"to\"" } } },
-            { "required": ["to"], "properties": { "to": { "not": { "type": "array", "maxItems": 0 }, "x-kiln-message": "an empty list: a node needs a link, \"from\" (the nodes that lead to it) or \"to\"" } } }
+            { "required": ["to"], "properties": { "to": { "not": { "type": "array", "maxItems": 0 }, "x-kiln-message": "an empty list: a node needs a link, \"from\" (the nodes that lead to it) or \"to\"" } } },
+            { "required": ["entry"], "properties": { "entry": { "const": true } } }
           ],
-          "x-kiln-message": "a node needs a link: \"from\" (the nodes that lead to it) or \"to\""
+          "x-kiln-message": "a node needs a link: \"from\" (the nodes that lead to it) or \"to\", or \"entry\": true (a mod section's start)"
         }
       ],
       "properties": {
@@ -87,7 +103,7 @@
           "x-kiln-def": "skills"
         },
         "name": { "type": "string", "minLength": 1, "maxLength": 96, "x-kiln-def-name": "skillNodes" },
-        "type": { "enum": ["PassiveSkill", "Passive", "Attribute", "ActiveSkill", "Active"], "x-kiln-message": "\"type\" must be PassiveSkill, Attribute or ActiveSkill (new roots are not allowed)" },
+        "type": { "enum": ["PassiveSkill", "Passive", "Attribute", "ActiveSkill", "Active"], "x-kiln-message": "\"type\" must be PassiveSkill, Attribute or ActiveSkill (new roots are not allowed: a section starts at an \"entry\" node)" },
         "class": { "enum": ["Warrior", "Mage", "Ranger", "Neutral", "None"], "description": "The screen's colour; None is Neutral." },
         "cost": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "Skill points (per level for nodes with levels)." },
         "maxLevel": { "type": "integer", "minimum": 0, "maximum": 7, "description": "0: one unlock; 1..7 (the game keeps a level in 3 bits)." },
@@ -107,10 +123,49 @@
         "displayName": { "type": "string" },
         "description": { "type": "string" },
         "perLevel": { "type": "string" },
-        "unlocksAbility": { "$ref": "#/$defs/guid", "x-kiln-ref": "items", "x-kiln-ref-forms": ["guid"], "description": "The ability item's GUID (its ItemId is FNV-1a of it)." }
+        "unlocksAbility": { "$ref": "#/$defs/guid", "x-kiln-ref": "items", "x-kiln-ref-forms": ["guid"], "description": "The ability item's GUID (its ItemId is FNV-1a of it)." },
+        "refs": { "$ref": "#/$defs/refMap" },
+        "attribute": { "$ref": "#/$defs/nodeAttribute" },
+        "amount": { "type": "number", "description": "The amount of the node's effect (its 0x0a0c87e7 config: +n of the attribute, a passive's share)." },
+        "entry": { "type": "boolean", "description": "A mod section's start (kiln#236): needs no link and is taken as a root's neighbour is. Always a shadow node, with the nodes that hang only on it; give it a \"position\"." }
       },
       "x-kiln-unknownKeys": "warning",
       "x-kiln-unknownKeysMessage": "unknown key in a game-tree node (ignored)"
+    },
+    "gameEdit": {
+      "type": "object",
+      "description": "An edit of a node of the game's own tree, in place (kiln#236). Every field but \"node\" is optional; edits of one node from several mods apply in mod-id order, a later one's field winning.",
+      "required": ["node"],
+      "properties": {
+        "comment": {},
+        "node": { "$ref": "#/$defs/hexId", "x-kiln-ref": "skills", "x-kiln-ref-forms": ["id"], "x-kiln-ref-missing": "error", "description": "The game node's \"0x<id>\" (a Kiln node changes through its own definition)." },
+        "position": { "$ref": "#/$defs/pair", "description": "[x, y] in the game's tree units: its new place." },
+        "move": { "$ref": "#/$defs/pair", "description": "[dx, dy]: moved by this much." },
+        "cost": { "type": "integer", "minimum": 0, "maximum": 65535, "description": "Skill points (per level for nodes with levels)." },
+        "maxLevel": { "type": "integer", "minimum": 0, "maximum": 7, "description": "0: one unlock; 1..7. A saved level above it is cut to it at the next join." },
+        "type": { "enum": ["PassiveSkill", "Passive", "Attribute", "ActiveSkill", "Active"], "x-kiln-message": "\"type\" must be PassiveSkill, Attribute or ActiveSkill (never a root)" },
+        "class": { "enum": ["Warrior", "Mage", "Ranger", "Neutral", "None"], "description": "The screen's colour; None is Neutral." },
+        "like": { "$ref": "#/$defs/nodeRef", "description": "Another node whose effect (program, configs, tooltip values, icon, texts) to take." },
+        "program": { "$ref": "#/$defs/guid", "x-kiln-ref": "resources", "x-kiln-ref-forms": ["guid"], "description": "An ImpactProgram GUID." },
+        "configs": { "$ref": "#/$defs/configMap" },
+        "scales": { "$ref": "#/$defs/configMap" },
+        "refs": { "$ref": "#/$defs/refMap" },
+        "attribute": { "$ref": "#/$defs/nodeAttribute" },
+        "amount": { "type": "number", "description": "The amount of the node's effect (its 0x0a0c87e7 config)." },
+        "texts": { "$ref": "#/$defs/nodeTexts" },
+        "displayName": { "type": "string" },
+        "description": { "type": "string" },
+        "perLevel": { "type": "string" },
+        "icon": { "$ref": "#/$defs/guid", "x-kiln-ref": "resources", "x-kiln-ref-forms": ["guid"], "description": "A UiTexture GUID (\"iconFile\" takes a PNG)." },
+        "iconFile": { "type": "string", "pattern": "\\.[pP][nN][gG]$", "x-kiln-file": "mod", "x-kiln-file-kind": "png" },
+        "unlocksAbility": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/guid", "x-kiln-ref": "items", "x-kiln-ref-forms": ["guid"] }], "description": "The ability item's GUID; null: none." },
+        "links": { "type": "array", "items": { "$ref": "#/$defs/nodeRef" }, "description": "Its links in the game's tree become exactly these ([]: none)." },
+        "addLinks": { "$ref": "#/$defs/nodeRefs", "description": "Links to add." },
+        "removeLinks": { "$ref": "#/$defs/nodeRefs", "description": "Links to take away (either way)." },
+        "hidden": { "type": "boolean", "description": "true: the node leaves the tree (saved unlocks of it, and of what no root reaches without it, come back at the next join); false: shown again." }
+      },
+      "additionalProperties": false,
+      "x-kiln-message": "an edit takes node, position, move, cost, maxLevel, type, class, like, program, configs, scales, refs, attribute, amount, texts, displayName, description, perLevel, icon, iconFile, unlocksAbility, links, addLinks, removeLinks, hidden"
     },
     "text": {
       "description": "A text: a string (every language) or {\"<language>\": \"text\"}.",

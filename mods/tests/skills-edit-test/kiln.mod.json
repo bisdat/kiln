@@ -1,0 +1,9 @@
+{
+  "id": "skills-edit-test",
+  "name": "Kiln test: edits of the game's own skill-tree nodes and a mod section (kiln#236)",
+  "version": "0.1.0",
+  "apiVersion": "0.1",
+  "entryAssembly": "SkillsEditTest.dll",
+  "side": "both",
+  "clients": "mod"
+}

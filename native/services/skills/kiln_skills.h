@@ -93,6 +93,8 @@ enum {
     KILN_SKILLS_SIM_CHECK = 4,        /* nothing: report the checks */
     KILN_SKILLS_SIM_ADD_RAW = 5,      /* write `node` into a free slot as the save would (an id the tree may not know) */
     KILN_SKILLS_SIM_STRIP = 6,        /* the login guard's strip */
+    KILN_SKILLS_SIM_REPAIR = 7,       /* kiln#236: the login guard's repair for an edited tree (result.stripped: slots taken out and
+                                         levels cut; nothing when the tree has no edit that needs it) */
 };
 typedef struct KilnSkillsSimStep {
     uint32_t op;

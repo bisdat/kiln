@@ -27,6 +27,16 @@ public static unsafe partial class GameTree
     // mod -> why a node could not be baked
     private static readonly Dictionary<string, List<string>> NotBaked = new(StringComparer.Ordinal);
 
+    // kiln#236: mod -> "0x<node>" -> the edit as its file has it (a mod's later edit of a node replaces its earlier one)
+    private static readonly Dictionary<string, SortedDictionary<string, JsonObject>> RecordedEdits = new(StringComparer.Ordinal);
+
+    /// <summary>The edits of game nodes a mod made while baking, by node id (stable).</summary>
+    internal static IReadOnlyList<JsonObject> BakedEditsOf(string mod)
+    {
+        lock (Recorded)
+            return RecordedEdits.TryGetValue(mod, out var m) ? m.Values.Select(n => (JsonObject)n.DeepClone()).ToList() : [];
+    }
+
     /// <summary>What a mod defined while baking, in definition order of GUID (stable), and what could not be baked.</summary>
     internal static (IReadOnlyList<JsonObject> Nodes, IReadOnlyList<string> Problems) BakedOf(string mod)
     {
@@ -41,6 +51,7 @@ public static unsafe partial class GameTree
         lock (Recorded)
         {
             Recorded.Remove(mod);
+            RecordedEdits.Remove(mod);
             NotBaked.Remove(mod);
         }
     }
@@ -104,6 +115,84 @@ public static unsafe partial class GameTree
             }
         }
         return list;
+    }
+
+    private static IReadOnlyList<GameNodeEditInfo> RecordEdits(JsonObject doc, ModContext? mod)
+    {
+        var id = doc["mod"]?.GetValue<string>() ?? mod?.Info.Id ?? "";
+        var dir = mod?.Info.Directory ?? Mods.Get(id)?.Directory ?? "";
+        var list = new List<GameNodeEditInfo>();
+        lock (Recorded)
+        {
+            if (!RecordedEdits.TryGetValue(id, out var m)) RecordedEdits[id] = m = new SortedDictionary<string, JsonObject>(StringComparer.Ordinal);
+            foreach (var e in (doc["edits"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                var node = ParseHex(e["node"]?.GetValue<string>());
+                if (Portable(e, dir, KilnPaths.Root) is not { } file)
+                {
+                    if (!NotBaked.TryGetValue(id, out var p)) NotBaked[id] = p = [];
+                    p.Add($"edit of game node 0x{node:x8}: its iconFile {e["iconFile"]} is outside the mod's folder, so the edit is not baked (it is in from the next start)");
+                    list.Add(new GameNodeEditInfo(node, id, "code", "pending", null, [], e["hidden"]?.GetValue<bool>() ?? false));
+                    continue;
+                }
+                m[$"0x{node:x8}"] = file;
+                list.Add(new GameNodeEditInfo(node, id, "code", "defined", null, [], e["hidden"]?.GetValue<bool>() ?? false));
+            }
+        }
+        return list;
+    }
+
+    // Run time, a mod with a baked file: the edits the code makes as they were baked, and that kiln.skills has from that file, are left
+    // as they are (in the tree since boot). The rest go to kiln.skills.
+    private static JsonObject UnbakedEdits(JsonObject doc, ModContext? mod, List<GameNodeEditInfo> kept)
+    {
+        var id = doc["mod"]?.GetValue<string>() ?? mod?.Info.Id;
+        var dir = mod?.Info.Directory is { Length: > 0 } d ? d : id is null ? null : Mods.Get(id)?.Directory;
+        if (id is null || dir is not { Length: > 0 } || doc["edits"] is not JsonArray edits) return doc;
+        var baked = BakedEditsFile(dir, id);
+        if (baked.Count == 0) return doc;
+        var file = BakedFileName(id);
+        var fromFile = Edits.Where(x => x.Owner == id && x.Source.EndsWith(file, StringComparison.OrdinalIgnoreCase) && x.State is not ("error" or "orphaned"))
+            .GroupBy(x => x.Node).ToDictionary(g => g.Key, g => g.First());
+        var rest = new JsonArray();
+        foreach (var e in edits.OfType<JsonObject>())
+        {
+            var node = ParseHex(e["node"]?.GetValue<string>());
+            if (!baked.TryGetValue(node, out var was))
+            {
+                rest.Add(e.DeepClone());
+                continue;
+            }
+            var same = SameAsBaked(e, was, dir, KilnPaths.Root);
+            Tell(id, $"edit 0x{node:x8}", same
+                ? null
+                : $"the edit of game node 0x{node:x8} is not what was baked into the mod at build (skills/{file}): the tree has both, the code's " +
+                  "applied after the baked one; a rebuild brings the file up to date");
+            if (same && fromFile.TryGetValue(node, out var info)) kept.Add(info);
+            else rest.Add(e.DeepClone());
+        }
+        var copy = (JsonObject)doc.DeepClone();
+        copy["edits"] = rest;
+        return copy;
+    }
+
+    /// <summary>The edits of the mod's own skills/&lt;mod&gt;.generated.json when Kiln.Sdk's bake wrote it, by node id.</summary>
+    internal static Dictionary<uint, JsonObject> BakedEditsFile(string modDirectory, string mod)
+    {
+        var map = new Dictionary<uint, JsonObject>();
+        try
+        {
+            if (BakedFiles.Read(ModFiles.ContentDirectory(modDirectory, out var followLinks), Path.Combine("skills", BakedFileName(mod)),
+                    followLinks: followLinks) is not { } text ||
+                JsonNode.Parse(text) is not JsonObject o || (string?)o["comment"] != BakedComment) return map;
+            if (o["gameTree"]?["edits"] is JsonArray a)
+                foreach (var e in a.OfType<JsonObject>())
+                    if (ParseHex(e["node"]?.GetValue<string>()) is var n && n != 0) map[n] = e;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+        }
+        return map;
     }
 
     /// <summary>Whether a node the code defines at run time is the one baked (the bake recorded <see cref="Portable"/> of the same request).</summary>

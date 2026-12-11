@@ -1,0 +1,368 @@
+// SPDX-License-Identifier: MIT
+// kiln.skills (kiln#236): edits of the game's own nodes, mod sections (entry nodes), GUID configs and the login guard's save
+// repair, on a made-up resource of six game nodes:
+//
+//   R (root) -> A (attribute node, 3 levels, levelIndex 0, AttributeReference + amount configs) -> B -> C
+//   R -> D,  R2 (root) -> E
+//
+// tree_edit_test.sh builds and runs it on the host (tree.cpp, save_repair.h).
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "save_repair.h"
+#include "tree.h"
+
+using namespace kiln::skills;
+
+namespace {
+int failures = 0;
+void check(bool ok, const std::string& what) {
+    std::printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) ++failures;
+}
+uint32_t r32(const std::vector<uint8_t>& b, size_t at) {
+    uint32_t v = 0;
+    std::memcpy(&v, b.data() + at, 4);
+    return v;
+}
+void w32(std::vector<uint8_t>& b, size_t at, uint32_t v) { std::memcpy(b.data() + at, &v, 4); }
+void blob(std::vector<uint8_t>& b, size_t field, size_t at, uint32_t n) {
+    w32(b, field, static_cast<uint32_t>(static_cast<int32_t>(static_cast<int64_t>(at) - static_cast<int64_t>(field)))), w32(b, field + 4, n);
+}
+constexpr uint32_t R = 0x10, A = 0x20, B = 0x30, C = 0x40, D = 0x50, R2 = 0x60, E = 0x70;
+constexpr uint32_t L_RA = 0x100, L_AB = 0x200, L_BC = 0x300, L_RD = 0x400, L_R2E = 0x500;
+const uint8_t kInt[16] = {0x2d, 0x85, 0x09, 0x26, 0x81, 0xa2, 0x76, 0x41, 0x80, 0x4e, 0xb2, 0xdc, 0x4b, 0x8e, 0xb8, 0xe8};  // Intelligence
+const char* kStrength = "64810163-59a0-4b55-82b9-5bb6290b22d7";
+
+struct Res {
+    std::vector<uint8_t> b;
+    size_t nodes = 16;
+};
+// header | 7 nodes | 5 links | link lists | A's two configs
+Res resource() {
+    Res r;
+    const uint32_t ids[7] = {R, A, B, C, D, R2, E};
+    const size_t nodes = 16, links = nodes + 7 * kNode, lists = links + 5 * kLink, cfg = lists + 10 * 4;
+    std::vector<uint8_t>& b = r.b;
+    b.assign(cfg + 2 * 12 + 0x50 + 0x5c + 8, 0);
+    blob(b, 0, nodes, 7), blob(b, 8, links, 5);
+    for (int i = 0; i < 7; ++i) {
+        const size_t n = nodes + i * kNode;
+        w32(b, n + F::id, ids[i]);
+        b[n + F::type] = ids[i] == R || ids[i] == R2 ? kRoot : kPassive;
+        b[n + F::cls] = 3;
+        const float x = 100.0f * static_cast<float>(i), y = 50.0f;
+        std::memcpy(b.data() + n + F::pos, &x, 4), std::memcpy(b.data() + n + F::pos + 4, &y, 4);
+        const uint16_t cost = ids[i] == R || ids[i] == R2 ? 0 : 1;
+        std::memcpy(b.data() + n + F::cost, &cost, 2);
+    }
+    const size_t a = nodes + 1 * kNode;
+    b[a + F::type] = kAttribute, b[a + F::max_level] = 3, b[a + F::level_index] = 0;
+    std::memcpy(b.data() + a + F::impact, kAttributeProgram, 16);
+    const uint32_t ls[5][3] = {{L_RA, R, A}, {L_AB, A, B}, {L_BC, B, C}, {L_RD, R, D}, {L_R2E, R2, E}};
+    for (int k = 0; k < 5; ++k) w32(b, links + k * kLink, ls[k][0]), w32(b, links + k * kLink + 4, ls[k][1]), w32(b, links + k * kLink + 8, ls[k][2]);
+    // lists: R.out {RA, RD}, A.in {RA}, A.out {AB}, B.in {AB}, B.out {BC}, C.in {BC}, D.in {RD}, R2.out {R2E}, E.in {R2E}
+    size_t at = lists;
+    auto list = [&](int node, size_t f, std::vector<uint32_t> v) {
+        for (size_t k = 0; k < v.size(); ++k) w32(b, at + k * 4, v[k]);
+        blob(b, nodes + node * kNode + f, at, static_cast<uint32_t>(v.size()));
+        at += v.size() * 4;
+    };
+    list(0, F::out, {L_RA, L_RD}), list(1, F::in, {L_RA}), list(1, F::out, {L_AB}), list(2, F::in, {L_AB}), list(2, F::out, {L_BC});
+    list(3, F::in, {L_BC}), list(4, F::in, {L_RD}), list(5, F::out, {L_R2E}), list(6, F::in, {L_R2E});
+    // A's configs: Sint32 amount 1 (0x50), AttributeReference Intelligence (0x5c)
+    const size_t h = cfg, p1 = cfg + 24, p2 = p1 + 0x50;
+    w32(b, h, 0x7319886bu), w32(b, h + 4, static_cast<uint32_t>(p1 - (h + 4))), w32(b, h + 8, 0x50);
+    w32(b, h + 12, kCfgAttributeRef), w32(b, h + 16, static_cast<uint32_t>(p2 - (h + 16))), w32(b, h + 20, 0x5c);
+    w32(b, p1 + 0x24, kConfigAmount), w32(b, p1 + 0x4c, 1);
+    w32(b, p2 + 0x24, kConfigAttribute), std::memcpy(b.data() + p2 + 0x4c, kInt, 16);
+    blob(b, a + F::cfg_simple, h, 2);
+    return r;
+}
+
+// a node of a built resource: its offset (0 when not there)
+size_t node_off(const std::vector<uint8_t>& b, uint32_t id, int* index = nullptr) {
+    const size_t nodes = static_cast<size_t>(static_cast<int32_t>(r32(b, 0)));
+    for (uint32_t i = 0; i < r32(b, 4); ++i)
+        if (r32(b, nodes + i * kNode) == id) {
+            if (index) *index = static_cast<int>(i);
+            return nodes + i * kNode;
+        }
+    return 0;
+}
+std::vector<uint32_t> list_of(const std::vector<uint8_t>& b, uint32_t id, size_t field) {
+    const size_t n = node_off(b, id);
+    std::vector<uint32_t> out;
+    if (!n) return out;
+    const int32_t rel = static_cast<int32_t>(r32(b, n + field));
+    for (uint32_t k = 0; k < r32(b, n + field + 4); ++k) out.push_back(r32(b, n + field + rel + k * 4));
+    return out;
+}
+std::vector<uint32_t> link_ids(const std::vector<uint8_t>& b) {
+    const size_t links = 8 + static_cast<size_t>(static_cast<int32_t>(r32(b, 8)));
+    std::vector<uint32_t> out;
+    for (uint32_t i = 0; i < r32(b, 12); ++i) out.push_back(r32(b, links + i * kLink));
+    return out;
+}
+// the GUID value of config `cid` of a node (empty when it has none)
+std::vector<uint8_t> ref_of(const std::vector<uint8_t>& b, uint32_t id, uint32_t cid, uint32_t* number = nullptr) {
+    const size_t n = node_off(b, id);
+    const int32_t rel = static_cast<int32_t>(r32(b, n + F::cfg_simple));
+    const uint32_t cnt = r32(b, n + F::cfg_simple + 4);
+    const size_t h = n + F::cfg_simple + rel;
+    for (uint32_t k = 0; k < cnt; ++k) {
+        const size_t pay = h + k * 12 + 4 + static_cast<int32_t>(r32(b, h + k * 12 + 4));
+        if (r32(b, pay + 0x24) != cid) continue;
+        if (number) *number = r32(b, pay + 0x4c);
+        return std::vector<uint8_t>(b.begin() + pay + 0x4c, b.begin() + pay + 0x5c);
+    }
+    return {};
+}
+bool has(const std::vector<uint32_t>& v, uint32_t x) {
+    for (uint32_t y : v)
+        if (y == x) return true;
+    return false;
+}
+EditDef edit(const std::string& json_text, const std::string& mod, size_t seq = 0) {
+    EditDef e;
+    std::string why;
+    if (!parse_edit(json::parse(json_text), &e, &why)) std::printf("  (parse: %s)\n", why.c_str());
+    e.owner_id = mod, e.seq = seq;
+    return e;
+}
+Def node(const std::string& json_text, const std::string& mod) {
+    Def d;
+    std::string why;
+    if (!parse_node(json::parse(json_text), &d.node, &why)) std::printf("  (parse: %s)\n", why.c_str());
+    d.owner_id = mod;
+    return d;
+}
+}  // namespace
+
+int main() {
+    const Res res = resource();
+    const std::vector<uint8_t>& v = res.b;
+    std::vector<Def*> none;
+
+    std::puts("== parse");
+    {
+        EditDef e;
+        std::string why;
+        bool ok = parse_edit(json::parse(R"({"node": "0x20", "type": "Root"})"), &e, &why);
+        check(!ok && why.find("root") != std::string::npos, "an edit into a root is refused: " + why);
+        ok = parse_edit(json::parse(R"({"node": "0x20", "colour": 1})"), &e, &why);
+        check(!ok && why.find("colour") != std::string::npos, "an unknown field is named: " + why);
+        ok = parse_edit(json::parse(R"({"node": "ember"})"), &e, &why);
+        check(!ok, "an edit names a game node by its 0x id: " + why);
+        NodeDef d;
+        ok = parse_node(json::parse(R"({"guid": "3e2f6a1b-7c48-4d95-a1e3-5b9c0d7e8f21", "name": "x"})"), &d, &why);
+        check(!ok, "a node without links and not an entry is refused: " + why);
+        check(parse_node(json::parse(R"({"guid": "3e2f6a1b-7c48-4d95-a1e3-5b9c0d7e8f21", "name": "x", "entry": true, "position": [9000, 100]})"), &d, &why) && d.entry,
+              "an entry node needs no link");
+    }
+
+    std::puts("== in-place edits");
+    {
+        EditDef pos = edit(R"({"node": "0x40", "position": [3047, 4256], "cost": 2, "class": "Mage", "displayName": "Spellblade Edge"})", "alpha");
+        EditDef lvl = edit(R"({"node": "0x30", "maxLevel": 3})", "alpha", 1);           // B gets levels: a slot from the pool
+        EditDef lower = edit(R"({"node": "0x20", "maxLevel": 1, "amount": 4})", "alpha", 2);  // A: 3 -> 1 levels, +4
+        std::vector<EditDef*> eds = {&pos, &lvl, &lower};
+        Built b = build(v.data(), v.size(), none, false, true, false, nullptr, &eds);
+        const size_t c = node_off(b.bytes, C), bb = node_off(b.bytes, B), a = node_off(b.bytes, A);
+        float x = 0, y = 0;
+        std::memcpy(&x, b.bytes.data() + c + F::pos, 4), std::memcpy(&y, b.bytes.data() + c + F::pos + 4, 4);
+        uint16_t cost = 0;
+        std::memcpy(&cost, b.bytes.data() + c + F::cost, 2);
+        check(x == 3047 && y == 4256 && cost == 2 && b.bytes[c + F::cls] == 1, "C moved to (3047, 4256), costs 2, is a Mage node");
+        uint8_t g[16];
+        edit_guid(C, g);
+        check(r32(b.bytes, c + F::name) == text_tag(g, 0) && pos.tag[0] == text_tag(g, 0) && b.edit_texts.size() == 1,
+              "C's name is the edit's own text tag (handed to the game's loca)");
+        check(b.bytes[bb + F::max_level] == 3 && b.bytes[bb + F::level_index] == 1 && b.free_levels == 98,
+              "B has 3 levels in the first free level slot (1; 98 of 1..99 left)");
+        uint32_t amount = 0;
+        check(b.bytes[a + F::max_level] == 1 && ref_of(b.bytes, A, kConfigAmount, &amount).size() == 16 && amount == 4,
+              "A has 1 level and gives +4 (its amount config)");
+        check(b.repair && b.edited.count(A) && b.edited.count(B) && b.edited.count(C) && !b.edited.count(D),
+              "maxLevel edits ask for the save repair; D is not edited");
+        uint16_t vcost = 0;
+        std::memcpy(&vcost, v.data() + 16 + 3 * kNode + F::cost, 2);
+        check(vcost == 1 && r32(v, 16 + 3 * kNode + F::name) == 0 && std::equal(v.begin() + 16, v.end(), b.bytes.begin() + 16),
+              "the game's own bytes are unchanged (the edits are in Kiln's copy)");
+        const json vr = verify(v.data(), v.size(), b.bytes.data(), b.bytes.size(), &b.edited);
+        check(vr["ok"].get<bool>(), "verify accepts the edits: " + vr.dump());
+        const json strict = verify(v.data(), v.size(), b.bytes.data(), b.bytes.size());
+        check(!strict["ok"].get<bool>(), "and without the edited set it finds them");
+        check(pos.state == kInTree && lvl.state == kInTree && lower.state == kInTree, "every edit is in the tree");
+    }
+
+    std::puts("== links: replace, add, remove");
+    {
+        EditDef relink = edit(R"({"node": "0x40", "links": ["0x10"]})", "alpha");   // C hangs on R now, not on B
+        EditDef add = edit(R"({"node": "0x50", "addLinks": ["0x70"]})", "alpha", 1);  // D <- E (between the two roots' trees)
+        EditDef rm = edit(R"({"node": "0x30", "removeLinks": ["0x99", "0x50"]})", "alpha", 2);  // unknown; not linked
+        std::vector<EditDef*> eds = {&relink, &add, &rm};
+        Built b = build(v.data(), v.size(), none, false, true, false, nullptr, &eds);
+        const std::vector<uint32_t> ls = link_ids(b.bytes);
+        check(!has(ls, L_BC) && b.removed_links == 1 && ls.size() == 6, "B -> C is gone from the links (the screen draws no more of it): " + std::to_string(ls.size()));
+        check(list_of(b.bytes, B, F::out).empty() && list_of(b.bytes, C, F::in).size() == 1, "B's and C's lists lost it; C has one incoming link");
+        check(list_of(b.bytes, R, F::out).size() == 3 && list_of(b.bytes, R, F::out)[0] == L_RA && list_of(b.bytes, R, F::out)[1] == L_RD,
+              "R's list keeps its game links first, then R -> C");
+        check(list_of(b.bytes, D, F::in).size() == 2 && list_of(b.bytes, E, F::out).size() == 1, "E -> D is in E's outgoing and D's incoming lists");
+        check(rm.notes.size() == 2, "removeLinks names what it could not do (" + std::to_string(rm.notes.size()) + " notes)");
+        const json vr = verify(v.data(), v.size(), b.bytes.data(), b.bytes.size(), &b.edited);
+        check(vr["ok"].get<bool>() && vr["removedLinks"] == 1, "verify: " + vr.dump());
+        check(b.repair, "a link taken away asks for the save repair");
+    }
+
+    std::puts("== hidden nodes");
+    {
+        EditDef hide = edit(R"({"node": "0x30", "hidden": true})", "alpha");
+        Def kid = node(R"({"guid": "4f307b2c-8d59-4ea6-b2f4-6cad1e8f9032", "name": "kid", "from": ["0x30", "0x40"], "maxLevel": 2})", "beta");
+        std::vector<Def*> defs = {&kid};
+        std::vector<EditDef*> eds = {&hide};
+        Built b = build(v.data(), v.size(), defs, false, true, false, nullptr, &eds);
+        int ci = -1, ki = -1;
+        node_off(b.bytes, C, &ci), node_off(b.bytes, kid.node.id, &ki);
+        check(!node_off(b.bytes, B) && b.hidden_nodes == 1 && r32(b.bytes, 4) == 7, "B is not in the tree (6 game nodes + kid)");
+        check(ci == 2 && ki == 6 && kid.index == 6, "the nodes after it close up: C at 2, kid at 6");
+        check(!has(link_ids(b.bytes), L_AB) && !has(link_ids(b.bytes), L_BC) && b.removed_links == 2, "its two links are gone");
+        check(list_of(b.bytes, kid.node.id, F::in).size() == 1 && list_of(b.bytes, C, F::out).size() == 1, "kid keeps its link with C, not B");
+        check(kid.state == kInTree && !kid.shadow && kid.level_index == 1, "kid is native (C anchors it) with a level slot");
+        LinkDef ld;
+        ld.from = "0x10", ld.to = "0x30", ld.owner_id = "gamma";
+        std::vector<LinkDef*> lds = {&ld};
+        build(v.data(), v.size(), defs, false, true, false, &lds, &eds);
+        check(ld.state == kError && ld.error.find("hidden") != std::string::npos, "a registry link with a hidden node is refused: " + ld.error);
+        const json vr = verify(v.data(), v.size(), b.bytes.data(), b.bytes.size(), &b.edited);
+        check(vr["ok"].get<bool>() && vr["hidden"] == 1, "verify: " + vr.dump());
+        EditDef show = edit(R"({"node": "0x30", "hidden": false})", "zeta");  // a later mod (by id) shows it again
+        std::vector<EditDef*> both = {&show, &hide};
+        Built b2 = build(v.data(), v.size(), none, false, true, false, nullptr, &both);
+        check(node_off(b2.bytes, B) != 0 && hide.notes.size() == 1, "a later mod's \"hidden\": false wins, and the earlier edit says so");
+        // a node with levels hidden frees its slot for an edit that needs one, after the game's unused ones
+        EditDef hide_a = edit(R"({"node": "0x20", "hidden": true})", "alpha");
+        std::vector<EditDef*> e2 = {&hide_a};
+        Built b3 = build(v.data(), v.size(), none, false, true, false, nullptr, &e2);
+        check(b3.free_levels == 100, "hiding A (levelIndex 0) gives its level slot back: all 100 free");
+    }
+
+    std::puts("== conflicts and refusals");
+    {
+        EditDef first = edit(R"({"node": "0x40", "cost": 5})", "beta");
+        EditDef later = edit(R"({"node": "0x40", "cost": 7})", "alpha");  // alpha applies first, beta wins
+        EditDef kiln = edit(R"({"node": "0xdeadbeef", "cost": 1})", "alpha");
+        std::vector<EditDef*> eds = {&first, &later, &kiln};
+        Built b = build(v.data(), v.size(), none, false, true, false, nullptr, &eds);
+        uint16_t cost = 0;
+        std::memcpy(&cost, b.bytes.data() + node_off(b.bytes, C) + F::cost, 2);
+        check(cost == 5 && later.notes.size() == 1 && first.notes.empty(), "mods apply in id order: beta's cost 5 wins over alpha's 7");
+        check(kiln.state == kError && kiln.error.find("not a node") != std::string::npos, "an edit of an unknown node is refused: " + kiln.error);
+    }
+
+    std::puts("== effects: refs, attribute, like");
+    {
+        EditDef str = edit(std::string(R"({"node": "0x20", "attribute": ")") + kStrength + R"(", "amount": 2})", "alpha");
+        EditDef d_attr = edit(std::string(R"({"node": "0x50", "attribute": ")") + kStrength + R"(", "amount": 3})", "alpha", 1);
+        std::vector<EditDef*> eds = {&str, &d_attr};
+        Built b = build(v.data(), v.size(), none, false, true, false, nullptr, &eds);
+        uint8_t g[16];
+        guid_parse(kStrength, g);
+        uint32_t amount = 0;
+        const std::vector<uint8_t> ra = ref_of(b.bytes, A, kConfigAttribute), rd = ref_of(b.bytes, D, kConfigAttribute, nullptr);
+        check(ra.size() == 16 && std::memcmp(ra.data(), g, 16) == 0, "A raises Strength now (its AttributeReference)");
+        ref_of(b.bytes, D, kConfigAmount, &amount);
+        check(rd.size() == 16 && std::memcmp(rd.data(), g, 16) == 0 && amount == 3 &&
+                  std::memcmp(b.bytes.data() + node_off(b.bytes, D) + F::impact, kAttributeProgram, 16) == 0,
+              "D (a passive without the configs) gets the attribute program, Strength +3");
+        check(ref_of(v, A, kConfigAttribute) == std::vector<uint8_t>(kInt, kInt + 16), "the game's own A still says Intelligence");
+        Def n = node(std::string(R"({"guid": "5a418c3d-9e6a-4fb7-83d7-7dbe2f9a0143", "name": "str", "from": ["0x50"], "attribute": ")") + kStrength + R"(", "amount": 5})", "beta");
+        std::vector<Def*> defs = {&n};
+        Built b2 = build(v.data(), v.size(), defs, false, true, false);
+        amount = 0;
+        const std::vector<uint8_t> rn = ref_of(b2.bytes, n.node.id, kConfigAttribute);
+        ref_of(b2.bytes, n.node.id, kConfigAmount, &amount);
+        check(rn.size() == 16 && std::memcmp(rn.data(), g, 16) == 0 && amount == 5 && b2.bytes[node_off(b2.bytes, n.node.id) + F::type] == kAttribute,
+              "an added node with only \"attribute\" is an attribute node: Strength +5");
+        EditDef named = edit(R"({"node": "0x20", "attribute": "strength"})", "alpha");
+        check(named.refs.size() == 1 && std::memcmp(named.refs[0].second.data(), g, 16) == 0, "\"attribute\" takes the six primaries by name");
+        EditDef like = edit(R"({"node": "0x50", "like": "0x20"})", "alpha");
+        std::vector<EditDef*> e2 = {&like};
+        Built b3 = build(v.data(), v.size(), none, false, true, false, nullptr, &e2);
+        check(ref_of(b3.bytes, D, kConfigAttribute) == std::vector<uint8_t>(kInt, kInt + 16), "D like A: A's effect (Intelligence)");
+    }
+
+    std::puts("== mod sections: entry nodes");
+    {
+        Def entry = node(R"({"guid": "0b9f6f5e-2d4f-4a43-9a43-6d3f2f8e1a01", "name": "sb_start", "entry": true, "position": [9000, 4000], "cost": 1})", "spellblade");
+        Def next = node(R"({"guid": "1c0e7a6f-3e50-4b54-ab54-7e4030f92b12", "name": "sb_edge", "from": ["sb_start"], "cost": 2, "maxLevel": 3})", "spellblade");
+        std::vector<Def*> defs = {&entry, &next};
+        Built b = build(v.data(), v.size(), defs, false, true, true);
+        check(entry.shadow && next.shadow && entry.index >= 7 && b.shadow_nodes == 2, "the section is two shadow nodes (all native slots free: still shadow)");
+        const ShadowNode* se = nullptr;
+        for (const ShadowNode& s : b.shadow)
+            if (s.id == entry.node.id) se = &s;
+        check(se && se->from.size() == 1 && se->from[0].first == 0 && se->from[0].second, "the entry node is reachable as a root's neighbour is");
+        check(b.bytes[node_off(b.bytes, entry.node.id) + F::type] != kRoot, "it is never a Root in the resource (the game's root walk has no index bound)");
+        float x = 0;
+        std::memcpy(&x, b.bytes.data() + node_off(b.bytes, next.node.id) + F::pos, 4);
+        check(x == 9140, "sb_edge sits 140 across from its entry node");
+        Built off = build(v.data(), v.size(), defs, false, true, false);
+        check(entry.state == kError && next.state == kError && entry.error.find("shadow") != std::string::npos,
+              "without the shadow table the section is refused: " + entry.error);
+        const json vr = verify(v.data(), v.size(), b.bytes.data(), b.bytes.size(), &b.edited);
+        check(vr["ok"].get<bool>(), "verify: " + vr.dump());
+        (void)off;
+    }
+
+    std::puts("== save repair (the game's join-check rules)");
+    {
+        EditDef hide = edit(R"({"node": "0x30", "hidden": true})", "alpha");  // C loses its only path (via B)
+        EditDef lower = edit(R"({"node": "0x20", "maxLevel": 1})", "alpha", 1);
+        std::vector<EditDef*> eds = {&hide, &lower};
+        Built b = build(v.data(), v.size(), none, false, true, false, nullptr, &eds);
+        const repair::Graph g = repair::make_graph(b.graph);
+        check(g.roots.size() == 2 && g.nodes.size() == 6, "the graph: 6 native nodes, 2 roots");
+        // the list: A level 3, C, D, E's id twice-free slots, an unknown id 0x99 (the strip's), B (hidden: unknown, the strip's)
+        uint32_t ids[8] = {A, C, 0, D, 0x99, B, E, 0};
+        uint8_t lv[8] = {3 << 5 | 1, 1 << 5, 0, 1 << 5, 1 << 5, 1 << 5, 1 << 5, 0};
+        const repair::Plan p = repair::plan(g, ids, lv, 8);
+        check(p.levels.size() == 1 && p.levels[0].first == 0 && p.levels[0].second == (1 << 5 | 1), "A's level 3 is cut to 1 (its low bits kept)");
+        check(p.strip.size() == 1 && p.strip[0] == 1, "C (cut off from every root) is taken out; D and E stay");
+        // a node with levels at level 0 is not unlocked: what hangs on it alone is cut off
+        uint32_t ids2[3] = {A, D, 0};
+        uint8_t lv2[3] = {0, 1 << 5, 0};
+        const repair::Plan p2 = repair::plan(g, ids2, lv2, 3);
+        check(p2.empty(), "A at level 0 is not unlocked and not a problem; D is reached from R");
+        // reached through a node that is reached only backwards (the walk ignores link direction)
+        EditDef flip = edit(R"({"node": "0x40", "links": [], "addLinks": ["0x50"]})", "alpha");
+        std::vector<EditDef*> e2 = {&flip};
+        Built b2 = build(v.data(), v.size(), none, false, true, false, nullptr, &e2);
+        const repair::Graph g2 = repair::make_graph(b2.graph);
+        uint32_t ids3[2] = {D, C};
+        uint8_t lv3[2] = {1 << 5, 1 << 5};
+        check(repair::plan(g2, ids3, lv3, 2).empty(), "C hangs on D (D -> C): reached");
+        uint32_t ids4[1] = {C};
+        uint8_t lv4[1] = {1 << 5};
+        check(repair::plan(g2, ids4, lv4, 1).strip.size() == 1, "C without D: taken out");
+        // a root in a list is reached only through an unlocked neighbour, as in the game
+        uint32_t ids5[1] = {R2};
+        uint8_t lv5[1] = {1 << 5};
+        check(repair::plan(g2, ids5, lv5, 1).strip.size() == 1, "a lone root in the list would fail the game's walk: taken out");
+        // no structural edit: no repair
+        EditDef cosmetic = edit(R"({"node": "0x40", "position": [1, 2], "cost": 3})", "alpha");
+        std::vector<EditDef*> e3 = {&cosmetic};
+        check(!build(v.data(), v.size(), none, false, true, false, nullptr, &e3).repair, "a position or cost edit needs no repair");
+    }
+
+    std::puts("== nothing to do");
+    {
+        Built b = build(v.data(), v.size(), none, false, true, false, nullptr, nullptr);
+        check(b.bytes == v && !b.repair, "no definitions, no edits: the game's bytes");
+    }
+    std::printf("tree edits: %d failed\n", failures);
+    return failures ? 1 : 0;
+}

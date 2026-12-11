@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: MIT
+// kiln#236: GameTree.Edit / Hide / Edits and the new GameNodeDefinition fields, against a fake kiln.skills table (what the mod's call
+// sends to kiln.skills and how its report reads back); the bake's record of edits; TalentEffect.GameNode's Level component.
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json.Nodes;
+using Xunit;
+
+namespace Kiln.PlayerTests;
+
+[Collection("kiln.skills fake")]
+public sealed unsafe class GameTreeEditTests
+{
+    private static readonly List<string> Sent = new();
+    private static string _definitions = "[]";
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeDefine(ulong owner, SkillsNative.NativeText text, byte* buf, nuint cap, nuint* len)
+    {
+        var json = Encoding.UTF8.GetString(text.Ptr, (int)text.Len);
+        lock (Sent) Sent.Add(json);
+        var edits = (JsonNode.Parse(json)?["edits"] as JsonArray ?? []).OfType<JsonObject>();
+        // as kiln.skills answers: a game node it knows is "defined"; 0xdeadbeef is not a game node
+        var report = new JsonObject
+        {
+            ["ok"] = true,
+            ["nodes"] = new JsonArray(),
+            ["edits"] = new JsonArray(edits.Select(e => (JsonNode)((string?)e["node"] == "0xdeadbeef"
+                ? new JsonObject { ["node"] = e["node"]?.DeepClone(), ["state"] = "error", ["error"] = "node 0xdeadbeef is not a node of the game's skill tree" }
+                : new JsonObject { ["node"] = e["node"]?.DeepClone(), ["state"] = "defined" })).ToArray()),
+        };
+        return Fill(report.ToJsonString(), buf, cap, len);
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int FakeDefinitions(byte* buf, nuint cap, nuint* len) => Fill(_definitions, buf, cap, len);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static uint FakeUndefine(ulong owner) => 0;
+
+    private static int Fill(string text, byte* buf, nuint cap, nuint* len)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        *len = (nuint)bytes.Length;
+        if ((nuint)bytes.Length >= cap) return SkillsNative.BufferTooSmall;
+        Marshal.Copy(bytes, 0, (IntPtr)buf, bytes.Length);
+        buf[bytes.Length] = 0;
+        return SkillsNative.Ok;
+    }
+
+    private static void WithFake(Action body)
+    {
+        var table = (SkillsNative.Table*)NativeMemory.AllocZeroed((nuint)sizeof(SkillsNative.Table));
+        table->Size = (uint)sizeof(SkillsNative.Table);
+        table->TableVersion = 1;
+        table->Define = &FakeDefine;
+        table->Definitions = &FakeDefinitions;
+        table->UndefineOwner = &FakeUndefine;
+        lock (Sent) Sent.Clear();
+        try
+        {
+            SkillsNative.UseForTests(table);
+            body();
+        }
+        finally
+        {
+            SkillsNative.UseForTests(null);
+            NativeMemory.Free(table);
+        }
+    }
+
+    private static JsonObject LastEdit()
+    {
+        lock (Sent) return (JsonObject)JsonNode.Parse(Sent[^1])!["edits"]![0]!;
+    }
+
+    [Fact]
+    public void The_issues_call_sends_one_edit_of_the_game_node()
+    {
+        WithFake(() =>
+        {
+            var info = GameTree.Edit(0x81d8b64f, n => { n.Position = (3047, 4256); n.Links = [0xd9c5f716]; n.MaxLevel = 3; n.Cost = 2; });
+            Assert.Equal(("defined", 0x81d8b64fu), (info.State, info.Node));
+            Assert.False(string.IsNullOrEmpty(info.DisplayName));
+            var e = LastEdit();
+            Assert.Equal("0x81d8b64f", (string?)e["node"]);
+            Assert.Equal([3047f, 4256f], e["position"]!.AsArray().Select(x => (float)x!));
+            Assert.Equal(["0xd9c5f716"], e["links"]!.AsArray().Select(x => (string?)x));
+            Assert.Equal((3, 2), ((int)e["maxLevel"]!, (int)e["cost"]!));
+            Assert.Equal(5, e.Count);  // nothing else: every other part of the node stays the game's
+        });
+    }
+
+    [Fact]
+    public void Hide_and_a_refused_edit_read_back_with_their_reason()
+    {
+        WithFake(() =>
+        {
+            var r = GameTree.Hide(0xbb3cba58, 0xdeadbeef);
+            Assert.Equal(2, r.Count);
+            Assert.Equal("defined", r[0].State);
+            Assert.True((bool)JsonNode.Parse(Sent[^1])!["edits"]![0]!["hidden"]!);
+            Assert.Equal("error", r[1].State);
+            Assert.Contains("not a node of the game's skill tree", r[1].Error);
+            Assert.Throws<ArgumentException>(() => GameTree.Edit(new GameNodeEdit()));  // no node
+        });
+    }
+
+    [Fact]
+    public void Every_field_goes_to_kiln_skills_as_skills_json_has_it()
+    {
+        WithFake(() =>
+        {
+            var strength = new Guid("64810163-59a0-4b55-82b9-5bb6290b22d7");
+            var icon = Guid.NewGuid();
+            GameTree.Edit(new GameNodeEdit(0xcfa5985b)
+            {
+                Move = (10, -5), Type = "Attribute", Class = "Mage", Like = "0xa598792e", Program = icon,
+                Configs = new Dictionary<uint, double> { [0x0a0c87e7] = 2 }, Scales = new Dictionary<uint, double> { [0x12221574] = 0.1 },
+                References = new Dictionary<uint, Guid> { [0x36f0ee47] = strength },
+                Texts = new Dictionary<string, (string, string, string?)> { ["en"] = ("Edge", "+2 Strength.", null) },
+                Icon = icon, IconFile = "icons/edge.png", UnlocksAbility = Guid.Empty,
+                AddLinks = [0x52125458u, "spellblade.edge"], RemoveLinks = [0x51bd8bfe], Hidden = false,
+            }.SetAttribute(strength, 3));
+            var e = LastEdit();
+            Assert.Equal([10f, -5f], e["move"]!.AsArray().Select(x => (float)x!));
+            Assert.Equal(("Attribute", "Mage", "0xa598792e"), ((string?)e["type"], (string?)e["class"], (string?)e["like"]));
+            Assert.Equal(2.0, (double)e["configs"]!["0x0a0c87e7"]!);
+            Assert.Equal(0.1, (double)e["scales"]!["0x12221574"]!);
+            Assert.Equal(strength.ToString(), (string?)e["refs"]!["0x36f0ee47"]);
+            Assert.Equal((strength.ToString(), 3.0), ((string?)e["attribute"], (double)e["amount"]!));
+            Assert.Equal("+2 Strength.", (string?)e["texts"]!["en"]!["description"]);
+            Assert.True(e.ContainsKey("unlocksAbility") && e["unlocksAbility"] is null, "Guid.Empty: unlocks none");
+            Assert.Equal(["0x52125458", "spellblade.edge"], e["addLinks"]!.AsArray().Select(x => (string?)x));
+            Assert.Equal(["0x51bd8bfe"], e["removeLinks"]!.AsArray().Select(x => (string?)x));
+            Assert.False((bool)e["hidden"]!);
+            Assert.Null(e["links"]);  // not replaced
+        });
+    }
+
+    [Fact]
+    public void Edits_and_Definitions_read_their_own_entries()
+    {
+        WithFake(() =>
+        {
+            _definitions = """
+                [{"guid":"3e2f6a1b-7c48-4d95-a1e3-5b9c0d7e8f21","id":"0x12345678","name":"sb_start","owner":"spellblade","source":"code","state":"in-tree","index":300,"entry":true},
+                 {"edit":"0xbb3cba58","owner":"spellblade","source":"code","state":"in-tree","hidden":true},
+                 {"edit":"0x81d8b64f","owner":"other","source":"code","state":"in-tree","notes":["cost: replaced by spellblade's edit"]}]
+                """;
+            var edits = GameTree.Edits;
+            Assert.Equal(2, edits.Count);
+            Assert.True(edits[0].Hidden);
+            Assert.Equal("cost: replaced by spellblade's edit", Assert.Single(edits[1].Notes));
+            var node = Assert.Single(GameTree.Definitions);
+            Assert.Equal(("sb_start", 300), (node.Name, node.Index));
+            _definitions = "[]";
+        });
+    }
+
+    [Fact]
+    public void A_definition_writes_its_section_start_attribute_and_references()
+    {
+        var str = new Guid("64810163-59a0-4b55-82b9-5bb6290b22d7");
+        var d = new GameNodeDefinition
+        {
+            Guid = new Guid("0b9f6f5e-2d4f-4a43-9a43-6d3f2f8e1a01"), Name = "sb_start", Entry = true, Position = (7000, 4300),
+            Attribute = str, Amount = 2, References = new Dictionary<uint, Guid> { [0x43c916cd] = str },
+        }.ToJson();
+        Assert.True((bool)d["entry"]!);
+        Assert.Equal((str.ToString(), 2.0), ((string?)d["attribute"], (double)d["amount"]!));
+        Assert.Equal(str.ToString(), (string?)d["refs"]!["0x43c916cd"]);
+        Assert.Null(new GameNodeDefinition { Guid = Guid.NewGuid(), Name = "x", From = ["0x1"] }.ToJson()["entry"]);
+    }
+
+    [Fact]
+    public void A_node_reference_converts_from_an_id_a_text_and_a_guid()
+    {
+        GameNodeRef a = 0xd9c5f716u, b = "spellblade.edge", c = new Guid("3e2f6a1b-7c48-4d95-a1e3-5b9c0d7e8f21");
+        Assert.Equal(("0xd9c5f716", 0xd9c5f716u), (a.Value, a.Id!.Value));
+        Assert.Null(b.Id);
+        Assert.Equal(GameNodeDefinition.Fnv(new Guid("3e2f6a1b-7c48-4d95-a1e3-5b9c0d7e8f21").ToByteArray()), c.Id);
+        Assert.False(string.IsNullOrEmpty(a.DisplayName));
+        Assert.False(string.IsNullOrEmpty(b.DisplayName));
+        Assert.False(string.IsNullOrEmpty(default(GameNodeRef).DisplayName));
+    }
+
+    [Fact]
+    public void While_baking_an_edit_is_recorded_for_the_mods_file()
+    {
+        GameTree.Baking = true;
+        try
+        {
+            GameTree.ForgetBaked("edit-bake");
+            var r = GameTree.Edit(new GameNodeEdit(0x81d8b64f) { Cost = 2 }, new GameNodeEdit(0xbb3cba58) { Hidden = true });
+            Assert.All(r, x => Assert.Equal("defined", x.State));
+            // the mod id comes from the calling mod; without one the bake files it under ""
+            var edits = GameTree.BakedEditsOf("");
+            Assert.Equal(["0x81d8b64f", "0xbb3cba58"], edits.Select(e => (string?)e["node"]));
+            GameTree.Edit(new GameNodeEdit(0x81d8b64f) { Cost = 3 });  // a later edit of the same node replaces it
+            Assert.Equal(3, (int)GameTree.BakedEditsOf("").First()["cost"]!);
+        }
+        finally
+        {
+            GameTree.ForgetBaked("");
+            GameTree.Baking = false;
+        }
+    }
+
+    [Fact]
+    public void A_game_node_effect_of_a_node_with_levels_carries_its_level()
+    {
+        var plain = Skills.GameNodeComponents(0xcfa5985b, 0, 1);
+        Assert.Equal(SpawnComponent.HashOf("SkillIdComponent"), Assert.Single(plain).Hash);
+        var leveled = Skills.GameNodeComponents(0xa598792e, 3, 2);
+        Assert.Equal(2, leveled.Length);
+        Assert.Equal(SpawnComponent.HashOf("Level"), leveled[1].Hash);
+        Assert.Equal(2u, BitConverter.ToUInt32(leveled[1].Data, 8));
+        Assert.Equal(99u, BitConverter.ToUInt32(leveled[1].Data, 12));
+        Assert.Equal(3u, BitConverter.ToUInt32(Skills.GameNodeComponents(0xa598792e, 3, 7)[1].Data, 8));  // at most the node's last
+    }
+}

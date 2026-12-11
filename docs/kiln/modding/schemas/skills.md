@@ -14,7 +14,7 @@ A mod's additions to the game's skill tree ("gameTree", read natively at boot by
 |---|---|---|---|
 | `$schema` | string |  |  |
 | `format` | `1` |  |  |
-| `gameTree` |  |  | {"nodes": [...]}, or the list of nodes itself. |
+| `gameTree` |  |  | {"nodes": [...], "edits": [...]}, or the list of nodes itself. |
 | `trees` | array of [tree](#tree) |  |  |
 
 ## attribute
@@ -35,18 +35,53 @@ an effect is one of {attribute, amount}, {gameNode}, {buff, refresh}, {program, 
 
 Type: object
 
+## gameEdit
+
+An edit of a node of the game's own tree, in place (kiln#236). Every field but "node" is optional; edits of one node from several mods apply in mod-id order, a later one's field winning.
+
+| Key | Type | Required | Notes |
+|---|---|---|---|
+| `addLinks` | [nodeRefs](#noderefs) |  | Links to add. |
+| `amount` | number |  | The amount of the node's effect (its 0x0a0c87e7 config). |
+| `attribute` | [nodeAttribute](#nodeattribute) |  |  |
+| `class` | `"Warrior"` \| `"Mage"` \| `"Ranger"` \| `"Neutral"` \| `"None"` |  | The screen's colour; None is Neutral. |
+| `configs` | [configMap](#configmap) |  |  |
+| `cost` | integer |  | Skill points (per level for nodes with levels). min 0 max 65535 |
+| `description` | string |  |  |
+| `displayName` | string |  |  |
+| `hidden` | boolean |  | true: the node leaves the tree (saved unlocks of it, and of what no root reaches without it, come back at the next join); false: shown again. |
+| `icon` | [guid](#guid) |  | A UiTexture GUID ("iconFile" takes a PNG). Names a **resources** entry (checked against the catalog). |
+| `iconFile` | string |  | Pattern `\.[pP][nN][gG]$`. A file that must exist. |
+| `like` | [nodeRef](#noderef) |  | Another node whose effect (program, configs, tooltip values, icon, texts) to take. |
+| `links` | array of [nodeRef](#noderef) |  | Its links in the game's tree become exactly these ([]: none). |
+| `maxLevel` | integer |  | 0: one unlock; 1..7. A saved level above it is cut to it at the next join. min 0 max 7 |
+| `move` | [pair](#pair) |  | [dx, dy]: moved by this much. |
+| `node` | [hexId](#hexid) | yes | The game node's "0x<id>" (a Kiln node changes through its own definition). Names a **skills** entry (checked against the catalog). |
+| `perLevel` | string |  |  |
+| `position` | [pair](#pair) |  | [x, y] in the game's tree units: its new place. |
+| `program` | [guid](#guid) |  | An ImpactProgram GUID. Names a **resources** entry (checked against the catalog). |
+| `refs` | [refMap](#refmap) |  |  |
+| `removeLinks` | [nodeRefs](#noderefs) |  | Links to take away (either way). |
+| `scales` | [configMap](#configmap) |  |  |
+| `texts` | [nodeTexts](#nodetexts) |  |  |
+| `type` | `"PassiveSkill"` \| `"Passive"` \| `"Attribute"` \| `"ActiveSkill"` \| `"Active"` |  | "type" must be PassiveSkill, Attribute or ActiveSkill (never a root) |
+| `unlocksAbility` | null or [guid](#guid) |  | The ability item's GUID; null: none. |
+
 ## gameNode
 
 A node added to the game's own skill tree: a fixed GUID (its id is FNV-1a of the 16 bytes), a unique name, and where it hangs (from / to).
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `amount` | number |  | The amount of the node's effect (its 0x0a0c87e7 config: +n of the attribute, a passive's share). |
+| `attribute` | [nodeAttribute](#nodeattribute) |  |  |
 | `bidirectional` | boolean |  |  |
 | `class` | `"Warrior"` \| `"Mage"` \| `"Ranger"` \| `"Neutral"` \| `"None"` |  | The screen's colour; None is Neutral. |
 | `configs` | [configMap](#configmap) |  |  |
 | `cost` | integer |  | Skill points (per level for nodes with levels). min 0 max 1000 |
 | `description` | string |  |  |
 | `displayName` | string |  |  |
+| `entry` | boolean |  | A mod section's start (kiln#236): needs no link and is taken as a root's neighbour is. Always a shadow node, with the nodes that hang only on it; give it a "position". |
 | `from` | [nodeRefs](#noderefs) |  |  |
 | `guid` |  | yes |  |
 | `icon` | [guid](#guid) |  | A UiTexture GUID ("iconFile" takes a PNG). Names a **resources** entry (checked against the catalog). |
@@ -59,10 +94,11 @@ A node added to the game's own skill tree: a fixed GUID (its id is FNV-1a of the
 | `perLevel` | string |  |  |
 | `position` | [pair](#pair) |  | [x, y] in the game's tree units. |
 | `program` | [guid](#guid) |  | An ImpactProgram GUID. Names a **resources** entry (checked against the catalog). |
+| `refs` | [refMap](#refmap) |  |  |
 | `scales` | [configMap](#configmap) |  |  |
 | `texts` | [nodeTexts](#nodetexts) |  |  |
 | `to` | [nodeRefs](#noderefs) |  |  |
-| `type` | `"PassiveSkill"` \| `"Passive"` \| `"Attribute"` \| `"ActiveSkill"` \| `"Active"` |  | "type" must be PassiveSkill, Attribute or ActiveSkill (new roots are not allowed) |
+| `type` | `"PassiveSkill"` \| `"Passive"` \| `"Attribute"` \| `"ActiveSkill"` \| `"Active"` |  | "type" must be PassiveSkill, Attribute or ActiveSkill (new roots are not allowed: a section starts at an "entry" node) |
 | `unlocksAbility` | [guid](#guid) |  | The ability item's GUID (its ItemId is FNV-1a of it). Names a **items** entry (checked against the catalog). |
 
 ## guid
@@ -76,6 +112,12 @@ Type: string
 Pattern `^0[xX][0-9a-fA-F]{1,8}$`.
 
 Type: string
+
+## nodeAttribute
+
+The attribute the node raises (its AttributeReference 0x36f0ee47): one of the six primaries by name, or any attribute's GUID. Without "like" or "program" the node gets the game's attribute-node program.
+
+Type: `"Strength"` \| `"Constitution"` \| `"Intelligence"` \| `"Spirit"` \| `"Dexterity"` \| `"Endurance"` or [guid](#guid)
 
 ## nodeRef
 
@@ -102,6 +144,12 @@ Type: array or object
 ## programConfigs
 
 A running program's config values, by name (any case) or id: numbers, booleans, GUIDs or other strings.
+
+Type: object
+
+## refMap
+
+{"0x<configId>": "<GUID>"}: GUID configs of the effect (an attribute node's AttributeReference 0x36f0ee47, a BuffType or template reference).
 
 Type: object
 

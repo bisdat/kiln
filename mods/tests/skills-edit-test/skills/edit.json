@@ -1,0 +1,17 @@
+// kiln#236: the issue's own example (cykel-far), plus an attribute edit and a mod section of two nodes
+{ "format": 1,
+  "gameTree": {
+    "edits": [
+      { "node": "0x81d8b64f", "position": [3047, 4256], "links": ["0xd9c5f716"], "maxLevel": 3, "cost": 2 },
+      { "node": "0xbb3cba58", "hidden": true },
+      { "node": "0xcfa5985b", "attribute": "Strength", "amount": 2,
+        "texts": { "en": { "name": "Spellblade Edge", "description": "+2 Strength." } } }
+    ],
+    "nodes": [
+      { "guid": "6d0c7c1e-58a2-4f0e-9d6b-2f1c4a8e7b31", "name": "skilledit_start", "entry": true, "position": [7000, 4300],
+        "like": "0xcfa5985b", "cost": 1, "texts": { "en": { "name": "Spellblade", "description": "Start of the Spellblade path." } } },
+      { "guid": "7e1d8d2f-69b3-4a1f-8e7c-3a2d5b9f8c42", "name": "skilledit_edge", "from": ["skilledit_start"], "cost": 2,
+        "maxLevel": 3, "attribute": "Strength", "amount": 1 }
+    ]
+  }
+}

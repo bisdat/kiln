@@ -204,13 +204,16 @@ internal static class Baker
     internal static JsonObject? SkillsDocument(string mod, BakeResult result)
     {
         var (nodes, problems) = GameTree.BakedOf(mod);
+        var edits = GameTree.BakedEditsOf(mod);  // kiln#236: edits of game nodes
         result.Warnings.AddRange(problems);
-        if (nodes.Count == 0) return null;
+        if (nodes.Count == 0 && edits.Count == 0) return null;
+        var tree = new JsonObject { ["nodes"] = new JsonArray(nodes.Select(n => (JsonNode)n).ToArray()) };
+        if (edits.Count > 0) tree["edits"] = new JsonArray(edits.Select(n => (JsonNode)n).ToArray());
         return new JsonObject
         {
             ["format"] = 1,
             ["comment"] = Comment,
-            ["gameTree"] = new JsonObject { ["nodes"] = new JsonArray(nodes.Select(n => (JsonNode)n).ToArray()) },
+            ["gameTree"] = tree,
         };
     }
 
