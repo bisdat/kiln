@@ -6371,6 +6371,13 @@
           "gamePending": true
         },
         {
+          "title": "Spell and hook mods work in a game you host",
+          "text": "In a world you host from your game, alone or with friends, spell and hook mods work again: the hooks and natives they set up in the main menu now link as the world starts, instead of being refused.",
+          "area": "content",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
           "title": "Arrows and spells selected in a storage charge normally",
           "text": "An arrow or spell selected in place in a storage now charges and draws like one in the backpack; the server and the player both need 32.37 (#186, reported by Fuzen777).",
           "area": "content",

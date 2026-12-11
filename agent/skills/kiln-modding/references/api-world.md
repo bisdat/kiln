@@ -131,7 +131,8 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   what a projectile's program spawns. Page: `docs/kiln/services/combat.md` ("Releases: projectile count and spread").
 
 **Spell lifecycle (`SpellEvents`, dev.32.37).** Four cancellable events for staff spells (not wands: a wand's bolt is the wand's
-own attack, no spell item), synchronous on the server's job thread; register on the tick thread; each `On*` returns an
+own attack, no spell item), synchronous on the server's job thread; subscribe in `OnLoad` on every side (a client's menu
+`OnLoad` is accepted: the links go in at a hosted world's first step, since dev.32.37); each `On*` returns an
 `IDisposable` (`priority`: higher first). Handlers may run on several job threads at once: keep shared state thread-safe.
 Check `SpellEvents.Status` (`CastPhases`, `ProjectileReleases`, `ImpactReleases`, `Impacts`, `Refunds`); a part that is off
 throws `KilnUnavailableException`. The events are stack records: raising one allocates nothing.

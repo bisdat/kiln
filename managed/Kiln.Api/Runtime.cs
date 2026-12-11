@@ -223,6 +223,14 @@ internal interface IKilnBackend
 {
     string Version { get; }
     bool IsTickThread { get; }
+
+    /// <summary>True on the thread the server world steps on: the core's tick thread, the only one where a native service
+    /// installs an event link (KilnApi.on_tick_thread). A dedicated server runs the mods there, so it is
+    /// <see cref="IsTickThread"/>. A game client runs them there only while it hosts: in the main menu (OnLoad) and while
+    /// the client world drives them (not hosting, or a joined game) <see cref="IsTickThread"/> is true and this is false
+    /// (<see cref="ServerWorldLinks"/>).</summary>
+    bool OnServerWorldThread => IsTickThread;
+
     bool HasFeature(string name);
     void Log(ulong owner, LogLevel level, string text);
 

@@ -90,8 +90,16 @@ internal static unsafe class ResourcesNative
         if (Read() is not { } s) return "kiln.combat.resources gave no status";
         var d = Detail(s);
         if (d.Length > 0) return d;
+        // resolved here: the link itself was refused (a thread, a hook), not the build
+        if (IsAvailable(s, row)) return $"{(row == CostRow ? "the game's cost reader" : "the game's regeneration ramp")} resolved, but the link was refused (kiln.log says why)";
         return row == CostRow ? "the game's cost reader did not resolve on this build" : "the game's regeneration ramp did not resolve on this build";
     }
+
+    private static bool IsAvailable(Status s, string row) => (row == CostRow ? s.CostAvailable : s.RegenAvailable) == 1;
+
+    /// <summary><paramref name="row"/>'s sites resolved on this build (any thread): a subscription off the server world's
+    /// thread may wait.</summary>
+    public static bool Available(string row) => Read() is { } s && IsAvailable(s, row);
 }
 
 /// <summary>A handler list of Combat.OnCost or Combat.OnRegen and the one native dispatcher that runs it: handlers sorted
@@ -118,7 +126,7 @@ internal sealed class ResourceHandlers<THandler> where THandler : Delegate
     private readonly Func<bool, int> _setNative;  // true: set the dispatcher; false: clear it. Returns the native status.
     private Entry[] _handlers = [];
     private long _order;
-    private bool _nativeSet;
+    private bool _nativeSet, _linkWaiting;
 
     internal ResourceHandlers(string api, string row, Func<bool, int> setNative)
     {
@@ -138,22 +146,37 @@ internal sealed class ResourceHandlers<THandler> where THandler : Delegate
             foreach (var h in _handlers) h.Active = false;
             Volatile.Write(ref _handlers, []);
             _watched.Clear();
-            _nativeSet = false;
+            _nativeSet = _linkWaiting = false;
         }
     }
 
-    // tick thread
+    /// <summary>The native dispatcher is set (false while it waits for the server world's thread).</summary>
+    internal bool LinkInstalled => _nativeSet;
+
+    // tick thread (Kiln's: a game client's main menu and client world too, ServerWorldLinks)
     internal Entry Add(THandler handler, int priority, ModContext? mod)
     {
         var e = new Entry { Handler = handler, Priority = priority, Order = Interlocked.Increment(ref _order), Mod = mod, Owner = this };
         lock (_gate)
         {
-            if (!_nativeSet)
+            if (!_nativeSet && !_linkWaiting)
             {
-                var rc = _setNative(true);
-                if (rc == ResourcesNative.ErrWrongThread) throw new InvalidOperationException($"{_api} must be called on the tick thread");
-                if (rc != ResourcesNative.Ok) throw CombatCaps.Off(_row, $"{_api}: " + ResourcesNative.Why(_row));
-                _nativeSet = true;
+                // a joined client steps no server world, and a client's menu (OnLoad) and client world are not its thread:
+                // the handler is kept and the link goes in at a hosted server world's first step
+                var joined = ActionSpeedState.IsJoinedClient();
+                if (joined || ServerWorldLinks.MustWait)
+                {
+                    if (!joined && !ResourcesNative.Available(_row)) throw CombatCaps.Off(_row, $"{_api}: " + ResourcesNative.Why(_row));
+                    _linkWaiting = true;
+                    ServerWorldLinks.Wait(_api, InstallWaiting);
+                }
+                else
+                {
+                    var rc = _setNative(true);
+                    if (rc == ResourcesNative.ErrWrongThread) throw new InvalidOperationException($"{_api} must be called on the tick thread");
+                    if (rc != ResourcesNative.Ok) throw CombatCaps.Off(_row, $"{_api}: " + ResourcesNative.Why(_row));
+                    _nativeSet = true;
+                }
             }
             var list = new List<Entry>(_handlers) { e };
             list.Sort((a, b) => a.Priority != b.Priority ? b.Priority.CompareTo(a.Priority) : a.Order.CompareTo(b.Order));
@@ -164,7 +187,7 @@ internal sealed class ResourceHandlers<THandler> where THandler : Delegate
     }
 
     // any thread: off at once (a call that comes now does not run it); the native dispatcher goes when the last handler
-    // leaves on the tick thread (elsewhere it stays and finds no handler)
+    // leaves on the server world's thread (elsewhere it stays and finds no handler)
     internal void Remove(Entry e)
     {
         e.Active = false;
@@ -189,8 +212,22 @@ internal sealed class ResourceHandlers<THandler> where THandler : Delegate
 
     private void ClearNativeIfIdle()
     {
-        if (_handlers.Length != 0 || !_nativeSet || !Game.IsTickThread) return;
+        if (_handlers.Length != 0 || !_nativeSet || !ServerWorldLinks.Here) return;
         if (_setNative(false) == ResourcesNative.Ok) _nativeSet = false;
+    }
+
+    // ServerWorldLinks, on the server world's thread: the dispatcher a subscription off that thread left waiting, while a
+    // handler still wants it
+    private bool InstallWaiting()
+    {
+        lock (_gate)
+        {
+            _linkWaiting = false;
+            if (_nativeSet || _handlers.Length == 0) return false;
+            if (_setNative(true) != ResourcesNative.Ok) throw new InvalidOperationException(ResourcesNative.Why(_row));
+            _nativeSet = true;
+            return true;
+        }
     }
 
     internal static void Fault(Entry e, string api, Exception ex)

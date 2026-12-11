@@ -309,12 +309,15 @@ public enum NativeAttachmentState
     /// <summary>Detached, or its mod unloaded.</summary>
     Gone = 0,
     /// <summary>Its program and site are checked when the world's programs are in (also when its program is registered
-    /// later); until then it takes the calls that match.</summary>
+    /// later); until then it takes the calls that match. On a game client, an attachment made off the server world's thread
+    /// (a mod's OnLoad in the main menu) is Pending until a hosted server world's first step attaches it (since
+    /// 0.2.0-dev.32.37).</summary>
     Pending = 1,
     /// <summary>Checked: its program calls the native there.</summary>
     Active = 2,
     /// <summary>Its program is not loaded, or does not call the native at that site: it takes no call (checked again
-    /// whenever a program is registered).</summary>
+    /// whenever a program is registered). Also an attachment made before the server world that the core then refused (the
+    /// mod's log says why; it stays off).</summary>
     Off = 3,
 }
 
@@ -331,7 +334,9 @@ public sealed unsafe class NativeAttachment : IDisposable
     {
         get
         {
+            if (_entry.Refusal != null) return NativeAttachmentState.Off;  // the core refused it at the server world's step
             if (!_entry.Active) return NativeAttachmentState.Gone;
+            if (_entry.Waiting) return NativeAttachmentState.Pending;  // made off the server world's thread: attached at its next step
             var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeAttachStateFn));
             if (t == null || _entry.Native == 0) return NativeAttachmentState.Active;  // an older core, or Natives.Wrap's legacy path
             uint s = 0;
@@ -484,6 +489,20 @@ public static unsafe partial class Abilities
             var full = FullName(mod, name);
             RefuseKilnOwned(full, nameof(name));
             var t = AbilitiesNative.Require("Abilities.Natives.Register");
+            if (ServerWorldLinks.MustWait)
+            {
+                // a game client's main menu (OnLoad) or client world: the core registers natives on the server world's
+                // thread, so this one goes in at a hosted server world's first step (ServerWorldLinks)
+                var waiting = AbilitiesNative.Fnv(full);
+                WaitForServerWorld("Abilities.Natives.Register", full, waiting, mod,
+                    () => _ = RegisterNow(AbilitiesNative.Require("Abilities.Natives.Register"), full, argc, handler, mod));
+                return waiting;
+            }
+            return RegisterNow(t, full, argc, handler, mod);
+        }
+
+        private static uint RegisterNow(AbilitiesNative.Table* t, string full, int argc, NativeHandler handler, ModContext? mod)
+        {
             var bytes = Encoding.UTF8.GetBytes(full);
             uint hash;
             int rc;
@@ -495,6 +514,42 @@ public static unsafe partial class Abilities
             if (mod is not null) AbilitiesDispatch.Watch(mod);
             mod?.Log.Info($"abilities: native {full} (0x{hash:x8}, argc {argc}) registered");
             return hash;
+        }
+
+        // Natives a game client's mod registered off the server world's thread (its OnLoad in the main menu), by hash: the
+        // mod, until the core has them (StateOf answers Waiting meanwhile) or the mod unloads (Unregister).
+        private static readonly ConcurrentDictionary<uint, ModContext?> WaitingNatives = new();
+
+        private static void WaitForServerWorld(string api, string full, uint hash, ModContext? mod, Action register)
+        {
+            WaitingNatives[hash] = mod;
+            Names[hash] = full;
+            // the mod's: dropped with its handler when the mod unloads first (ServerWorldLinks.Forget, Unregister)
+            ServerWorldLinks.Wait(api, () =>
+            {
+                WaitingNatives.TryRemove(new KeyValuePair<uint, ModContext?>(hash, mod));
+                if (mod is { Alive: false }) return false;  // unloaded before the server world
+                var outer = ModContext.CurrentMod;
+                try
+                {
+                    ModContext.CurrentMod = mod;
+                    register();
+                    return true;
+                }
+                catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
+                {
+                    var text = $"abilities: native {full} (registered before the server world) could not go in: {e.Message}";
+                    if (mod != null) mod.Log.Warn(text);
+                    else Backend.Current.Log(0, LogLevel.Warn, text);
+                    return false;
+                }
+                finally
+                {
+                    ModContext.CurrentMod = outer;
+                }
+            }, mod);
+            if (mod is not null) AbilitiesDispatch.Watch(mod);
+            mod?.Log.Info($"abilities: native {full} (0x{hash:x8}) waits for the server world's thread (a hosted world's first step)");
         }
 
         /// <summary>Registers a synchronous native "&lt;modid&gt;.<paramref name="name"/>" (hash = FNV-1a-32 of the full
@@ -537,6 +592,27 @@ public static unsafe partial class Abilities
             var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeRegisterSync));
             if (t == null) throw new KilnUnavailableException(AbilitiesCaps.NativesSync, "kiln.abilities is older than 0.2.0-dev.29");
             AbilitiesDispatch.Ensure();
+            if (ServerWorldLinks.MustWait)
+            {
+                // a game client's main menu (OnLoad, a mod's [ImpactNative] methods) or client world: the core registers
+                // natives on the server world's thread, so this one goes in at a hosted server world's first step; a
+                // refusal then is logged to the mod's log (ServerWorldLinks)
+                var waiting = AbilitiesNative.Fnv(full);
+                WaitForServerWorld("Abilities.Natives.RegisterSync", full, waiting, mod, () =>
+                {
+                    var now = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeRegisterSync));
+                    if (now == null) throw new KilnUnavailableException(AbilitiesCaps.NativesSync, "kiln.abilities is older than 0.2.0-dev.29");
+                    var r = RegisterSyncNow(now, full, argc, handler, mod, "name");
+                    if (!r.Ok) throw new InvalidOperationException(r.Reason ?? "refused");
+                });
+                return new NativeResult(true, null, waiting);
+            }
+            return RegisterSyncNow(t, full, argc, handler, mod, nameof(name));
+        }
+
+        private static NativeResult RegisterSyncNow(AbilitiesNative.TableV2* t, string full, int argc, NativeSyncHandler handler, ModContext mod,
+            string param)
+        {
             var entry = AbilitiesDispatch.AddSync(full, handler, mod);
             var bytes = Encoding.UTF8.GetBytes(full);
             uint hash = 0, refusal = 0;
@@ -554,7 +630,7 @@ public static unsafe partial class Abilities
                 }
                 if (rc == AbilitiesNative.Unavailable) throw new KilnUnavailableException(AbilitiesCaps.NativesSync, "kiln.abilities has no natives on this build");
                 if (rc == AbilitiesNative.WrongThread) throw new InvalidOperationException("Natives.RegisterSync: not on the tick thread (or inside a native call)");
-                throw new ArgumentException($"native {full}: {AbilitiesNative.Describe(rc)}", nameof(name));
+                throw new ArgumentException($"native {full}: {AbilitiesNative.Describe(rc)}", param);
             }
             entry.Hash = hash;
             entry.Watched = StateOf(hash) == NativeState.Waiting;  // the world's setup may still refuse it (review P1)
@@ -608,6 +684,7 @@ public static unsafe partial class Abilities
         [AnyThread]
         public static NativeState StateOf(uint hash)
         {
+            if (WaitingNatives.ContainsKey(hash)) return NativeState.Waiting;  // a game client's, for the server world's thread
             var t = AbilitiesNative.V2(nameof(AbilitiesNative.TableV2.NativeStateFn));
             if (t == null) return NativeState.None;
             uint s = 0;
@@ -803,6 +880,9 @@ public static unsafe partial class Abilities
 
         internal static void Unregister(ModContext mod)
         {
+            // still waiting for the server world (a client's menu): StateOf no longer says Waiting (its link was dropped)
+            foreach (var kv in WaitingNatives)
+                if (ReferenceEquals(kv.Value, mod)) WaitingNatives.TryRemove(kv);
             foreach (var kv in ManagedNatives)
                 if (ReferenceEquals(kv.Value.Mod, mod) && ManagedNatives.TryRemove(kv.Key, out _))
                     if (AbilitiesNative.T is var t && t != null && Game.IsTickThread) t->NativeUnregister(kv.Key);

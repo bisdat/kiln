@@ -44,8 +44,8 @@ SpellEvents.OnCast((ref SpellCastEvent e) =>
 
 Each `On*` returns an `IDisposable` (disposing it, or the mod unloading, removes the handler); handlers run by `priority`,
 highest first, each seeing what the ones before decided. A handler that throws is skipped for that event and what it wrote
-is undone. Register on the tick thread; the handlers themselves run on the game's job threads (see
-[Where it runs](#where-it-runs)).
+is undone. Subscribe in `OnLoad` (or later on the tick thread) on every side; the handlers themselves run on the game's job
+threads (see [Where it runs](#where-it-runs)).
 
 ## The events
 
@@ -144,6 +144,17 @@ Handlers run on the game's job threads inside the step, possibly on several at o
 program): read and decide, keep shared state thread-safe (a lock or a concurrent collection), do not block and do not call
 tick-thread APIs; post other work with `Context.Scheduler.Post`. On a joined client the handlers are kept and never called.
 A changed charge time is the server's: a vanilla client's charge look uses its own number, the cast follows the server's.
+
+**Subscribing on a game client (since 0.2.0-dev.32.37).** A dedicated server runs `OnLoad` on the server world's thread. A
+game client runs it in the main menu, on its UI thread, before any world exists (see
+[lifecycle.md](lifecycle.md#which-thread-runs-onload)). Kiln's links into the game can only go in on the server world's
+thread. So in the menu `OnCastStart`, `OnCastReady`, `OnCast` and `OnImpact` take the handler at once, and their links go
+in at the first step of a world the player hosts, before any mod code of that step runs. kiln.log says
+`subscriptions: N link(s) made off the server world's thread went in at its step (...)`. A joined game runs no server
+world, so its links never go in there. What is off on the game build still throws `KilnUnavailableException` at once, on
+both sides. Before 0.2.0-dev.32.37 a client's `OnLoad` got "SpellEvents must be called on the tick thread", and
+`OnCast` reported that the ranged weapon's sites "did not resolve". That message was wrong: they resolve on the client
+exe, and the call was only refused for its thread.
 
 The casting player's game predicts its own cast. A start or ready a handler refuses is shown starting, then stopped when the
 server's state arrives (the game's own correction, as for a cast the server cannot pay for). Kiln only ever refuses the

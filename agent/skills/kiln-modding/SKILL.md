@@ -131,6 +131,11 @@ Never deploy to a server players are using. Use a separate local test server.
   keep them short.
 - **Register in `OnLoad`, work later.** On a client `OnLoad` can run in the main menu. Do world work from
   `ServerStartedEvent` or `Client.Tick`. What the game reads once at start is set in `OnBoot` (dev.28+), never in `OnLoad`.
+  Event subscriptions and natives (`SpellEvents.OnCastStart`/`OnCastReady`/`OnCast`/`OnImpact`, `Combat.OnRelease/OnCost/OnRegen/OnDamageCalculated`,
+  `Abilities.OnDamage`, `Natives.*`, `[ImpactNative]`) are fine in a client's `OnLoad` (dev.32.37+): Kiln installs them at
+  a hosted world's first step, before any mod code of it. No `Scheduler.Post` workaround is needed
+  (docs/kiln/modding/lifecycle.md, "Which thread runs OnLoad"). `Abilities.Programs.Register` is not deferred: on a client
+  call it from `ServerStartingEvent`, or ship programs as assets.
 - **Registrations belong to one mod lifetime.** Do not retain callbacks or handles from an old load. Release threads, timers,
   sockets, files and static references held by non-mod code. ECS bindings drain callbacks at unload but keep an inert scheduler
   entry until restart; see [references/world-programs.md](references/world-programs.md).

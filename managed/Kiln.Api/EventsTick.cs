@@ -117,7 +117,7 @@ internal static class ServiceTick
     private static readonly object Lock = new();
     // Kiln's own parts of the run, timed like the handlers (PreTiming); queued events are timed one by one (Events.DrainQueued)
     private static readonly PreTiming.Label NoticesLabel = new("kiln change events"),
-        CapRowsLabel = new("kiln capability rows");
+        CapRowsLabel = new("kiln capability rows"), LinksLabel = new("kiln event links");
     private static Entry[] _entries = [];
     private static readonly List<ModContext> Candidates = new();
     private static ModContext? _rider;
@@ -244,6 +244,10 @@ internal static class ServiceTick
                 if (AutoStartEnabled) StartServices();  // loading, once: not timed (as the mods' load is not)
             }
             var t = PreTiming.Now();
+            // event links a game client's mods subscribed off the server world's thread (OnLoad in the main menu) go in
+            // at the server world's first step, before any handler of this step runs (ServerWorldLinks)
+            ServerWorldLinks.Run();
+            t = PreTiming.Lap(LinksLabel, t);
             // change events that waited for this step go out first, so whatever the rest of the step writes during a
             // dispatch waits for the next one, whatever order the handlers were added in
             ChangeNoticeQueue.FlushAll();
@@ -301,6 +305,7 @@ internal static class ServiceTick
             _generation++;
         }
         ChangeNoticeQueue.ResetAll();
+        ServerWorldLinks.Reset();
     }
 
     private static void StartServices()
