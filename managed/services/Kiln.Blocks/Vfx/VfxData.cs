@@ -17,6 +17,28 @@ internal sealed record VfxTarget(string Text, Guid? Known, string? GameName, Vfx
 {
     /// <summary>A Kiln VfxBlock's start block (VfxParameterBlock), when the reference sets its parameters: data routes write it as the game's own data does.</summary>
     public uint[]? Play { get; init; }
+
+    /// <summary>A game VFX's parameters as the reference names them (since 0.2.0-dev.32.37): laid out by the VFX's layout (<see cref="Kiln.Vfx.Layout"/>) once its GUID is known.</summary>
+    public VfxParams? GameParams { get; init; }
+
+    /// <summary>A game VFX's <see cref="VfxRef.Tint"/>: its layout's tint parameter.</summary>
+    public Color? Tint { get; init; }
+
+    /// <summary>A game VFX's <see cref="VfxRef.Size"/>: its layout's size parameter.</summary>
+    public float? Size { get; init; }
+
+    /// <summary>The radius of the zone or area it shows: a game VFX with a number parameter <c>radius</c> that the reference leaves alone draws at it, whenever
+    /// its block is written (the reference sets something, or its GUID's layout is known when the block compiles).</summary>
+    public float? FillRadius { get; init; }
+
+    /// <summary>The reference sets something of a game VFX's block.</summary>
+    public bool SetsGame => GameParams is { Count: > 0 } || Tint != null || Size != null;
+
+    /// <summary>A block is written for this VFX: a Kiln VFX's play settings, or a game VFX's values. A zone's radius alone writes one only for a VFX whose layout is
+    /// known now (by GUID) and can take a block of Kiln's: by name it would add the parameter components before Kiln knows the VFX.</summary>
+    public bool HasBlock => Play != null || SetsGame || (FillRadius != null && Known is { } g && FillsRadius(g));
+
+    private static bool FillsRadius(Guid vfx) => Kiln.Vfx.Layout(VfxId.Of(vfx)) is { } l && VfxData.Refusal(l) == null && l.Find("radius") is { Type: VfxParameterType.Float };
 }
 
 /// <summary>A game VFX's name, as the running game answers it.</summary>
@@ -52,22 +74,47 @@ internal static class VfxData
     /// <param name="r">The VFX reference as the block wrote it.</param>
     /// <param name="path">Where it is in the block, for errors.</param>
     /// <param name="defaultSlot">Where it shows when the field does not say.</param>
-    /// <param name="parameters">This route can set <see cref="VfxRef.Parameters"/>. Only an effect can: every other route is data that a server can't lay out.</param>
-    public static VfxTarget Lower(BlockContext ctx, VfxRef r, string path, Slot defaultSlot = Slot.Root, bool parameters = false)
+    /// <param name="radius">The radius of the zone or area it shows: a game VFX's <c>radius</c> follows it unless the reference sets it.</param>
+    /// <remarks>Since 0.2.0-dev.32.37 every route lays a game VFX's block out from Kiln.Vfx's catalog of the game's VFX, so parameters, <see cref="VfxRef.Tint"/> and
+    /// <see cref="VfxRef.Size"/> work on casts, statuses, effects, deliveries, projectiles and props alike; <see cref="Component"/> without a component list (an item's
+    /// look) refuses them.</remarks>
+    public static VfxTarget Lower(BlockContext ctx, VfxRef r, string path, Slot defaultSlot = Slot.Root, float? radius = null)
     {
         var name = r.Name?.Trim();
         if (string.IsNullOrEmpty(name)) throw new BlockError(ctx.Block, path, "a VFX needs a name: a VfxBlock of this mod, \"other-mod:name\", or \"game:<name>\" for one of the game's");
         if (r.Seconds is <= 0) throw new BlockError(ctx.Block, $"{path}.seconds", $"{r.Seconds} must be more than 0");
+        if (r.Size is { } size && (!float.IsFinite(size) || size < 0)) throw new BlockError(ctx.Block, $"{path}.size", $"{size} is not a size: a number from 0");
+        Color? tint = null;
+        if (r.Tint is { } t) tint = ColourOf(t) ?? throw new BlockError(ctx.Block, $"{path}.tint", $"\"{t}\" is not a colour: #rrggbb or #rrggbbaa");
         var named = r.Parameters is { Count: > 0 };
         var slot = r.Slot is { } s ? SlotOf(s) : defaultSlot;
         var game = name.StartsWith("game:", StringComparison.Ordinal) ? name[5..] : Guid.TryParse(name, out _) ? name : null;
         if (game != null)
         {
-            if (named && !parameters)
-                throw new BlockError(ctx.Block, $"{path}.parameters", "this field cannot set a game VFX's parameters: the game's data takes a block laid out by the VFX, which only clients have. Put the VFX on an effect, or leave them out");
             if (game.Length == 0) throw new BlockError(ctx.Block, path, "\"game:\" needs a name: a template that carries the VFX, a sequence that plays it, or a GUID");
             ctx.Need(ClientsLevel.Kiln, path, "new data that names a VFX has to reach the players' games: Kiln clients get it from the server");
-            return new VfxTarget(game, Guid.TryParse(game, out var g) ? g : null, Guid.TryParse(game, out _) ? null : game, null, slot, r.Offset, r.Attach, r.Seconds, ctx.Block, path);
+            var gameParams = named ? Parameters(ctx, r, path) : null;
+            var gameSize = r.Size;
+            // a game whose data build the catalog is not for (an update Kiln has not caught up with): the VFX plays as the game made it, never with a block
+            // laid out from an old layout, which could put a number where a client reads a model
+            if (VfxLayouts.Unusable is { } why)
+            {
+                if (named || tint != null || r.Size != null)
+                    lock (ctx.Mod.Warnings)
+                    {
+                        var text = $"block {ctx.Block}: {path}: its parameters, tint and size are left out, and the VFX plays as the game made it: Kiln's catalog of the game's VFX is not used here ({why})";
+                        if (!ctx.Mod.Warnings.Contains(text)) ctx.Mod.Warnings.Add(text);
+                    }
+                gameParams = null;
+                tint = null;
+                gameSize = null;
+                radius = null;
+            }
+            var target = new VfxTarget(game, Guid.TryParse(game, out var g) ? g : null, Guid.TryParse(game, out _) ? null : game, null, slot, r.Offset, r.Attach, r.Seconds, ctx.Block, path)
+            { GameParams = gameParams, Tint = tint, Size = gameSize, FillRadius = radius };
+            // a GUID's layout is known now: a wrong name or type is said here, not when content is ready
+            if (target.Known is { } known && target.SetsGame) GameBlock(target, known, null, (why) => new BlockError(ctx.Block, $"{path}.parameters", why));
+            return target;
         }
         var handle = ctx.Find(name, path);
         if (handle is BlockHandle<VfxBlock> v)
@@ -75,8 +122,12 @@ internal static class VfxData
             ctx.Need(ClientsLevel.Mod, path, $"\"{name}\" is a new VFX, which has to be on every player's game: the server does not send assets");
             // what its carrier's id follows from: the same however the reference was written
             var text = v.Mod == ctx.Mod.Id ? v.Name : $"{v.Mod}:{v.Name}";
-            // Every Kiln VFX has the same parameters, so their block is known here, on a server too.
-            var play = named ? VfxParameterBlock.Of(r.Parameters!, (field, why) => new BlockError(ctx.Block, $"{path}.parameters.{field}", why)) : null;
+            // Every Kiln VFX has the same parameters, so their block is known here, on a server too. Tint and size are its color and size.
+            var values = new Dictionary<string, VfxValue>(r.Parameters ?? []);
+            if (r.Tint is { } tintText) values["color"] = tintText;
+            if (r.Size is { } kilnSize) values["size"] = kilnSize;
+            var play = values.Count > 0 ? VfxParameterBlock.Of(values, (field, why) => new BlockError(ctx.Block, field == "color" && r.Tint != null ? $"{path}.tint"
+                : field == "size" && r.Size != null ? $"{path}.size" : $"{path}.parameters.{field}", why)) : null;
             return new VfxTarget(text, v.Guid, null, v.Block, slot, r.Offset, r.Attach, r.Seconds, ctx.Block, path) { Play = play };
         }
         if (handle != null) throw new BlockError(ctx.Block, path, $"\"{name}\" is a {handle.BlockType.Name.Replace("Block", "").ToLowerInvariant()}, not a VFX");
@@ -92,6 +143,61 @@ internal static class VfxData
         if (v.Z != 0) into[$"{path}.z"] = v.Z;
     }
 
+    /// <summary>The block a target writes when its VFX's GUID is known now: a Kiln VFX's, or a game VFX's laid out by its layout. Null: none, or not known until content is ready.</summary>
+    private static uint[]? BlockNow(BlockContext ctx, VfxTarget v)
+    {
+        if (v.Play is { } play) return play;
+        if (v.Known is not { } g || !v.HasBlock) return null;
+        return GameBlock(v, g, null, why => new BlockError(ctx.Block, $"{v.Path}.parameters", why));
+    }
+
+    /// <summary>A game VFX's block with what the reference sets: over <paramref name="start"/> (the template's own block the name stands for), else over the VFX's defaults.</summary>
+    internal static uint[] GameBlock(VfxTarget v, Guid vfx, uint[]? start, Func<string, Exception> error)
+    {
+        var layout = Kiln.Vfx.Layout(VfxId.Of(vfx));
+        // a zone's radius only: a VFX with no parameters reads no block, and the template's own (or none) stands
+        if (layout == null && !v.SetsGame) return start is { Length: VfxLayout.Words } kept ? kept : new uint[VfxLayout.Words];
+        if (layout == null) throw error(VfxLayouts.Unknown($"game VFX {vfx} (\"{v.Text}\")") + ": leave them out, or pick one of Vfx.GameLayouts");
+        if (Refusal(layout) is { } refused) throw error(refused);
+        var values = new VfxParams();
+        if (v.GameParams != null) values.Items.AddRange(v.GameParams.Items);
+        if (v.Tint is { } tint)
+            values.Set(layout.TintParameter?.Name ?? throw error($"{layout.DisplayName} has no colour to tint; it has {layout.Describe()}"), tint);
+        if (v.Size is { } size)
+            values.Set(layout.SizeParameter?.Name ?? throw error($"{layout.DisplayName} has no size parameter; it has {layout.Describe()}"), size);
+        if (v.FillRadius is { } radius && layout.Find("radius") is { Type: VfxParameterType.Float } && values.Items.All(x => x.Hash != VfxParam.Fnv1a("radius")))
+            values.Set("radius", radius);
+        try
+        {
+            return start is { Length: VfxLayout.Words } own ? layout.Apply(own, values) : layout.Block(values);
+        }
+        catch (ArgumentException e)
+        {
+            throw error(e.Message);
+        }
+    }
+
+    /// <summary>Why Kiln won't write a block of its own for this VFX, or null. A VFX that takes a model, a mesh or a joint collection has them twice: their GUIDs in
+    /// the block and the loaded references beside it in the game's parameter component, which Kiln's components start without; what a client does with a block
+    /// whose references are missing is not known, so Kiln writes none (since 0.2.0-dev.32.37).</summary>
+    internal static string? Refusal(VfxLayout layout) => VfxLayouts.Refusal(layout);
+
+    /// <summary>A game VFX's block once its name says which VFX it is; null with <paramref name="problem"/> when it can't be laid out, and the caller then shows
+    /// nothing in its place (no block from a guess: the reference is reported, and the VFX left out).</summary>
+    private static uint[]? LateBlock(VfxTarget v, VfxResolved r, out string? problem)
+    {
+        problem = null;
+        try
+        {
+            return GameBlock(v, r.Vfx, r.Parameters, why => new ArgumentException(why));
+        }
+        catch (ArgumentException e)
+        {
+            problem = e.Message;
+            return null;
+        }
+    }
+
     /// <summary>The fields of a generated sequence that make its <paramref name="index"/>-th VFX event play this one. A game VFX has its GUID later.</summary>
     /// <param name="ctx">The block being compiled.</param>
     /// <param name="v">The VFX the event plays.</param>
@@ -104,7 +210,7 @@ internal static class VfxData
         var fields = new JsonObject { [$"{at}.slot"] = v.Slot.ToString(), [$"{at}.attach"] = v.Attach };
         if (time is { } t) fields[$"{at}.time"] = t;
         Offset(fields, $"{at}.notifierOffset.localOffset", v.Offset);
-        if (v.Play is { } play)
+        if (BlockNow(ctx, v) is { } play)
         {
             fields[$"{at}.hasVfxParameters"] = true;
             for (var i = 0; i < play.Length; i++) fields[$"{at}.vfxParameters.parameters.data[{i}]"] = play[i];
@@ -116,30 +222,75 @@ internal static class VfxData
             fields[$"{at}.vfx"] = "none";
             ctx.Low!.Late(v, "sequences", sequence, (rules, r) =>
             {
+                // Every event of the game has parameters. A VFX named after a template or sequence takes that one's (with what the reference sets over it);
+                // without any it plays its own defaults.
+                string? problem = null;
+                var p = v.HasBlock ? LateBlock(v, r, out problem) : r.Parameters;
+                if (problem != null)
+                {
+                    rules[$"{at}.hasVfxParameters"] = false;
+                    throw new ArgumentException(problem);   // the event stays "none"
+                }
                 rules[$"{at}.vfx"] = r.Vfx.ToString();
-                // Every event of the game has parameters. A VFX named after a template or sequence takes that one's; without any it plays its own defaults.
-                if (r.Parameters is { } p)
+                if (p is not null)
+                {
+                    rules[$"{at}.hasVfxParameters"] = true;
                     for (var i = 0; i < p.Length; i++) rules[$"{at}.vfxParameters.parameters.data[{i}]"] = p[i];
+                }
                 else rules[$"{at}.hasVfxParameters"] = false;
             });
         }
         return fields;
     }
 
-    /// <summary>The fields of a generated template that make its VFX component play this one, while the entity lives.</summary>
-    public static JsonObject Component(BlockContext ctx, VfxTarget v, string template)
+    /// <summary>The fields of a generated template that make its VFX component play this one, while the entity lives. With a block (since 0.2.0-dev.32.37)
+    /// the template gets the game's two parameter components, which <paramref name="add"/> collects for the clone's <c>addComponents</c>: the template's block
+    /// (what every client starts the VFX with) and the entity's own (<c>Vfx.SetParameters(EntityId, ...)</c> changes one entity's), both the same block.</summary>
+    public static JsonObject Component(BlockContext ctx, VfxTarget v, string template, ICollection<string>? add = null)
     {
-        if (v.Play != null)
-            throw new BlockError(ctx.Block, $"{v.Path}.parameters", "a VFX that an entity carries can't take parameters yet (its template has no parameter component): leave them out, or put the VFX on an effect, a cast or a status");
+        var withBlock = v.HasBlock;
+        if (withBlock && add == null)
+            throw new BlockError(ctx.Block, $"{v.Path}.parameters", "a VFX that this entity carries can't take parameters (its template takes no parameter component here): leave them out, or put the VFX on an effect, a cast, a status, a projectile or a prop");
         var fields = new JsonObject { ["VfxComponent.slot"] = v.Slot.ToString() };
         Offset(fields, "VfxComponent.attachmentOffset.localOffset", v.Offset);
+        if (withBlock) BlockComponents(fields, add!);
+        if (BlockNow(ctx, v) is { } play) Words(fields, play);
         if (v.Known is { } g) fields["VfxComponentResource.vfx"] = g.ToString();
         else
         {
             fields["VfxComponentResource.vfx"] = "none";
-            ctx.Low!.Late(v, "templates", template, (rules, r) => rules["VfxComponentResource.vfx"] = r.Vfx.ToString());
+            ctx.Low!.Late(v, "templates", template, (rules, r) =>
+            {
+                // the block starts from the template the name stands for, when it has one: the game tunes its VFX there
+                if (withBlock)
+                {
+                    // the template stays without a VFX ("none") rather than one with a block Kiln could not lay out
+                    Words(rules, LateBlock(v, r, out var problem) ?? throw new ArgumentException(problem));
+                }
+                rules["VfxComponentResource.vfx"] = r.Vfx.ToString();
+            });
         }
         return fields;
+    }
+
+    private static readonly string[] BlockComponentNames = [Kiln.Vfx.TemplateParametersComponent, Kiln.Vfx.EntityParametersComponent];
+
+    // The two parameter components, and the entity's set to be used.
+    private static void BlockComponents(JsonObject fields, ICollection<string> add)
+    {
+        foreach (var c in BlockComponentNames)
+            if (!add.Contains(c)) add.Add(c);
+        fields[$"{Kiln.Vfx.EntityParametersComponent}.useVfxDefaultParameters"] = false;
+    }
+
+    // Both parameter components' words: the template's and the entity's.
+    private static void Words(JsonObject into, uint[] block)
+    {
+        for (var i = 0; i < block.Length; i++)
+        {
+            into[$"{Kiln.Vfx.TemplateParametersComponent}.parameters.data[{i}]"] = block[i];
+            into[$"{Kiln.Vfx.EntityParametersComponent}.parameters.data[{i}]"] = block[i];
+        }
     }
 
     /// <summary>A row of a status's <c>whileApplied</c> or <c>onCreate</c>. A field a row does not say is zero, so it says the rotation. The game gives these rows no default
@@ -149,7 +300,7 @@ internal static class VfxData
         var row = new JsonObject { ["slot"] = v.Slot.ToString(), ["offset.orientationOffset.w"] = 1 };
         Offset(row, "offset.localOffset", v.Offset);
         if (onCreate) row["attach"] = v.Attach;
-        if (v.Play is { } play)
+        if (BlockNow(ctx, v) is { } play)
         {
             if (onCreate) row["hasVfxParameters"] = true;
             for (var i = 0; i < play.Length; i++)
@@ -159,8 +310,11 @@ internal static class VfxData
         else
             ctx.Low!.Late(v, "buffs", buff, (_, r) =>
             {
+                string? problem = null;
+                var p = v.HasBlock ? LateBlock(v, r, out problem) : r.Parameters;
+                if (problem != null) throw new ArgumentException(problem);   // the row names no VFX
                 row["vfx"] = r.Vfx.ToString();
-                if (r.Parameters is not { } p) return;
+                if (p is null) return;
                 if (onCreate) row["hasVfxParameters"] = true;
                 for (var i = 0; i < p.Length; i++)
                     if (p[i] != 0) row[$"parameters.data[{i}]"] = p[i];
@@ -168,12 +322,11 @@ internal static class VfxData
         return row;
     }
 
-    /// <summary>The hidden template that carries this VFX: spawned by a program, it plays for as long as it lives, and it lives as long as the VFX takes. One per VFX, offset and
-    /// time, in the mod that uses it. The game's own pattern, and so what a joiner, range and replication already handle.</summary>
+    /// <summary>The hidden template that carries this VFX: spawned by a program, it plays for as long as it lives, and it lives as long as the VFX takes. One per VFX, offset, time
+    /// and block, in the mod that uses it. The game's own pattern, and so what a joiner, range and replication already handle. With a block (parameters, a tint, a size, a zone's
+    /// radius; since 0.2.0-dev.32.37) the carrier gets the game's parameter components, so every client starts the VFX with it.</summary>
     public static Guid Carrier(BlockContext ctx, VfxTarget v)
     {
-        if (v.Play != null)
-            throw new BlockError(ctx.Block, $"{v.Path}.parameters", "a carrier can't take parameters (its template has no parameter component): an effect with parameters is played by the relay");
         double seconds;
         if (v.Seconds is { } said) seconds = said;
         else if (v.Block is { } block)
@@ -188,6 +341,8 @@ internal static class VfxData
 
         var mod = ctx.Mod.Id;
         var key = $"vfx.{v.Text}.{v.Offset.X:0.###}.{v.Offset.Y:0.###}.{v.Offset.Z:0.###}.{seconds:0.###}";
+        var withBlock = v.HasBlock;
+        if (withBlock) key += "." + BlockKey(v);
         var guid = BlockIds.Derive(mod, "template", key);
         var name = $"{mod}.{new string(key.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '-').ToArray())}";
         var low = ctx.Low!;
@@ -195,14 +350,33 @@ internal static class VfxData
         Offset(fields, "VfxComponent.attachmentOffset.localOffset", v.Offset);
         // the base's own VFX must never show in this one's place
         fields["VfxComponentResource.vfx"] = v.Known?.ToString() ?? "none";
-        low.Carrier(guid, name, CarrierBase, fields);
+        List<string>? add = null;
+        if (withBlock)
+        {
+            add = [];
+            BlockComponents(fields, add);
+            if (BlockNow(ctx, v) is { } play) Words(fields, play);
+        }
+        low.Carrier(guid, name, CarrierBase, fields, add);
         if (v.GameName != null)
             low.Late(v, "templates", name, (rules, r) =>
             {
+                // the carrier stays without a VFX ("none") rather than one with a block Kiln could not lay out
+                if (withBlock) Words(rules, LateBlock(v, r, out var problem) ?? throw new ArgumentException(problem));
                 rules["VfxComponentResource.vfx"] = r.Vfx.ToString();
                 if (v.Seconds == null && r.Seconds is { } own) rules["LifeTime.lifeTime"] = Math.Max(own, ShortestCarrier);
             });
         return guid;
+    }
+
+    // What sets a carrier's block apart, for its id: a short hash of what the reference sets.
+    private static string BlockKey(VfxTarget v)
+    {
+        var text = new System.Text.StringBuilder();
+        if (v.Play is { } play) text.AppendJoin(',', play);
+        foreach (var p in v.GameParams?.Items ?? []) text.Append($";{p.Hash:x8}:{p.Type:x8}:{Convert.ToHexString(p.Data)}");
+        text.Append($";t{v.Tint};s{v.Size};r{v.FillRadius}");
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString())))[..10].ToLowerInvariant();
     }
 
     /// <summary>A game VFX by name, on the thread that may read the game's data (a tick): a template that carries it, or a sequence that plays it. Null: the game has no such thing.</summary>
@@ -224,7 +398,7 @@ internal static class VfxData
         return new VfxResolved(id, parameters, seconds);
     }
 
-    /// <summary>The parameters as the relay takes them, or what is wrong by name.</summary>
+    /// <summary>The parameters as the reference names them (laid out once the VFX's layout is known), or what is wrong by name.</summary>
     public static VfxParams Parameters(BlockContext ctx, VfxRef r, string path)
     {
         var all = new VfxParams();

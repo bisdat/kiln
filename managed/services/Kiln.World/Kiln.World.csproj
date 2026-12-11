@@ -33,6 +33,8 @@
     <InternalsVisibleTo Include="Kiln.Systems.Tests" />
     <!-- Crops (Kiln.Queries) asks whether a template has Growth, through the template reads (World.TryReadTemplate, HasTemplateReads) -->
     <InternalsVisibleTo Include="Kiln.Queries" />
+    <!-- Kiln.Vfx reads an entity's VFX from its template (TryReadTemplate) to lay out its parameter block. -->
+    <InternalsVisibleTo Include="Kiln.Vfx" />
     <InternalsVisibleTo Include="Kiln.Queries.Tests" />
     <!-- dev.29 07 S7: the component watches' native mirrors and consumer, tested with the decisions -->
     <InternalsVisibleTo Include="Kiln.Decisions.Tests" />

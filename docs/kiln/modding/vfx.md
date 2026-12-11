@@ -77,8 +77,9 @@ serves a blue frost and a red ember, a small and a large burst:
 Vfx.PlayAt(burst, at, parameters: new VfxParams().Set("color", new Color(64, 160, 255)).Set("size", 2f).Set("count", 2f));
 Vfx.Set(handle, "brightness", 0.5f);   // on a running one: colour, size and brightness change at once, count and speed for what spawns next
 ```
-A cast, a status and an effect take them on a Kiln VFX; a projectile's or a prop's VFX can't yet (its template has no parameter component). A
-name or a type that isn't one of the five is an error that names the field.
+Every place takes them since 0.2.0-dev.32.37 (a cast, a status, an effect, a delivery, a projectile, a prop: the last two in their template's parameter
+component), and `"tint"` and `"size"` on a reference are short for `color` and `size`. A name or a type that isn't one of the five is an error that names
+the field. The game's own VFX take their own parameters the same way ([blocks.md](blocks.md#vfx)).
 
 ### Your own particle code
 Advanced: `"shader": {"file": "shaders/build/swirl.spv", "constants": [...]}` runs your own HLSL hooks on spawn, every tick and before drawing,
@@ -109,13 +110,17 @@ kiln vfx info Explosion_Player_Spell_Fireball_1  # how long it runs, what it tak
 - **Some VFX only have a GUID.** The catalog names every VFX, but entries without `byName` have only a label that nothing finds at run time: write `"game:<guid>"`. `kiln lint` and VS Code do this for you.
 - **In C#,** `<KilnGameIds>Vfx</KilnGameIds>` adds `GameVfx.*` constants: GUIDs, named after what uses them. Without a catalog they don't exist, so a project others build should use strings.
 
-**Parameters.** Some game VFX take named values. Only an effect, an area or an on-hit can set them, and only on one of the game's:
+**Parameters.** Some game VFX take named values. Since 0.2.0-dev.32.37 every route but an item's look sets them (a cast, a status, an effect, an area,
+a delivery, a projectile, a prop), with `"tint"` and `"size"` as short forms:
 ```jsonc
-"orange_flash": { "vfx": { "name": "game:VFX_Dummy_Impact", "parameters": { "radius": 2, "color": "#ff9040" } } }
+"orange_flash": { "vfx": { "name": "game:VFX_Dummy_Impact", "parameters": { "radius": 2 }, "tint": "#ff9040" } }
 ```
-A number is a float (`3` too), `{"int": 7}` an int, `[x, y, z]` a float3, `"#rrggbb"` or `"#rrggbbaa"` a colour. **The game ignores a name or type its VFX doesn't have, without a word**, so check with `kiln lint`. Most parameters have no known name, because the game stores only hashes.
-
-An effect with parameters is a play relayed from the server: Kiln clients near it see it, and a joiner doesn't.
+A number is a float (`3` too), `{"int": 7}` an int, `[x, y, z]` a float3, `"#rrggbb"` or `"#rrggbbaa"` a colour. Kiln lays the block out from its
+catalog of the game's VFX and writes it into the game's data, so joiners see it too; a name or type the VFX doesn't have is refused when the block loads
+([KL321](lint.md#kl321-vfx-parameter) says so first). Most parameters have no known name, because the game stores only hashes: `"#1a2b3c4d"` names one by
+its hash. A VFX that takes a model, a mesh or a joint collection takes no parameters from Kiln. After a game update the catalog may not match the game:
+until a Kiln update brings the new one, parameters, tint and size of game VFX are left out (with a warning) and the VFX plays as the game made it. See
+[blocks.md](blocks.md#vfx) and [services/vfx.md](../services/vfx.md#parameters-on-templates-and-entities).
 
 ## What players need
 A new VFX has to be on every player's game: `side` both and `clients` `mod`. The server never sends assets. The build works this out for blocks, and [KL211](lint.md#kl211-clients-vfx) checks it. A mod that only names the game's VFX doesn't need that. See [blocks.md](blocks.md#what-players-games-need).

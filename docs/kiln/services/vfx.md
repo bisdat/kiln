@@ -67,6 +67,71 @@ A Kiln VFX (a `VfxBlock`) describes `color`, `size`, `speed`, `brightness` and `
 ([vfx-cook.md](vfx-cook.md#per-play-parameters)). Colour, size and brightness are read at every draw, so `Vfx.Set` changes them on what is alive;
 count and speed apply to what spawns afterwards.
 
+## Parameters on templates and entities
+Since 0.2.0-dev.32.37 (K12). A VFX that an entity carries (a projectile, a prop, an effect's carrier, a clone of your own) starts with the
+block its template gives, `VfxParametersTemplateComponent` (64 bytes), or with the entity's own `VfxParametersOverwriteComponent` when it has one
+(`useVfxDefaultParameters` false); the client program `update_vfx` reads both (`tpl_opt` and `read_opt`, sigdb). A dedicated server has no VFX
+resources, so it can't read a VFX's layout: Kiln ships one.
+
+**The catalog.** `Vfx.Layout(vfx)` answers, on any side, what a VFX takes: `VfxLayout.Parameters` (`VfxParameterInfo`: name, hash, type, offset,
+size, a never-null `DisplayName`), `Defaults` (16 words), `TintParameter`, `SizeParameter`, `Find(name)`, `Block(values)` and `Apply(start, values)`,
+and a never-null `DisplayName` for the VFX (a template that carries it: `"Fireplace Small"`; else `"Game VFX 1a2b3c4d"`). `Vfx.GameLayouts` lists the
+game's 1,371 VFX with parameters (8,128 in all); `Vfx.GameLayoutsSource` says which game data. A mod's VFX (`VfxId.Named`, a `VfxBlock`) have Kiln's
+five. The table is `managed/services/Kiln.Vfx/Data/game-vfx-params.tsv`, made from the client's `keen::VfxResource`s by
+`tools/kfc/kfc.py vfx-params --build <steam build>` (`tools/kfc/kfc/vfxparams.py`, offsets from the game's reflection). Names are recovered by
+hashing (about 75 of the 415 distinct ones; the rest are `"#1a2b3c4d"`, which every setter takes too). Types: `float`, `float2`, `float3`, `float4`,
+`color` (RGBA8, red low), `int`, `uint`, `bool` (4 bytes), `quaternion`, and the references `model`, `mesh`, `joint-collection`, which Kiln keeps
+as the VFX has them (a GUID a client lacks ends its game).
+
+**One game data build.** The catalog's header says the game data build it was read from (`svn=1321983`: dedicated server 27235125 and client
+27234833). A game update can move a VFX's parameters, and a block laid out from an old layout could put a number where a client reads a model. So in
+a game whose data build (from Kiln's build record of the running exe) is not one the header names, or is not known, **no game VFX has a layout**:
+`Vfx.Layout` answers null for them, `Vfx.GameLayouts` is empty, `Vfx.GameLayoutsSource` says why, `WithVfxParameters` and `VfxCarried` refuse
+with that reason, and a block's game VFX loses its `parameters`, `tint` and `size` with a warning (`Blocks.Warnings`) and plays as the game made it.
+Kiln's own VFX are not affected. After a game update, run the tool again; if the rows come out the same, `svn=<old>,<new>` keeps the catalog for both.
+Tests and tools (no game) take the catalog as it is.
+
+**Models, meshes, joint collections.** A VFX that takes one has its GUID in the block and its loaded reference beside it, in the game's
+`VfxParametersTemplateComponent.vfxResourceReferences`, which a component Kiln adds starts without. What a client does with a block whose
+references are missing is not known, so Kiln gives those VFX (44 of the catalog's) no block of its own: `WithVfxParameters` and a block's
+parameters, tint and size on them are refused, and a zone's radius leaves them alone. `VfxCarried` on a template or entity that already has the
+game's component (its references are its own) still works.
+
+**Where the calls live.** The catalog is on `Vfx` (`Layout`, `GameLayouts`, `GameLayoutsSource`: any thread). The setters are on `VfxCarried`:
+`Vfx`'s calls play effects and follow the side (a server relays them to Kiln clients), so by Kiln's contract none of its members is
+tick-thread-only, while these change game data and need the tick on every side.
+
+```csharp
+// a clone that carries a game VFX in green, twice as big: every client starts it so, joiners too
+var layout = Vfx.Layout(VfxId.Game("VFX_Dummy_Impact"))!;          // radius, lifetime, scaleMultiplier, color
+Content.Templates.Define(new GameDataClone { Guid = myGuid, Name = "mymod.green_orb", Base = "VFX_Dummy_Impact" }
+    .WithVfxParameters(VfxId.Of(layout.Vfx), new VfxParams().Set("color", new Color(64, 255, 128)).Set("scaleMultiplier", 2f)));
+// later, as the calling mod's layer (the content sync takes it to Kiln clients): what spawns after starts so
+VfxCarried.Tint(Content.Templates.Get("mymod.green_orb")!, new Color(255, 64, 64));
+VfxCarried.SetParameter(Content.Templates.Get("mymod.green_orb")!, "radius", 4f);
+// one entity: its VfxParametersOverwriteComponent, a tracked write (list it under "writes" in kiln.mod.json)
+await VfxCarried.SetParameter(entity, "radius", 6f);
+uint[]? block = VfxCarried.ParametersOf(entity);                            // what it starts with now, server side
+```
+
+| Call | Writes | Who sees it |
+|---|---|---|
+| `GameDataClone.WithVfxParameters(vfx, values)` | the clone's `VfxComponentResource.vfx` and both components (added when the base lacks them) | every client with the clone (Kiln clients get the definition) |
+| `VfxCarried.SetParameters / SetParameter / Tint(GameDataEntry template, ...)` | the template's words, as the calling mod's layer; the template needs the component | Kiln clients through the content sync; entities that start after |
+| `VfxCarried.SetParameters / SetParameter / Tint(EntityId, ...)` | the entity's `VfxParametersOverwriteComponent` (tracked write; the entity needs the component) | the entity, through the game's write tracking. The server's component registry marks it replicated (lab on server 27235125: `ReplicationBit` true, may be on the client and prediction channels), so the change should reach players' games; **not yet seen in a client**. The per-clone routes are the ones known to reach players |
+| a block's `Parameters`, `Tint`, `Size` | the sequence's event, the buff's rows, the carrier's or projectile's or prop's template | every client, joiners too |
+
+An effect's VFX with parameters is a carrier like any other since 0.2.0-dev.32.37 (before, a play the server relayed to Kiln clients near it): one
+hidden template per VFX, offset, time and block in the mod, and one short-lived entity per play that the game's `LifeTime` removes (5 s for a game
+VFX unless the reference or its template says, at least 1 s), as every effect VFX without parameters already was. Joiners in range see it; the
+relay's `Vfx.Status().RelaySent` no longer counts these plays.
+
+Lab (`mods/tests/spells-status-test`, server 27235125, 16 PASS): a clone spawns with its block, `VfxCarried.Tint` on the template changes the next
+spawn, `VfxCarried.SetParameter` writes one entity's block and leaves the other's, and a status's VFX with `tint`, `size` and `radius` spawns a
+carrier with them, all read back on the server.
+
+Errors name what is wrong: `"radius" of <VFX> is a number, not a colour`, `<VFX> has no parameter "radius"; it has decal_lifetime (number), ...`.
+
 ## Moving an effect (since 0.2.0-dev.32.12)
 `Vfx.Move(handle, to, rotation)` moves an effect played at a position (`PlayAt`, `PlayFor`) without restarting it: a light that follows
 a thrown torch, a marker that slides along a path. `rotation` null keeps its rotation; the scale stays. An effect that has not started yet

@@ -105,6 +105,8 @@ public sealed class ConformanceTests : ContractTest
         ["kiln.gamedata"] = "Kiln.Content's game data row, reported at its start (AnimalProduce.Template/SetTemplateCycle/SetTemplateItem in Kiln.Taming name it, since 0.2.0-dev.32.37; the game data is kiln.content's)",
         ["stationmenus.store"] = "Kiln.Content's StationMenuCaps, at its start (MenuBlock.Tabs and StationMenus.Define in Kiln.Blocks name it; the store is kiln.content's)",
         ["kiln.progression"] = "the core's service row; Kiln.Players looks the table up at its start (SkillRespec.Price in Kiln.Blocks names it, since 0.2.0-dev.32.11; the table is Kiln.Players')",
+        ["kiln.gamedata"] = "Kiln.Content, at its start (VfxCarried's template setters in Kiln.Vfx name it, since 0.2.0-dev.32.37: the templates are kiln.gamedata's)",
+        ["world.tracked_writes"] = "Kiln.World, at its start (VfxCarried's entity setters in Kiln.Vfx name it, since 0.2.0-dev.32.37: the write queue is kiln.world's)",
         ["client.skill_input"] = "the core's row (caps.cpp, kiln.client.skill_input's verdict), built with the core's other rows (ClientSkills.Unlock/Unlearn/ResetAll in Kiln.Skills name it, since 0.2.0-dev.32.9)",
     };
 

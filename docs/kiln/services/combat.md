@@ -400,6 +400,26 @@ private void OnDrops(EntityDropsEvent e) { if (noLootHere) e.Cancel(); }
 [Subscribe] private void OnHeal(EntityHealEvent e) { if (e.Cause == HealCause.Regeneration && InCombat(e.Target)) e.Cancel(); }
 ```
 
+#### An absorb shield in C#
+A pool per entity, taken from in `EntityHurtEvent`, whose `Amount` (the damage after armour and resistances) is writable
+before the hit applies. `StatusBlock.Absorbs` does this for a status ([blocks.md](../modding/blocks.md#statuses)); by
+hand:
+```csharp
+private readonly Dictionary<EntityId, int> _shield = new();
+public void Shield(EntityId who, int points) => _shield[who] = points;
+[Subscribe(EventPriority.Lowest)] private void OnHurt(EntityHurtEvent e)
+{
+    if (e.Canceled || !_shield.TryGetValue(e.Target, out var pool) || pool <= 0) return;
+    var taken = Math.Min(pool, e.Amount);            // or e.DamageByType[DamageType.Fire] for fire only
+    e.Amount -= taken;
+    _shield[e.Target] = pool - taken;
+    // a hit back: Combat.Damage raises EntityHurtEvent inside the call, so only for a real share (two shields would bounce 0s forever)
+    if (taken >= 4 && !e.Attacker.IsNone && e.Attacker != e.Target) _ = Combat.Damage(e.Attacker, taken / 4, e.Target);
+}
+```
+While anything subscribes `EntityHurtEvent`, Kiln holds every game hit one step so its handlers run first (see above). A shield is best at
+`EventPriority.Lowest` (as `StatusBlock.Absorbs` is), so that what other mods made of the hit is what it takes from.
+
 **`Health.Dead`** is the game's dead state (Actor state 7 through the game's own state test, `combat/ActorStateTest`,
 which honours the actor's override layer) as the game's `death` program will leave it at its next run: that program
 marks an actor dead while Health < 1 and alive again once Health >= 1, once per step. So `SetHealth(e, max)` or `Heal`

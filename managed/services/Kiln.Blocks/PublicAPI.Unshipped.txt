@@ -1,4 +1,14 @@
 #nullable enable
+Kiln.AbsorbBlock
+Kiln.AbsorbBlock.<Clone>$() -> Kiln.AbsorbBlock!
+Kiln.AbsorbBlock.AbsorbBlock() -> void
+Kiln.AbsorbBlock.Amount.get -> int
+Kiln.AbsorbBlock.Amount.init -> void
+Kiln.AbsorbBlock.Equals(Kiln.AbsorbBlock? other) -> bool
+Kiln.AbsorbBlock.OnAbsorb.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.AbsorbBlock.OnAbsorb.init -> void
+Kiln.AbsorbBlock.Types.get -> System.Collections.Generic.IReadOnlyList<Kiln.DamageType>?
+Kiln.AbsorbBlock.Types.init -> void
 Kiln.EquipBonus.Attribute.get -> System.Guid
 Kiln.EquipBonus.Attribute.init -> void
 Kiln.EquipBonus.Attributes.get -> System.Collections.Generic.IReadOnlyList<Kiln.AttributeId>!
@@ -10,6 +20,10 @@ Kiln.EquipBonus.Scale.get -> double
 Kiln.EquipBonus.Scale.init -> void
 Kiln.EquipBonus.Signed.get -> bool
 Kiln.EquipBonus.Signed.init -> void
+Kiln.Flinch.Boss = 5 -> Kiln.Flinch
+Kiln.Flinch.LongStun = 6 -> Kiln.Flinch
+Kiln.Flinch.ThrowIntoAir = 9 -> Kiln.Flinch
+Kiln.Flinch.TrapStun = 7 -> Kiln.Flinch
 Kiln.Stat.DisplayChange(double value) -> string!
 Kiln.Stat.DisplayName.get -> string!
 Kiln.Stat.Id.get -> Kiln.AttributeId
@@ -30,6 +44,27 @@ Kiln.StationCycleStartedEvent.TimeLeft.get -> System.TimeSpan?
 Kiln.StationCycleStartedEvent.Workshop.get -> uint
 Kiln.StationInfo.TimeLeft.get -> System.TimeSpan?
 Kiln.StationInfo.TimeLeft.init -> void
+Kiln.StatusBlock.Absorbs.get -> Kiln.AbsorbBlock?
+Kiln.StatusBlock.Absorbs.init -> void
+Kiln.StatusBlock.Controls.get -> Kiln.StatusControl
+Kiln.StatusBlock.Controls.init -> void
+Kiln.StatusControl
+Kiln.StatusControl.None = 0 -> Kiln.StatusControl
+Kiln.StatusControl.Root = 1 -> Kiln.StatusControl
+Kiln.StatusControl.Stun = 2 -> Kiln.StatusControl
+Kiln.StatusHold
+Kiln.StatusHold.<Clone>$() -> Kiln.StatusHold!
+Kiln.StatusHold.Deconstruct(out int? ShieldLeft, out bool Held) -> void
+Kiln.StatusHold.Equals(Kiln.StatusHold? other) -> bool
+Kiln.StatusHold.Held.get -> bool
+Kiln.StatusHold.Held.init -> void
+Kiln.StatusHold.ShieldLeft.get -> int?
+Kiln.StatusHold.ShieldLeft.init -> void
+Kiln.StatusHold.StatusHold(int? ShieldLeft, bool Held) -> void
+Kiln.VfxRef.Size.get -> float?
+Kiln.VfxRef.Size.init -> void
+Kiln.VfxRef.Tint.get -> string?
+Kiln.VfxRef.Tint.init -> void
 Kiln.WandAttack.Multishot.get -> int?
 Kiln.WandAttack.Multishot.init -> void
 Kiln.WandMoves.Shots.get -> int
@@ -56,7 +91,16 @@ Kiln.WeaponStats.ParryPower.init -> void
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus) -> double?
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus, double value) -> void
 const Kiln.Stations.TimeLeftCapability = "stations.time_left" -> string!
+override Kiln.AbsorbBlock.Equals(object? obj) -> bool
+override Kiln.AbsorbBlock.GetHashCode() -> int
+override Kiln.AbsorbBlock.ToString() -> string!
 override Kiln.StationCycleStartedEvent.ToString() -> string!
+override Kiln.StatusHold.Equals(object? obj) -> bool
+override Kiln.StatusHold.GetHashCode() -> int
+override Kiln.StatusHold.ToString() -> string!
+static Kiln.AbsorbBlock.operator !=(Kiln.AbsorbBlock? left, Kiln.AbsorbBlock? right) -> bool
+static Kiln.AbsorbBlock.operator ==(Kiln.AbsorbBlock? left, Kiln.AbsorbBlock? right) -> bool
+static Kiln.Blocks.StatusOn(Kiln.EntityId entity, Kiln.BlockHandle! status) -> Kiln.StatusHold?
 static Kiln.EquipBonus.Find(string! key) -> Kiln.EquipBonus?
 static Kiln.EquipBonus.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.EquipBonus!
 static Kiln.EquipBonus.Values.get -> System.Collections.Generic.IReadOnlyList<Kiln.EquipBonus!>!
@@ -64,6 +108,8 @@ static Kiln.Stat.Of(Kiln.AttributeId attribute) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.AttributeId attribute, Kiln.StatKind kind) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!
 static Kiln.Stations.SetTimeLeft(Kiln.EntityId station, System.TimeSpan left) -> System.Threading.Tasks.Task<Kiln.StationResult!>!
+static Kiln.StatusHold.operator !=(Kiln.StatusHold? left, Kiln.StatusHold? right) -> bool
+static Kiln.StatusHold.operator ==(Kiln.StatusHold? left, Kiln.StatusHold? right) -> bool
 static readonly Kiln.EquipBonus.ArrowFireTime -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.BackstabDamage -> Kiln.EquipBonus!
 static readonly Kiln.EquipBonus.Block -> Kiln.EquipBonus!

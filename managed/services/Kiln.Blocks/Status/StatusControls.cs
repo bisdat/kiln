@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: MIT
+// What a status does that its buff program can't (K5, K6; since 0.2.0-dev.32.37), on the server world (dedicated server and host):
+//  - an absorb shield (StatusBlock.Absorbs): a pool per holder and status that each hit's damage comes out of first, in Kiln.Combat's EntityHurtEvent (the hit's
+//    damage after armour and resistances, before it applies). What it absorbed from a hit runs OnAbsorb on whoever dealt it.
+//  - a stun (StatusBlock.Controls = Stun) on a creature: the game's long stun as it starts, then a Kiln.CreatureControl hold (AI off, the body stands) until it ends.
+// Who has which: the status's program signals its holder when it starts and when it ends (kiln.Signal, one tag for the status and one for its end), so creatures and
+// NPCs count as players do, with no watch and no poll. A refresh of a running status (Refreshes, the game's ResetTime) is no new start: its pool is what is left.
+// A holder that dies, leaves (a player) or is gone from the world (unloaded, despawned) is let go even when no end signal comes: ids are reused.
+// A creature's stuns share one hold, let go when the last of them ends. Nothing subscribes until a block needs it, and the hurt event (which holds every hit
+// one step) only while a loaded status has a shield; it runs at EventPriority.Lowest, after the handlers that change or cancel a hit.
+namespace Kiln;
+
+internal static class StatusControls
+{
+    /// <summary>What one status asks of the runtime.</summary>
+    /// <param name="Mod">The mod.</param>
+    /// <param name="Status">The status block's name.</param>
+    /// <param name="Absorb">The pool, or null for no shield.</param>
+    /// <param name="Types">The damage it absorbs; null: every type.</param>
+    /// <param name="OnAbsorb">The program that runs OnAbsorb on whoever dealt the hit (its target variable is the configs' <see cref="EffectEmitter.CfgTarget"/>).</param>
+    /// <param name="Stun">A creature that has it is held still.</param>
+    internal sealed record Spec(string Mod, string Status, int? Absorb, DamageType[]? Types, Guid? OnAbsorb, bool Stun);
+
+    /// <summary>One holder of one status, while it lasts.</summary>
+    internal sealed class Held
+    {
+        public int Pool;
+        /// <summary>When it started, against the holder's other statuses: shields take a hit in the order they started.</summary>
+        public long Order;
+    }
+
+    /// <summary>The signal tags of statuses: <c>0xB10E....</c>; the bit <see cref="EndBit"/> says it ended.</summary>
+    internal const uint TagBit = 0xB10E0000, EndBit = 0x8000;   // kiln-game-value: not a game value: Kiln's own kiln.Signal tag space (a status's start and end)
+
+    /// <summary>Steps between checks that every holder is still in the world.</summary>
+    internal const int PruneSteps = 120;
+
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, uint> Tags = new(StringComparer.Ordinal);
+    private static readonly Dictionary<uint, Spec> Specs = new();
+    private static readonly Dictionary<(uint Entity, uint Tag), Held> Holders = new();
+    /// <summary>One Kiln.CreatureControl hold per stunned creature, whichever of its stuns took it.</summary>
+    private static readonly Dictionary<uint, ControlLeaseId> Holds = new();
+    private static long _order;
+    private static bool _leaseWatch;
+    private static IDisposable? _tick, _signals, _hurt, _deaths, _left;
+
+    private static bool ServerSide => Client.IsDedicatedServer || Client.IsHosting;
+
+    /// <summary>Tests: whether a holder is still in the world (the game's answer by default).</summary>
+    internal static Func<EntityId, bool> InWorld { get; set; } = World.Exists;
+
+    /// <summary>Tests: takes a hold on a creature (Kiln.CreatureControl by default); null when none is taken.</summary>
+    internal static Func<EntityId, Spec, ControlLeaseId?> Acquire { get; set; } = AcquireHold;
+
+    /// <summary>Tests: lets a hold go (Kiln.CreatureControl by default).</summary>
+    internal static Action<ControlLeaseId> Release { get; set; } = Let;
+
+    /// <summary>Tests: the game's long stun as a stun starts (Kiln.Combat by default).</summary>
+    internal static Action<EntityId, Spec> LongStun { get; set; } = GameLongStun;
+
+    /// <summary>The tag a status's program signals with: the same for the same mod and status, a clash takes the next one.</summary>
+    public static uint TagOf(string mod, string key)
+    {
+        var name = $"{mod}|{key}";
+        lock (Gate)
+        {
+            if (Tags.TryGetValue(name, out var had)) return had;
+            var low = BlockIds.Fnv(System.Text.Encoding.UTF8.GetBytes(name)) & 0x7FFF;
+            while (Tags.ContainsValue(TagBit | low)) low = (low + 1) & 0x7FFF;
+            return Tags[name] = TagBit | low;
+        }
+    }
+
+    /// <summary>What a status asks for. A mod that makes its blocks again replaces it.</summary>
+    public static void Add(uint tag, Spec spec)
+    {
+        lock (Gate)
+        {
+            Specs[tag] = spec;
+            _tick ??= BlocksBridge.AddTick("kiln blocks statuses", OnTick);
+        }
+    }
+
+    /// <summary>A mod makes its blocks again or goes: its statuses say nothing until they are made again, and the creatures they held are let go.</summary>
+    internal static void Forget(string mod)
+    {
+        List<ControlLeaseId> release;
+        lock (Gate)
+        {
+            var gone = Specs.Where(x => x.Value.Mod == mod).Select(x => x.Key).ToHashSet();
+            foreach (var t in gone) Specs.Remove(t);
+            var entities = new HashSet<uint>();
+            foreach (var k in Holders.Keys.Where(k => gone.Contains(k.Tag)).ToList())
+            {
+                Holders.Remove(k);
+                entities.Add(k.Entity);
+            }
+            release = Unwanted(entities);
+        }
+        foreach (var l in release) Release(l);
+    }
+
+    /// <summary>For tests: what the runtime holds for an entity's status.</summary>
+    internal static Held? HeldOf(EntityId entity, uint tag)
+    {
+        lock (Gate) return Holders.GetValueOrDefault((entity.Value, tag));
+    }
+
+    /// <summary>For tests: what a status asks for.</summary>
+    internal static Spec? SpecOf(uint tag)
+    {
+        lock (Gate) return Specs.GetValueOrDefault(tag);
+    }
+
+    /// <summary>The creature's stun hold, when one is in place.</summary>
+    internal static ControlLeaseId? HoldOf(EntityId entity)
+    {
+        lock (Gate) return Holds.TryGetValue(entity.Value, out var l) ? l : null;
+    }
+
+    private static void OnTick(ulong step)
+    {
+        if (!ServerSide || step % 10 != 6) return;
+        // from the service's own tick, so that the subscriptions are the service's
+        List<IDisposable> off = [];
+        bool prune;
+        lock (Gate)
+        {
+            if (Specs.Count == 0)
+            {
+                // nothing loaded asks for it: no handler stays, and no hit is held for a shield that isn't there
+                foreach (var d in new[] { _signals, _hurt, _deaths, _left }) if (d != null) off.Add(d);
+                _signals = _hurt = _deaths = _left = null;
+                prune = false;
+            }
+            else
+            {
+                _signals ??= Events.On<ImpactSignalEvent>(OnSignal);
+                _deaths ??= Events.On<EntityDeathEvent>(e => Drop(e.Victim), EventPriority.Monitor);
+                _left ??= Events.On<PlayerLeftEvent>(e => Drop(e.Player.Entity), EventPriority.Monitor);
+                if (Specs.Values.Any(s => s.Absorb != null)) _hurt ??= Events.On<EntityHurtEvent>(OnHurt, EventPriority.Lowest);
+                else if (_hurt != null)
+                {
+                    off.Add(_hurt);
+                    _hurt = null;
+                }
+                prune = Holders.Count > 0 && step % PruneSteps == 6;
+            }
+        }
+        foreach (var d in off) d.Dispose();
+        if (prune) Prune();
+    }
+
+    /// <summary>Lets go of every holder that is no longer in the world (unloaded, despawned, destroyed): its end signal may never come.</summary>
+    internal static void Prune()
+    {
+        uint[] entities;
+        lock (Gate) entities = Holders.Keys.Select(k => k.Entity).Distinct().ToArray();
+        foreach (var e in entities)
+            if (!InWorld(new EntityId(e))) Drop(new EntityId(e));
+    }
+
+    /// <summary>A holder died, left or is gone: its pools and its hold end with it.</summary>
+    internal static void Drop(EntityId entity)
+    {
+        if (entity.IsNone) return;
+        ControlLeaseId? release = null;
+        lock (Gate)
+        {
+            foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList()) Holders.Remove(k);
+            if (Holds.Remove(entity.Value, out var l)) release = l;
+        }
+        if (release is { } lease) Release(lease);
+    }
+
+    // The holds of these entities that no running stun wants any more, taken out of Holds (under Gate).
+    private static List<ControlLeaseId> Unwanted(IEnumerable<uint> entities)
+    {
+        List<ControlLeaseId> release = [];
+        foreach (var e in entities)
+            if (!WantsHold(e) && Holds.Remove(e, out var l)) release.Add(l);
+        return release;
+    }
+
+    // Under Gate: a stun status of this entity still runs.
+    private static bool WantsHold(uint entity) =>
+        Holders.Keys.Any(k => k.Entity == entity && Specs.TryGetValue(k.Tag, out var s) && s.Stun);
+
+    internal static void OnSignal(ImpactSignalEvent e)
+    {
+        if ((e.Tag & 0xFFFF0000) != TagBit) return;
+        var tag = e.Tag & ~EndBit;
+        var ended = (e.Tag & EndBit) != 0;
+        var holder = e.AsEntity;
+        if (holder.IsNone) return;
+        Spec? spec;
+        List<ControlLeaseId>? release = null;
+        lock (Gate)
+        {
+            if (!Specs.TryGetValue(tag, out spec)) return;
+            if (ended)
+            {
+                Holders.Remove((holder.Value, tag));
+                // one stun of several ending leaves the hold to the others
+                release = Unwanted([holder.Value]);
+            }
+            else
+            {
+                // a start while it runs (the game replaced it): the pool is full again, a hold stays
+                if (!Holders.TryGetValue((holder.Value, tag), out var held))
+                    Holders[(holder.Value, tag)] = held = new Held { Order = ++_order };
+                held.Pool = spec.Absorb ?? 0;
+            }
+        }
+        if (release != null) foreach (var l in release) Release(l);
+        if (!ended && spec.Stun) Stun(holder, spec);
+    }
+
+    // A creature (not a player: the game has no hold for a player's input yet, and its status roots it) stands still: the game's long stun now, the hold from when its
+    // current action has ended until the last of its stuns does. A second stun while held re-stuns and shares the hold.
+    private static void Stun(EntityId holder, Spec spec)
+    {
+        if (holder.IsPlayer || holder.Value > 0x7fffffff) return;   // a player's id, or a reserved one: no body Kiln can hold
+        LongStun(holder, spec);
+        lock (Gate)
+            if (Holds.ContainsKey(holder.Value)) return;
+        if (Acquire(holder, spec) is not { } lease) return;
+        bool keep;
+        lock (Gate)
+        {
+            keep = WantsHold(holder.Value) && !Holds.ContainsKey(holder.Value);
+            if (keep) Holds[holder.Value] = lease;
+        }
+        if (!keep) Release(lease);
+    }
+
+    private static void GameLongStun(EntityId holder, Spec spec)
+    {
+        try
+        {
+            _ = Combat.Damage(holder, 0, options: new DamageOptions { Reaction = HitReaction.LongStun, ForceInterrupt = true, Aggro = 0 });
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or NotSupportedException or KilnUnavailableException)
+        {
+            BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: no long stun on {holder}: {e.Message}");
+        }
+    }
+
+    // The base role PetStay: one base lease per body, so a creature someone else holds (a pet, a mount, another mod's) is busy, and is not taken from them.
+    private static ControlLeaseId? AcquireHold(EntityId holder, Spec spec)
+    {
+        if (!CreatureControl.Available || !Capabilities.Is(CreatureControl.Caps.Operational)) return null;
+        try
+        {
+            var r = CreatureControl.AcquireAs("kiln.blocks", null, new EntityRef(holder, 0), ControlRole.PetStay);
+            if (r.Ok)
+            {
+                lock (Gate)
+                    if (!_leaseWatch)
+                    {
+                        // the broker ends a hold itself when the body goes or a higher lease takes it for good: it is no hold any more
+                        CreatureControl.LeaseEnded += OnLeaseEnded;
+                        _leaseWatch = true;
+                    }
+                return r.Lease;
+            }
+            BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: {holder} is not held: {r.Reason}");
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            BlocksBridge.Log(LogLevel.Debug, $"blocks: {spec.Mod}: status {spec.Status}: {holder} is not held: {e.Message}");
+        }
+        return null;
+    }
+
+    internal static void OnLeaseEnded(ControlLeaseSnapshot s)
+    {
+        lock (Gate)
+            foreach (var (entity, lease) in Holds.ToList())
+                if (lease == s.Lease) Holds.Remove(entity);
+    }
+
+    private static void Let(ControlLeaseId lease)
+    {
+        try { CreatureControl.ReleaseNow(lease); }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException) { }
+    }
+
+    /// <summary>How much of a hit a shield of these types may take: all of it, or the hit's share of those types (the game's own split; damage it can't
+    /// attribute, Kiln's true damage, is no type's).</summary>
+    internal static int Takes(DamageAmounts byType, int amount, DamageType[]? types) =>
+        types is null ? amount : Math.Min(amount, types.Sum(t => byType[t]));
+
+    // A hit on a holder of a shield: as much of its damage as the pools hold (of the types each takes) is taken away, the shield that started first first.
+    // At EventPriority.Lowest: what other handlers made of the hit (more, less, cancelled) is what the shield sees.
+    internal static void OnHurt(EntityHurtEvent e)
+    {
+        if (e.Canceled || e.Amount <= 0) return;
+        List<(Spec Spec, int Absorbed)>? done = null;
+        lock (Gate)
+        {
+            if (Holders.Count == 0) return;
+            var target = e.Target.Value;
+            var mine = Holders.Where(x => x.Key.Entity == target && x.Value.Pool > 0).OrderBy(x => x.Value.Order).ToList();
+            foreach (var (key, held) in mine)
+            {
+                if (!Specs.TryGetValue(key.Tag, out var spec) || spec.Absorb == null) continue;
+                var absorbed = Math.Min(held.Pool, Takes(e.DamageByType, e.Amount, spec.Types));
+                if (absorbed <= 0) continue;
+                held.Pool -= absorbed;
+                e.Amount -= absorbed;
+                (done ??= []).Add((spec, absorbed));
+                if (e.Amount <= 0) break;
+            }
+        }
+        if (done == null) return;
+        // OnAbsorb starts a program (it runs from the next step), never inside this hit: a thorns against a thorns goes back and forth only while both pools last
+        var attacker = e.Attacker;
+        foreach (var (spec, _) in done)
+        {
+            if (spec.OnAbsorb is not { } program || attacker.IsNone || attacker == e.Target || !World.TryGetPosition(attacker, out var at)) continue;
+            var t = Abilities.RunProgram(program, at, new ImpactOptions
+            {
+                Root = e.Target, Tag = $"blocks:{spec.Mod}:{spec.Status}",
+                Configs = new ImpactConfigs { [$"0x{EffectEmitter.CfgTarget:x8}"] = attacker },
+            });
+            if (t.IsFaulted) BlocksBridge.Log(LogLevel.Warn, $"blocks: {spec.Mod}: status {spec.Status}: onAbsorb did not start: {t.Exception?.GetBaseException().Message}");
+        }
+    }
+}
+
+/// <summary>What Kiln keeps for one holder of a status with a shield or a stun (<see cref="Blocks.StatusOn"/>). Since 0.2.0-dev.32.37.</summary>
+/// <param name="ShieldLeft">What is left of its <see cref="StatusBlock.Absorbs"/> pool; null for a status with no shield.</param>
+/// <param name="Held">A stun's Kiln.CreatureControl hold is in place (the broker admitted it; the body stands once its current action has ended). A creature's stuns
+/// share one hold.</param>
+public sealed record StatusHold(int? ShieldLeft, bool Held);
+
+public static partial class Blocks
+{
+    /// <summary>What Kiln keeps for <paramref name="entity"/>'s <paramref name="status"/> while it runs: what is left of its shield, whether a stun holds it
+    /// (a HUD line of the pool, a check). Null when the entity doesn't have it, or the status has neither a shield nor a stun. Server side. Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException"><paramref name="status"/> is not a status block.</exception>
+    [ServerOnly]
+    [AnyThread]
+    public static StatusHold? StatusOn(EntityId entity, BlockHandle status)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        if (status is not BlockHandle<StatusBlock> s) throw new ArgumentException($"{status} is a {status.BlockType.Name}, not a status", nameof(status));
+        var tag = StatusControls.TagOf(s.Mod, s.Block.Was ?? s.Name);
+        var spec = StatusControls.SpecOf(tag);
+        var held = StatusControls.HeldOf(entity, tag);
+        return spec == null || held == null ? null : new StatusHold(spec.Absorb != null ? held.Pool : null, spec.Stun && StatusControls.HoldOf(entity) != null);
+    }
+}
