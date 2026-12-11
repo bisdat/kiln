@@ -96,9 +96,16 @@ version (`release.sh` writes it into the export before anything is built), and t
 build of a committed tree, whose `VERSION` is the working version (`0.2.0-dev`, below every release), stamps **the current
 release plus `.local`** (`0.2.0-dev.32.37.local`; `tools/release/version.sh build`), so a mod's `"kiln":
 ">=0.2.0-dev.32.36"` accepts it (docs/kiln/building-on-linux.md, "What version a local build reports"). "Current" is the
-`**Current:** Kiln X, ...` line of `agent/skills/kiln-modding/references/versions.md`: **update it when a release cycle
-starts** (the docs commit of the previous release does), or local builds keep naming the old release. The launcher's own
-self-update version is not affected.
+`**Current:** Kiln X, ...` line of `agent/skills/kiln-modding/references/versions.md`. It names the release the tree's
+code is for, so **move it to the next release when that release's cycle starts**: the commit that raises the mod API for it
+(`tools/release/api-gate.sh bump-api`, then the versions row it asks for) sets it, as 0.2.0-dev.32.37's did, and the
+release's docs commit sets it at the latest. Until it moves, local builds keep naming the release before (32.36.local
+satisfies a `>=0.2.0-dev.32.37` floor no more than 32.36 does). Keep the line's form, `**Current:** Kiln <X.Y.Z-dev.N>`
+at the start of a line followed by a comma or a space: a line that is missing or not a numbered release of `VERSION`'s
+X.Y.Z leaves local builds at `VERSION` itself (`0.2.0-dev`, never a broken string) and every build says so in a warning
+(`version.sh build` and CMake on stderr, cargo, MSBuild); `tools/release/test_version.py` and Kiln.Host.Tests'
+`LocalBuildVersionTests` fail on such a tree. A release build never reads the line: its `VERSION` is the release's own.
+The launcher's own self-update version is not affected.
 
 ### Test builds (the beta channel, 0.2.0-dev.29 on)
 A test build of the next release must sort **below** that release and **above** the one before it, so that a tester is

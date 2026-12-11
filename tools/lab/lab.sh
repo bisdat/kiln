@@ -69,8 +69,8 @@ case $cmd in
     [[ -e $LABS/$name ]] && { echo "lab $name exists" >&2; exit 1; }
     ss -uln | grep -q ":$port " && { echo "UDP port $port is in use" >&2; exit 1; }
     # the machine's lab base and prefix (not per worktree; docs/kiln/linux-server.md, "Lab base"): said before a lab folder is made
-    [[ -f $BASE/enshrouded_server.exe ]] || { echo "no lab base $BASE (a vanilla SteamCMD server install; docs/kiln/linux-server.md, Lab base; KILN_LAB_ROOT names its folder)" >&2; exit 1; }
-    [[ -d $BASE_PFX ]] || { echo "no lab Wine prefix $BASE_PFX (docs/kiln/linux-server.md, Lab base; KILN_LAB_ROOT names its folder)" >&2; exit 1; }
+    [[ -f $BASE/enshrouded_server.exe ]] || { echo "no lab base $BASE (a vanilla SteamCMD server install; docs/kiln/linux-server.md, section Lab base; it is lab2 in KILN_LAB_ROOT, default ~/srv/enshrouded)" >&2; exit 1; }
+    [[ -d $BASE_PFX ]] || { echo "no lab Wine prefix $BASE_PFX (docs/kiln/linux-server.md, section Lab base; it is ge-pfx in KILN_LAB_ROOT, default ~/srv/enshrouded)" >&2; exit 1; }
     mkdir -p "$LABS/$name"
     for f in "$BASE"/*; do
       case $(basename "$f") in kiln|savegame|logs|dinput8.dll|enshrouded_server.json|backup) continue ;; esac

@@ -42,20 +42,24 @@ def env():
     return {k: v for k, v in os.environ.items() if k != "KilnVersion"}
 
 
-def by_script(root):
+def by_script(root, warned=None):
     done = subprocess.run(["bash", str(root / "tools/release/version.sh"), "build"], capture_output=True, text=True, env=env())
     assert done.returncode == 0, done.stderr
+    if warned is not None:
+        warned.append(done.stderr.strip())
     return done.stdout.strip()
 
 
-def by_cmake(root):
+def by_cmake(root, warned=None):
     done = subprocess.run(["cmake", f"-DKILN_REPO_DIR={root}", f"-DKILN_BASH={shutil.which('bash')}", "-DKILN_VERSION_PRINT=ON",
                            "-P", str(root / "native/cmake/kiln_version.cmake")], capture_output=True, text=True, env=env())
     assert done.returncode == 0, done.stderr
+    if warned is not None:
+        warned.append(done.stderr.strip())
     return done.stdout.strip()
 
 
-def by_msbuild(root, given=None):
+def by_msbuild(root, given=None, warned=None):
     # the probe lives in a scratch folder of its own, never in the tree it asks about
     with tempfile.TemporaryDirectory(prefix="kiln-version-probe-") as probe_dir:
         probe = Path(probe_dir) / "probe.proj"
@@ -63,10 +67,13 @@ def by_msbuild(root, given=None):
         e = env()
         if given is not None:
             e["KilnVersion"] = given
-        done = subprocess.run(["dotnet", "msbuild", str(probe), "-getProperty:KilnVersion", "-nologo"], capture_output=True,
-                              text=True, env=e, cwd=probe_dir)
+        done = subprocess.run(["dotnet", "msbuild", str(probe), "-getProperty:KilnVersion", "-getProperty:KilnVersionWarning",
+                               "-nologo"], capture_output=True, text=True, env=e, cwd=probe_dir)
     assert done.returncode == 0, done.stdout + done.stderr
-    return done.stdout.strip()
+    props = json.loads(done.stdout)["Properties"]
+    if warned is not None:
+        warned.append(props["KilnVersionWarning"].strip())
+    return props["KilnVersion"].strip()
 
 
 HAS_CMAKE = shutil.which("cmake") is not None
@@ -78,14 +85,17 @@ class EffectiveVersion(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="kiln-version-") as tmp:
             for n, case in enumerate(CASES):
                 root = tree(Path(tmp) / str(n), case["version"], case["page"])
-                with self.subTest(case["name"], impl="version.sh"):
-                    self.assertEqual(by_script(root), case["expect"])
-                if HAS_CMAKE:
-                    with self.subTest(case["name"], impl="kiln_version.cmake"):
-                        self.assertEqual(by_cmake(root), case["expect"])
-                if HAS_DOTNET:
-                    with self.subTest(case["name"], impl="KilnVersion.props"):
-                        self.assertEqual(by_msbuild(root), case["expect"])
+                impls = [("version.sh", by_script)] + ([("kiln_version.cmake", by_cmake)] if HAS_CMAKE else []) \
+                    + ([("KilnVersion.props", by_msbuild)] if HAS_DOTNET else [])
+                for impl, by in impls:
+                    with self.subTest(case["name"], impl=impl):
+                        warned = []
+                        self.assertEqual(by(root, warned=warned), case["expect"])
+                        # the warning names the page; no warning is no text at all
+                        if case["warn"]:
+                            self.assertIn("versions.md has no usable", " ".join(warned[0].split()))  # CMake wraps lines
+                        else:
+                            self.assertEqual(warned[0], "")
 
     @unittest.skipUnless(HAS_DOTNET, "no dotnet")
     def test_a_given_KilnVersion_stands_over_the_file(self):
@@ -94,6 +104,18 @@ class EffectiveVersion(unittest.TestCase):
             root = tree(Path(tmp), "0.2.0-dev\n", "**Current:** Kiln 0.2.0-dev.32.37, x\n")
             self.assertEqual(by_msbuild(root, given="0.2.0-dev.32.38"), "0.2.0-dev.32.38")
             self.assertEqual(by_msbuild(root), "0.2.0-dev.32.37.local")
+
+    def test_no_versions_page_at_all_warns_and_stays_VERSION(self):
+        with tempfile.TemporaryDirectory(prefix="kiln-version-") as tmp:
+            for version, expect, warns in (("0.2.0-dev\n", "0.2.0-dev", True), ("0.2.0-dev.32.37\n", "0.2.0-dev.32.37", False)):
+                root = tree(Path(tmp) / version.strip(), version, "")
+                (root / PAGE).unlink()
+                impls = [by_script] + ([by_cmake] if HAS_CMAKE else []) + ([by_msbuild] if HAS_DOTNET else [])
+                for by in impls:
+                    with self.subTest(version=version, impl=by.__name__):
+                        warned = []
+                        self.assertEqual(by(root, warned=warned), expect)
+                        self.assertEqual(bool(warned[0]), warns, warned[0])
 
     @unittest.skipUnless(HAS_DOTNET, "no dotnet")
     def test_no_VERSION_file_is_unknown_not_local(self):

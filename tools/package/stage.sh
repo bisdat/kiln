@@ -477,8 +477,14 @@ repo, stage, dotnet = sys.argv[1:]
 # the version this build stamps (native/CMakeLists.txt, kiln-core's KilnCore/1 marker): VERSION's own for a release, else the
 # current release + ".local" (tools/release/version.sh build). A stage of a tree without that script: VERSION as it is.
 script = os.path.join(repo, "tools/release/version.sh")
-version = (subprocess.run(["bash", script, "build"], capture_output=True, text=True, check=True).stdout.strip()
-           if os.path.exists(script) else open(os.path.join(repo, "VERSION")).read().strip())
+if os.path.exists(script):
+    done = subprocess.run(["bash", script, "build"], capture_output=True, text=True)
+    sys.stderr.write(done.stderr)  # its warning when versions.md has no usable "**Current:**" line, or why it failed
+    version = done.stdout.strip()
+    if done.returncode != 0 or not version:
+        sys.exit(f"stage: tools/release/version.sh build failed ({done.returncode})")
+else:
+    version = open(os.path.join(repo, "VERSION")).read().strip()
 abi = int(re.search(r"#define KILN_ABI_VERSION (\d+)", open(os.path.join(repo, "native/core/abi/kiln_api.h")).read()).group(1))
 api = re.search(r'ApiVersion = "([^"]+)"', open(os.path.join(repo, "managed/Kiln.Api/Mods.cs")).read()).group(1)
 # the profile.json forms this core reads: the launcher writes a newer form only for a runtime that declares it

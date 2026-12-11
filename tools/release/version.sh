@@ -18,7 +18,8 @@
 # 0.2.0-dev.32.37.local. Semver puts it above 0.2.0-dev.32.37 (one identifier more) and below 0.2.0-dev.32.38, so it
 # satisfies ">=0.2.0-dev.32.36" and ">=0.2.0-dev.32.37", not a later release's. The commit and day come after it, as
 # for every build ("+<yyyymmdd>.<git>", native/cmake/kiln_build_stamp.sh). A line that is missing, or names another
-# X.Y.Z than VERSION (after a stable release, until it is updated), leaves VERSION as it is.
+# X.Y.Z than VERSION (after a stable release, until it is updated), leaves VERSION as it is; a missing or unreadable one
+# also prints a warning on stderr (stdout is always the version alone, never a broken one).
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 base=$(sed 's/[-+].*//' "$repo/VERSION" | tr -d '[:space:]')
@@ -42,6 +43,9 @@ case ${1:-} in
       cur=$(sed -n 's/^\*\*Current:\*\* Kiln \([0-9A-Za-z.+-]*\).*$/\1/p' "$repo/agent/skills/kiln-modding/references/versions.md" 2>/dev/null | head -1 || true)
       if [[ $cur =~ ^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+\.)*[0-9]+$ && ${cur%%-*} == "$base" ]]; then
         v=$cur.local
+      elif [[ ! ( $cur =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ && ${cur%%-*} != "$base" ) ]]; then
+        # (another X.Y.Z than VERSION's is the state after a stable release until the line is updated: no warning)
+        echo "version.sh: WARNING: agent/skills/kiln-modding/references/versions.md has no usable \"**Current:** Kiln <release>\" line (found '${cur:-nothing}'): this build says $v, which sorts below every numbered $base pre-release (docs/kiln/launcher/releasing.md)" >&2
       fi
     fi
     echo "$v" ;;

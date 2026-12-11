@@ -17,6 +17,10 @@ if(EXISTS "${KILN_VERSION_SCRIPT}")
     if(NOT KILN_VERSION_RESULT EQUAL 0)
         message(FATAL_ERROR "tools/release/version.sh build failed (${KILN_VERSION_RESULT}): ${KILN_VERSION_ERROR}")
     endif()
+    string(STRIP "${KILN_VERSION_ERROR}" KILN_VERSION_ERROR)
+    if(KILN_VERSION_ERROR)  # its warning (no usable "**Current:**" line in versions.md): the version is VERSION's own
+        message(WARNING "${KILN_VERSION_ERROR}")
+    endif()
 else()  # a scratch copy of native/ without tools/
     file(STRINGS "${KILN_VERSION_FILE}" KILN_VERSION LIMIT_COUNT 1)
 endif()

@@ -180,6 +180,7 @@ class Scripts(unittest.TestCase):
     def script(self, name, *args):
         return run("bash", self.repo / "tools/release" / name, *args, cwd=self.repo, env=self.env)
 
+    @unittest.skipUnless(shutil.which("zip"), "no zip (github-draft.sh packs the samples with it; the release PC has it)")
     def test_a_test_build_is_a_draft_pre_release_without_the_sdk(self):
         d = self.folder("0.2.0-dev.29", beta=3)
         r = self.script("github-draft.sh", d, "--dry-run")
@@ -241,6 +242,7 @@ class Scripts(unittest.TestCase):
         self.assertIn("channels to move: dev", r.stdout)
         self.assertNotIn("updates-beta", r.stdout)
 
+    @unittest.skipUnless(shutil.which("zip"), "no zip (github-draft.sh packs the samples with it; the release PC has it)")
     def test_the_mcp_data_goes_to_the_hosted_server_for_a_release_only(self):
         # publish.sh's latest_mcp decides with tools/docs-site/latest.py, as for /kiln/api/
         (self.repo / "tools/docs-site").mkdir(parents=True, exist_ok=True)

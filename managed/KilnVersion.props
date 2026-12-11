@@ -25,12 +25,25 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(_KilnVersionIsWorking)' == 'True' and Exists('$(KilnVersionsPage)')">
     <_KilnCurrentRelease>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(KilnVersionsPage)')), '(?m)^\*\*Current:\*\* Kiln ([0-9A-Za-z.+-]*)').Groups[1].Value)</_KilnCurrentRelease>
+    <_KilnCurrentIsSemver>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_KilnCurrentRelease)', '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'))</_KilnCurrentIsSemver>
     <_KilnCurrentIsRelease>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_KilnCurrentRelease)', '^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+\.)*[0-9]+$'))</_KilnCurrentIsRelease>
   </PropertyGroup>
   <PropertyGroup Condition="'$(_KilnCurrentIsRelease)' == 'True' and '$(_KilnCurrentRelease.Split(`-`)[0])' == '$(KilnVersion.Split(`-`)[0])'">
     <KilnVersion>$(_KilnCurrentRelease).local</KilnVersion>
   </PropertyGroup>
+  <!-- A working version that stayed as it is because versions.md has no usable Current line (missing, not a semantic version,
+       or of VERSION's X.Y.Z but not a numbered release; another X.Y.Z is the state after a stable release: no warning):
+       KilnVersionWarning says so, the same words as tools/release/version.sh build, and each project's build prints it. -->
+  <PropertyGroup Condition="'$(_KilnVersionIsWorking)' == 'True' and '$(KilnVersion.EndsWith(`.local`))' != 'True' and !('$(_KilnCurrentIsSemver)' == 'True' and '$(_KilnCurrentRelease.Split(`-`)[0])' != '$(KilnVersion.Split(`-`)[0])')">
+    <_KilnCurrentFound>$(_KilnCurrentRelease)</_KilnCurrentFound>
+    <_KilnCurrentFound Condition="'$(_KilnCurrentFound)' == ''">nothing</_KilnCurrentFound>
+    <KilnVersionWarning>agent/skills/kiln-modding/references/versions.md has no usable "**Current:** Kiln &lt;release&gt;" line (found '$(_KilnCurrentFound)'): this build says $(KilnVersion), which sorts below every numbered $(KilnVersion.Split(`-`)[0]) pre-release (docs/kiln/launcher/releasing.md)</KilnVersionWarning>
+  </PropertyGroup>
   <PropertyGroup>
     <KilnVersion Condition="'$(KilnVersion)' == ''">0.0.0-unknown</KilnVersion>
   </PropertyGroup>
+  <!-- a high-importance message, not an MSBuild warning: a project that treats warnings as errors still builds -->
+  <Target Name="_KilnVersionWarning" BeforeTargets="Build" Condition="'$(KilnVersionWarning)' != ''">
+    <Message Importance="high" Text="KilnVersion.props: WARNING: $(KilnVersionWarning)" />
+  </Target>
 </Project>

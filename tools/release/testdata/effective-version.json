@@ -1,119 +1,173 @@
 {
- "comment": "tools/release/version.sh build, native/cmake/kiln_version.cmake, managed/KilnVersion.props and crates/kiln-manage/build_version.rs all give `expect` for each case (tools/release/test_version.py, crates/kiln-manage/tests/contracts.rs). `version` is the VERSION file, `page` agent/skills/kiln-modding/references/versions.md.",
+ "comment": "tools/release/version.sh build, native/cmake/kiln_version.cmake, managed/KilnVersion.props and crates/kiln-manage/build_version.rs all give `expect` for each case (tools/release/test_version.py, crates/kiln-manage/tests/contracts.rs). `version` is the VERSION file, `page` agent/skills/kiln-modding/references/versions.md. `warn`: whether the build also says that versions.md has no usable Current line (version.sh and CMake on stderr, KilnVersionWarning in MSBuild, build_version::warning in Rust); stdout is the version alone either way.",
  "cases": [
   {
    "name": "a committed tree builds as the current release, local",
    "version": "0.2.0-dev\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev.32.37.local"
+   "expect": "0.2.0-dev.32.37.local",
+   "warn": false
   },
   {
    "name": "a quick-fix current release",
    "version": "0.2.0-dev\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37.1, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev.32.37.1.local"
+   "expect": "0.2.0-dev.32.37.1.local",
+   "warn": false
   },
   {
    "name": "the line without a comma after the version",
    "version": "0.2.0-dev\n",
    "page": "**Current:** Kiln 0.2.0-dev.32.37 (mod API 0.2.56)\n",
-   "expect": "0.2.0-dev.32.37.local"
+   "expect": "0.2.0-dev.32.37.local",
+   "warn": false
   },
   {
    "name": "the line at the end of the file",
    "version": "0.2.0-dev",
    "page": "x\n**Current:** Kiln 0.2.0-dev.32.37",
-   "expect": "0.2.0-dev.32.37.local"
+   "expect": "0.2.0-dev.32.37.local",
+   "warn": false
   },
   {
    "name": "windows line endings",
    "version": "0.2.0-dev\r\n",
    "page": "# t\r\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56\r\n",
-   "expect": "0.2.0-dev.32.37.local"
+   "expect": "0.2.0-dev.32.37.local",
+   "warn": false
   },
   {
    "name": "the first Current line counts",
    "version": "0.2.0-dev\n",
    "page": "**Current:** Kiln 0.2.0-dev.32.37, a\n**Current:** Kiln 0.2.0-dev.32.99, b\n",
-   "expect": "0.2.0-dev.32.37.local"
+   "expect": "0.2.0-dev.32.37.local",
+   "warn": false
   },
   {
    "name": "another X.Y.Z than VERSION's stays VERSION",
    "version": "0.3.0-dev\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.3.0-dev"
+   "expect": "0.3.0-dev",
+   "warn": false
   },
   {
    "name": "no Current line stays VERSION",
    "version": "0.2.0-dev\n",
    "page": "# Builds\nnothing here\n",
-   "expect": "0.2.0-dev"
+   "expect": "0.2.0-dev",
+   "warn": true
   },
   {
    "name": "an empty page stays VERSION",
    "version": "0.2.0-dev\n",
    "page": "",
-   "expect": "0.2.0-dev"
+   "expect": "0.2.0-dev",
+   "warn": true
   },
   {
    "name": "a Current that is not a numbered release stays VERSION",
    "version": "0.2.0-dev\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev"
+   "expect": "0.2.0-dev",
+   "warn": true
   },
   {
    "name": "a Current without a pre-release stays VERSION",
    "version": "0.2.0-dev\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev"
+   "expect": "0.2.0-dev",
+   "warn": true
   },
   {
    "name": "a Current with build metadata stays VERSION",
    "version": "0.2.0-dev\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37+abc, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev"
+   "expect": "0.2.0-dev",
+   "warn": true
   },
   {
    "name": "a Current not at the start of a line stays VERSION",
    "version": "0.2.0-dev\n",
    "page": "see **Current:** Kiln 0.2.0-dev.32.37, x\n",
-   "expect": "0.2.0-dev"
+   "expect": "0.2.0-dev",
+   "warn": true
   },
   {
    "name": "another working version follows the same rule",
    "version": "0.2.0-rc\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-rc.3, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-rc.3.local"
+   "expect": "0.2.0-rc.3.local",
+   "warn": false
   },
   {
    "name": "a release's own VERSION is as it is",
    "version": "0.2.0-dev.32.37\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev.32.37"
+   "expect": "0.2.0-dev.32.37",
+   "warn": false
   },
   {
    "name": "a release's VERSION is as it is, whatever the page says",
    "version": "0.2.0-dev.32.36\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev.32.36"
+   "expect": "0.2.0-dev.32.36",
+   "warn": false
   },
   {
    "name": "a quick-fix release's own VERSION",
    "version": "0.2.0-dev.32.37.1\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-dev.32.37.1"
+   "expect": "0.2.0-dev.32.37.1",
+   "warn": false
   },
   {
    "name": "a stable release's VERSION",
    "version": "0.2.0\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0"
+   "expect": "0.2.0",
+   "warn": false
   },
   {
    "name": "a numbered beta pre-release is a release",
    "version": "0.2.0-beta.1\n",
    "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0-dev.32.37, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
-   "expect": "0.2.0-beta.1"
+   "expect": "0.2.0-beta.1",
+   "warn": false
+  },
+  {
+   "name": "a Current that is not a version warns and stays VERSION",
+   "version": "0.2.0-dev\n",
+   "page": "**Current:** Kiln TBD (being cut)\n",
+   "expect": "0.2.0-dev",
+   "warn": true
+  },
+  {
+   "name": "a Current with a trailing period warns and stays VERSION",
+   "version": "0.2.0-dev\n",
+   "page": "**Current:** Kiln 0.2.0-dev.32.37.\n",
+   "expect": "0.2.0-dev",
+   "warn": true
+  },
+  {
+   "name": "an empty Current warns and stays VERSION",
+   "version": "0.2.0-dev\n",
+   "page": "**Current:** Kiln , mod API 0.2.56\n",
+   "expect": "0.2.0-dev",
+   "warn": true
+  },
+  {
+   "name": "an older stable Current after VERSION was raised stays VERSION without a warning",
+   "version": "0.2.1-dev\n",
+   "page": "# Builds\n\nintro line\n\n**Current:** Kiln 0.2.0, mod API 0.2.56, MDK packs X\nThe native checks are measured.\n",
+   "expect": "0.2.1-dev",
+   "warn": false
+  },
+  {
+   "name": "a release's own VERSION without any Current line, no warning",
+   "version": "0.2.0-dev.32.37\n",
+   "page": "",
+   "expect": "0.2.0-dev.32.37",
+   "warn": false
   }
  ]
 }

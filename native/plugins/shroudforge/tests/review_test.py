@@ -64,8 +64,9 @@ class ExportTests(unittest.TestCase):
     def test_main_source_export_is_independent_of_umask(self):
         # Exercise the actual archive step without running the release's builds, signers or publishers.
         script = (REPO / 'tools/release/release.sh').read_text()
-        start = script.index('tar --sort=name --owner=0')
-        command = script[start:script.index('\n[[ $(sed', start)]
+        # release.sh's source_tarball PARENT (PARENT/src -> $work/source/kiln-$version-src.tar.gz), defined and called
+        start = script.index('source_tarball() {')
+        command = script[start:script.index('\n}\n', start) + 3] + 'source_tarball "$work"\n'
         with tempfile.TemporaryDirectory(prefix='kiln-main-source-') as tmp:
             archives = []
             for index, mask in enumerate((0o022, 0o077)):
@@ -129,15 +130,23 @@ def stage_fixture(root):
     target = repo / 'tools/package/stage.sh'
     target.parent.mkdir(parents=True)
     shutil.copyfile(REPO / 'tools/package/stage.sh', target)
+    # the stage guard stage.sh runs before anything is built (a missing one stops it: "stage: missing .../public_cut.py")
+    write(repo / 'tools/sfi/public_cut.py', (REPO / 'tools/sfi/public_cut.py').read_text(encoding='utf-8'))
     for script in ('tools/package/fetch-dotnet.sh', 'native/build.sh', 'gpl/kiln-eml/build.sh',
-                   'third_party/shroudforge/kiln/build.sh', 'native/plugins/enshwick/tools/build-runtime.sh'):
+                   'third_party/shroudforge/kiln/build.sh', 'native/plugins/enshwick/tools/build-runtime.sh',
+                   'tools/typegen/build-game.sh'):
         write(repo / script, '#!/bin/sh\nexit 0\n', True)
     write(repo / 'native/plugins/shroudforge/CMakeLists.txt', '# fixture')
+    # what stage.sh installs from the tree into core
+    write(repo / 'native/core/compat-rules.json', '{}')
+    write(repo / 'runtime/locales/en.json', '{}')
+    write(repo / 'runtime/assets/missing-mod-item.png', 'fixture')
     write(repo / 'managed/services/Kiln.Eml/Kiln.Eml.csproj', '<Project/>')
     write(bins / 'dotnet', '#!/bin/sh\nexit 0\n', True)
     for path in ('cmake/bin/dinput8.dll', 'cmake/bin/kiln-core.dll', 'cmake/bin/kiln-core.pdb',
                  'cmake/bin/plugins/kiln-eml.dll', 'cmake/bin/plugins/kiln-shroudforge.dll',
                  'host/Kiln.Host.dll', 'host/Kiln.Eml.dll', 'host/Kiln.Api.dll', 'host/Kiln.Game.dll',
+                 'host/game/server-000000000000/Kiln.Game.dll',
                  'mods/kiln-admin/Kiln.Admin.dll', 'mods/kiln-admin/kiln.mod.json',
                  'mods/hello/Hello.dll', 'mods/hello/kiln.mod.json', 'cmake/bin/kiln-native-hello.dll',
                  'enshwick-runtime/enshwick.dll', 'enshwick-runtime/LICENSE', 'enshwick-runtime/enshwick.tag'):
@@ -194,7 +203,8 @@ class StageTests(unittest.TestCase):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory(prefix='kiln-stage-test-') as tmp:
                 root = Path(tmp)
                 repo, out, bins, target = stage_fixture(root)
-                write(repo / 'native/build.sh', '#!/bin/sh\nif [ "$TEST_FAIL" = adapter ] && [ "$1" = kiln-shroudforge ]; then exit 11; fi\nexit 0\n', True)
+                # stage.sh builds every native target at once, then each alone when that fails: kiln-shroudforge fails either way
+                write(repo / 'native/build.sh', '#!/bin/sh\nif [ "$TEST_FAIL" = adapter ]; then case " $* " in *" kiln-shroudforge "*) exit 11;; esac; fi\nexit 0\n', True)
                 write(repo / 'gpl/kiln-eml/build.sh', '#!/bin/sh\n[ "$TEST_FAIL" != eml ]\n', True)
                 write(repo / 'third_party/shroudforge/kiln/build.sh', '#!/bin/sh\n[ "$TEST_FAIL" != sf ]\n', True)
                 write(repo / 'native/plugins/enshwick/tools/build-runtime.sh', '#!/bin/sh\n[ "$TEST_FAIL" != enshwick ]\n', True)

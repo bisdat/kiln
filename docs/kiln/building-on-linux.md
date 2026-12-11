@@ -45,7 +45,8 @@ satisfies `>=0.2.0-dev.32.36` and `>=0.2.0-dev.32.37`, not a later release's ran
 |---|---|
 | a release (its export's `VERSION` is `0.2.0-dev.32.37`, `0.2.0`, a quick fix `0.2.0-dev.32.37.1`) | exactly that, unchanged |
 | a local build of a committed tree (`VERSION` is `0.2.0-dev`) | `<current release>.local`, e.g. `0.2.0-dev.32.37.local` |
-| a tree whose versions.md line is missing, or names another `X.Y.Z` than `VERSION` (after a stable release, until it is updated) | `VERSION` as it is |
+| a tree whose versions.md line is missing or is not a numbered release (`TBD`, `0.2.0-dev`) | `VERSION` as it is, and every build warns (`version.sh build` and CMake on stderr, cargo, MSBuild) |
+| a tree whose versions.md line names another `X.Y.Z` than `VERSION` (after a stable release, until it is updated) | `VERSION` as it is (already above that release) |
 
 One rule, `tools/release/version.sh build`, so every place that stamps the version agrees: `native/cmake/kiln_version.cmake`
 (the core's `KilnCore/1` marker, the proxy's marker, `kiln_build_stamp()`), kiln-sfi's stamp (it must equal the core's),
@@ -56,3 +57,10 @@ the last two cannot run a script, so they say the same in their own language. Te
 (the Rust one on the same table), Kiln.Host.Tests `LocalBuildVersionTests` (the order, and this build's own version). The launcher's
 own version (self-update) is not this one. A mod author who builds a lab server from a worktree needs no change: the lab reports a
 version after the one the mod names.
+
+Two things follow from "after the release". A game with a local runtime installed is not offered that release as an update
+(`0.2.0-dev.32.37` is older than `0.2.0-dev.32.37.local`; the launcher compares versions first, `kiln_manage::bundle::compare`),
+only the next one (`0.2.0-dev.32.38`); install the release from the Runtime page to go back to it. And a mod compiled against
+a local tree's Kiln.Api carries `kilnBuild` `0.2.0-dev.32.37.local+...`, newer than a 32.37 runtime: on that runtime Kiln.Host
+logs that the mod was built against a newer Kiln and the launcher names it on Play (it still loads; docs/kiln/modding/manifest.md,
+`kilnBuild`), which is true when the tree has API the release lacks. Mods built with a released Kiln.Sdk are not affected.

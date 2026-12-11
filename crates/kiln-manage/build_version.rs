@@ -39,13 +39,39 @@ pub fn current_release(versions_page: &str) -> Option<&str> {
 
 /// VERSION's text and versions.md's text -> the version the build stamps.
 pub fn effective(version_file: &str, versions_page: &str) -> String {
+    resolve(version_file, versions_page).0
+}
+
+/// Why a working version stays as it is, when that is a mistake: versions.md has no "**Current:** Kiln <release>" line, or
+/// one that is not a semantic version, or one of VERSION's X.Y.Z that is not a numbered release. (Another X.Y.Z is the state
+/// after a stable release until the line is updated: no warning.) The same words as tools/release/version.sh build.
+pub fn warning(version_file: &str, versions_page: &str) -> Option<String> {
+    resolve(version_file, versions_page).1
+}
+
+fn resolve(version_file: &str, versions_page: &str) -> (String, Option<String>) {
     let v = version_file.lines().next().unwrap_or("").trim();
     if !is_working(v) {
-        return v.to_string();
+        return (v.to_string(), None);
     }
     let base = v.split('-').next().unwrap_or("");
-    match current_release(versions_page).and_then(|c| split_pre(c).map(|(core, ids)| (c, core, ids))) {
-        Some((cur, core, ids)) if core == base && ids.last().is_some_and(|l| l.bytes().all(|c| c.is_ascii_digit())) => format!("{cur}.local"),
-        _ => v.to_string(),
+    let cur = current_release(versions_page);
+    let numbered = |ids: &[&str]| ids.last().is_some_and(|l| l.bytes().all(|c| c.is_ascii_digit()));
+    match cur.map(|c| (c, semver_core(c))) {
+        Some((c, Some((core, ids)))) if core == base && numbered(&ids) => (format!("{c}.local"), None),
+        Some((_, Some((core, _)))) if core != base => (v.to_string(), None),
+        _ => (v.to_string(), Some(format!(
+            "agent/skills/kiln-modding/references/versions.md has no usable \"**Current:** Kiln <release>\" line (found '{}'): \
+             this build says {v}, which sorts below every numbered {base} pre-release (docs/kiln/launcher/releasing.md)",
+            cur.filter(|c| !c.is_empty()).unwrap_or("nothing")))),
     }
+}
+
+/// `X.Y.Z` or `X.Y.Z-<identifiers>` (no build metadata): (X.Y.Z, the identifiers, empty for a release).
+fn semver_core(v: &str) -> Option<(&str, Vec<&str>)> {
+    if v.contains('-') {
+        return split_pre(v);
+    }
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit());
+    (v.split('.').count() == 3 && v.split('.').all(number)).then(|| (v, Vec::new()))
 }

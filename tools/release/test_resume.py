@@ -399,6 +399,9 @@ class InputMap(unittest.TestCase):
                 stage = resume.first_stage(rel_src)
                 self.assertNotEqual(stage, resume.UNKNOWN, rel_src)
                 manifest = next((p for p in f.parents if (p / "Cargo.toml").is_file()), REPO)
+                # a crate's integration tests, benches and examples are never in its binary (cargo builds them on their own)
+                if f.relative_to(manifest).parts[0] in ("tests", "benches", "examples"):
+                    continue
                 text = f.read_text(encoding="utf-8", errors="replace")
                 targets = []
                 for m in lit.finditer(text):

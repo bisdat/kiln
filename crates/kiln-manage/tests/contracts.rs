@@ -71,6 +71,8 @@ fn the_build_version_rule_gives_the_shared_cases() {
     for c in cases {
         let (name, version, page) = (c["name"].as_str().unwrap(), c["version"].as_str().unwrap(), c["page"].as_str().unwrap());
         assert_eq!(build_version::effective(version, page), c["expect"].as_str().unwrap(), "{name}");
+        // the warning a missing or unreadable Current line gives (build.rs prints it as a cargo warning)
+        assert_eq!(build_version::warning(version, page).is_some(), c["warn"].as_bool().unwrap(), "{name}: warning");
     }
 }
 

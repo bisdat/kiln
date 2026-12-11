@@ -88,6 +88,7 @@ def kiln_version(repo):
         done = subprocess.run(["bash", script, "build"], capture_output=True, text=True, timeout=60)
         if done.returncode != 0 or not done.stdout.strip():
             raise ValueError(f"tools/release/version.sh build failed ({done.returncode}): {done.stderr.strip()}")
+        sys.stderr.write(done.stderr)  # its warning when versions.md has no usable "**Current:**" line
         return done.stdout.strip()
     with open(os.path.join(repo, "VERSION"), encoding="utf-8") as f:
         return f.read().strip()

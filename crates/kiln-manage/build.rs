@@ -57,7 +57,11 @@ fn build_version() {
     println!("cargo:rerun-if-changed={}", file.display());
     println!("cargo:rerun-if-changed={}", page.display());
     let pkg = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
-    let v = build_version::effective(&fs::read_to_string(&file).unwrap_or_default(), &fs::read_to_string(&page).unwrap_or_default());
+    let (version_file, versions_page) = (fs::read_to_string(&file).unwrap_or_default(), fs::read_to_string(&page).unwrap_or_default());
+    if let Some(w) = build_version::warning(&version_file, &versions_page) {
+        println!("cargo:warning=KILN_BUILD_VERSION: {w}");
+    }
+    let v = build_version::effective(&version_file, &versions_page);
     // The tree's VERSION has the crate's X.Y.Z (the workspace version mirrors it); anything else keeps the crate's own.
     let same_base = |a: &str, b: &str| a.split(['-', '+']).next() == b.split(['-', '+']).next();
     let v = if !v.is_empty() && !v.contains(char::is_whitespace) && same_base(&v, &pkg) { v } else { pkg };
