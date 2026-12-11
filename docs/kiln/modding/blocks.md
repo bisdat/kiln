@@ -252,6 +252,9 @@ Since 0.2.0-dev.32.37 a spell can be held, as the game's Shroud Beam is: `Cast.C
 - **Mana per second.** The game's channel pays twice a second while it is held, half of `ManaPerSecond` each time (an odd
   number's larger half first), and the cast stops when the player can't pay. The tooltip's Mana Cost is that half, as on the
   game's channel spells. `Charges`: one charge at each payment, or 0 for none.
+- **A held stream of projectiles.** A spell `like` a game channel spell that fires (the Bonestorm,
+  `Ammo_T2_Spell_Bone_Channel_lvl15`) with a `projectile` delivery and no `cast.channel` fires one Kiln projectile at each of
+  that channel's spawns, at its rhythm and mana per payment ([spells.md](spells.md#a-spell-like-a-game-spell)).
 - **What it can't do (yet).** Only a spell holds a cast, and only a beam is held: a held cone, zone or projectile is an
   error by name, as are `ManaCost`, `ReleaseAt`, a cast `Vfx` and another animation on a held cast, and `Seconds` on its
   beam.

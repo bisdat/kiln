@@ -86,7 +86,7 @@ which only sizes the search for candidates; see [creatures.md](creatures.md), "S
 - **Variant lists** (sequence events, collider shapes, arsenal constraints and actions): `[i]`, `[Type#k]` (the k-th
   element of type `Type`, counted in the list's current order), `[Type]` = `#0`; `[<guid>]` picks the element whose
   `guid` field is that GUID (arsenal attacks); `[*]` = every element (fans out; an empty list has none, which is no
-  error).
+  error); `[Type#*]` = every element of type `Type` (since 0.2.0-dev.32.37; none of that type is no error either).
 - **Config values** (`keen::impact::Configurations`: `impactValues`, `configValues`, `ImpactConfiguration.configValues`,
   sequence events' `impactValues`): `.<alias>` or `.0x<config id>`, then optionally a field of the config
   (`.scaleFactor`, `.function`); without one, its value. Aliases:
@@ -202,7 +202,8 @@ made here too, under the entry's stable GUID ([registries](../modding/registries
   `"clients": "kiln"` in its manifest; servers then refuse vanilla clients unless `modSync` is `off`.
   Where one is let in, entities of the clone are kept from it: it would crash on them (docs/kiln/network.md "Clients without Kiln").
   A Kiln client gets them after its content ack, so the definition is in place first.
-- **Sequences**: `"sequences": {"add": [{"guid", "name", "base": <sub-sequence name or sequence GUID>, "fields":
+- **Sequences**: `"sequences": {"add": [{"guid", "name", "base": <sub-sequence name or sequence GUID, or (since
+  0.2.0-dev.32.37) "item:<name>": the sequence that item casts, its `sequences[0].sequence`>, "fields":
   {...}}]}` copies the base ActorSequenceResource (all its sub-sequences; fields apply to sub-sequence 0, the others
   are `<name>#k`), serves it through kiln.assets and inserts it into the world's ActionSequenceRegistry (key
   FNV-1a(GUID), the id items and NetworkActor use). An item uses it through `sequences[i].sequence` (its

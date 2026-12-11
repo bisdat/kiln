@@ -319,6 +319,9 @@ internal static partial class Compiler
         }
         else if (cast.Animation?.Sequence == CastAnimation.Channel.Sequence)
             throw new BlockError(ctx.Block, "cast.animation", "the channel motion is held: say so with cast.channel (its manaPerSecond), and deliver a beam");
+        // like a game channel spell with a delivery of Kiln's: the channel spawns from its own sequence, so its copy launches this spell's projectile
+        var channelLike = channel == null && !keeps && s.Like is { } likeSpell && IsGameChannel(likeSpell);
+        if (channelLike) CheckChannelLike(ctx, s);
         // The game takes one charge; the rest a cast takes on its way out.
         var onCast = cast.Charges is > 1 ? [.. s.OnCast ?? [], new EffectBlock { On = EffectOn.Caster, TakesCharges = (spellItem, cast.Charges.Value - 1) }] : s.OnCast;
         var delivery = keeps ? null : LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast, channel: channel != null, volley: (BlockIds.Derive(mod, "item", key), null));
@@ -397,6 +400,11 @@ internal static partial class Compiler
             rules["sequences[0].sequence"] = seqName;
             sequence = seqName;
         }
+        else if (channelLike)
+        {
+            sequence = ChannelLikeSequence(ctx, low, key, name, s.Like!, delivery!, cast.Charges == 0);
+            rules["sequences[0].sequence"] = sequence;
+        }
         else if (cast.ReleaseAt != null || cast.Vfx != null || cast.Charges == 0 || moved)
         {
             // the cast it clones: the animation's (a game spell's own cast is played as it is, never cloned: its events are not the fast bolt's)
@@ -429,7 +437,7 @@ internal static partial class Compiler
         if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules, "itemDataRules");
         ModBonuses(ctx, low, itemGuid, modBonus);
         if (s.Recipe != null) DefineRecipe(ctx, low, key, game, s.Recipe);
-        var eternal = s.Eternal == null ? null : DefineEternal(ctx, low, key, name, s, cast, delivery, main, sequence, charge);
+        var eternal = s.Eternal == null ? null : DefineEternal(ctx, low, key, name, s, cast, delivery, main, sequence, charge, channelLike);
         // while a player holds it, Kiln's aim is the ring's point (Kiln.Abilities' aim cache, Players.AimPoint)
         if (ring != null)
         {
@@ -479,7 +487,7 @@ internal static partial class Compiler
     /// A twin that changes its delivery (<see cref="EternalSpell.Delivery"/>, extra effects, a damage factor that reaches hits other than the main one) gets a
     /// delivery of its own: the spell's lowered again under the twin's name, with its changes; one that changes none shares the spell's.</summary>
     private static SpellItem DefineEternal(BlockContext ctx, Lowered low, string key, string name, SpellBlock s, CastBlock cast, DeliveryLowered? delivery, DamageBlock? main,
-                                           string? sequence, double? charge)
+                                           string? sequence, double? charge, bool channelLike = false)
     {
         var e = s.Eternal!;
         var level = e.Level ?? s.Level;
@@ -528,6 +536,13 @@ internal static partial class Compiler
                     hits: mul is { } f ? new HitScale((float)f, false, SparesMain: true) : null, volley: (guid, null), mainAt: mainAt);
             }
             catch (BlockError err) { throw EternalError(err, s, e); }
+            // a channel's copy launches one projectile: the twin's own needs a copy of its own
+            if (channelLike)
+            {
+                if (block is not ProjectileBlock { Count: 1 })
+                    throw new BlockError(ctx.Block, "eternal.delivery", "a spell like a game channel spell fires one projectile at each of the channel's spawns: the twin's delivery stays a projectile with count 1");
+                sequence = ChannelLikeSequence(ctx, low, eKey, eName, s.Like!, eDelivery!, false);
+            }
         }
         else if (delivery != null && s.Delivery is ProjectileBlock { Count: not 1 } shot) Volley(ctx, low, shot, "delivery", (guid, null));
         if (low.Json["volley"] is { } twinVolley) low.Json["eternalVolley"] = twinVolley.DeepClone();
@@ -611,6 +626,59 @@ internal static partial class Compiler
     /// one-second loop, in time order two at 0.767 s and two at 1.267 s, one of each pair for a spell that is used up and one for an eternal one (their
     /// requiredEntityTag). So it pays twice a second.</summary>
     internal const int ChannelPayments = 4;
+
+    /// <summary>Whether a game spell is one of the game's channel spells (held while the button is): its name says so, as every one of them
+    /// does (Ammo_T2_Spell_Bone_Channel_lvl15, Ammo_T4_Spell_Lightning_Channel_lvl22, ...).</summary>
+    internal static bool IsGameChannel(string like) => like.Contains("_Channel", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A game channel spell whose spawn comes once a hold (a beam that lives while it is held), not once a tick.</summary>
+    private static bool IsGameBeamChannel(string like) => like.Contains("_Beam_Channel", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A spell like a game channel spell with a delivery of Kiln's (since 0.2.0-dev.32.37): a held stream of its projectile.</summary>
+    private static void CheckChannelLike(BlockContext ctx, SpellBlock s)
+    {
+        var like = s.Like!;
+        if (IsGameBeamChannel(like))
+            throw new BlockError(ctx.Block, "like", $"{like} is a beam: it spawns once while it is held, not once a tick, so it can't fire a stream of Kiln's projectiles. For a held beam of Kiln's give cast.channel and a beam delivery (leave like out); for a stream like a channel that fires (Ammo_T2_Spell_Bone_Channel_lvl15, Ammo_T4_Spell_Lightning_Channel_lvl22)");
+        if (s.Delivery is not ProjectileBlock shot)
+            throw new BlockError(ctx.Block, "delivery", $"a spell like the game's channel spell {like} fires one Kiln projectile at each of the channel's spawns: give a projectile delivery, or cast.channel with a beam (leave like out), or like a spell that is not a channel");
+        if (shot.Count != 1)
+            throw new BlockError(ctx.Block, "delivery.count", $"{shot.Count}: a spell like a game channel spell fires one projectile at each of the channel's spawns; leave count out (the channel's rhythm is its stream)");
+        if (s.Cast.Animation != null)
+            throw new BlockError(ctx.Block, "cast.animation", $"a spell like the game's channel spell {like} plays that channel's own motion: leave the animation out");
+        if (s.Cast.ReleaseAt != null)
+            throw new BlockError(ctx.Block, "cast.releaseAt", $"a spell like the game's channel spell {like} fires at that channel's own moments while it is held: leave releaseAt out");
+        if (s.Cast.Vfx != null)
+            throw new BlockError(ctx.Block, "cast.vfx", $"a spell like the game's channel spell {like} keeps that channel's own cast: give the projectile a vfx instead");
+    }
+
+    /// <summary>The cast of a spell like a game channel spell, with a projectile of Kiln's (since 0.2.0-dev.32.37). The game's channel spawns from its own
+    /// sequence, never from the item's placedEntity: each tick a SpawnImpact running its own program (the Bonestorm's bones, the lightning's bolts) or a
+    /// SpawnEntityEvent naming its template. The copy of that sequence (kiln.gamedata's "item:" base: the sequence the item casts) runs, at each SpawnImpact,
+    /// a launcher that sends this projectile from the staff along the aim, and spawns it at each SpawnEntityEvent; its loop, keep-alives and payments stay
+    /// the game's, so the stream keeps the channel's rhythm and pays the item's mana cost at each of its payments.</summary>
+    private static string ChannelLikeSequence(BlockContext ctx, Lowered low, string key, string name, string like, DeliveryLowered delivery, bool free)
+    {
+        var mod = ctx.Mod.Id;
+        var seqGuid = BlockIds.Derive(mod, "sequence", key);
+        var seqName = $"{mod}.{name}.cast";
+        var fields = new JsonObject();
+        if (free) fields["events[PayUsageCost#*].consume"] = false;
+        low.Clone("sequences", seqGuid, seqName, "item:" + like, fields);
+        var (program, blob, listing) = EffectEmitter.LauncherProgram(ctx, $"{key}.stream", delivery.PlacedEntity, delivery.Speed, atHand: true);
+        low.Program(program, $"{key}.stream", blob, listing);
+        // a rule: one clone names another once both are there. Every spawn event of its kind ([Type#*]), however many the channel has.
+        var rules = new JsonObject
+        {
+            ["events[SpawnImpact#*].impact"] = program.ToString(),
+            // from the staff, toward the crosshair or the combat target (the Bonestorm's; a Lightning or Heal channel's spawn is at the crosshair)
+            ["events[SpawnImpact#*].spawnTransform"] = "RangedCrosshairOrTowardsCombatTarget",
+            ["events[SpawnImpact#*].useTargetingPosition"] = true,
+            ["events[SpawnEntityEvent#*].templateReference"] = delivery.PlacedEntity.ToString(),
+        };
+        low.Rules("sequences", seqName, rules);
+        return seqName;
+    }
 
     private static void CheckChannel(BlockContext ctx, SpellBlock s)
     {

@@ -642,8 +642,9 @@ internal sealed partial class EffectEmitter
         return bytes;
     }
 
-    /// <summary>A flight's start for an ability with no motion: what a staff's event does at the hand. It sends the template along the aim it was put at, and to who the cast gave it, if anyone.</summary>
-    public static (Guid Guid, byte[] Blob, string Listing) LauncherProgram(BlockContext ctx, string key, Guid template, float speed)
+    /// <summary>A flight's start for an ability with no motion: what a staff's event does at the hand. It sends the template along the aim it was put at, and to who the cast gave it, if anyone.
+    /// <paramref name="atHand"/>: it is already where the flight leaves from (a channel's spawn event puts it at the staff, facing the aim), so the flight starts there, not at the chest.</summary>
+    public static (Guid Guid, byte[] Blob, string Listing) LauncherProgram(BlockContext ctx, string key, Guid template, float speed, bool atHand = false)
     {
         var b = new ProgramBuilder(key);
         var e = new EffectEmitter(b, ctx);
@@ -668,8 +669,12 @@ internal sealed partial class EffectEmitter
         b.Call("SetLength", null, velocity, forward, b.VFloat("speed", speed));
         b.Pop();
         // It leaves from the chest, in the aim's orientation: a homing flight's RandomOrientation sets its velocity from its orientation, whatever the spawn gave it.
-        b.Call("applyOffset", null, start, origin, b.V("startOffset", ImpactType.Float3, Float3(0, 1.3f, 0.5f)), null, null);
-        b.Pop();
+        if (atHand) start = origin;
+        else
+        {
+            b.Call("applyOffset", null, start, origin, b.V("startOffset", ImpactType.Float3, Float3(0, 1.3f, 0.5f)), null, null);
+            b.Pop();
+        }
         b.Call("isValidEntity", null, target);
         b.IfFalse(free);
         b.Call("spawnEntity", null, null, no, no, yes, yes, flight, start, null, velocity, null, target, null, null);
