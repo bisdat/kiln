@@ -477,13 +477,13 @@ inline Answer handle(Native n, const Call& c, const Table& t, Store& s, Counters
     uint32_t entity = 0;
     if (var(c, ent, &ev) != VarState::Ok || ev.size < 4) {
         k.bad_calls.fetch_add(1, std::memory_order_relaxed);
-        a.error = 0x18;  // NoConnection, as the natives answer an unconnected entity
+        a.error = n == kFetch || n == kFetchOpt ? 0x11 : 0x1f;  // the natives' own answer to an unconnected argument
         return a;
     }
     std::memcpy(&entity, ev.p, 4);
     if (var(c, val, &vv) != VarState::Ok) {
         k.bad_calls.fetch_add(1, std::memory_order_relaxed);
-        a.error = 0x18;
+        a.error = n == kFetch || n == kFetchOpt ? 0x11 : 0x1f;
         return a;
     }
     if (n == kFetch || n == kFetchOpt) {
@@ -507,7 +507,7 @@ inline Answer handle(Native n, const Call& c, const Table& t, Store& s, Counters
     if (n != kSetAttr) {
         if (var(c, 1, &ov) != VarState::Ok) {
             k.bad_calls.fetch_add(1, std::memory_order_relaxed);
-            a.error = 0x18;
+            a.error = 0x1f;
             return a;
         }
         op = ov.p[0];
@@ -518,12 +518,12 @@ inline Answer handle(Native n, const Call& c, const Table& t, Store& s, Counters
         }
         if (var(c, 2, &sv) != VarState::Ok) {
             k.bad_calls.fetch_add(1, std::memory_order_relaxed);
-            a.error = 0x18;
+            a.error = 0x1f;
             return a;
         }
         if ((n == kApply || n == kRevert) && var(c, 3, &gv) != VarState::Ok) {
             k.bad_calls.fetch_add(1, std::memory_order_relaxed);
-            a.error = 0x18;
+            a.error = 0x1f;
             return a;
         }
     }

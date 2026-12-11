@@ -219,7 +219,7 @@ static void test_change_set_fetch() {
     // bad calls: an unconnected entity, a value of an unknown type
     f.args = {fv, fa, 0};
     a = handle(kFetch, f.call(), *t, *st, k);
-    CHECK(a.answered && a.error == 0x18);
+    CHECK(a.answered && a.error == 0x11);  // fetch's own answer to an unconnected argument
     Prog b;
     const uint32_t ba = b.var(kTypeAttrRef, 16), be = b.var(kTypeEntity, 4), bv = b.var(0x12345678u, 4);
     guid(kRootG, b.at(ba));

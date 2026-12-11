@@ -2122,6 +2122,79 @@
       },
       "sha256": "9f986f6ecb5f5e1247baa0108a0b87efd54ecb0faa7f097186958003fbb99cd5"
     },
+    "native/core/abi/services/kiln_combat_modattr.h": {
+      "function_macros": [],
+      "inline_helpers": [],
+      "layouts": {
+        "KilnCombatModAttrApi": {
+          "align": 8,
+          "fields": {
+            "change": 32,
+            "changes": 48,
+            "clear": 64,
+            "define": 8,
+            "entities": 56,
+            "get": 16,
+            "header": 0,
+            "set_effective": 40,
+            "slots": 24,
+            "status": 72
+          },
+          "size": 80
+        },
+        "KilnModAttrChange": {
+          "align": 4,
+          "fields": {
+            "entity": 0,
+            "index": 4,
+            "reserved": 12,
+            "value": 8
+          },
+          "size": 16
+        },
+        "KilnModAttrDef": {
+          "align": 4,
+          "fields": {
+            "default_value": 20,
+            "flags": 32,
+            "ids": 4,
+            "max": 28,
+            "min": 24,
+            "size": 0
+          },
+          "size": 36
+        },
+        "KilnModAttrStatus": {
+          "align": 8,
+          "fields": {
+            "answered": 16,
+            "attached": 8,
+            "bad_calls": 40,
+            "defined": 4,
+            "detail": 48,
+            "entities": 12,
+            "passed": 24,
+            "refused": 32,
+            "size": 0
+          },
+          "size": 208
+        },
+        "KilnModAttrValue": {
+          "align": 4,
+          "fields": {
+            "adder": 16,
+            "base": 8,
+            "effective": 24,
+            "inner": 20,
+            "multiplier": 12,
+            "own": 4,
+            "size": 0
+          },
+          "size": 28
+        }
+      },
+      "sha256": "16553df3aed4eb4c65568fedfc27ee16fb440784a159841c5efc1ce4e4108e9d"
+    },
     "native/core/abi/services/kiln_combat_shelter.h": {
       "function_macros": [],
       "inline_helpers": [],
@@ -14596,7 +14669,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "e13ef0349bd534026d3c171bc64cb01e659825734b3f8d891fec7d2367aaa88a",
+    "src/layout.rs": "ad7832b97823fc2a10e676ebbe13d44e9530f6b03a324a5cde4d3ef9d728878c",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14618,6 +14691,7 @@
     "src/services/kiln_combat.rs": "50fd6a0c704bfdcda83e65184d2c443b47e63d91f43eec947cb87757c1fd1532",
     "src/services/kiln_combat_damage.rs": "2dde09c4e2270751f57bb3c50b3c5904f2c395d5043a86e90a5533ab01c90073",
     "src/services/kiln_combat_hostility.rs": "d8f6cf1dbe9b38b4d8be20738b07c05dee1f3bd4085f1f047eca4f3acb87fa0b",
+    "src/services/kiln_combat_modattr.rs": "5711bd96ae4f1ff6a07c04d90c7dadc101084b150381d9f68e0a10f7dcbe9626",
     "src/services/kiln_combat_shelter.rs": "dcff034c19d3adafcabcd8c60bc8054adaec731df566a0ae6aee1926577b964a",
     "src/services/kiln_component_changes.rs": "91d043f6b4257e141af61bc4659fcb8a5d3be65dbcdfac9d338dc9910f108288",
     "src/services/kiln_content.rs": "1bb2a51f64c9b9509979eee682ccfc0f38ab2d98a0175a3e608f370556e56455",
@@ -14727,7 +14801,7 @@
     "src/services/kiln_world_area.rs": "dd53fafd521a4c1e9e8de84f1c1c9e4e5c724c10de8c32772911aa5dc8697f30",
     "src/services/kiln_world_budget.rs": "b196426492d0525df1317c08e4927f3f3ff35817990bed8f2b58c02d174bab98",
     "src/services/kiln_worldtables.rs": "3d423bb8cfd5235f82230a1942bbc334d86b55d343e5e5880c671a57d1469fce",
-    "src/services/mod.rs": "5a304729b1cffd9094d9fa832a6986ee2481802533103f43184c040ac4153679"
+    "src/services/mod.rs": "cde4dc3519d25bd258a2555cf1558de765658f17d32ef542dfa5c2de8ecc7fe9"
   },
   "schema": 1,
   "target": "x86_64-pc-windows-msvc"
