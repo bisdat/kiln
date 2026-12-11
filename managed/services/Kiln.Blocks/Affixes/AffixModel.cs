@@ -114,12 +114,14 @@ public sealed record RolledAffix(string Affix, string Name, string Stat, int Tie
     /// <summary>The line a player reads: "+5 Strength (of the Bear)", "+5% Move Speed (Fleet)".</summary>
     public string Text => $"{ValueText} {StatLabel(Stat)} ({Name})";
 
-    /// <summary>The value alone: "+5", "-3", "+5%".</summary>
+    /// <summary>The value alone, in its stat's unit (<see cref="Kiln.Stat.DisplayChange"/>): "+5", "-3", "+5%", "+0.8 m/s". A key no
+    /// premade or attribute names (a mod's own stat) shows whole numbers of 1 or more as points and the rest as a share.</summary>
     public string ValueText
     {
         get
         {
-            var whole = (Guid.TryParse(Stat, out _) ? null : Kiln.Stat.FromKey(Stat))?.Whole ?? Value == Math.Floor(Value) && Math.Abs(Value) >= 1;
+            if (Kiln.Stat.FromKey(Stat) is { } known && !Guid.TryParse(Stat, out _)) return known.DisplayChange(Value);
+            var whole = Value == Math.Floor(Value) && Math.Abs(Value) >= 1;
             var sign = Value < 0 ? "-" : "+";
             return whole
                 ? sign + Math.Abs(Value).ToString("0", CultureInfo.InvariantCulture)
@@ -127,13 +129,10 @@ public sealed record RolledAffix(string Affix, string Name, string Stat, int Tie
         }
     }
 
-    /// <summary>"move-speed" as "Move Speed"; an attribute's debug name or id ("CritChance_Adder_Melee") as its display name
-    /// ("Melee Critical Strike Chance").</summary>
-    internal static string StatLabel(string key) => Guid.TryParse(key, out _)
-        ? key
-        : key.Contains('_') || key.StartsWith("0x", StringComparison.OrdinalIgnoreCase) || key.Any(char.IsAsciiLetterUpper)
-            ? Kiln.Stat.FromKey(key)?.DisplayName ?? key
-            : string.Join(' ', key.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+    /// <summary>A stat's name as <see cref="Kiln.Stat.DisplayName"/> gives it: "move-speed" as "Move Speed", a newer premade's key or
+    /// an attribute's debug name, id or GUID as the attribute's display name ("Melee Critical Strike Chance"); a mod's own key
+    /// as its words.</summary>
+    internal static string StatLabel(string key) => Kiln.Stat.FromKey(key)?.DisplayName ?? Kiln.Stat.Words(key);
 }
 
 /// <summary>The answer of a call that changes an item's affixes. <see cref="Ok"/> false, with a <see cref="Reason"/>, when

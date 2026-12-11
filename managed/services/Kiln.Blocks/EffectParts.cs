@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The parts of an effect and of a status beyond damage and areas: what is restored, what is spawned, which sound, which stats change.
+using System.Collections.Frozen;
+using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -187,16 +189,41 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// <see cref="Subtract"/>, else <see cref="StatKind.Share"/>. Since 0.2.0-dev.32.37.</summary>
     public StatKind Kind => Whole ? StatKind.Points : Subtract ? StatKind.Resist : StatKind.Share;
 
-    /// <summary>The stat's name in a tooltip: a premade's (or a mod's own lower-case) key as words ("Move Speed"), else its attribute's
-    /// <see cref="AttributeId.DisplayName"/> ("Melee Critical Strike Chance"). Never null or empty. Since 0.2.0-dev.32.37.</summary>
-    public string DisplayName => Key.Length > 0 && Key.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') && Key.Any(char.IsAsciiLetter)
-        ? string.Join(' ', Key.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(w => w switch
+    /// <summary>The stat's name in a tooltip, never null or empty: its attribute's <see cref="AttributeId.DisplayName"/> ("Melee Critical
+    /// Strike Chance") for the premades added in 0.2.0-dev.32.37, <see cref="Of(AttributeId)"/>'s stats and a stat named by GUID; the
+    /// key as words for the premades before them (their tooltips always said "Move Speed", "Resist Fire") and for a mod's own
+    /// lower-case key (<c>new Stat("frost-ward", guid)</c> is "Frost Ward"). Since 0.2.0-dev.32.37.</summary>
+    public string DisplayName => IsWords(Key) && !AttributeNamed.Contains(Key) && !Guid.TryParse(Key, out _) ? Words(Key) : Id.DisplayName;
+
+    private static bool IsWords(string key) =>
+        key.Length > 0 && key.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') && key.Any(char.IsAsciiLetter);
+
+    /// <summary>"damage-vs-hollow" as "Damage against Hollow".</summary>
+    internal static string Words(string key) => string.Join(' ', key.Split('-', StringSplitOptions.RemoveEmptyEntries)
+        .Select(w => w == "vs" ? "against" : char.ToUpperInvariant(w[0]) + w[1..]));
+
+    /// <summary>A change of this stat as a tooltip writes it, by its attribute's <see cref="AttributeFormat"/> and the stat's kind:
+    /// "+5" (points), "-0.2 s" (a delay in milliseconds), "+60 s" (seconds), "+0.8 m/s" (a speed), "+0.1" (a flat number such as
+    /// the parry base), "+10%" (a share, a multiplier or a resistance). Invariant culture; never null. Since 0.2.0-dev.32.37.</summary>
+    /// <param name="value">The modifier's value, as <c>Modifies</c> takes it.</param>
+    public string DisplayChange(double value)
+    {
+        var c = CultureInfo.InvariantCulture;
+        var sign = value < 0 ? "-" : "+";
+        var a = Math.Abs(value);
+        if (double.IsNaN(value)) return "?";
+        if (Subtract) return sign + (a * 100).ToString("0.##", c) + "%";
+        return Id.Info?.Format switch
         {
-            "vs" => "against",
-            "mps" => "(m/s)",
-            _ => char.ToUpperInvariant(w[0]) + w[1..],
-        }))
-        : Id.DisplayName;
+            AttributeFormat.Points => sign + a.ToString(Whole ? "0" : "0.##", c),
+            AttributeFormat.Milliseconds => sign + (a / 1000).ToString("0.###", c) + " s",
+            AttributeFormat.Seconds => sign + a.ToString(Whole ? "0" : "0.##", c) + " s",
+            AttributeFormat.MetersPerSecond => sign + a.ToString("0.##", c) + " m/s",
+            AttributeFormat.Number => sign + a.ToString("0.##", c),
+            null when Whole => sign + a.ToString("0", c),
+            _ => sign + (a * 100).ToString("0.##", c) + "%",
+        };
+    }
 
     /// <summary>Any of the game's attributes as a stat, with the kind its value type asks for: <see cref="StatKind.Resist"/> for a
     /// DamageSusceptibility attribute, <see cref="StatKind.Points"/> for an integer one, else <see cref="StatKind.Share"/>. The
@@ -286,9 +313,9 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     public static readonly Stat ManaRegen = Points("mana-regen", "20696ee7-ca28-403f-bb4f-5f08914dd977");
     /// <summary>Stamina regeneration, in whole points.</summary>
     public static readonly Stat StaminaRegen = Points("stamina-regen", "9f2613ca-57f1-47eb-bc56-a86133665d56");
-    /// <summary>Maximum oxygen, in whole points.</summary>
+    /// <summary>Maximum oxygen (Oxygen_MaxAdder), in whole seconds.</summary>
     public static readonly Stat MaxOxygen = Points("max-oxygen", "e11444db-848e-4e34-9140-4c1b7b4015b6");
-    /// <summary>Shroud time, in whole points.</summary>
+    /// <summary>Time in the Shroud (FogResistance_MaxAdder), in whole seconds.</summary>
     public static readonly Stat ShroudTime = Points("shroud-time", "1b2d53e6-38ab-4236-9c45-100d4ea31cdb");
 
     // ---- shares: 0.1 is 10% more, -0.5 is half
@@ -372,11 +399,11 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
 
     // critical strikes: the chance bonuses add after the 75% cap, for hits of that kind
     /// <summary>Melee critical strike chance (CritChance_Adder_Melee), as a share: 0.05 is 5 points more on melee hits.</summary>
-    public static readonly Stat MeleeCritChance = Make("melee-crit-chance", GameAttributes.CritChance_Adder_Melee, StatKind.Share);
+    public static readonly Stat CritChanceMelee = Make("crit-chance-melee", GameAttributes.CritChance_Adder_Melee, StatKind.Share);
     /// <summary>Ranged critical strike chance (CritChance_Adder_Ranged), as a share: 0.05 is 5 points more on bow hits.</summary>
-    public static readonly Stat RangedCritChance = Make("ranged-crit-chance", GameAttributes.CritChance_Adder_Ranged, StatKind.Share);
+    public static readonly Stat CritChanceRanged = Make("crit-chance-ranged", GameAttributes.CritChance_Adder_Ranged, StatKind.Share);
     /// <summary>Magical critical strike chance (CritChance_Adder_Magic), as a share: 0.05 is 5 points more on wand and staff hits.</summary>
-    public static readonly Stat MagicCritChance = Make("magic-crit-chance", GameAttributes.CritChance_Adder_Magic, StatKind.Share);
+    public static readonly Stat CritChanceMagic = Make("crit-chance-magic", GameAttributes.CritChance_Adder_Magic, StatKind.Share);
     /// <summary>Critical strike damage bonus (CritDamageMod_Adder, where the game's crit damage perks add), as a share: 0.1 is 10
     /// points on top of the base 150%. <see cref="CritDamage"/> is the base itself.</summary>
     public static readonly Stat CritDamageBonus = Make("crit-damage-bonus", GameAttributes.CritDamageMod_Adder, StatKind.Share);
@@ -385,11 +412,11 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// <summary>Stagger with every attack (StaminaDamageMod), as a share: 0.1 is 10% more damage to the enemy's stamina.</summary>
     public static readonly Stat Stagger = Make("stagger", GameAttributes.StaminaDamageMod, StatKind.Share);
     /// <summary>Stagger with melee attacks (StaminaDamageMod_Melee, the Heavy Handed skill's), as a share: 0.1 is 10% more.</summary>
-    public static readonly Stat MeleeStagger = Make("melee-stagger", GameAttributes.StaminaDamageMod_Melee, StatKind.Share);
+    public static readonly Stat StaggerMelee = Make("stagger-melee", GameAttributes.StaminaDamageMod_Melee, StatKind.Share);
     /// <summary>Stagger with ranged attacks (StaminaDamageMod_Range), as a share: 0.1 is 10% more.</summary>
-    public static readonly Stat RangedStagger = Make("ranged-stagger", GameAttributes.StaminaDamageMod_Range, StatKind.Share);
+    public static readonly Stat StaggerRanged = Make("stagger-ranged", GameAttributes.StaminaDamageMod_Range, StatKind.Share);
     /// <summary>Stagger with magic attacks (StaminaDamageMod_Magic), as a share: 0.1 is 10% more.</summary>
-    public static readonly Stat MagicStagger = Make("magic-stagger", GameAttributes.StaminaDamageMod_Magic, StatKind.Share);
+    public static readonly Stat StaggerMagic = Make("stagger-magic", GameAttributes.StaminaDamageMod_Magic, StatKind.Share);
 
     // damage by weapon class, as shares: 0.1 is 10% more
     /// <summary>Staff damage (WeaponCategoryDamageMod_Staff), as a share: 0.1 is 10% more.</summary>
@@ -417,7 +444,7 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// <summary>Backstab damage (DamageModBackstab_Adder), as a share: 0.1 is 10 points more.</summary>
     public static readonly Stat BackstabDamage = Make("backstab-damage", GameAttributes.DamageModBackstab_Adder, StatKind.Share);
     /// <summary>Sneak attack damage (DamageModSneak_Adder), as a share: 1 is 100 points more on top of the base 1000%.</summary>
-    public static readonly Stat SneakAttackDamage = Make("sneak-attack-damage", GameAttributes.DamageModSneak_Adder, StatKind.Share);
+    public static readonly Stat SneakDamage = Make("sneak-damage", GameAttributes.DamageModSneak_Adder, StatKind.Share);
     /// <summary>Merciless attack damage (DamageModMerciless_Adder), as a share: 1 is 100 points more on top of the base 600%.</summary>
     public static readonly Stat MercilessDamage = Make("merciless-damage", GameAttributes.DamageModMerciless_Adder, StatKind.Share);
 
@@ -467,10 +494,10 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
         PhysicalArmor, MagicalArmor, Block,
         ResistPhysical, ResistMagical, ResistCut, ResistPierce, ResistBlunt, ResistFire, ResistIce, ResistLightning, ResistShroud, ResistPoison,
         ManaCost, ManaRegenDelay, HealthRegenDelay, StaminaRegenDelay, SpellChargeTime, DrawTime,
-        MeleeCritChance, RangedCritChance, MagicCritChance, CritDamageBonus,
-        Stagger, MeleeStagger, RangedStagger, MagicStagger,
+        CritChanceMelee, CritChanceRanged, CritChanceMagic, CritDamageBonus,
+        Stagger, StaggerMelee, StaggerRanged, StaggerMagic,
         StaffDamage, WandDamage, BowDamage, DaggerDamage, OneHandedDamage, TwoHandedDamage, GreatswordDamage, UnarmedDamage, ThrowingDamage,
-        SkillshotDamage, BackstabDamage, SneakAttackDamage, MercilessDamage,
+        SkillshotDamage, BackstabDamage, SneakDamage, MercilessDamage,
         DamageVsMagical, DamageVsMelee, DamageVsRanged, DamageVsFlying, DamageVsHollow, DamageVsDrak, DamageVsFell, DamageVsVukah,
         DamageVsScavenger, DamageVsWildlife, DamageVsAncients,
         SprintSpeedMetersPerSecond, ParryPower, ParryBase,
@@ -479,6 +506,10 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// <summary>The premades that are not obsolete: what <see cref="Of(AttributeId, StatKind)"/> answers with.</summary>
     private static readonly Stat[] Current = [.. All.Where(s => !ReferenceEquals(s, SprintSpeed) && !ReferenceEquals(s, Parry))];
 #pragma warning restore CS0618
+
+    /// <summary>The keys of the premades added in 0.2.0-dev.32.37 (from <see cref="ManaCost"/> on): their <see cref="DisplayName"/> is
+    /// their attribute's, where the older premades keep their keys' words.</summary>
+    private static readonly FrozenSet<string> AttributeNamed = All[Array.IndexOf(All, ManaCost)..].Select(x => x.Key).ToFrozenSet(StringComparer.Ordinal);
 }
 
 internal sealed class TemplateRefConverter : JsonConverter<TemplateRef>

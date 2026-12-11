@@ -18,7 +18,7 @@ public sealed class StatOfTests
         Assert.Same(Stat.Strength, Stat.Of(GameAttributes.Strength_Base));
         Assert.Same(Stat.ResistFire, Stat.Of(GameAttributes.DamageSusceptibility_Fire));
         Assert.Same(Stat.ManaRegenDelay, Stat.Of(GameAttributes.Mana_RechargeTimeout));
-        Assert.Same(Stat.MeleeCritChance, Stat.Of(GameAttributes.CritChance_Adder_Melee));
+        Assert.Same(Stat.CritChanceMelee, Stat.Of(GameAttributes.CritChance_Adder_Melee));
         // never the obsolete ones
         Assert.Same(Stat.SprintSpeedMetersPerSecond, Stat.Of(GameAttributes.Movement_Sprint));
         Assert.Same(Stat.ParryBase, Stat.Of(GameAttributes.ParryProficiency_Base));
@@ -81,11 +81,11 @@ public sealed class StatOfTests
     }
 
     [Theory]
-    [InlineData("\"CritChance_Adder_Melee\"", "melee-crit-chance")]
+    [InlineData("\"CritChance_Adder_Melee\"", "crit-chance-melee")]
     [InlineData("\"crit-chance\"", "crit-chance")]
     [InlineData("\"Movement_SwimRun\"", "Movement_SwimRun")]
     [InlineData("\"Movement_SwimRun:points\"", "Movement_SwimRun:points")]
-    [InlineData("\"0xaca624c1\"", "melee-crit-chance")]
+    [InlineData("\"0xaca624c1\"", "crit-chance-melee")]
     [InlineData("\"sprint-speed\"", "sprint-speed")]
     [InlineData("\"parry\"", "parry")]
     public void Json_names_a_stat_by_key_debug_name_or_id(string json, string key)
@@ -161,10 +161,10 @@ public sealed class StatOfTests
             (Stat.ManaRegenDelay, GameAttributes.Mana_RechargeTimeout, StatKind.Points),
             (Stat.SpellChargeTime, GameAttributes.RangedCombat_Spell_ChargeDurationMod, StatKind.Share),
             (Stat.DrawTime, GameAttributes.RangedCombat_Arrow_ChargeDurationMod, StatKind.Share),
-            (Stat.MagicCritChance, GameAttributes.CritChance_Adder_Magic, StatKind.Share),
-            (Stat.RangedCritChance, GameAttributes.CritChance_Adder_Ranged, StatKind.Share),
+            (Stat.CritChanceMagic, GameAttributes.CritChance_Adder_Magic, StatKind.Share),
+            (Stat.CritChanceRanged, GameAttributes.CritChance_Adder_Ranged, StatKind.Share),
             (Stat.CritDamageBonus, GameAttributes.CritDamageMod_Adder, StatKind.Share),
-            (Stat.MeleeStagger, GameAttributes.StaminaDamageMod_Melee, StatKind.Share),
+            (Stat.StaggerMelee, GameAttributes.StaminaDamageMod_Melee, StatKind.Share),
             (Stat.StaffDamage, GameAttributes.WeaponCategoryDamageMod_Staff, StatKind.Share),
             (Stat.WandDamage, GameAttributes.WeaponCategoryDamageMod_Wand, StatKind.Share),
             (Stat.BowDamage, GameAttributes.WeaponCategoryDamageMod_Bow, StatKind.Share),
@@ -181,9 +181,39 @@ public sealed class StatOfTests
         Assert.Equal(Stat.All.Length, Stat.All.Select(s => s.Key).Distinct().Count());
         foreach (var s in Stat.All)
             if (s.Id.Info is { } info) Assert.Equal(info.IsWhole, s.Whole);
-        Assert.Equal("Sprint Speed (m/s)", Stat.SprintSpeedMetersPerSecond.DisplayName);
+        // the premades since 0.2.0-dev.32.37 are named as their attributes; the older ones keep their keys' words
+        Assert.Equal("Sprint Speed", Stat.SprintSpeedMetersPerSecond.DisplayName);
+        Assert.Equal("Melee Critical Strike Chance", Stat.CritChanceMelee.DisplayName);
         Assert.Equal("Damage against Hollow", Stat.DamageVsHollow.DisplayName);
+        Assert.Equal("Bow Draw Time", Stat.DrawTime.DisplayName);
         Assert.Equal("Move Speed", Stat.MoveSpeed.DisplayName);
+        Assert.Equal("Resist Fire", Stat.ResistFire.DisplayName);
         Assert.Equal("Comfort", Stat.Of(GameAttributes.Comfort).DisplayName);
+        Assert.Equal("Frost Ward", new Stat("frost-ward", Guid.NewGuid()).DisplayName);
+        foreach (var s in Stat.All) Assert.False(string.IsNullOrWhiteSpace(s.DisplayName), s.Key);
     }
+
+    [Fact]
+    public void A_stat_named_by_guid_shows_its_attributes_name_not_the_guid()
+    {
+        // JSON's GUID form (HealingMod_Adder's): the key is the GUID, the name is the attribute's
+        var g = JsonSerializer.Deserialize<Stat>("\"a45270b3-b791-4dd7-906c-d75ca03f3689\"")!;
+        Assert.Equal("Healing Bonus", g.DisplayName);
+        Assert.Equal("Attribute 12345678", Stat.Of(new AttributeId(0x12345678u)).DisplayName);
+    }
+
+    [Theory]
+    [InlineData("strength", 5, "+5")]
+    [InlineData("max-health", -3, "-3")]
+    [InlineData("move-speed", 0.05, "+5%")]
+    [InlineData("resist-fire", 0.125, "+12.5%")]
+    [InlineData("crit-chance-melee", 0.05, "+5%")]
+    [InlineData("mana-regen-delay", -200, "-0.2 s")]
+    [InlineData("shroud-time", 60, "+60 s")]
+    [InlineData("sprint-speed-mps", 0.8, "+0.8 m/s")]
+    [InlineData("parry-base", 0.1, "+0.1")]
+    [InlineData("Movement_SwimRun", 1, "+1 m/s")]
+    [InlineData("CritChance_Adder_Melee", -0.02, "-2%")]
+    public void A_change_shows_in_its_attributes_unit(string key, double value, string text) =>
+        Assert.Equal(text, Stat.FromKey(key)!.DisplayChange(value));
 }

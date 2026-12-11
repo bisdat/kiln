@@ -112,8 +112,8 @@ A debuff also shows on the health bar over a creature that has it, in white like
 | `ManaRegenDelay`, `HealthRegenDelay`, `StaminaRegenDelay` | Whole milliseconds (the player's are 500) |
 | `MoveSpeed`, `MeleeDamage`, `RangedDamage`, `MagicDamage`, `CritChance`, `CritDamage`, `Healing`, `StaminaUseClimb`, `StaminaUseGlide`, `StaminaUseSprint` | Shares: 0.1 is 10% more, -0.5 is half |
 | `ManaCost`, `SpellChargeTime`, `DrawTime` | Shares: -0.1 is 10% cheaper or faster |
-| `MeleeCritChance`, `RangedCritChance`, `MagicCritChance`, `CritDamageBonus`, `SkillshotDamage`, `BackstabDamage`, `SneakAttackDamage`, `MercilessDamage` | Shares added to the game's own (0.05 is 5 points more) |
-| `Stagger`, `MeleeStagger`, `RangedStagger`, `MagicStagger`, `StaffDamage`, `WandDamage`, `BowDamage`, `DaggerDamage`, `OneHandedDamage`, `TwoHandedDamage`, `GreatswordDamage`, `UnarmedDamage`, `ThrowingDamage`, `ParryPower` | Shares: 0.1 is 10% more |
+| `CritChanceMelee`, `CritChanceRanged`, `CritChanceMagic`, `CritDamageBonus`, `SkillshotDamage`, `BackstabDamage`, `SneakDamage`, `MercilessDamage` | Shares added to the game's own (0.05 is 5 points more) |
+| `Stagger`, `StaggerMelee`, `StaggerRanged`, `StaggerMagic`, `StaffDamage`, `WandDamage`, `BowDamage`, `DaggerDamage`, `OneHandedDamage`, `TwoHandedDamage`, `GreatswordDamage`, `UnarmedDamage`, `ThrowingDamage`, `ParryPower` | Shares: 0.1 is 10% more |
 | `DamageVsMagical`, `DamageVsMelee`, `DamageVsRanged`, `DamageVsFlying`, `DamageVsHollow`, `DamageVsDrak`, `DamageVsFell`, `DamageVsVukah`, `DamageVsScavenger`, `DamageVsWildlife`, `DamageVsAncients` | Shares: 0.1 is 10% more against that enemy family |
 | `SprintSpeedMetersPerSecond`, `ParryBase` | Added as they are: metres per second (the player sprints at 8), parry power (weapons have 0.7 to 1.2) |
 | `ResistPhysical`, `ResistMagical`, `ResistCut`, `ResistPierce`, `ResistBlunt`, `ResistFire`, `ResistIce`, `ResistLightning`, `ResistShroud`, `ResistPoison` | Shares of that damage taken away |

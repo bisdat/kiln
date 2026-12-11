@@ -371,7 +371,13 @@ public sealed partial class AffixTests : IDisposable
         Assert.Equal("-3 Max Health (Frail)", new RolledAffix("m:frail", "Frail", "max-health", 1, -3).Text);
         Assert.Equal("+5% Move Speed (Fleet)", new RolledAffix("m:fleet", "Fleet", "move-speed", 1, 0.05).Text);
         Assert.Equal("+12.5% Resist Fire (Ember Ward)", new RolledAffix("m:ward", "Ember Ward", "resist-fire", 1, 0.125).Text);
-        Assert.Equal("-10% Sprint Speed (Heavy)", new RolledAffix("m:heavy", "Heavy", "sprint-speed", 1, -0.1).Text);
+        // Stat.SprintSpeed adds metres per second (Movement_Sprint): the text says so instead of "-10%" (since 0.2.0-dev.32.37)
+        Assert.Equal("-0.1 m/s Sprint Speed (Heavy)", new RolledAffix("m:heavy", "Heavy", "sprint-speed", 1, -0.1).Text);
+        // the premades since 0.2.0-dev.32.37 and the game's attributes by name carry the attribute's display name and unit
+        Assert.Equal("+5% Melee Critical Strike Chance (Keen)", new RolledAffix("m:keen", "Keen", "crit-chance-melee", 1, 0.05).Text);
+        Assert.Equal("+1 m/s Swim Speed (Finned)", new RolledAffix("m:fin", "Finned", "Movement_SwimRun", 1, 1).Text);
+        Assert.Equal("-0.2 s Mana Regeneration Delay (Eager)", new RolledAffix("m:eager", "Eager", "mana-regen-delay", 1, -200).Text);
+        Assert.Equal("+3% Frost Ward (Warm)", new RolledAffix("m:warm", "Warm", "frost-ward", 1, 0.03).Text);  // a mod's own key
     }
 
     [Fact]

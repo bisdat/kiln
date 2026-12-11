@@ -38,7 +38,7 @@ only. Page: `docs/kiln/modding/item-blocks.md` "Moves"; sample `mods/samples/Wea
 `[Stat.Of(GameAttributes.Movement_SwimRun)] = 1.0` (kind from the attribute: whole points for integers, a share otherwise,
 subtracted for DamageSusceptibility; `Stat.Of(id, StatKind.Points)` picks one). JSON: a premade's key, a `GameAttributes`
 name (`"Movement_SwimRun"`, `":points"` picks the kind) or `"0x..."`. New premades: `ManaCost`, `*RegenDelay` (ms),
-`SpellChargeTime`, `DrawTime`, `Melee/Ranged/MagicCritChance`, `CritDamageBonus`, `Stagger` (+ per kind), weapon-class
+`SpellChargeTime`, `DrawTime`, `CritChanceMelee`/`Ranged`/`Magic`, `CritDamageBonus`, `Stagger` (+ per kind), weapon-class
 damage (`BowDamage`...), `DamageVs*` per enemy family, `SkillshotDamage`, `ParryPower`. `Stat.SprintSpeed` adds m/s and
 `Stat.Parry` a flat base (both obsolete; `SprintSpeedMetersPerSecond`, `ParryBase`). ManaRechargeMod does nothing on
 players. Page: `docs/kiln/services/attributes.md`.
