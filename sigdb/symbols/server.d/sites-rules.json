@@ -72,6 +72,57 @@
         ]
       }
     },
+    "rules/FlightPoseMode": {
+      "reads": {
+        "rcx": [
+          "movzx ecx, byte [rcx+?]"
+        ],
+        "[rbp+{rules/anim.dynloco:s8}]": [
+          "mov rcx, qword [rbp+{rules/anim.dynloco}]"
+        ]
+      },
+      "writes": {
+        "rcx": [
+          "use: call rel"
+        ]
+      }
+    },
+    "rules/FlightPoseState": {
+      "reads": {
+        "rax": [
+          "mov rax, qword [rbp+?]"
+        ],
+        "rsi": [
+          "movzx esi, byte [rax+?]"
+        ],
+        "r12": [
+          "mov r12, rcx"
+        ],
+        "[rbp+{rules/anim.actor:s8}]": [
+          "entry"
+        ]
+      },
+      "writes": {
+        "rsi": [
+          "use: cmp sil, ?"
+        ]
+      }
+    },
+    "rules/FlightRangedGate": {
+      "reads": {
+        "rax": [
+          "call rel"
+        ],
+        "rsi": [
+          "mov rsi, rcx"
+        ]
+      },
+      "writes": {
+        "rax": [
+          "use: test al, al"
+        ]
+      }
+    },
     "rules/FlyGate": {
       "reads": {
         "rbx": [

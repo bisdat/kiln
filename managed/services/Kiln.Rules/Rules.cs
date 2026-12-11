@@ -132,6 +132,7 @@ public static unsafe class Rules
             GlideChanged = s.GlideChanged, FreeCrafting = (s.Hooks & RulesNative.HookCraft) != 0,
             KeptConsumables = (s.Hooks & RulesNative.HookConsume) != 0, KeptFoodAndPotions = (s.Hooks & RulesNative.HookConsumeBuff) != 0,
             CharacterFlight = (s.Hooks & RulesNative.HookFlight) != 0,
+            FlightPose = (s.Hooks & RulesNative.HookFlightPose) != 0, FlightRangedWeapons = (s.Hooks & RulesNative.HookFlightRanged) != 0,
             GlideSteer = (s.Hooks & RulesNative.HookGlideSteer) != 0, GlideSteered = s.GlideSteered,
             NoClip = (s.Hooks & RulesNative.HookNoClip) != 0,
             ActiveAltarPlacement = (s.Hooks & RulesNative.HookActiveAltarPlacement) != 0,
@@ -285,6 +286,15 @@ public sealed record RulesStatus(bool Flight, bool Placement, bool Costs, bool M
 
     /// <summary>Character flight's hooks (CharacterFlight): the locomotion state, gravity and the flying mover.</summary>
     public bool CharacterFlight { get; init; }
+
+    /// <summary>Character flight's look (<see cref="PlayerRules.FlightPose"/>; locomotion_animation) is in on this build:
+    /// a flying character is animated with its pose. Without it the character keeps the last action's pose in the air.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public bool FlightPose { get; init; }
+
+    /// <summary>Ranged weapons work in character flight on this build (the ranged weapon's readiness test counts a flying
+    /// character as on the ground): staffs cast, bows draw and wands fire in the air. Since 0.2.0-dev.32.37.</summary>
+    public bool FlightRangedWeapons { get; init; }
 
     /// <summary>The glider's pitch step (GlideSteer; actor_rotation).</summary>
     public bool GlideSteer { get; init; }

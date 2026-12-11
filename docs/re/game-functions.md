@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.15, experimental (KILNX035)
+- Version: 0.1.16, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -553,6 +553,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `rules.playerCanTriggerGlider` | Rules: Player Can Trigger Glider | both | jobWorker | internal | taps only | `rules.no_glider` | `rules/GliderAllowed` | gliderAllowed |
 | `rules.gravityApplyVelocityActor` | Rules: Gravity Apply Velocity Actor | both | jobWorker | internal | taps only | `-` | `rules/GlideGravity` | glideGravity, flightGravity, fallLimit |
 | `rules.locomotionState` | Rules: Locomotion State | both | jobWorker | internal | taps only | `rules.flight` | `rules/LocoStateWrite` | locoStateWrite |
+| `rules.locomotionAnimation` | Rules: Locomotion Animation | both | jobWorker | internal | taps only | `rules.flight_pose` | `rules/FlightPoseState` | flightPoseState, flightPoseMode |
+| `rules.rangedWeaponReady` | Rules: Ranged Weapon Ready | both | jobWorker | internal | taps only | `rules.flight_ranged` | `rules/FlightRangedGate` | flightRangedGate |
 | `rules.playerControlActionSequence` | Rules: Player Control Action Sequence | both | jobWorker | internal | taps only | `rules.fly` | `rules/FlyGate` | flyGate |
 | `rules.fogResistanceUpdate` | Rules: Fog Resistance Update | both | jobWorker | internal | taps only | `rules.shroud` | `rules/ShroudDrain` | shroudDrain |
 | `rules.staminaDepletionGlider` | Rules: Stamina Depletion Glider | both | jobWorker | internal | taps only | `rules.glide` | `rules/GlideStamina` | glideStamina |
@@ -6433,6 +6435,35 @@ Scope anchor for locomotion_state mid-function tap(s).
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
 | `locoStateWrite` | `rules/LocoStateWrite` | modify | no | `rules.flight` | frameBase:opaquePtr (rbp), stackPtr:opaquePtr (rsp), nextState:u8 (al), programCtx:opaquePtr (rsi) | nextState:u8 (al) |
+
+### `rules.locomotionAnimation`
+
+Scope anchor for locomotion_animation mid-function taps: the locomotion state its switch picks the animation state from, and the one its locomotion-mode id input is made from (character flight's look).
+
+- Stable id: `0x0036024a`
+- Symbol: `rules/FlightPoseState` (both, jobWorker, win64)
+- Stability: internal; capability: `rules.flight_pose`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `flightPoseState` | `rules/FlightPoseState` | modify | no | `rules.flight_pose` | frameBase:opaquePtr (rbp), programCtx:opaquePtr (r12), dynLoco:constOpaquePtr (rax), state:u8 (sil) | state:u8 (sil) |
+| `flightPoseMode` | `rules/FlightPoseMode` | modify | no | `rules.flight_pose` | frameBase:opaquePtr (rbp), state:u8 (cl) | state:u8 (cl) |
+
+### `rules.rangedWeaponReady`
+
+Scope anchor for server_player_ranged_weapon's readiness test (may the ranged weapon act: not dead, not sky diving or sliding, and grounded or already in ranged combat): its grounded test (character flight's actions).
+
+- Stable id: `0x0036024b`
+- Symbol: `rules/FlightRangedGate` (both, jobWorker, win64)
+- Stability: internal; capability: `rules.flight_ranged`
+- Parameters: none
+- Returns: `void`
+
+| Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
+|---|---|---|---|---|---|---|
+| `flightRangedGate` | `rules/FlightRangedGate` | modify | no | `rules.flight_ranged` | iterator:opaquePtr (rsi), grounded:u8 (al) | grounded:u8 (al) |
 
 ### `rules.playerControlActionSequence`
 

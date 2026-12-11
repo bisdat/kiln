@@ -13,6 +13,9 @@
 namespace kiln_rules_flight {
 void counters(uint64_t* a, uint64_t* b, uint64_t* c, uint64_t* d) { *a = *b = *c = *d = 0; }
 }  // namespace kiln_rules_flight
+namespace kiln_rules_flight_pose {
+void counters(uint64_t* a, uint64_t* b, uint64_t* c, uint64_t* d) { *a = 7; *b = 7; *c = 5; *d = 0; }
+}  // namespace kiln_rules_flight_pose
 
 namespace {
 kiln_rules_test::GfHost g_gf;
@@ -528,7 +531,19 @@ int main() {
     struct { uint64_t prefix; uint64_t canary; } short_status{8, 0x12345678};
     check(c::creative_status(reinterpret_cast<KilnRulesCreative*>(&short_status)) == KILN_OK && short_status.canary == 0x12345678,
           "the new creative status fields never overrun an older caller's prefix");
-    static_assert(sizeof(KilnRulesCreative) == 80 && offsetof(KilnRulesCreative, flight_takeoffs) == 56);
+    static_assert(sizeof(KilnRulesCreative) == 96 && offsetof(KilnRulesCreative, flight_takeoffs) == 56 &&
+                  offsetof(KilnRulesCreative, flight_poses) == 80 && offsetof(KilnRulesCreative, flight_ranged) == 88);
+    {
+        KilnRulesCreative full{};
+        full.size = sizeof full;
+        check(c::creative_status(&full) == KILN_OK && full.size == 96 && full.flight_poses == 7 && full.flight_ranged == 5,
+              "the creative status carries character flight's pose and ranged weapon counters (size 96)");
+        struct { uint8_t prefix[80]; uint64_t canary[2]; } older{};
+        *reinterpret_cast<uint32_t*>(older.prefix) = 80;
+        older.canary[0] = older.canary[1] = 0x1122334455667788ull;
+        check(c::creative_status(reinterpret_cast<KilnRulesCreative*>(&older)) == KILN_OK && older.canary[0] == 0x1122334455667788ull &&
+              older.canary[1] == 0x1122334455667788ull, "an 80-byte caller (before 0.2.0-dev.32.37) gets no pose counters written past it");
+    }
     std::printf("creative hooks: %d failure(s)\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

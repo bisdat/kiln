@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Host checks of rule publication, ABI compatibility, Shroud floors, client ray guards and the flight, NoClip, creative,
+# Host checks of rule publication, ABI compatibility, Shroud floors, client ray guards and the flight (its look and ranged
+# weapon since 0.2.0-dev.32.37), NoClip, creative,
 # glider-steering, NoGlider and fall-speed, build-cursor and local-viewer HUD distance hooks, the landing read (0.2.0-dev.32.17), tool tuning, and the altar count's stages.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,6 +26,9 @@ grep -q "void hk_damage_after" "$out/rules_terrain_damage.inc"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Wno-unused-function -pthread -I"$here/tests/stubs" -I"$here/../../core/abi" -I"$here/../../core/src" \
     -o "$out/flight_hook_test" "$here/flight_hook_test.cpp" "$out/game_functions_core.o"
 "$out/flight_hook_test"
+"$cxx" -std=c++20 -O2 -Wall -Wextra -Wno-unused-function -pthread -I"$here/tests/stubs" -I"$here/../../core/abi" -I"$here/../../core/src" \
+    -o "$out/flight_pose_hook_test" "$here/flight_pose_hook_test.cpp" "$out/game_functions_core.o"
+"$out/flight_pose_hook_test"
 "$cxx" -std=c++20 -O2 -Wall -Wextra -Wno-unused-function -pthread -I"$here/tests/stubs" -I"$here/../../core/abi" -I"$here/../../core/src" \
     -o "$out/noclip_hook_test" "$here/noclip_hook_test.cpp" "$out/game_functions_core.o"
 "$out/noclip_hook_test"

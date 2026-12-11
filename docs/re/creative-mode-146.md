@@ -436,8 +436,10 @@ Answers to Part 3's open questions **[dis]**:
   hook `rules/LocoStateWrite` (`0x1e043f` `[0x440b7f]`): `al` the decision, `rsi` the ProgramContext through the loop,
   the Actor at `[rsp+0x58]`, DynamicLocomotion at `[rbp-0x70]`. Decision: `flight_math.h` (host-tested).
 - **Animation.** `locomotion_animation` (`0x1d7b90`) switches on the state with `cmp sil, 0xa; ja default`, and the state
-  name table (`0x1c5390`) covers 0..11, so state 11 on a player is bounded: it takes the default branch. What it looks
-  like for other players is for the manual test.
+  name table (`0x1c5390`) covers 0..11, so state 11 on a player is bounded: it takes the default branch. That branch
+  (the ladder's) writes no animation state, so the character kept its last jump's or action's state and froze
+  (0.2.0-dev.32.37 owner report); since then Kiln shows the program the Diving, Swimming, Walking or Falling state for
+  a character in its flight (docs/re/rules.md section 10, `PlayerRules.FlightPose`).
 - **Replication.** `DynamicNetworkLocomotion.state` (+0x24) carries the state to clients; the owner's prediction runs
   the same three hooks with its local rules (sent over `kiln:rules`, like the glider's), so both sides decide from the same input and server-authored flight permission. The v4 channel requires a per-connection
   acknowledgement of available client flight hooks. `BuildingArea` is resolved server-side from actual altar bounds

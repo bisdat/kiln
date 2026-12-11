@@ -8859,7 +8859,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.15",
+      "version": "0.1.16",
       "since": "0.1.0",
       "history": [
         {
@@ -8909,6 +8909,9 @@
         },
         {
           "version": "0.1.15"
+        },
+        {
+          "version": "0.1.16"
         }
       ],
       "fields": {
@@ -24580,6 +24583,83 @@
           "returnSize": 0,
           "stackArgs": 0,
           "tapMasks": []
+        },
+        "rules.locomotionAnimation": {
+          "id": 586,
+          "since": "0.1.16",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/FlightPoseState",
+          "modes": [],
+          "taps": [
+            "flightPoseState",
+            "flightPoseMode"
+          ],
+          "thread": "jobWorker",
+          "params": [],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": [
+            {
+              "name": "flightPoseState",
+              "mode": "modify",
+              "checked": false,
+              "reads": [
+                "frameBase:opaquePtr@rbp",
+                "programCtx:opaquePtr@r12",
+                "dynLoco:constOpaquePtr@rax",
+                "state:u8@sil"
+              ],
+              "writes": [
+                "state:u8@sil"
+              ]
+            },
+            {
+              "name": "flightPoseMode",
+              "mode": "modify",
+              "checked": false,
+              "reads": [
+                "frameBase:opaquePtr@rbp",
+                "state:u8@cl"
+              ],
+              "writes": [
+                "state:u8@cl"
+              ]
+            }
+          ]
+        },
+        "rules.rangedWeaponReady": {
+          "id": 587,
+          "since": "0.1.16",
+          "kind": "function",
+          "side": "both",
+          "stability": "internal",
+          "symbol": "rules/FlightRangedGate",
+          "modes": [],
+          "taps": [
+            "flightRangedGate"
+          ],
+          "thread": "jobWorker",
+          "params": [],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": [
+            {
+              "name": "flightRangedGate",
+              "mode": "modify",
+              "checked": false,
+              "reads": [
+                "iterator:opaquePtr@rsi",
+                "grounded:u8@al"
+              ],
+              "writes": [
+                "grounded:u8@al"
+              ]
+            }
+          ]
         }
       },
       "retired": {},

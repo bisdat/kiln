@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -20805,6 +20805,126 @@
             }
           ],
           "notes": "Right after LocoNextState returns. Reads DynamicLocomotion* at [rbp + loco_dynloco] and Actor* at [rsp + loco_actor]; replaces al with next locomotion state (BuildingFlying takeoff/landing/end)."
+        }
+      ]
+    },
+    {
+      "id": "rules.locomotionAnimation",
+      "displayName": "Rules: Locomotion Animation",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "rules/FlightPoseState",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "rules.flight_pose",
+      "doc": "Scope anchor for locomotion_animation mid-function taps: the locomotion state its switch picks the animation state from, and the one its locomotion-mode id input is made from (character flight's look).",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "flightPoseState",
+          "symbol": "rules/FlightPoseState",
+          "mode": "modify",
+          "checked": false,
+          "reads": [
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "programCtx",
+              "reg": "r12",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "dynLoco",
+              "reg": "rax",
+              "type": "constOpaquePtr"
+            },
+            {
+              "name": "state",
+              "reg": "sil",
+              "type": "u8"
+            }
+          ],
+          "writes": [
+            {
+              "name": "state",
+              "reg": "sil",
+              "type": "u8"
+            }
+          ],
+          "notes": "Right after locomotion_animation reads DynamicLocomotion.state (rax = DynamicLocomotion*, r12 = ProgramContext, the Actor at [rbp + anim.actor]). For a character in Kiln's flight replaces sil (BuildingFlying, which the switch has no case for) with the state whose branch animates the chosen flight pose."
+        },
+        {
+          "name": "flightPoseMode",
+          "symbol": "rules/FlightPoseMode",
+          "mode": "modify",
+          "checked": false,
+          "reads": [
+            {
+              "name": "frameBase",
+              "reg": "rbp",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "state",
+              "reg": "cl",
+              "type": "u8"
+            }
+          ],
+          "writes": [
+            {
+              "name": "state",
+              "reg": "cl",
+              "type": "u8"
+            }
+          ],
+          "notes": "Right before the call that turns DynamicLocomotion.state (cl) into the locomotion-mode id input; DynamicLocomotion* at [rbp + anim.dynloco]. Gets the state flightPoseState showed for the same record, so the graph's mode (feet IK, the evade and teleport variants) matches the pose."
+        }
+      ]
+    },
+    {
+      "id": "rules.rangedWeaponReady",
+      "displayName": "Rules: Ranged Weapon Ready",
+      "side": "both",
+      "thread": "jobWorker",
+      "symbol": "rules/FlightRangedGate",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [],
+      "capability": "rules.flight_ranged",
+      "doc": "Scope anchor for server_player_ranged_weapon's readiness test (may the ranged weapon act: not dead, not sky diving or sliding, and grounded or already in ranged combat): its grounded test (character flight's actions).",
+      "params": [],
+      "returns": "void",
+      "taps": [
+        {
+          "name": "flightRangedGate",
+          "symbol": "rules/FlightRangedGate",
+          "mode": "modify",
+          "checked": false,
+          "reads": [
+            {
+              "name": "iterator",
+              "reg": "rsi",
+              "type": "opaquePtr"
+            },
+            {
+              "name": "grounded",
+              "reg": "al",
+              "type": "u8"
+            }
+          ],
+          "writes": [
+            {
+              "name": "grounded",
+              "reg": "al",
+              "type": "u8"
+            }
+          ],
+          "notes": "Right after the readiness test's Grounded actor-state test returns (al). rsi = the program iterator: its first qword is the ProgramContext, DynamicLocomotion* at [rsi + ranged.dynloco]. Sets al for a character in Kiln's flight, so staffs, bows and wands act in the air."
         }
       ]
     },

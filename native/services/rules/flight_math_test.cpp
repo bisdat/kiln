@@ -101,6 +101,34 @@ int main() {
               "the flight key does not touch NoClip: it still takes off at once");
     }
 
+    // the flight's look (since 0.2.0-dev.32.37): locomotion_animation has no case for BuildingFlying
+    check(pose_of(0) == Pose::Superman && pose_of(1u << kPoseShift) == Pose::Hover && pose_of(2u << kPoseShift) == Pose::None &&
+          pose_of(3u << kPoseShift) == Pose::Superman && pose_of(~kPoseMask) == Pose::Superman,
+          "pose bits: none set is Superman, 1 Hover, 2 None, the unused 3 falls back to Superman, other flags do not count");
+    check(kPoseMask == 0xC000000u, "pose bits are KilnRulesPlayer.flags bits 26-27 (KILN_RULES_FLIGHT_POSE_MASK)");
+    check(shown_state(kBuildingFlying, true, Pose::Superman, false, false) == kDiving,
+          "Superman in the air: the game's diving branch (floating idle, a level swim pitched along the flight)");
+    check(shown_state(kBuildingFlying, true, Pose::Hover, false, false) == kSwimming, "Hover in the air: the game's swimming branch");
+    check(shown_state(kBuildingFlying, true, Pose::None, false, false) == kBuildingFlying &&
+          shown_state(kBuildingFlying, true, Pose::None, true, true) == kBuildingFlying,
+          "None: the game's own state, whatever else holds");
+    check(shown_state(kBuildingFlying, true, Pose::Superman, true, false) == kWalking &&
+          shown_state(kBuildingFlying, true, Pose::Hover, true, true) == kWalking,
+          "a low hover that touches the ground: the game's standing and walking (also while aiming: the ground's aim)");
+    check(shown_state(kBuildingFlying, true, Pose::Superman, false, true) == kFalling &&
+          shown_state(kBuildingFlying, true, Pose::Hover, false, true) == kFalling,
+          "aiming a ranged weapon in the air: the game's falling branch (its mid-air aim and air bow overlay)");
+    check(shown_state(kBuildingFlying, false, Pose::Superman, false, false) == kBuildingFlying,
+          "a BuildingFlying Kiln did not start (the building spark) is shown as it is");
+    {
+        bool same = true;
+        for (uint8_t s = 0; s < kBuildingFlying; ++s)
+            same = same && shown_state(s, true, Pose::Superman, false, true) == s && shown_state(s, true, Pose::Hover, true, false) == s;
+        check(same, "every state other than BuildingFlying is shown as it is (walking, a fall, the glider, water, ladders)");
+    }
+    check(ranged_ready(false, true) && ranged_ready(true, false) && ranged_ready(true, true) && !ranged_ready(false, false),
+          "the ranged weapon's gate: Kiln's flight counts as on the ground; otherwise the game's answer");
+
     check(climb(true, false, false) == kClimb && climb(false, true, false) == -kClimb && climb(true, true, false) == 0,
           "jump climbs, sneak sinks, both hold");
     check(climb(true, false, true) == kClimb * kFast && climb(false, false, true) == 0, "sprint is faster, alone it adds nothing");

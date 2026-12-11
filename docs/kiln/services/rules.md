@@ -95,6 +95,7 @@ Every member is optional (null: no opinion).
 | `Water` | `WaterRule` | the player's water containers refilled: `WaterRule.KeepFull(items)`, `WaterRule.Rate(chargesPerSecond, items)`; no items = every container | server |
 | `CharacterFlight` | `Off`, `Unlimited`, `BuildingArea` | the character itself flies (see "Character flight"); only when the server's rules.json allows it | server + client |
 | `NoClip` | switch | the character flies through terrain, blocks and props (see "NoClip"); only when the server's rules.json allows it, and only for a player whose game confirmed the hook | server + client |
+| `FlightPose` | `Superman`, `Hover`, `None` | how the character looks while it flies (`CharacterFlight`, NoClip's flight), from the game's own animations; null: `Superman` (see "Character flight", "How it looks") (since 0.2.0-dev.32.37) | server + client |
 | `SkillCost` | factor 0..1 | what unlocking a skill node costs, as a factor of the game's points: 0 free, 0.5 half (rounded up: a 1-point node still costs 1), null the game's; out of range throws `ArgumentOutOfRangeException` (since mod API 0.2.30; see "Skill unlock cost") | server + client |
 
 **How rule sets combine** (several mods, scopes and times at once):
@@ -108,6 +109,7 @@ Every member is optional (null: no opinion).
   result too, see "Glider boost strength");
 - `GlideSteer` takes the largest `MaxClimbAngle` (the server's `maxGlideSteerAngle` holds it);
 - `CharacterFlight`: an explicit `Off` wins, then the widest mode;
+- `FlightPose`: the rule set set last that names one wins (a look, not a permission);
 - `NoClip` is a switch, with one addition: a death or a teleport of the player uses up the request of every rule set
   that asked then. Such a set asks anew when it is updated (`Update`, also with the rules it already has) or applied
   again; an explicit `false` is never used up;
@@ -1160,9 +1162,52 @@ takes off: state 11, 20.0 m up`, `it hovers with no input: +0.00 m over 50 steps
 steps`, `holding sneak sinks and lands it: state 0, grounded True`, `turned off in the air, it falls: -8.6 m over 20
 steps`. Without `allowCharacterFlight`: `Character flight stays off ... this server's rules.json does not allow it`.
 
-Not proven yet (manual test): what other players see (the player's animation graph has no flying animation:
-`locomotion_animation` takes its default branch for this state), how well the owner's prediction agrees on a real
-connection, and the camera.
+### How it looks, and what works in the air (since 0.2.0-dev.32.37)
+The game has no animation for the state the character flies in (`BuildingFlying`, the building spark's). The game's
+animation program picks the character's animation from its locomotion state, and for this one it picks nothing, so
+before 0.2.0-dev.32.37 the character kept the pose of its last jump or action: a clip that does not loop held its last
+frame and the flight looked frozen. Now Kiln shows the animation program another state for a character in its flight,
+and the game animates it with its own clips:
+
+| `PlayerRules.FlightPose` | In the air, still | Moving |
+|---|---|---|
+| **`Superman`** (the default) | floating, body tilted forward (the game's underwater floating idle) | a level swim through the air; the body tilts up when climbing and down when sinking (the game's diving swim, faster with sprint) |
+| `Hover` | upright, treading the air (the game's swimming idle) | a swim stroke |
+| `None` | Kiln shows nothing: the game's own (no flying animation; the last action's pose stays). For a mod that plays its own animation for the flight | |
+
+Whatever the pose:
+
+- **Actions play their own animations** over it: spell casts, weapon swings, drinking and eating, using items. The
+  game's animation program steps aside while an action plays its animation, exactly as it does in water or a fall,
+  and the pose comes back when the action ends.
+- **Ranged weapons work in the air.** The game lets a staff, a bow or a wand act only on the ground or when it was
+  already in use (`server_player_ranged_weapon`'s readiness test), so before 0.2.0-dev.32.37 a staff could not cast in
+  character flight. A character in Kiln's flight now counts as on the ground there. While a ranged weapon is in use the
+  character shows the game's own mid-air aim (the pose a jump shot has), then goes back to its pose.
+- **Touching the ground** (a low hover), the character stands and walks as on the ground.
+- **Melee and items** go through the game's own choice of action, as on the ground: a weapon's plain attack chain and
+  every food, potion and bandage have no conditions. A weapon's heavy attack picks its variant by "on the ground" or
+  "in the air" (the game's own sequence conditions); which one a flying character gets is for the manual test below.
+- **Other players see the same**, a game without Kiln too: the server's animation program picks the state, and the
+  game replicates it to every client as for any character (`ServerAnimationGraphInput` → `NetworkAnimationGraphInput`).
+  The player's own game runs the same hooks in its prediction, with the same rules, so the flier's own view needs this
+  Kiln (0.2.0-dev.32.37) in their game; everyone else's view needs it only on the server.
+- The building spark and Creative Mode's own flight keep the game's look: only flights Kiln started are touched.
+
+How (kiln.rules `flight_pose.cpp`, features `rules.flight_pose` and `rules.flight_ranged`, hook bits
+`KILN_RULES_HOOK_FLIGHT_POSE` and `KILN_RULES_HOOK_FLIGHT_RANGED`, `RulesStatus.FlightPose` and
+`RulesStatus.FlightRangedWeapons`; docs/re/rules.md section 10): a mid hook in `locomotion_animation` right after it
+reads the locomotion state shows it Diving (`Superman`), Swimming (`Hover`), Walking (Grounded) or Falling (a ranged
+weapon in use) for a character in Kiln's flight; a second one before the call that makes the graph's locomotion-mode
+input gives it the same state (feet IK off, the dive variants); a third, in the ranged weapon's readiness test, answers
+"on the ground". The physics stay `BuildingFlying`. The pose travels in the player's rules (`KILN_RULES_FLIGHT_POSE_*`,
+two bits of the flags both worlds get); a game without them shows `Superman`. A build where a site does not resolve
+turns that part off on its own (the flight itself stays): the log says "character flight's look (rules.flight_pose)"
+or "... ranged weapon (rules.flight_ranged)" under "off on this build". Counters: `KilnRulesCreative.flight_poses`,
+`flight_ranged`.
+
+Still for a real connection (manual test): how well the owner's prediction agrees with the server's look, and the
+camera.
 
 ## NoClip
 `PlayerRules.NoClip` (JSON `"noClip": true`) lets a player's character move through terrain, building blocks and
@@ -1418,6 +1463,19 @@ the same works for an admin who joins with Kiln.
         path as before, the server kiln.log says `… glider steering held back until their game confirms its steering
         hook …` once, and their `/creative` line says `(glider steering held back: your game has no steering hook …)`.
     11. With SF Unlimited Flight on as well: SF steers (its own climb and hold), no doubled climb rate, no fighting.
+14. Character flight's look and actions (since 0.2.0-dev.32.37; "How it looks, and what works in the air"). With
+    creative's character flight on (`/creative flight unlimited`); kiln.log at start: `character flight's look:
+    locomotion_animation's state rva …` and `character flight's ranged weapon: … rva …`.
+    1. Jump: after the jump's own animation the character floats (body tilted forward, slow idle motion), not frozen.
+    2. Fly forward: a level swim through the air; hold jump: the body tilts up; hold sneak: it tilts down; sprint: faster
+       strokes. Stop: back to the float.
+    3. Staff: cast a spell in the air. It casts, with its cast animation, the projectile leaves; then the float again.
+    4. Bow: draw and shoot in the air: the game's mid-air aim, the arrow flies. Wand: attack in the air.
+    5. A melee weapon: light attacks in the air animate and hit; note which heavy attack (if any) plays.
+    6. Eat food and drink a potion in the air: both animate and apply.
+    7. Hover low over the ground until the feet touch: the character stands and walks.
+    8. A second player watching (Kiln or not): the same pose and actions; nothing frozen.
+    9. A rule set with `"flightPose": "Hover"`: upright, treading the air. `"None"`: the old behaviour (the last pose stays).
 
 ## Client guards (the game client only)
 Not rules: two guards against a broken game camera, in kiln-rules because it already hooks the client's programs

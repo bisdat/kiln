@@ -86,7 +86,21 @@ void counters(uint64_t* takeoffs, uint64_t* landings, uint64_t* ends, uint64_t* 
 // of `ctx`'s entity carry NoClip now (the server world's per-entity rules, or the local player's in a joined client's
 // prediction). Fills `entity`. False before flight's hooks are installed.
 bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity, bool* faulted = nullptr);
+// For flight_pose.cpp, on a program thread: `dyn` (an entity's DynamicLocomotion) is in BuildingFlying in a flight Kiln
+// started (read-only: a record the state hook has not followed yet answers false). `rules` gets the rules of `ctx`'s
+// entity (zero when it has none now). False before flight's hooks are installed.
+bool kiln_flight(void* ctx, const uint8_t* dyn, KilnRulesPlayer* rules, bool* faulted = nullptr);
 }  // namespace kiln_rules_flight
+
+namespace kiln_rules_flight_pose {
+// How a character in Kiln's flight looks, and the ranged weapon in it (flight_pose.cpp; features rules.flight_pose and
+// rules.flight_ranged; docs/re/rules.md 10). Installed only with character flight's hooks (`flight`: they are in), at the
+// first world. Returns KILN_RULES_HOOK_FLIGHT_POSE / KILN_RULES_HOOK_FLIGHT_RANGED for what is in (`off` says why not).
+uint32_t install(const KilnApi* api, KilnOwner owner, bool flight, std::string& off);
+// Steps whose animation was shown another state, locomotion-mode ids that followed it, ranged weapon tests answered
+// "ready" for a flying character, and faults (each counted, the game's own decision standing).
+void counters(uint64_t* shown, uint64_t* modes, uint64_t* ranged, uint64_t* faults);
+}  // namespace kiln_rules_flight_pose
 
 namespace kiln_rules_noclip {
 // NoClip's hook on the character's collision step (noclip.cpp; feature rules.noclip; docs/re/rules.md section 8).

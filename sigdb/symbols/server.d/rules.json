@@ -312,6 +312,30 @@
         { "scope": { "symbol": "rules/FlightMover", "size": 640 }, "pattern": "48 8B 7E ?? B2 35 48 8B CF E8 ?? ?? ?? ?? B2 15 0F B6 D8 48 8B CF E8 ?? ?? ?? ?? 48 8B 56 ?? 0F 28 DF 0F B6 C8 48 8B 86 ?? ?? ?? ?? 48 89 44 24 28 F3 0F 11 74 24 20 4C 8D 04 59 49 C1 E0 04 48 8D 4C 24 40 49 83 C0 {rules/flight.spring_rows:d8} 4C 03 C5 E8" }
       ]
     },
+    "rules/FlightPoseState": {
+      "comment": "character flight's look (since 0.2.0-dev.32.37): locomotion_animation right after it reads DynamicLocomotion.state into esi (rax = DynamicLocomotion*, r12 = ProgramContext), before its small adjustments (Sliding, Falling and Flying shown as Walking on the ground) and the switch that picks the animation state. The switch's jump table covers 0..10; BuildingFlying (11) takes the default branch it shares with ClimbingLadder, which writes no animation state, so the graph kept the last jump's or action's state (docs/re/rules.md 10). DynamicLocomotion at [rbp + anim.dynloco] (server 27235125 0x1dad7f, client 27234833 0x43d6cf)",
+      "find": [
+        { "pattern": "48 8B 45 {rules/anim.dynloco:d8} 4C 8B 75 ?? 0F B6 70 {rules/loco.state:d8} 40 80 FE 01 75 ?? 48 8B 45 ?? 80 B8 ?? ?? ?? ?? 00 74 ?? EB ?? 40 80 FE 02", "offset": 12 }
+      ]
+    },
+    "@rules/FlightPoseState.actor": {
+      "comment": "the same pass's dead test (ActorStateTest(actor, Dead 7)): the Actor slot, rbp + (int8) (0 on every pinned build)",
+      "find": [
+        { "scope": { "symbol": "rules/FlightPoseState", "size": 4096 }, "pattern": "48 8B 4D {rules/anim.actor:d8} B2 07 E8 {rules/ActorStateTest:rel32} 84 C0 0F 85" }
+      ]
+    },
+    "rules/FlightPoseMode": {
+      "comment": "character flight's look: locomotion_animation right before the call that turns DynamicLocomotion.state (cl) into its locomotion-mode id input (hash 0xd0094953: default, Flying, HangGliding, Swimming, Diving; the player's graph turns feet IK off and picks the evade and teleport variants by it). DynamicLocomotion at [rbp + anim.dynloco] (server 27235125 0x1df983, client 27234833 0x4422d3)",
+      "find": [
+        { "pattern": "48 8B 4D {rules/anim.dynloco:d8} 0F B6 49 {rules/loco.state:d8} E8 ?? ?? ?? ?? 44 8B C0 BA 53 49 09 D0", "offset": 8 }
+      ]
+    },
+    "rules/FlightRangedGate": {
+      "comment": "character flight's actions (since 0.2.0-dev.32.37): server_player_ranged_weapon's readiness test bool(iterator*) (blocked when false: dead, sky diving, sliding, or neither Grounded nor already InRangeCombat 25), right after its Grounded test returns (al); rsi = the iterator (its first qword the ProgramContext, DynamicLocomotion at [rsi + ranged.dynloco], the Actor's record at [rsi + 0x78]). A staff cast, a bow draw and a wand attack start from this test (server 27235125 0x210de1, client 27234833 0x47adb1)",
+      "find": [
+        { "pattern": "48 8B 46 {rules/ranged.dynloco:d8} 80 78 {rules/loco.state:d8} 01 74 ?? 48 8B CF E8 ?? ?? ?? ?? 48 8B C8 E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8D 4E 78 E8 ?? ?? ?? ?? 48 8B C8 33 D2 E8 ?? ?? ?? ?? 84 C0 75 ?? 48 8D 4E 78 E8 ?? ?? ?? ?? 48 8B C8 B2 19 E8 {rules/ActorStateTest:rel32}", "offset": 49 }
+      ]
+    },
     "rules/ResolveActorCollider": {
       "comment": "NoClip: resolve_actor_collider's per-entity step, void(ctx, iterator*, InertialFrame* own, InertialFrame* platform, then four pointers into the iterator and a null). The 6th argument (rsi) is the iterator's Actor slot; from it the MovementCollider write record is at +resolve.collider. The step's first test is MovementCollider.isEnabled (+collider.enabled): 0 branches to rules/ResolveActorColliderOff (captured here from the branch itself, checked below), which clears the collision results and returns, so the position stays where the velocity program put it. The frame bytes are kept exact: they are what makes rsi the 6th argument (server 0x95890, client 0x283ba0)",
       "find": [
@@ -394,6 +418,9 @@
     "rules/flight.actor": { "min_votes": 1 },
     "rules/flight.locomotion": { "min_votes": 1 },
     "rules/flight.spring_rows": { "min_votes": 1 },
+    "rules/anim.dynloco": { "min_votes": 2 },
+    "rules/anim.actor": { "min_votes": 1 },
+    "rules/ranged.dynloco": { "min_votes": 1 },
     "rules/resolve.collider": { "min_votes": 1 },
     "rules/resolve.dynloco": { "min_votes": 1 },
     "rules/collider.enabled": { "min_votes": 1 },
@@ -500,6 +527,18 @@
       "constants": ["rules/loco.actor", "rules/loco.dynloco", "rules/loco.state", "rules/flight.grav_actor", "rules/flight.dynloco",
                     "rules/flight.actor", "rules/flight.locomotion", "rules/flight.spring_rows", "rules/loco.player_input",
                     "rules/input.mask"]
+    },
+    "rules.flight_pose": {
+      "comment": "since 0.2.0-dev.32.37: how a character in Kiln's flight looks (flight_pose.cpp, KILN_RULES_FLIGHT_POSE_*): locomotion_animation is shown the state whose branch animates the pose, and its locomotion-mode id follows. Needs rules.flight (its ownership of the flight)",
+      "requires": ["rules.flight"],
+      "symbols": ["rules/FlightPoseState", "@rules/FlightPoseState.actor", "rules/FlightPoseMode", "rules/ActorStateTest", "rules/CurrentEntityId"],
+      "constants": ["rules/anim.dynloco", "rules/anim.actor", "rules/loco.state"]
+    },
+    "rules.flight_ranged": {
+      "comment": "since 0.2.0-dev.32.37: a character in Kiln's flight counts as on the ground in the ranged weapon's readiness test (flight_pose.cpp), so staffs, bows and wands act in the air. Needs rules.flight",
+      "requires": ["rules.flight"],
+      "symbols": ["rules/FlightRangedGate", "rules/ActorStateTest", "rules/CurrentEntityId"],
+      "constants": ["rules/ranged.dynloco", "rules/loco.state"]
     },
     "rules.noclip": {
       "symbols": ["rules/ResolveActorCollider", "rules/ResolveActorColliderOff", "@rules/ResolveActorCollider.off",
