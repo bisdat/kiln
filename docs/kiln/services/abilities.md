@@ -1246,6 +1246,45 @@ content changes. Nothing per tick when nobody asks.
   `kiln.abilities selftest: 571/571 programs in the registry pass the verifier (max stack depth 25)` (create
   `kiln/data/kiln.abilities/selftest` to run it).
 
+### kiln.AimPoint (since 0.2.0-dev.32.37)
+`kiln.AimPoint` gives a program the point a player aims at: the answer of
+[`Players.AimPoint`](player-state.md#aim-point-since-020-dev3237), which a program could not ask itself (no voxel ray
+inside a world program). It is Kiln's own synchronous native, registered by the core's owner (only that owner takes
+`kiln.*` names), with a typed declaration:
+
+| Arg | Type | Dir | Meaning |
+|---|---|---|---|
+| `args[0]` entity | `ecs.EntityId` | in | whose aim: a player (in Kiln's blocks, the caster, `getRoot`) |
+| `args[1]` range | `float32` | in, optional | metres the view reaches, rounded up to half a metre, 0.5 to 200 (not connected: 50) |
+| `args[2]` point | `WorldTransform` | out | the point, turned to face away from the player (yaw only), scale 1 |
+| `args[3]` position | `float3` | out, optional | the same point's position |
+
+- **The answer.** It pushes 1 when it wrote the point: a surface the view met, or the ground below the ray's end. It
+  pushes 0 and writes nothing when there is no answer: the entity is no player, nothing is on the ground within reach,
+  or the point is not known yet.
+- **Fill first.** Put a fallback place in the out variables before the call; it stays when the answer is 0. Kiln's
+  blocks fill it with where the effect happens.
+- **The cache.** The rays are cast in Pre, on the tick thread, and kept per player. The native reads that answer
+  inside the call (job thread, no ray). Nothing is cast until a block that places at the aim is compiled or a program
+  first calls the native. After that:
+  - a player whose aim a program asked for in the last 2 s is refreshed every step;
+  - every other player in game is refreshed in turn, two a step;
+  - an answer is at most one step old for a player in use, and never older than 1 s;
+  - one view ray per player covers the longest range asked for, plus a ground ray for each shorter range the view
+    passes (the last four ranges asked for are kept);
+  - the cache casts at most 12 rays a step, out of the step's shared 64.
+- **The first call.** A call for a range nobody asked for before answers 0 until the next step casts it.
+- Its slot is one of the game's free native keys, taken once per process (`kiln.log`: `Kiln's native kiln.AimPoint
+  (0x2c49225a, argc 4) registered`). With an older kiln-abilities.dll it is not registered, and a program that calls
+  it stops with Error 0x1F.
+```
+        ; the caster's aim within 30 m, else where the program stands
+        ecall getTransform($point, $pos, $self)
+        pop
+        ecall kiln.AimPoint($caster, $range30, $point, $pos)
+        pop
+```
+
 ## Impact program and native contract (runtime side)
 
 `docs/kiln/modding/impact.md`
@@ -1278,6 +1317,8 @@ runtime verdict of each rule, and the C++ verifier matches all of them).
    - `kiln.Signal` (`0x38b05baf`), argc 2: `args[0]` in "value": any variable handle (type + up to 64 bytes) or a raw u32;
      `args[1]` in "tag": a raw u32 or a handle to a uint32/sint32 variable. Posts `ImpactSignalEvent` to managed mods
      in the next Pre and pushes 1 at once.
+   - `kiln.AimPoint` (`0x2c49225a`, since 0.2.0-dev.32.37), argc 4, synchronous: the point a player aims at. See
+     [kiln.AimPoint](#kilnaimpoint-since-020-dev3237) below.
 
    Managed natives registered with `Natives.Register` run on the tick thread: their ECALL suspends (result byte 1) and
    re-runs the next step, which then pushes the handler's value (`"suspends": true` in natives.json; the result is only

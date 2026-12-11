@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: MIT
+// 0.2.0-dev.32.37 (More Spells K3, K4, K10, K17): the programs an effect's at: aim, teleport, leech and dig compile to, their JSON, and
+// the server side's pure parts (the way a teleport stops, a dig's centres). The game's answers are the lab's (mods/tests/aim-effects-test).
+using System.Text.Json;
+using Xunit;
+
+namespace Kiln.BlockTests;
+
+[Collection("raw gates")]
+public sealed class AimEffectsTests
+{
+    private static BlockContext Ctx(string mod = "aim-test") => new(new ModBlocks(mod, 1), "spell blink");
+
+    private static string Point(IReadOnlyList<EffectRef> effects, string mod = "aim-test") =>
+        EffectEmitter.PointProgram(Ctx(mod), "p", effects, "onImpact", false).Listing;
+
+    private static string Delivery(PlacedDelivery d) =>
+        EffectEmitter.DeliveryProgram(Ctx(), "d", d, "delivery", null, "onCast", false).Listing;
+
+    private static string[] Lines(string listing) => listing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    [Fact]
+    public void The_native_hash_is_fnv_of_its_name()
+    {
+        Assert.Equal(RunNatives.Fnv("kiln.AimPoint"), EffectEmitter.AimPointNative);
+        Assert.Equal(AimCache.NativeName, "kiln.AimPoint");
+        // entity in, range in (optional), WorldTransform out, float3 out (optional)
+        Assert.Equal(["ecs.EntityId", "float32", "WorldTransform", "float3"], AimCache.NativeArgs.Select(a => a.Type));
+        Assert.True(AimCache.NativeArgs[1].Optional);
+        Assert.True(AimCache.NativeArgs[3].Optional);
+        Assert.Equal(NativeArgDirection.Out, AimCache.NativeArgs[2].Direction);
+    }
+
+    [Fact]
+    public void An_effect_at_the_aim_asks_kiln_AimPoint_for_its_place_after_filling_it_with_where_it_happens()
+    {
+        var lines = Lines(Point([new EffectBlock { At = PlaceAt.Aim, AimRange = 30, Spawns = "Explosion_Player_Spell_Fireball_1" }]));
+        var fill = Array.FindIndex(lines, l => l.StartsWith("getTransform(aimAt", StringComparison.Ordinal));
+        var aim = Array.FindIndex(lines, l => l.StartsWith("kiln.AimPoint(", StringComparison.Ordinal));
+        var spawn = Array.FindIndex(lines, l => l.StartsWith("spawnEntity(", StringComparison.Ordinal));
+        Assert.True(fill >= 0 && aim > fill && spawn > aim, string.Join("\n", lines));
+        Assert.Equal("kiln.AimPoint(caster, aimRange1, aimAt1, aimPos1)", lines[aim]);
+        Assert.Contains("aimAt1", lines[spawn]);  // spawned at the aim's place, not the program's origin
+        Assert.Contains(30f, AimCache.WantedRanges);
+    }
+
+    [Fact]
+    public void An_effect_here_compiles_as_before()
+    {
+        var listing = Point([new EffectBlock { Spawns = "Explosion_Player_Spell_Fireball_1" }]);
+        Assert.DoesNotContain("kiln.AimPoint", listing);
+        Assert.Contains("spawnEntity(_, no, no, yes, yes, spawn1:Explosion_Player_Spell_Fireball_1, origin", listing);
+    }
+
+    [Fact]
+    public void A_zone_and_a_summon_at_the_aim_are_put_there()
+    {
+        var zone = Lines(Delivery(new ZoneBlock { Radius = 3, Seconds = 4, At = PlaceAt.Aim, AimRange = 40, Effects = [new EffectBlock { Heal = 1 }] }));
+        var aim = Array.FindIndex(zone, l => l.StartsWith("kiln.AimPoint(caster, aimRange, zonePlace", StringComparison.Ordinal));
+        var set = Array.FindIndex(zone, l => l == "SetTransform(zonePlace)");
+        Assert.True(aim >= 0 && set > aim, string.Join("\n", zone));
+        var summon = Lines(Delivery(new SummonBlock { Template = "Animal_Bunny", Count = 2, At = PlaceAt.Aim }));
+        var from = Array.FindIndex(summon, l => l.StartsWith("kiln.AimPoint(caster, aimRange, summonFrom", StringComparison.Ordinal));
+        var first = Array.FindIndex(summon, l => l.StartsWith("applyOffset(summonAt0, summonFrom", StringComparison.Ordinal));
+        Assert.True(from >= 0 && first > from, string.Join("\n", summon));
+        // here (the default): no aim
+        Assert.DoesNotContain("kiln.AimPoint", Delivery(new ZoneBlock { Radius = 3, Seconds = 4, Ahead = 5, Effects = [new EffectBlock { Heal = 1 }] }));
+    }
+
+    [Fact]
+    public void An_aim_range_out_of_bounds_is_an_error()
+    {
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { At = PlaceAt.Aim, AimRange = 0, Spawns = "Animal_Bunny" }]));
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { At = PlaceAt.Aim, AimRange = 201, Spawns = "Animal_Bunny" }]));
+        Assert.Throws<BlockError>(() => Delivery(new ZoneBlock { Radius = 3, Seconds = 4, At = PlaceAt.Aim, AimRange = -1, Effects = [new EffectBlock { Heal = 1 }] }));
+    }
+
+    [Fact]
+    public void A_teleport_to_the_aim_signals_who_moves()
+    {
+        var listing = Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock(), AimRange = 25 }], "tp-aim");
+        Assert.Contains("kiln.Signal(caster, teleport1)", listing);
+        var spec = Specs("tp-aim").Single();
+        Assert.Equal(EffectActions.Kind.TeleportAim, spec.Kind);
+        Assert.Equal(25f, spec.AimRange);
+    }
+
+    [Fact]
+    public void A_teleport_to_the_place_signals_the_place_then_who_moves()
+    {
+        var lines = Lines(Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock { To = TeleportTo.Place, Sight = false } }], "tp-place"));
+        var place = Array.FindIndex(lines, l => l == "kiln.Signal(origin, teleportTo1)");
+        var who = Array.FindIndex(lines, l => l == "kiln.Signal(caster, teleportWho1)");
+        Assert.True(place >= 0 && who == place + 1, string.Join("\n", lines));  // in that order, one after the other
+        Assert.Equal([EffectActions.Kind.TeleportPlace, EffectActions.Kind.TeleportWho], Specs("tp-place").Select(s => s.Kind).Order());
+        Assert.All(Specs("tp-place"), s => Assert.False(s.Teleport!.Sight));
+    }
+
+    [Fact]
+    public void A_teleport_home_signals_who_goes_home()
+    {
+        var listing = Point([new EffectBlock { On = EffectOn.Caster, Teleport = new TeleportBlock { To = TeleportTo.Respawn } }], "tp-home");
+        Assert.Contains("kiln.Signal(caster, teleportHome1)", listing);
+        Assert.Equal(EffectActions.Kind.TeleportRespawn, Specs("tp-home").Single().Kind);
+    }
+
+    [Fact]
+    public void Gives_signals_who_receives_and_keeps_the_item_and_count()
+    {
+        var listing = EffectEmitter.WielderProgram(Ctx("gives-test"), "w", [new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = "Material_T1_Wood_Logs", Count = 3 } }],
+            "onKill", null, null, null, null).Listing;
+        Assert.Contains("kiln.Signal(caster, gives1)", listing);
+        var spec = Specs("gives-test").Single();
+        Assert.Equal((EffectActions.Kind.Give, "Material_T1_Wood_Logs", 3), (spec.Kind, spec.Item, spec.Count));
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { Gives = new GiveBlock { Item = "Material_T1_Wood_Logs" } }]));  // a place: nobody to give to
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = "x", Count = 0 } }]));
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { On = EffectOn.Caster, Gives = new GiveBlock { Item = " " } }]));
+    }
+
+    [Fact]
+    public void A_teleport_needs_someone_to_move()
+    {
+        var e = Assert.Throws<BlockError>(() => Point([new EffectBlock { Teleport = new TeleportBlock() }]));
+        Assert.Contains("moves a target", e.Message);
+    }
+
+    [Fact]
+    public void A_dig_signals_its_place_and_checks_its_numbers()
+    {
+        var listing = Point([new EffectBlock { Dig = new DigBlock { Radius = 3, Strength = DigStrength.Tnt } }], "dig-test");
+        Assert.Contains("kiln.Signal(origin, dig1)", listing);
+        var spec = Specs("dig-test").Single();
+        Assert.Equal(EffectActions.Kind.Dig, spec.Kind);
+        Assert.Equal(3f, spec.Dig!.Radius);
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { Dig = new DigBlock { Radius = 0.1f } }]));
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { Dig = new DigBlock { Radius = 9 } }]));
+        // a dig on a target digs where the target stands
+        var onTarget = EffectEmitter.WielderProgram(Ctx("dig-hit"), "w", [new EffectBlock { Dig = new DigBlock() }], "onHit", null, null, null, null).Listing;
+        Assert.Contains("getTransform(digAt1, _, target)", onTarget);
+        Assert.Contains("kiln.Signal(digAt1, dig1)", onTarget);
+    }
+
+    [Fact]
+    public void A_leech_copies_the_games_perk_from_the_hits_health_change()
+    {
+        var w = EffectEmitter.WielderProgram(Ctx(), "w", [new EffectBlock { Leech = new LeechBlock { Health = 0.25f, Mana = 0.1f } }], "onHit", null, null, null, null).Listing;
+        // forEachHitEventInStream's args[21] (healthChange) bound
+        var each = Lines(w).Single(l => l.StartsWith("forEachHitEventInStream(", StringComparison.Ordinal));
+        var args = each["forEachHitEventInStream(".Length..^1].Split(", ");
+        Assert.Equal(25, args.Length);
+        Assert.Equal("hitHealthChange", args[21]);
+        Assert.Contains("mul(leechHealth1, opMul, hitHealthChange, leechShareHealth1)", w);
+        Assert.Contains("changeAttributeValue(attrHealth, opSub, leechScratchHealth1, caster, _, leechHealth1)", w);
+        Assert.Contains("changeAttributeValue(attrMana, opSub, leechScratchMana1, caster, _, leechMana1)", w);
+        Assert.DoesNotContain("attrStamina", w);
+    }
+
+    [Fact]
+    public void Without_a_leech_the_wielder_program_does_not_change()
+    {
+        var w = EffectEmitter.WielderProgram(Ctx(), "w", [new EffectBlock { Heal = 1 }], "onHit", null, null, null, null).Listing;
+        Assert.DoesNotContain("hitHealthChange", w);
+    }
+
+    [Fact]
+    public void A_leech_needs_a_hit()
+    {
+        var e = Assert.Throws<BlockError>(() => Point([new EffectBlock { On = EffectOn.Caster, Leech = new LeechBlock { Health = 0.5f } }]));
+        Assert.Contains("onHit or onKill", e.Message);
+        Assert.Throws<BlockError>(() => EffectEmitter.WielderProgram(Ctx(), "w", null, null, null, null,
+            [new EffectBlock { Leech = new LeechBlock { Health = 0.5f } }], "onHitTaken"));
+        Assert.Throws<BlockError>(() => EffectEmitter.WielderProgram(Ctx(), "w", [new EffectBlock { Leech = new LeechBlock() }], "onHit", null, null, null, null));
+        Assert.Throws<BlockError>(() => EffectEmitter.WielderProgram(Ctx(), "w", [new EffectBlock { Leech = new LeechBlock { Mana = -1 } }], "onHit", null, null, null, null));
+    }
+
+    [Fact]
+    public void The_json_shape_reads()
+    {
+        const string json = """
+            { "at": "aim", "aimRange": 35, "teleport": { "to": "place", "sight": false }, "leech": { "health": 0.2 },
+              "dig": { "radius": 2, "strength": "tntT3", "along": true, "keep": false }, "gives": { "item": "Material_T1_Wood_Logs", "count": 4 } }
+            """;
+        var e = JsonSerializer.Deserialize<EffectBlock>(json, BlockJson.SharedOptions)!;
+        Assert.Equal(PlaceAt.Aim, e.At);
+        Assert.Equal(35f, e.AimRange);
+        Assert.Equal(new TeleportBlock { To = TeleportTo.Place, Sight = false }, e.Teleport);
+        Assert.Equal(0.2f, e.Leech!.Health);
+        Assert.Equal(new DigBlock { Radius = 2, Strength = DigStrength.TntT3, Along = true, Keep = false }, e.Dig);
+        Assert.Equal(new GiveBlock { Item = "Material_T1_Wood_Logs", Count = 4 }, e.Gives);
+        Assert.Equal(TeleportTo.Respawn, JsonSerializer.Deserialize<TeleportBlock>("""{ "to": "respawn" }""", BlockJson.SharedOptions)!.To);
+        var z = JsonSerializer.Deserialize<ZoneBlock>("""{ "radius": 2, "seconds": 3, "at": "aim", "aimRange": 20, "effects": [] }""", BlockJson.SharedOptions)!;
+        Assert.Equal(PlaceAt.Aim, z.At);
+        Assert.Equal(20f, z.AimRange);
+    }
+
+    [Fact]
+    public void A_teleport_stops_short_of_a_wall_and_goes_on_when_clear()
+    {
+        var from = new WorldPosition(0, 10, 0);
+        var to = new WorldPosition(10, 10, 0);
+        var stop = EffectActions.Stop(from, to, _ => new VoxelRayResult(true, null, new VoxelRayHit(new WorldPosition(4, 10, 0), 4, 1, 1)));
+        Assert.NotNull(stop);
+        Assert.Equal(3.4, stop!.Value.X, 6);
+        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelRayResult(true, null, null)));        // clear
+        Assert.Null(EffectActions.Stop(from, to, _ => new VoxelRayResult(false, "NotLoaded", null))); // not known: straight there
+        Assert.Equal(0, EffectActions.Stop(from, to, _ => new VoxelRayResult(true, null, new VoxelRayHit(from, 0, 1, 1)))!.Value.X, 6);
+    }
+
+    [Fact]
+    public void A_dig_along_the_line_blasts_every_radius_and_ends_at_the_place()
+    {
+        var chest = new WorldPosition(0, 0, 0);
+        var place = new WorldPosition(0, 0, 10);
+        Assert.Equal([place], EffectActions.Centres(new DigBlock(), chest, place));
+        var along = EffectActions.Centres(new DigBlock { Radius = 2.5f, Along = true }, chest, place);
+        Assert.Equal([2.5, 5, 7.5, 10], along.Select(p => p.Z));
+        Assert.Equal(16, EffectActions.Centres(new DigBlock { Radius = 0.25f, Along = true }, chest, new WorldPosition(0, 0, 100)).Count);
+        Assert.Equal([place], EffectActions.Centres(new DigBlock { Along = true }, null, place));
+        Assert.Equal(TerrainStrength.TntT4, EffectActions.StrengthOf(DigStrength.TntT4));
+        Assert.Equal(TerrainStrength.Meteor, EffectActions.StrengthOf(DigStrength.Meteor));
+    }
+
+    [Fact]
+    public void A_signal_value_reads_as_a_position()
+    {
+        var t = new byte[56];
+        Assert.True(AimCache.WriteTransform(t, new WorldPosition(12.5, -3.25, 4096.75), 0));
+        var p = EffectActions.PositionOf(t)!.Value;
+        Assert.Equal(12.5, p.X, 6);
+        Assert.Equal(-3.25, p.Y, 6);
+        Assert.Equal(4096.75, p.Z, 6);
+        Assert.Null(EffectActions.PositionOf(new byte[12]));
+    }
+
+    private static List<EffectActions.Spec> Specs(string mod)
+    {
+        var list = new List<EffectActions.Spec>();
+        for (uint low = 0; low <= 0xFFFF; low++)
+            if (EffectActions.SpecOf(EffectActions.TagBit | low) is { } s && s.Mod == mod) list.Add(s);
+        return list;
+    }
+}

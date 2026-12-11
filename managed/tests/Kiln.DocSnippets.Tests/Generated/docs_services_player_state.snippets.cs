@@ -4,7 +4,27 @@
 
 namespace DocSnippets.docs_services_player_state_3
 {
-#line 79 "docs/kiln/services/player-state.md"
+    using static DocSnippets.docs_services_player_state_3.Stubs;
+    internal static class Stubs
+    {
+        public static EntityId player => default!;
+    }
+    public sealed partial class Snippet : Mod
+    {
+        public async Task Run()
+        {
+#line 77 "docs/kiln/services/player-state.md"
+if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Capabilities.Is("queries.voxel_ray")
+    && Players.AimPoint(player, 30) is { OnGround: true } aim)
+    Log.Info($"{player} aims at {aim.Position}, {aim.Distance:F1} m away");   // e.g. Explosions.Explode(aim.Position, ...)
+#line default
+        }
+    }
+}
+
+namespace DocSnippets.docs_services_player_state_4
+{
+#line 128 "docs/kiln/services/player-state.md"
 public sealed class SteepGroundJump : Mod
 {
     private IDisposable? _jump;

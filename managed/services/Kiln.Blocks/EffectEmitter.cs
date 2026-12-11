@@ -105,6 +105,9 @@ internal sealed partial class EffectEmitter
             _b.Call("randomBranchNode", null, _b.VFloat($"chance{id}", (float)chance));
             _b.IfFalse(end);
         }
+        // where it happens, before "who it is for" (a teleport's and a dig's place)
+        var hereTarget = target;
+        var hereOrigin = origin;
         // who it is for: what the trigger gives it, or the caster
         if (e.On == EffectOn.Caster)
         {
@@ -113,15 +116,27 @@ internal sealed partial class EffectEmitter
         }
         // a mod's [ImpactNative] first, with the trigger's variables; false skips the rest of this effect, Then included
         if (e.Run is { } run) RunNative(run, e, target, origin, id, end, path);
+        // the place: as it was, or the caster's aim (since 0.2.0-dev.32.37)
+        var placeTarget = target;
+        var placeOrigin = origin;
+        var outerPosition = _originPosition;
+        if (e.At == PlaceAt.Aim)
+        {
+            var (aimAt, aimPos) = AimPlace(e, hereTarget, hereOrigin, id, path);
+            placeTarget = hereTarget = null;
+            placeOrigin = hereOrigin = aimAt;
+            _originPosition = aimPos;
+        }
+        else if (!Enum.IsDefined(e.At)) throw new BlockError(_ctx.Block, $"{path}.at", $"{(int)e.At} is not a place");
         if (e.Area is { } area)
         {
             if (area.Radius <= 0) throw new BlockError(_ctx.Block, $"{path}.area.radius", $"{area.Radius} must be more than 0");
             FirstRadius ??= area.Radius;
-            if (area.Vfx is { } areaVfx) PlaceVfx(areaVfx, target, origin, $"Area{id}", $"{path}.area.vfx");
-            Area(area, origin ?? PlaceOf(target!.Value, id), id, $"{path}.area");
+            if (area.Vfx is { } areaVfx) PlaceVfx(areaVfx, placeTarget, placeOrigin, $"Area{id}", $"{path}.area.vfx");
+            Area(area, placeOrigin ?? PlaceOf(placeTarget!.Value, id), id, $"{path}.area");
         }
-        if (e.Spawns is { } spawns) Spawn(spawns, origin ?? PlaceOf(target!.Value, id), id, $"{path}.spawns");
-        if (e.Vfx is { } vfx && !_vfxElsewhere.Contains(e)) PlaceVfx(vfx, target, origin, id.ToString(), $"{path}.vfx");
+        if (e.Spawns is { } spawns) Spawn(spawns, placeOrigin ?? PlaceOf(placeTarget!.Value, id), id, $"{path}.spawns");
+        if (e.Vfx is { } vfx && !_vfxElsewhere.Contains(e)) PlaceVfx(vfx, placeTarget, placeOrigin, id.ToString(), $"{path}.vfx");
         if (e.Sound is { } sound)
         {
             if (string.IsNullOrWhiteSpace(sound.Value)) throw new BlockError(_ctx.Block, $"{path}.sound", "a sound needs a name or a GUID");
@@ -129,7 +144,7 @@ internal sealed partial class EffectEmitter
             var tag = BlockRuntime.SoundTag(_ctx.Mod.Id, sound.Value);
             var tagVar = _b.V($"sound{id}", ImpactType.Uint32, BitConverter.GetBytes(tag));
             int at;
-            if (target is { } t0)
+            if (placeTarget is { } t0)
             {
                 at = _b.V($"soundAt{id}", ImpactType.Float3);
                 _b.Call("getTransform", null, null, at, t0);
@@ -139,6 +154,15 @@ internal sealed partial class EffectEmitter
             _b.Call("kiln.Signal", null, at, tagVar);
             _b.Pop();
         }
+        if (e.Dig is { } dig) Dig(e, dig, hereOrigin ?? TransformOf(hereTarget ?? Caster, $"digAt{id}"), id, path);
+        if (e.Teleport is { } teleport)
+        {
+            if (!Enum.IsDefined(teleport.To)) throw new BlockError(_ctx.Block, $"{path}.teleport.to", $"{(int)teleport.To} is not a destination");
+            Teleport(e, teleport, target, teleport.To == TeleportTo.Place ? hereOrigin ?? TransformOf(hereTarget ?? Caster, $"teleportAt{id}") : 0, id, path);
+        }
+        if (e.Leech is { } leech) Leech(leech, id, path);
+        if (e.Gives is { } gives) Give(gives, target, id, path);
+        _originPosition = outerPosition;
         if (e.Screen is { } screen) PlayScreen(screen, target, id, $"{path}.screen");
         var hits = e.Damage != null || e.Knockback != Knockback.None;
         if (hits || e.Heal != null || e.Restores != null || e.Removes is { Count: > 0 } || e.Applies != null || e.Casts != null || e.TakesCharges != null)
@@ -301,6 +325,14 @@ internal sealed partial class EffectEmitter
         _b.Pop();
     }
 
+    private int TransformOf(int entity, string name)
+    {
+        var t = _b.V(name, ImpactType.Transform);
+        _b.Call("getTransform", null, t, null, entity);
+        _b.Pop();
+        return t;
+    }
+
     private int PlaceOf(int target, int id)
     {
         var place = _b.V($"place{id}", ImpactType.Transform);
@@ -432,7 +464,9 @@ internal sealed partial class EffectEmitter
         b.Pop();
         b.Zero(i);
         b.Mark(next);
-        b.Call("forEachHitEventInStream", null, null, null, null, null, null, null, onKill is { Count: > 0 } ? killed : null, null, null, null, null, category, null, null, by, null, target, null, null, null, null, null, null, i, stream);
+        // a leech reads the hit's healthChange (args[21]); bound only then, so the programs of blocks without one keep their bytes
+        int? health = UsesLeech(ctx, onHit, onHitPath ?? "onHit") || UsesLeech(ctx, onKill, onKillPath ?? "onKill") ? b.V("hitHealthChange", ImpactType.Sint32) : null;
+        b.Call("forEachHitEventInStream", null, null, null, null, null, null, null, onKill is { Count: > 0 } ? killed : null, null, null, null, null, category, null, null, by, null, target, null, null, null, null, health, null, i, stream);
         b.IfTrue(hit);
         b.Yield();
         b.Goto(step);
@@ -448,12 +482,14 @@ internal sealed partial class EffectEmitter
             b.IfFalse(next);
             b.Call("isValidEntity", null, by);
             b.IfFalse(next);
+            e._hitHealth = null;  // the hit was taken, not dealt: nothing to leech
             e.OnTarget(onHitTaken, by, onHitTakenPath ?? "onHitTaken");
         }
         b.Goto(next);
         b.Mark(dealt);
         b.Call("isEnemy", null, e.Caster, target);
         b.IfFalse(next);
+        e._hitHealth = health;
         if (onHit is { Count: > 0 }) e.OnTarget(onHit, target, onHitPath ?? "onHit");
         if (onKill is { Count: > 0 })
         {
@@ -461,6 +497,7 @@ internal sealed partial class EffectEmitter
             b.IfFalse(next);
             e.OnTarget(onKill, target, onKillPath ?? "onKill");
         }
+        e._hitHealth = null;
         b.Goto(next);
         b.Halt();
         b.BeginShutdown();
@@ -469,6 +506,19 @@ internal sealed partial class EffectEmitter
         b.Halt();
         var (guid, blob) = ctx.Build(b);
         return (guid, blob, e, b.Listing.ToString());
+    }
+
+    /// <summary>Whether any of the effects, or what they run after or around them, leeches (<see cref="EffectBlock.Leech"/>).</summary>
+    internal static bool UsesLeech(BlockContext ctx, IReadOnlyList<EffectRef>? effects, string path, int depth = 0)
+    {
+        if (effects is not { Count: > 0 } || depth > 16) return false;
+        for (var i = 0; i < effects.Count; i++)
+        {
+            var e = ctx.Effect(effects[i], $"{path}[{i}]");
+            if (e.Leech != null || UsesLeech(ctx, e.Then, $"{path}[{i}].then", depth + 1) || UsesLeech(ctx, e.Area?.Effects, $"{path}[{i}].area.effects", depth + 1))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>A projectile's flight, for one with effects of its own: <paramref name="onCast"/> when it leaves, <paramref name="onHit"/> on what it

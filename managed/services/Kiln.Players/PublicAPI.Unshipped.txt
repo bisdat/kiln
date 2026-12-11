@@ -209,3 +209,58 @@ static Kiln.AttributeValuesStatus.operator !=(Kiln.AttributeValuesStatus? left, 
 static Kiln.AttributeValuesStatus.operator ==(Kiln.AttributeValuesStatus? left, Kiln.AttributeValuesStatus? right) -> bool
 ~override Kiln.AttributeRow.Equals(object obj) -> bool
 ~override Kiln.AttributeValue.Equals(object obj) -> bool
+Kiln.AimTarget
+Kiln.AimTarget.<Clone>$() -> Kiln.AimTarget!
+Kiln.AimTarget.Aim.get -> Kiln.PlayerAim!
+Kiln.AimTarget.Aim.init -> void
+Kiln.AimTarget.AimTarget(Kiln.WorldPosition Position, Kiln.AimTargetKind Kind, double Distance, Kiln.PlayerAim! Aim, Kiln.WorldPosition From) -> void
+Kiln.AimTarget.Deconstruct(out Kiln.WorldPosition Position, out Kiln.AimTargetKind Kind, out double Distance, out Kiln.PlayerAim! Aim, out Kiln.WorldPosition From) -> void
+Kiln.AimTarget.Distance.get -> double
+Kiln.AimTarget.Distance.init -> void
+Kiln.AimTarget.Equals(Kiln.AimTarget? other) -> bool
+Kiln.AimTarget.From.get -> Kiln.WorldPosition
+Kiln.AimTarget.From.init -> void
+Kiln.AimTarget.Kind.get -> Kiln.AimTargetKind
+Kiln.AimTarget.Kind.init -> void
+Kiln.AimTarget.OnGround.get -> bool
+Kiln.AimTarget.Position.get -> Kiln.WorldPosition
+Kiln.AimTarget.Position.init -> void
+Kiln.AimTarget.YawDegrees.get -> float
+Kiln.AimTargetKind
+Kiln.AimTargetKind.Air = 2 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Ground = 1 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Surface = 0 -> Kiln.AimTargetKind
+const Kiln.Players.DefaultAimRange = 50 -> double
+const Kiln.Players.MaxAimRange = 200 -> double
+override Kiln.AimTarget.Equals(object? obj) -> bool
+override Kiln.AimTarget.GetHashCode() -> int
+override Kiln.AimTarget.ToString() -> string!
+static Kiln.AimTarget.operator !=(Kiln.AimTarget? left, Kiln.AimTarget? right) -> bool
+static Kiln.AimTarget.operator ==(Kiln.AimTarget? left, Kiln.AimTarget? right) -> bool
+static Kiln.Players.AimPoint(Kiln.EntityId player, double maxRange = 50) -> Kiln.AimTarget?
+Kiln.RespawnKind
+Kiln.RespawnKind.Base = 2 -> Kiln.RespawnKind
+Kiln.RespawnKind.NoRespawn = 3 -> Kiln.RespawnKind
+Kiln.RespawnKind.SavePoint = 1 -> Kiln.RespawnKind
+Kiln.RespawnKind.StartLocation = 0 -> Kiln.RespawnKind
+Kiln.RespawnPoint
+Kiln.RespawnPoint.<Clone>$() -> Kiln.RespawnPoint!
+Kiln.RespawnPoint.Deconstruct(out Kiln.RespawnKind Kind, out uint SceneId, out Kiln.EntityId SpawnPoint, out Kiln.WorldPosition Position) -> void
+Kiln.RespawnPoint.DisplayName.get -> string!
+Kiln.RespawnPoint.Equals(Kiln.RespawnPoint? other) -> bool
+Kiln.RespawnPoint.IsDefault.get -> bool
+Kiln.RespawnPoint.Kind.get -> Kiln.RespawnKind
+Kiln.RespawnPoint.Kind.init -> void
+Kiln.RespawnPoint.Position.get -> Kiln.WorldPosition
+Kiln.RespawnPoint.Position.init -> void
+Kiln.RespawnPoint.RespawnPoint(Kiln.RespawnKind Kind, uint SceneId, Kiln.EntityId SpawnPoint, Kiln.WorldPosition Position) -> void
+Kiln.RespawnPoint.SceneId.get -> uint
+Kiln.RespawnPoint.SceneId.init -> void
+Kiln.RespawnPoint.SpawnPoint.get -> Kiln.EntityId
+Kiln.RespawnPoint.SpawnPoint.init -> void
+override Kiln.RespawnPoint.Equals(object? obj) -> bool
+override Kiln.RespawnPoint.GetHashCode() -> int
+override Kiln.RespawnPoint.ToString() -> string!
+static Kiln.Players.RespawnPointOf(Kiln.EntityId player) -> Kiln.RespawnPoint?
+static Kiln.RespawnPoint.operator !=(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool
+static Kiln.RespawnPoint.operator ==(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool

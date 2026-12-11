@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT
- * kiln.characters v1: the game's CharacterId of each connected player.
+ * kiln.characters v1: the game's CharacterId of each connected player, and (since 0.2.0-dev.32.37) its respawn point.
  *
  * A character has a GUID of its own (keen::CharacterId): the header of characterN.ksd, block character_data, the world's
  * known_users, and GameMessageLoginRequest.characterId, which the server keeps in the player record. Evidence and limits:
@@ -32,7 +32,14 @@ typedef struct KilnCharacterInfo {
     uint32_t flags;   /* KILN_CHARACTER_* */
     uint64_t account; /* record +0x48: the account key the world's known_users uses */
     uint8_t id[16];   /* the CharacterId, in the save's byte order (.NET: new Guid(bytes)); all zero: unknown */
+    /* since 0.2.0-dev.32.37, written when size covers them (an older caller passes KILN_CHARACTER_INFO_V1_SIZE) */
+    uint32_t respawn;       /* the character's respawn point: record + (CharacterId offset) + 0x20, keen::UniqueSceneId
+                             * (the StoredSceneId of a PlayerSpawnPoint entity; 0: none, the start location) */
+    uint32_t respawn_flags; /* KILN_CHARACTER_RESPAWN_READ: respawn was read from the record */
 } KilnCharacterInfo;
+
+#define KILN_CHARACTER_INFO_V1_SIZE 40u
+enum { KILN_CHARACTER_RESPAWN_READ = 0x01u };
 
 typedef struct KilnCharactersStatus {
     uint32_t size;      /* set to sizeof(KilnCharactersStatus) before calling */

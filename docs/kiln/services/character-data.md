@@ -17,6 +17,7 @@ own progress with it. Evidence for everything below: [`docs/re/characters.md`](.
 | | The game | Kiln |
 |---|---|---|
 | Identity | `CharacterId`, a GUID in the character file, sent in the login message, kept at player record +0x50 | `Player.CharacterId`, `CharacterKey(account, id)` |
+| Respawn point (since 0.2.0-dev.32.37) | the character's respawn scene id, player record +0x70 (CharacterId + 0x20, the world's `KnownCharacter.lastRespawnPoint`); `KilnCharacterInfo.respawn`, appended, written when the caller's size covers it | `Players.RespawnPointOf` ([player-state.md](player-state.md#respawn-point-since-020-dev3237)) |
 | A world's record of a character | `known_users`: account → up to 10 characters → base, respawn point | `CharacterData` |
 | Shared world progress | `world_knowledge` | `WorldData`, and the game's world knowledge |
 | A character's own progress | `player_character`, `player_knowledge` in the client's file; goes up at join, comes back at each world save | `CharacterData.Carried`, sidecar in the client's Kiln folder; offered at join, comes back at each world save |

@@ -34,6 +34,7 @@ public static unsafe class PlayerCharacters
         public uint Size, Slot, Handle, Flags;
         public ulong Account;
         public fixed byte Id[16];
+        public uint Respawn, RespawnFlags;  // since 0.2.0-dev.32.37 (an older kiln.characters leaves them 0)
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -63,7 +64,7 @@ public static unsafe class PlayerCharacters
         {
             if (_table != null || _looked) return _table;
             _looked = true;
-            if (sizeof(Info) != 40 || sizeof(NativeStatus) != 32) return null;
+            if (sizeof(Info) != 48 || sizeof(NativeStatus) != 32) return null;
             _table = Services.Get<Table>("kiln.characters", 1);
             if (_table == null) ServiceCaps.NoteMissing("kiln.characters");  // looked for again at the refresh
             return _table;
@@ -115,6 +116,16 @@ public static unsafe class PlayerCharacters
     {
         ArgumentNullException.ThrowIfNull(p);
         return Lookup(p, out var i) ? new Guid(new ReadOnlySpan<byte>(i.Id, 16)) : Guid.Empty;
+    }
+
+    /// <summary>The character's respawn point as the player record holds it (a <c>keen::UniqueSceneId</c>: the
+    /// <c>StoredSceneId</c> of a <c>PlayerSpawnPoint</c> entity; 0 for none, the start location). Null when it was not read:
+    /// an older kiln.characters, a build without the record offset, or a player known only from the game log. Since
+    /// 0.2.0-dev.32.37.</summary>
+    internal static uint? RespawnSceneOf(Player p)
+    {
+        ArgumentNullException.ThrowIfNull(p);
+        return Lookup(p, out var i) && (i.RespawnFlags & 1) != 0 ? i.Respawn : null;
     }
 
     /// <summary>The account key the game files the character under (record +0x48, the world's <c>known_users</c> key).</summary>

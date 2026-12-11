@@ -33,6 +33,21 @@ only. Page: `docs/kiln/modding/item-blocks.md` "Moves"; sample `mods/samples/Wea
 
 **Effects and tools.** dev.29+: `EffectBlock.Run` (JSON `"run"`) calls an `[ImpactNative]` first, in the same step
 ([api-content.md](api-content.md#abilities)); server only. dev.28+: `ToolBlock.WearPerDebit`.
+dev.32.37+ effect parts (generic, server side):
+- `At = PlaceAt.Aim` (JSON `"at": "aim"`, `AimRange` default 50) puts the effect's place at the caster's aim: `Area`,
+  `Spawns`, `Vfx`, `Sound`, `Dig` and a teleport to `Place` move there. `ZoneBlock.At` and `SummonBlock.At` do the
+  same for a zone or a summon. With no aim, it stays where it happens.
+- `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = true }` moves the target (`On = Caster`: the
+  caster) with the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`.
+- `Leech = new LeechBlock { Health = 0.25f }` is the game's leech perk: a share of what the triggering hit dealt. It
+  works only in an `OnHit`/`OnKill` of a weapon, armour, perk or talent. For a spell's own hits, use
+  `EntityDamagedEvent` + `Abilities.CauseOf(e).Item`.
+- `Teleport = new TeleportBlock { To = TeleportTo.Respawn }` is a recall: the player goes to their respawn point.
+- `Gives = new GiveBlock { Item, Count }` gives items to the target (`On = Caster`: the caster). What does not fit
+  drops at their feet (`Items.GiveOrDrop`).
+- `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Keep }` blasts the ground, owned by the caster
+  (zones and build rights apply). It cannot raise ground.
+- Page: `docs/kiln/modding/blocks.md` "Effects".
 
 **Stats (`Modifies`, `AffixBlock.Stat`).** dev.32.37+: any of the game's 307 attributes, not only the premades:
 `[Stat.Of(GameAttributes.Movement_SwimRun)] = 1.0` (kind from the attribute: whole points for integers, a share otherwise,

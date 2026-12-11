@@ -50,3 +50,96 @@ static readonly Kiln.Stat.ThrowingDamage -> Kiln.Stat!
 static readonly Kiln.Stat.TwoHandedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.UnarmedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
+Kiln.DigStrength
+Kiln.DigStrength.Barrel = 6 -> Kiln.DigStrength
+Kiln.DigStrength.Meteor = 0 -> Kiln.DigStrength
+Kiln.DigStrength.Mine = 5 -> Kiln.DigStrength
+Kiln.DigStrength.Soft = 1 -> Kiln.DigStrength
+Kiln.DigStrength.Tnt = 2 -> Kiln.DigStrength
+Kiln.DigStrength.TntT3 = 3 -> Kiln.DigStrength
+Kiln.DigStrength.TntT4 = 4 -> Kiln.DigStrength
+Kiln.EffectBlock.AimRange.get -> float?
+Kiln.EffectBlock.AimRange.init -> void
+Kiln.EffectBlock.At.get -> Kiln.PlaceAt
+Kiln.EffectBlock.At.init -> void
+Kiln.EffectBlock.Dig.get -> Kiln.DigBlock?
+Kiln.EffectBlock.Dig.init -> void
+Kiln.EffectBlock.Leech.get -> Kiln.LeechBlock?
+Kiln.EffectBlock.Leech.init -> void
+Kiln.EffectBlock.Teleport.get -> Kiln.TeleportBlock?
+Kiln.EffectBlock.Teleport.init -> void
+Kiln.LeechBlock
+Kiln.LeechBlock.<Clone>$() -> Kiln.LeechBlock!
+Kiln.LeechBlock.Equals(Kiln.LeechBlock? other) -> bool
+Kiln.LeechBlock.Health.get -> float
+Kiln.LeechBlock.Health.init -> void
+Kiln.LeechBlock.LeechBlock() -> void
+Kiln.LeechBlock.Mana.get -> float
+Kiln.LeechBlock.Mana.init -> void
+Kiln.LeechBlock.Stamina.get -> float
+Kiln.LeechBlock.Stamina.init -> void
+Kiln.PlaceAt
+Kiln.PlaceAt.Aim = 1 -> Kiln.PlaceAt
+Kiln.PlaceAt.Here = 0 -> Kiln.PlaceAt
+Kiln.SummonBlock.AimRange.get -> float
+Kiln.SummonBlock.AimRange.init -> void
+Kiln.SummonBlock.At.get -> Kiln.PlaceAt
+Kiln.SummonBlock.At.init -> void
+Kiln.TeleportBlock
+Kiln.TeleportBlock.<Clone>$() -> Kiln.TeleportBlock!
+Kiln.TeleportBlock.Equals(Kiln.TeleportBlock? other) -> bool
+Kiln.TeleportBlock.Sight.get -> bool
+Kiln.TeleportBlock.Sight.init -> void
+Kiln.TeleportBlock.TeleportBlock() -> void
+Kiln.TeleportBlock.To.get -> Kiln.TeleportTo
+Kiln.TeleportBlock.To.init -> void
+Kiln.TeleportTo
+Kiln.TeleportTo.Aim = 0 -> Kiln.TeleportTo
+Kiln.TeleportTo.Place = 1 -> Kiln.TeleportTo
+Kiln.ZoneBlock.AimRange.get -> float
+Kiln.ZoneBlock.AimRange.init -> void
+Kiln.ZoneBlock.At.get -> Kiln.PlaceAt
+Kiln.ZoneBlock.At.init -> void
+override Kiln.LeechBlock.Equals(object? obj) -> bool
+override Kiln.LeechBlock.GetHashCode() -> int
+override Kiln.LeechBlock.ToString() -> string!
+override Kiln.TeleportBlock.Equals(object? obj) -> bool
+override Kiln.TeleportBlock.GetHashCode() -> int
+override Kiln.TeleportBlock.ToString() -> string!
+static Kiln.LeechBlock.operator !=(Kiln.LeechBlock? left, Kiln.LeechBlock? right) -> bool
+static Kiln.LeechBlock.operator ==(Kiln.LeechBlock? left, Kiln.LeechBlock? right) -> bool
+static Kiln.TeleportBlock.operator !=(Kiln.TeleportBlock? left, Kiln.TeleportBlock? right) -> bool
+static Kiln.TeleportBlock.operator ==(Kiln.TeleportBlock? left, Kiln.TeleportBlock? right) -> bool
+Kiln.DigBlock
+Kiln.DigBlock.<Clone>$() -> Kiln.DigBlock!
+Kiln.DigBlock.Along.get -> bool
+Kiln.DigBlock.Along.init -> void
+Kiln.DigBlock.DigBlock() -> void
+Kiln.DigBlock.Equals(Kiln.DigBlock? other) -> bool
+Kiln.DigBlock.Keep.get -> bool
+Kiln.DigBlock.Keep.init -> void
+Kiln.DigBlock.Radius.get -> float
+Kiln.DigBlock.Radius.init -> void
+Kiln.DigBlock.Strength.get -> Kiln.DigStrength
+Kiln.DigBlock.Strength.init -> void
+override Kiln.DigBlock.Equals(object? obj) -> bool
+override Kiln.DigBlock.GetHashCode() -> int
+override Kiln.DigBlock.ToString() -> string!
+static Kiln.DigBlock.operator !=(Kiln.DigBlock? left, Kiln.DigBlock? right) -> bool
+static Kiln.DigBlock.operator ==(Kiln.DigBlock? left, Kiln.DigBlock? right) -> bool
+Kiln.EffectBlock.Gives.get -> Kiln.GiveBlock?
+Kiln.EffectBlock.Gives.init -> void
+Kiln.GiveBlock
+Kiln.GiveBlock.<Clone>$() -> Kiln.GiveBlock!
+Kiln.GiveBlock.Count.get -> int
+Kiln.GiveBlock.Count.init -> void
+Kiln.GiveBlock.Equals(Kiln.GiveBlock? other) -> bool
+Kiln.GiveBlock.GiveBlock() -> void
+Kiln.GiveBlock.Item.get -> string!
+Kiln.GiveBlock.Item.init -> void
+Kiln.TeleportTo.Respawn = 2 -> Kiln.TeleportTo
+override Kiln.GiveBlock.Equals(object? obj) -> bool
+override Kiln.GiveBlock.GetHashCode() -> int
+override Kiln.GiveBlock.ToString() -> string!
+static Kiln.GiveBlock.operator !=(Kiln.GiveBlock? left, Kiln.GiveBlock? right) -> bool
+static Kiln.GiveBlock.operator ==(Kiln.GiveBlock? left, Kiln.GiveBlock? right) -> bool

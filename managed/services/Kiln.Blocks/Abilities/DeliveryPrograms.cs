@@ -194,11 +194,13 @@ internal sealed partial class EffectEmitter
     {
         FirstRadius ??= z.Radius;
         var place = origin;
-        if (z.Ahead != 0)
+        if (z.Ahead != 0 || z.At == PlaceAt.Aim)
         {
             place = _b.V("zonePlace", ImpactType.Transform);
             _b.Call("applyOffset", null, place, origin, _b.V("zoneOffset", ImpactType.Float3, Float3(0, 0, z.Ahead)), null, null);
             _b.Pop();
+            // at the caster's aim when there is one (the native writes nothing otherwise): since 0.2.0-dev.32.37
+            if (z.At == PlaceAt.Aim) AimInto(place, z.AimRange, $"{path}.aimRange");
             _b.Call("SetTransform", null, place);
             _b.Pop();
         }
@@ -265,10 +267,21 @@ internal sealed partial class EffectEmitter
         var yes = _b.VBool("yes", true);
         var no = _b.VBool("no", false);
         var spawned = new List<int>();
+        var from = origin;
+        var ahead = s.Ahead;
+        if (s.At == PlaceAt.Aim)
+        {
+            // from the caster's aim, side by side across it; in front of the caster when there is none (since 0.2.0-dev.32.37)
+            from = _b.V("summonFrom", ImpactType.Transform);
+            _b.Call("applyOffset", null, from, origin, _b.V("summonAhead", ImpactType.Float3, Float3(0, 0, s.Ahead)), null, null);
+            _b.Pop();
+            AimInto(from, s.AimRange, $"{path}.aimRange");
+            ahead = 0;
+        }
         for (var i = 0; i < s.Count; i++)
         {
             var place = _b.V($"summonAt{i}", ImpactType.Transform);
-            _b.Call("applyOffset", null, place, origin, _b.V($"summonOffset{i}", ImpactType.Float3, Float3((i - (s.Count - 1) / 2f) * 1.5f, 0, s.Ahead)), null, null);
+            _b.Call("applyOffset", null, place, from, _b.V($"summonOffset{i}", ImpactType.Float3, Float3((i - (s.Count - 1) / 2f) * 1.5f, 0, ahead)), null, null);
             _b.Pop();
             if (i == 0 && s.Vfx is { } vfx) PlaceVfx(vfx, null, place, "Delivery", $"{path}.vfx");
             var entity = _b.V($"summoned{i}", ImpactType.Entity);
@@ -283,6 +296,16 @@ internal sealed partial class EffectEmitter
             _b.Call("destroyEntity", null, entity);
             _b.Pop();
         }
+    }
+
+    // kiln.AimPoint(caster, range, place): the caster's aim point into `place`, which keeps its value when there is none
+    private void AimInto(int place, float range, string path)
+    {
+        if (!(range > 0 && range <= Players.MaxAimRange))
+            throw new BlockError(_ctx.Block, path, $"{range} must be more than 0 and at most {Players.MaxAimRange}");
+        AimCache.Want(range);
+        AimCall(_b, Caster, _b.VFloat("aimRange", range), place, null, "aimPlace");
+        _b.Pop();
     }
 
     private static byte[] Float3(float x, float y, float z)

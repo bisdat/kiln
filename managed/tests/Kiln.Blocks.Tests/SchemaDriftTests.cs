@@ -92,10 +92,11 @@ public sealed class SchemaDriftTests
         return names;
     }
 
-    // The JSON fields a record reads: public settable properties, camelCase or [JsonPropertyName], minus [JsonIgnore].
+    // The JSON fields a record reads: public settable properties, camelCase or [JsonPropertyName], minus [JsonIgnore] (a field
+    // ignored only when writing its default or null, as EffectBlock.At, is still read).
     private static HashSet<string> Fields(Type t) =>
         t.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.SetMethod is { IsPublic: true } && p.GetIndexParameters().Length == 0 && p.GetCustomAttribute<JsonIgnoreAttribute>() == null)
+            .Where(p => p.SetMethod is { IsPublic: true } && p.GetIndexParameters().Length == 0 && p.GetCustomAttribute<JsonIgnoreAttribute>() is not { Condition: JsonIgnoreCondition.Always })
             // a premade's Key is its name among the game's premades (a "like" or part reference), not a field a data block writes
             .Where(p => !(p.Name == "Key" && typeof(IPremade).IsAssignableFrom(t)))
             .Select(p => p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? JsonNamingPolicy.CamelCase.ConvertName(p.Name))

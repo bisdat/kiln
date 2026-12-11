@@ -292,5 +292,6 @@ internal static class AbilitiesStartup
         Abilities.StartRejoinWatch();  // 0.2.0-dev.32.3: grants that end at the next join, noted in an earlier run
         GemCraftingGate.Start();       // null-item: no forge action with a gem or carrier the client lacks
         HitCauseTracker.HookCombatOwnerResolver();  // wire Combat.OwnerPlayerResolver when Kiln.Combat is loaded or subscribed
+        AimCache.Start();          // 0.2.0-dev.32.37 (More Spells K3): the native kiln.AimPoint, and its aim cache once asked
     }
 }

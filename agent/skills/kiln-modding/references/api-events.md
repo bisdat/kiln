@@ -118,6 +118,16 @@ Player state (any of 350 states from the game's own enums, `docs/kiln/modding/pl
 dev.27+: `PlayerStates.AimOf(player)` → `PlayerAim?` (`Origin`, `Direction`, `At(metres)`; null before the player's game
 sent a camera; capability `players.aim`). It is the camera, behind the character: a "what does the player look at"
 ray starts at `Origin`.
+dev.32.37+: `Players.AimPoint(player, maxRange = 50)` → `AimTarget?` (`Position`, `Kind` Surface/Ground/Air,
+`OnGround`, `Distance`, `YawDegrees`). It is the first voxel surface on the view ray (starting where it passes the
+chest), else the ground below the ray's end. Null means not known now. It costs 1-2 of the step's 64 shared rays;
+server, tick thread. Impact programs get the same point from the native `kiln.AimPoint(entity, range?, out
+WorldTransform, out float3?)`, which answers 0 when there is no aim. Pages: `docs/kiln/services/player-state.md`
+"Aim point", `abilities.md` "kiln.AimPoint".
+dev.32.37+: `Players.RespawnPointOf(player)` → `RespawnPoint?` (`Kind` StartLocation/SavePoint/Base, `SceneId`,
+`SpawnPoint` entity, `Position`, `IsDefault`, `DisplayName`). It is read from the player record's respawn scene id;
+recall with `Teleport.ToSpawnPoint(player, p.SpawnPoint)`. Also `Items.GiveOrDrop(target, item, count)`: the rest
+drops at the target's feet.
 
 ## Player rules and NoClip (Kiln.Rules)
 `Rules.Apply(player | RuleScope, new PlayerRules { ... }, duration)` → a `RuleSet` (`Update(rules)`, dispose to end);
