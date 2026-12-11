@@ -110,6 +110,13 @@ public sealed class AimEffectsTestMod : Mod
             Name = "Kill Zone",
             Delivery = new ZoneBlock { Radius = 3, Seconds = 3, TickEvery = 0.5, At = PlaceAt.Aim, AimRange = 40, Effects = [new EffectBlock { Damage = Damage.Fire(60) with { Flat = true } }] },
         });
+        // a staff spell's zone: its first damage is the spell's main hit (attack category AoE), which a perk counts; an ability's effect hits
+        // are Kiln's own (category Other), which perks skip so an effect cannot trigger itself
+        Blocks.Define("kill-spell", new SpellBlock
+        {
+            Name = "Kill Spell", Cast = new CastBlock { ManaCost = 5 },
+            Delivery = new ZoneBlock { Radius = 3, Seconds = 3, TickEvery = 0.5, At = PlaceAt.Aim, AimRange = 40, Effects = [new EffectBlock { Damage = Damage.Fire(60) with { Flat = true } }] },
+        });
         Events.On<EffectFailedEvent>(e =>
         {
             lock (_failed) _failed.Add(e);
@@ -543,7 +550,7 @@ public sealed class AimEffectsTestMod : Mod
         if (await Site(bot, 5.2, 6) is not { } spot) { Check(false, "ground for the resist Vukah"); return; }
         var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
         _spawned.Add(vukah);
-        await Steps(20);
+        await Steps(60);
         async Task<int> FireHit()
         {
             lock (_damaged) _damaged.Clear();
@@ -553,6 +560,11 @@ public sealed class AimEffectsTestMod : Mod
             lock (_damaged) return _damaged.Where(d => d.Target == vukah).Sum(d => d.Amount);
         }
         var plain = await FireHit();
+        for (var i = 0; i < 3 && plain == 0; i++)
+        {
+            await Steps(30);
+            plain = await FireHit();  // a Vukah just spawned may not take hits yet
+        }
         var status = Blocks.Find("fire-weakness", Me)!;
         await Abilities.ApplyBuff(vukah, status.Guid, TimeSpan.FromSeconds(60), bot.Entity);
         await Steps(10);
@@ -570,31 +582,47 @@ public sealed class AimEffectsTestMod : Mod
         if (!Check(guid != Guid.Empty, $"the kill-gift perk's program: {guid}")) return;
         var perk = await Abilities.RunProgram(guid, World.Position(bot.Entity)!.Value, new ImpactOptions { Root = bot.Entity });
         _spawned.Add(perk);
-        if (await Site(bot, 2.0, 5) is not { } spot) { Check(false, "ground for the zone's Vukah"); return; }
+        // control: a hit of the bot's own that kills (a Kiln hit, Combat.Damage) fires onKill
+        var control = await KillOne(bot, null);
+        Check(control.Dead && control.Gained == 1, $"control: a kill by the bot's own hit fires the perk's onKill: dead {control.Dead}, scraps +{control.Gained}");
+        // an ability's zone: its hits are Kiln effect hits (category Other), which perks skip by design (no self-trigger)
+        var ability = await KillOne(bot, "ability");
+        Info($"an ability's zone kill: dead {ability.Dead}, scraps +{ability.Gained} (effect hits are skipped by a perk by design)");
+        // a staff spell's zone (its delivery run as the bot's): the main hit, AoE, counts
+        var spell = await KillOne(bot, "spell");
+        Check(spell.Dead && spell.Gained == 1, $"a kill by a staff spell's zone tick fires a perk's onKill for the zone's caster: dead {spell.Dead}, scraps +{spell.Gained}");
+        Spawn.Destroy(perk);
+    }
+
+    private async Task<(bool Dead, int Gained)> KillOne(LabBotInfo bot, string? how)
+    {
+        if (await Site(bot, how == "spell" ? 2.6 : how == "ability" ? 2.0 : 1.4, 5) is not { } spot) { Info("no ground for a Vukah"); return (false, 0); }
         var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
         _spawned.Add(vukah);
-        await Steps(20);
+        await Steps(60);
         var hp = Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0;
         if (hp > 30) Info($"the Vukah brought low: {await Combat.Damage(vukah, (int)hp - 20, default, new DamageOptions { NoCredit = true })}");
         await Steps(6);
-        var low1 = Abilities.Attributes.Get(vukah, AbilityResource.Health);
         var aimAt = World.Position(vukah)!.Value;
         await Look(bot, aimAt);
         var scraps = Count(bot, Scraps);
         lock (_damaged) _damaged.Clear();
-        lock (_started) _started.Clear();
-        var cast = await Cast(bot, "kill-zone", 20);
-        List<ImpactRef> zones;
-        lock (_started) zones = _started.Where(z => z.Impact.Root == bot.Entity).Select(z => z.Impact).ToList();
-        Info($"kill-zone cast {cast}; the Vukah at {aimAt} with {low1} health; the bot's impacts: {string.Join("; ", zones.Select(z => $"{z} at {World.Position(z.Self)}"))}; aim {Players.AimPoint(bot.Entity, 40)}");
+        if (how is null) Info($"the bot hits: {await Combat.Damage(vukah, 200, bot.Entity)}");
+        else if (how == "ability") Info($"kill-zone cast {await Cast(bot, "kill-zone", 1)}");
+        else
+        {
+            var template = $"{Me}.kill-spell.delivery";
+            try { Info($"the spell's delivery {template} run as the bot's: {await Abilities.RunImpact(template, World.Position(bot.Entity)!.Value, new ImpactOptions { Root = bot.Entity })}"); }
+            catch (Exception e) { Info($"the spell's delivery {template}: {e.Message}"); }
+        }
         await Steps(200);
         var dead = !World.Exists(vukah) || (Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0) <= 0;
         string seen;
         lock (_damaged) seen = string.Join("; ", _damaged.Where(d => d.Target == vukah).Select(d => $"{d.Amount} by {d.Attacker}"));
         var gained = Count(bot, Scraps) - scraps;
-        Info($"zone kill: the Vukah had {hp} health, {low1} before the zone, then {Abilities.Attributes.Get(vukah, AbilityResource.Health)}; dead {dead}; hits {seen}; scraps +{gained}");
-        Check(dead && gained == 1, $"a kill by a zone's tick fires a perk's onKill for the zone's caster: dead {dead}, scraps +{gained}");
-        Spawn.Destroy(perk);
+        Info($"kill ({how ?? "own hit"}): the Vukah had {hp}; dead {dead}; hits {seen}; scraps +{gained}");
+        if (Spawn.Exists(vukah)) Spawn.Destroy(vukah);
+        return (dead, gained);
     }
 
     private async Task TestBore(LabBotInfo bot)
