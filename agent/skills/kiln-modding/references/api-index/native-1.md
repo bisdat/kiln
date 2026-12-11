@@ -131,6 +131,12 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_assets_vfx.h `KilnAssetsVfxApi.set_capacity` @16 `0.2.4` — Records an installed capacity (2048 or 4096), boot only, before resources-ready starts or S exists.
 - kiln_assets_vfx.h `KilnAssetsVfxApi.resource_put` @24 `0.2.4` — Cooker registration: retains mod with the resource under the store lock, for late omission reports.
 
+## services/kiln_attributes.h — service `kiln.attributes`
+### KilnAttributesApi — 32 bytes
+- kiln_attributes.h `KilnAttributesApi.status` @8 `upcoming` — Any thread.
+- kiln_attributes.h `KilnAttributesApi.read` @16 `upcoming` — One attribute of 'entity'.
+- kiln_attributes.h `KilnAttributesApi.read_many` @24 `upcoming` — Several attributes of one entity in one call: out[i] for ids[i] (each out[i].size set by the caller).
+
 ## services/kiln_audio.h — service `kiln.audio`
 ### KilnAudioApi — 120 bytes
 - kiln_audio.h `KilnAudioApi.status` @8

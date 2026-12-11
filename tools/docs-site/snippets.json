@@ -105,6 +105,12 @@
       "1": { "wrap": "method", "stubs": ["ItemId meat", "ItemId whistle"] },
       "2": { "wrap": "method", "stubs": ["bool MakeMyPet(PlayerRef who, EntityId creature) => false"] }
     } },
+    "docs/kiln/services/attributes.md": { "cover": "all", "fences": {
+      "1": { "wrap": "method" },
+      "2": { "wrap": "method" },
+      "3": { "wrap": "method", "stubs": ["Player player", "EntityId creature"] },
+      "4": { "wrap": "method", "stubs": ["Player player"] }
+    } },
     "docs/kiln/services/player-state.md": { "cover": "listed", "fences": {
       "3": { "wrap": "file" }
     } },

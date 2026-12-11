@@ -47,7 +47,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_players.h `KilnPlayersApi.character_name` @112 `0.2.47` — Appended for mod API 0.2.47.
 
 ## services/kiln_playerstate.h — service `kiln.playerstate`
-### KilnPlayerStateApi — 176 bytes
+### KilnPlayerStateApi — 192 bytes
 - kiln_playerstate.h `KilnPlayerStateApi.status` @8 `0.2.9`
 - kiln_playerstate.h `KilnPlayerStateApi.source_info` @16 `0.2.9` — The sources (index 1..KILN_PLAYERSTATE_SOURCES-1) and the names of their values, as this build has them.
 - kiln_playerstate.h `KilnPlayerStateApi.enum_entry` @24 `0.2.9`
@@ -69,6 +69,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_playerstate.h `KilnPlayerStateApi.client_action_decide` @152 `0.2.9` — cancel 0: let it run; 1: cancel it.
 - kiln_playerstate.h `KilnPlayerStateApi.aim` @160 `0.2.9` — since 0.2.0-dev.27: check header.size ---- The player's camera (KilnPlayerAim).
 - kiln_playerstate.h `KilnPlayerStateApi.client_action_interest` @168 `0.2.9` — since 0.2.0-dev.29: check header.size ---- A selective hold (kiln.decisions' typed equipment verdict)...
+- kiln_playerstate.h `KilnPlayerStateApi.attributes_field` @176 `upcoming` — since 0.2.0-dev.32.37: check header.size ---- The game's Attributes screen...
+- kiln_playerstate.h `KilnPlayerStateApi.attributes_bytes` @184 `upcoming`
 
 ## services/kiln_preview.h — service `kiln.preview`
 ### KilnPreviewApi — 64 bytes

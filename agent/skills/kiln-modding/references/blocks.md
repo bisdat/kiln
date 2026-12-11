@@ -34,6 +34,16 @@ only. Page: `docs/kiln/modding/item-blocks.md` "Moves"; sample `mods/samples/Wea
 **Effects and tools.** dev.29+: `EffectBlock.Run` (JSON `"run"`) calls an `[ImpactNative]` first, in the same step
 ([api-content.md](api-content.md#abilities)); server only. dev.28+: `ToolBlock.WearPerDebit`.
 
+**Stats (`Modifies`, `AffixBlock.Stat`).** dev.32.37+: any of the game's 307 attributes, not only the premades:
+`[Stat.Of(GameAttributes.Movement_SwimRun)] = 1.0` (kind from the attribute: whole points for integers, a share otherwise,
+subtracted for DamageSusceptibility; `Stat.Of(id, StatKind.Points)` picks one). JSON: a premade's key, a `GameAttributes`
+name (`"Movement_SwimRun"`, `":points"` picks the kind) or `"0x..."`. New premades: `ManaCost`, `*RegenDelay` (ms),
+`SpellChargeTime`, `DrawTime`, `CritChanceMelee`/`Ranged`/`Magic`, `CritDamageBonus`, `Stagger` (+ per kind), weapon-class
+damage (`BowDamage`...), `DamageVs*` per enemy family, `SkillshotDamage`, `ParryPower`. `Stat.SprintSpeed` adds m/s and
+`Stat.Parry` a flat base (both obsolete; `SprintSpeedMetersPerSecond`, `ParryBase`). ManaRechargeMod does nothing on
+players. `stat.DisplayChange(v)` writes a change in its attribute's unit ("+0.8 m/s", "-0.2 s", "+10%"). Page:
+`docs/kiln/services/attributes.md`.
+
 **Block kinds of your own (dev.28+).** `Blocks.RegisterKind` adds a kind other mods write in C# or `blocks/*.json`;
 Kiln lowers it into items, weapons, spells, statuses and effects. A plan waits as `PendingContent` until content is
 ready, then is `Applied`; a refused one leaves nothing behind. Sample `BlockKinds`; page `docs/kiln/modding/block-kinds.md`.

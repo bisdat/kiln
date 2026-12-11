@@ -109,6 +109,9 @@ internal static partial class KilnApis
         "M:Kiln.AttackControl.Force(System.Int32)", // AttackControl.Force(int): via AttackControl.Set(int, uint)
         "M:Kiln.AttackControl.Force(System.String)", // AttackControl.Force(string): via AttackControl.Force(Guid)
         "M:Kiln.AttackControl.Natural", // AttackControl.Natural(): via AttackControl.Set(int, uint)
+        "M:Kiln.AttributeValues.Read(Kiln.EntityId,Kiln.AttributeId)", // AttributeValues.Read(EntityId, AttributeId): Game.AssertTickThread
+        "M:Kiln.AttributeValues.ReadMany(Kiln.EntityId,System.ReadOnlySpan{Kiln.AttributeId})", // AttributeValues.ReadMany(EntityId, ReadOnlySpan<AttributeId>): via AttributeValues.ReadMany(EntityId, ReadOnlySpan<AttributeId>, Span<AttributeValue?>)
+        "M:Kiln.AttributeValues.ReadMany(Kiln.EntityId,System.ReadOnlySpan{Kiln.AttributeId},System.Span{System.Nullable{Kiln.AttributeValue}})", // AttributeValues.ReadMany(EntityId, ReadOnlySpan<AttributeId>, Span<AttributeValue?>): Game.AssertTickThread
         "M:Kiln.Attributes.Add(Kiln.EntityId,Kiln.GameAttribute,System.Int32)", // Attributes.Add(EntityId, GameAttribute, int): via Attributes.Write(string, EntityId, GameAttribute, int, bool)
         "M:Kiln.Attributes.Add(Kiln.EntityId,System.UInt32,System.Int32)", // Attributes.Add(EntityId, uint, int): via Attributes.Write(string, EntityId, uint, int, bool)
         "M:Kiln.Attributes.Get(Kiln.EntityId,Kiln.GameAttribute)", // Attributes.Get(EntityId, GameAttribute): via Attributes.Get(EntityId, uint)
@@ -714,6 +717,8 @@ internal static partial class KilnApis
         "M:Kiln.Pets.Revive(Kiln.PlayerRef,Kiln.PetId,Kiln.PetRequest,Kiln.ItemSelection)", // Pets.Revive(PlayerRef, PetId, PetRequest, ItemSelection?): via Pets.Request(PetRoster.Kind, string, string, PlayerRef, PetId, PetRequest, Action<PetRoster.Op>?)
         "M:Kiln.Pets.SetHostile(Kiln.CharacterKey,Kiln.CharacterKey,System.Boolean)", // Pets.SetHostile(CharacterKey, CharacterKey, bool): via Pets.Roster(string)
         "M:Kiln.Pets.Summon(Kiln.PlayerRef,Kiln.PetId,Kiln.PetRequest)", // Pets.Summon(PlayerRef, PetId, PetRequest): via Pets.Request(PetRoster.Kind, string, string, PlayerRef, PetId, PetRequest, Action<PetRoster.Op>?)
+        "M:Kiln.Player.Attribute(Kiln.AttributeId)", // Player.Attribute(AttributeId): via AttributeValues.Read(EntityId, AttributeId)
+        "M:Kiln.Player.Attributes", // Player.Attributes(): via PlayerAttributeSheet.ReadNow(EntityId)
         "M:Kiln.Player.get_Aim", // Player.Aim.get: via PlayerStates.AimOf(EntityId)
         "M:Kiln.PlayerData.Contains(System.UInt64,System.String)", // PlayerData.Contains(ulong, string): via PlayerData.Bundle(ulong, string)
         "M:Kiln.PlayerData.Get``1(System.UInt64,System.String)", // PlayerData.Get<T>(ulong, string): via PlayerData.Bundle(ulong, string)
