@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { shiftToShow } from "../src/pages/mods/detailsView";
+import { keepRowWhole, shiftToShow } from "../src/pages/mods/detailsView";
 
 const view = { top: 100, bottom: 300 };
 
@@ -22,4 +22,21 @@ test("a span above the view scrolls up by the least that shows it", () => {
 test("a span taller than the view lines its top up with the view's top", () => {
   expect(shiftToShow({ top: 150, bottom: 450 }, view)).toBe(50);
   expect(shiftToShow({ top: 40, bottom: 400 }, view)).toBe(-60);
+});
+
+test("keepRowWhole scrolls a row cut by the list's edge back into it, and leaves a row scrolled away", () => {
+  const el = (top: number, bottom: number) => ({ getBoundingClientRect: () => ({ top, bottom }) }) as unknown as HTMLElement;
+  const list = (scrollTop: number) => Object.assign(el(100, 300), { scrollTop });
+  const cut = list(50);
+  keepRowWhole(cut, el(280, 324)); // its bottom 24 px past the list's (2 px margin)
+  expect(cut.scrollTop).toBe(76);
+  const whole = list(50);
+  keepRowWhole(whole, el(200, 244));
+  expect(whole.scrollTop).toBe(50);
+  const away = list(50);
+  keepRowWhole(away, el(400, 444));
+  expect(away.scrollTop).toBe(50);
+  const above = list(50);
+  keepRowWhole(above, el(80, 124)); // cut at the top
+  expect(above.scrollTop).toBe(28);
 });

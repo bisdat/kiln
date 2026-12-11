@@ -45,9 +45,9 @@ import { IconSwitch, ModIcon, iconRef } from "../../shell/modIcons";
 import { Badge, Button, ConfirmDanger, Menu, Modal, Select, WellInput, pickPaths, runTask, toast, type MenuItem } from "../../ui";
 import { formatLocale, useT } from "../../i18n";
 import { MoreDot, moreLabel, useBarGenie } from "./barMore";
-import { ModDetails, type ModDetailsActions } from "./ModDetails";
-import { nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
-import { revealDetail } from "./detailsView";
+import { MOD_DETAILS_ID, ModDetails, type ModDetailsActions } from "./ModDetails";
+import { neighbourKey, nextDetailEscapeAction, resolveDetailRow, toggleDetailKey } from "./details";
+import { keepRowWhole, revealDetail } from "./detailsView";
 
 /** More rows than this: the filter shows. */
 const FILTER_FROM = 6;
@@ -337,6 +337,22 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
   };
 
   const listEl = useRef<HTMLUListElement>(null);
+  // A mod removed (from its More menu or the details panel): the dialog gives the focus back to the button that opened
+  // it, which goes with the row (or with the panel, which closes when its row goes), so the focus would fall to the page.
+  // It goes to the row that took the removed one's place, else the list's first. (Passive effects: the dialog's
+  // clean-up, which hands the focus back, runs before this one.)
+  const refocusAfterRemove = useRef<{ removed: string; next: string | null } | null>(null);
+  useEffect(() => {
+    const after = refocusAfterRemove.current;
+    if (rm || !after) return;
+    refocusAfterRemove.current = null;
+    const at = document.activeElement as HTMLElement | null;
+    const lost = !at || at === document.body || !!at.closest(".k-mod-detail")
+      || at.closest("li.k-mod")?.querySelector<HTMLElement>("button.k-mod-name")?.dataset.modKey === after.removed;
+    if (!lost) return;
+    const names = [...(listEl.current?.querySelectorAll<HTMLButtonElement>("button.k-mod-name") ?? [])].filter((b) => b.dataset.modKey !== after.removed);
+    (names.find((b) => b.dataset.modKey === after.next) ?? names[0])?.focus();
+  }, [rm]);
   // The panel takes room the list had (its width beside it, its height under it): the row it shows is put back in the
   // list's view, and in the column's (a short window), before the frame is painted, so a row low in the list is never
   // left behind the panel or below the fold (./detailsView.ts)
@@ -345,7 +361,17 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
     if (!inspectedKey) return;
     const list = listEl.current;
     const row = list?.querySelector<HTMLElement>("li.inspected");
-    if (list && row) revealDetail(list, row, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
+    if (!list || !row) return;
+    revealDetail(list, row, list.parentElement?.querySelector<HTMLElement>(".k-mod-detail") ?? null);
+    // while it shows: the list can get shorter under the row (the undo strip after a switch, the window), and a row in
+    // sight is kept whole in it (a row the player has scrolled away stays away; only the list itself scrolls)
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const r = list.querySelector<HTMLElement>("li.inspected");
+      if (r) keepRowWhole(list, r);
+    });
+    ro.observe(list);
+    return () => ro.disconnect();
   }, [inspectedKey]);
   const keys = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
@@ -467,7 +493,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
    *  game folder has neither: its fixes are on its row. */
   const detailActions = (r: ModRow): ModDetailsActions | undefined => r.found ? undefined : {
     toggle: loaded && (r.entry || r.lib) ? { on: r.on, onClick: () => mods.toggle(r, !r.on) } : undefined,
-    remove: { disabled: running, onClick: () => setRm({ row: r, version: null }) },
+    remove: { disabled: running, title: running ? t("mods.list.closeGameFirst") : undefined, onClick: () => setRm({ row: r, version: null }) },
   };
 
   // ---- the bar: links that fit, the rest and the bulk switches in the More menu ----
@@ -622,8 +648,12 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
                   <button type="button" className="k-mod-name"
                     data-mod-key={r.key}
                     aria-expanded={detailMod?.key === r.key}
+                    aria-controls={detailMod?.key === r.key ? MOD_DETAILS_ID : undefined}
                     title={r.name !== r.id ? t("mods.list.nameWithId", { name: r.name, id: r.id }) : r.name}
-                    onClick={() => toggleDetail(r.key)}>
+                    // Enter or Space (a click with no pointer, detail 0): the focus goes into the panel, as from the More
+                    // menu's Details, so the keyboard need not Tab past every row after it to reach it (Escape comes back);
+                    // a pointer's click leaves the focus on the name
+                    onClick={(e) => { if (e.detail === 0 && detailMod?.key !== r.key) openDetails(r.key); else toggleDetail(r.key); }}>
                     {r.name}
                   </button>
                   {(r.found || r.note || r.age || (r.lib && noticeable(statusOf(updates.data, r.kind, r.id), r.entry?.version))) && (
@@ -713,6 +743,7 @@ export function MainList({ game, mods, running }: { game: GameInstall; mods: Mod
           const target = rm!;
           try {
             const s = await removeMod(qc, target, check.users.data, async () => { mods.drop(target.row); return mods.edit.flush(); }, rmSettings);
+            if (!target.version) refocusAfterRemove.current = { removed: target.row.key, next: neighbourKey(shown, target.row.key) };
             toast.ok(target.version ? t("mods.list.removedVersion", { name: target.row.name, version: target.version }) : t("mods.list.removed", { name: target.row.name }));
             const notes = settingsNotes(s);
             if (notes) toast.info(t("shell.removeMod.settingsLeft"), notes, { ms: 0 });

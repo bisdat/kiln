@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const BESIDE_FROM = 1500; // the window width from which the panel is a column beside the list (theme/base.css)
+// The Play column's width from which the panel is a column beside the list (theme/base.css, the k-play-mods container
+// query). The column's width follows the window's height too, so the viewports below say where they expect the panel.
+const BESIDE_FROM_COLUMN = 640;
+const columnWidth = async (page: Page) => (await page.locator(".k-hero > .k-mods").boundingBox())!.width;
 
 type MockApi = {
   addLibraryMod: (kind: string, m: Record<string, unknown>) => { kind: string; id: string; version: string; hash: string };
@@ -60,7 +63,7 @@ async function openSeededPlay(page: Page, query = "", bulk = 0) {
   await page.evaluate((count) => {
     const m = (window as unknown as { __kilnMock: MockApi }).__kilnMock;
     for (let i = 0; i < count; i++) {
-      const n = String(i).padStart(2, "0");
+      const n = String(i).padStart(count > 100 ? 3 : 2, "0");
       const ref = m.addLibraryMod("kiln", { id: `bulk-${n}`, name: `Bulk Mod ${n}`, version: "1.0.0", side: "both" });
       m.profileMod("ember-run", ref, i % 2 === 0);
     }
@@ -213,7 +216,7 @@ test("KILN_NEXUS_ENABLED off hides Nexus links while keeping GitHub links", asyn
   await expect(details.getByTestId("mod-details-releases")).toHaveText("Download / Releases (GitHub)");
 });
 
-test("layout handles narrow, Steam Deck, wide >= 1500px, and wide-short viewports without overflow", async ({ page }) => {
+test("layout handles narrow, Steam Deck, laptop, wide and wide-short viewports without overflow", async ({ page }) => {
   await openSeededPlay(page);
   const longRow = row(page, "LongUnbrokenModTitleWithoutSpacesToVerifyPanelWrappingBehaviour");
   await longRow.locator(".k-mod-name").click();
@@ -226,12 +229,14 @@ test("layout handles narrow, Steam Deck, wide >= 1500px, and wide-short viewport
   for (const vp of [
     { width: 1024, height: 640 },
     { width: 1280, height: 800 },
+    { width: 1366, height: 768 },
     { width: 1499, height: 800 },
     { width: 1500, height: 800 },
     { width: 1640, height: 900 },
     { width: 1920, height: 680 },
   ]) {
     await page.setViewportSize(vp);
+    const beside = (await columnWidth(page)) >= BESIDE_FROM_COLUMN;
     const metrics = await page.evaluate(() => {
       const mods = document.querySelector(".k-mods")!.getBoundingClientRect();
       const detailEl = document.querySelector<HTMLElement>("[data-testid='mod-details']")!;
@@ -243,17 +248,15 @@ test("layout handles narrow, Steam Deck, wide >= 1500px, and wide-short viewport
         detailBottomGap: mods.bottom - detail.bottom,
         factsTopGap: facts.top - (mods.top + mods.height),
         detailWidth: detail.width,
-        detailMaxHeight: getComputedStyle(detailEl).maxHeight,
+        besideList: detail.left >= document.querySelector(".k-mods-list")!.getBoundingClientRect().right - 1,
       };
     });
     expect(metrics.detailOverflowX, `${vp.width}x${vp.height} overflowX`).toBeLessThanOrEqual(1);
     expect(metrics.detailRightGap, `${vp.width}x${vp.height} right`).toBeGreaterThanOrEqual(-1);
     expect(metrics.detailBottomGap, `${vp.width}x${vp.height} bottom`).toBeGreaterThanOrEqual(-1);
     expect(metrics.factsTopGap, `${vp.width}x${vp.height} facts`).toBeGreaterThanOrEqual(-1);
-    if (vp.width >= BESIDE_FROM) {
-      expect(metrics.detailWidth, `${vp.width}x${vp.height} side panel width`).toBeGreaterThanOrEqual(299);
-      expect(metrics.detailMaxHeight, `${vp.width}x${vp.height} max-height`).toBe("none");
-    }
+    expect(metrics.besideList, `${vp.width}x${vp.height} beside`).toBe(beside);
+    if (beside) expect(metrics.detailWidth, `${vp.width}x${vp.height} side panel width`).toBeGreaterThanOrEqual(279);
   }
 });
 
@@ -261,13 +264,14 @@ test("layout handles narrow, Steam Deck, wide >= 1500px, and wide-short viewport
 // ---- where the panel sits: beside the list (a wide window) or under it, never over a row ----
 
 const PLACEMENT_VIEWPORTS = [
-  { width: 1024, height: 640 }, // the window's minimum
-  { width: 1280, height: 800 }, // a Steam Deck's desktop
-  { width: 1440, height: 900 }, // the list shrinks when the panel opens under it
-  { width: 1499, height: 800 }, // the widest window with the panel under the list
-  { width: 1500, height: 800 }, // the narrowest with the panel beside it
-  { width: 1536, height: 864 }, // a 1920x1080 screen at 125 %
-  { width: 1920, height: 1080 },
+  { width: 1024, height: 640, beside: false }, // the window's minimum (a 464 px column)
+  { width: 1280, height: 800, beside: false }, // a Steam Deck's desktop (620 px)
+  { width: 1366, height: 768, beside: true }, // the common laptop (726 px): beside, rows without their version
+  { width: 1440, height: 900, beside: true }, // a 14" laptop (718 px)
+  { width: 1499, height: 800, beside: true }, // 839 px: the last width without the version column
+  { width: 1500, height: 800, beside: true }, // 840 px: the rows keep their version
+  { width: 1536, height: 864, beside: true }, // a 1920x1080 screen at 125 % (836 px)
+  { width: 1920, height: 1080, beside: true }, // 920 px, the column's widest
 ];
 
 const rows = (page: Page) => list(page).getByRole("listitem");
@@ -367,7 +371,8 @@ for (const vp of PLACEMENT_VIEWPORTS) {
     const n = await rows(page).count();
     const lastOwn = await rows(page).evaluateAll((els) => els.map((e) => e.classList.contains("found")).lastIndexOf(false));
     const details = page.getByTestId("mod-details");
-    const beside = vp.width >= BESIDE_FROM;
+    const beside = vp.beside;
+    expect((await columnWidth(page)) >= BESIDE_FROM_COLUMN, "the column's width says the same place").toBe(beside);
 
     // the first, a middle one, the last of the profile's mods and the very last (a game folder mod: no switch, no Remove)
     for (const idx of [0, Math.floor(n / 2), lastOwn, n - 1]) {
@@ -385,7 +390,11 @@ for (const vp of PLACEMENT_VIEWPORTS) {
         return { right: p.left >= l.right - 1, under: p.top >= l.bottom - 1 };
       });
       expect(beside ? place.right : place.under, `${name}: ${JSON.stringify(place)}`).toBe(true);
-      if (beside) expect((await list(page).boundingBox())!.width).toBeLessThan(widthBefore);
+      if (beside) {
+        expect((await list(page).boundingBox())!.width).toBeLessThan(widthBefore);
+        // the names keep room to be read beside the panel (the version column goes first where the list is narrow)
+        expect((await li.locator(".k-mod-text").boundingBox())!.width, `${name}: name room`).toBeGreaterThanOrEqual(150);
+      }
 
       expect(await placementProblems(page, idx), name).toEqual([]);
 
@@ -435,4 +444,119 @@ test("the panel's own Turn off and Remove act on the mod it shows", async ({ pag
   await dlg.getByRole("button", { name: "Cancel" }).click();
   await expect(dlg).toHaveCount(0);
   await expect(li).toHaveCount(1);
+});
+
+// ---- switching mods, the panel's Remove and keyboard, a long list ----
+
+for (const vp of [{ width: 1280, height: 800 }, { width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+  test(`picking another mod moves nothing on the page, ${vp.width}x${vp.height}`, async ({ page }) => {
+    await page.setViewportSize(vp);
+    await openSeededPlay(page, "", LONG_LIST);
+    await settled(page);
+    const details = page.getByTestId("mod-details");
+    const boxes = () => page.evaluate(() => {
+      const r = (s: string) => { const b = document.querySelector(s)!.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round); };
+      return { list: r(".k-mods-list"), panel: r("[data-testid='mod-details']"), column: document.querySelector(".k-hero")!.scrollTop };
+    });
+    // Better Torch (a description, links and a changelog), then its neighbours: Better Chests and Big Stacks (no text)
+    await row(page, "Better Torch").locator(".k-mod-name").click();
+    await expect(details).toContainText("Better Torch");
+    const first = await boxes();
+    for (const name of ["Better Chests", "Big Stacks", "Better Torch"]) {
+      const idx = await rows(page).evaluateAll((els, n) => els.findIndex((e) => e.querySelector(".k-mod-name")?.textContent === n), name);
+      // the row in the list's view by the list's own scroll (as a player's wheel over the list), never the page's
+      await rows(page).nth(idx).evaluate((li) => {
+        const ul = li.closest(".k-mods-list") as HTMLElement;
+        const r = li.getBoundingClientRect(), u = ul.getBoundingClientRect();
+        if (r.top < u.top) ul.scrollTop -= u.top - r.top + 4;
+        else if (r.bottom > u.bottom) ul.scrollTop += r.bottom - u.bottom + 4;
+      });
+      await clickName(page, idx);
+      await expect(details).toContainText(name);
+      expect(await boxes(), name).toEqual(first);
+    }
+  });
+}
+
+test("the panel's Remove asks as the More menu's does, and the focus goes to the next row after it", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await openSeededPlay(page, "", LONG_LIST);
+  const details = page.getByTestId("mod-details");
+  const li = row(page, "Bulk Mod 04");
+  // the More menu's Remove: its dialog, word for word
+  await li.getByRole("button", { name: "More for Bulk Mod 04" }).click();
+  await page.getByRole("menuitem", { name: "Remove", exact: true }).click();
+  const dlg = page.getByRole("dialog", { name: "Remove Bulk Mod 04?" });
+  await expect(dlg).toContainText("Its files leave the Library."); // once it has checked what uses the mod
+  const fromMenu = await dlg.innerText();
+  await dlg.getByRole("button", { name: "Cancel" }).click();
+  await expect(dlg).toHaveCount(0);
+  // the panel's: the same dialog
+  await li.locator(".k-mod-name").click();
+  await expect(details).toContainText("Bulk Mod 04");
+  await details.getByTestId("mod-details-remove").click();
+  await expect(dlg).toContainText("Its files leave the Library.");
+  expect(await dlg.innerText()).toBe(fromMenu);
+  // confirmed: the mod goes, the panel closes, and the focus is on the row after it, not lost to the page
+  const word = dlg.locator("#k-confirm-word");
+  if (await word.count()) await word.fill("bulk-04");
+  await dlg.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(row(page, "Bulk Mod 04")).toHaveCount(0);
+  await expect(details).toHaveCount(0);
+  await expect(row(page, "Bulk Mod 05").locator(".k-mod-name")).toBeFocused();
+});
+
+test("keyboard: the panel follows its row in the focus order, and its actions are named for the mod", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await openSeededPlay(page);
+  const details = page.getByTestId("mod-details");
+  const name = row(page, "Better Torch").locator(".k-mod-name");
+  await name.focus();
+  await page.keyboard.press("Enter");
+  await expect(details).toBeVisible();
+  await expect(name).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("complementary", { name: "Better Torch details" })).toBeVisible();
+  // the focus is on the panel's close button; Tab goes on to Turn off, then Remove (in the order they are seen)
+  await expect(details.getByTestId("mod-details-close")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(details.getByTestId("mod-details-toggle")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(details.getByTestId("mod-details-remove")).toBeFocused();
+  // a screen reader hears whose they are: the group is named by the mod
+  await expect(page.getByRole("group", { name: "Better Torch" }).getByRole("button", { name: "Turn off" })).toBeVisible();
+  // Turn off from the keyboard: the row's switch follows, the focus stays on the button
+  await details.getByTestId("mod-details-toggle").focus();
+  await page.keyboard.press("Enter");
+  await expect(row(page, "Better Torch").getByRole("switch")).toHaveAttribute("aria-checked", "false");
+  await expect(details.getByTestId("mod-details-toggle")).toHaveText("Turn on");
+  await expect(details.getByTestId("mod-details-toggle")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(details).toHaveCount(0);
+  await expect(name).toBeFocused();
+});
+
+test("a list of 200 mods: the panel opens and moves between mods quickly", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await openSeededPlay(page, "", 200);
+  await expect(rows(page)).toHaveCount(await rows(page).count());
+  expect(await rows(page).count()).toBeGreaterThan(200);
+  await settled(page);
+  // from the click to the frame painted with the panel, for the first opening and three switches to another mod
+  const times = await page.evaluate(async () => {
+    const out: number[] = [];
+    const frame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+    for (const n of ["Bulk Mod 150", "Bulk Mod 010", "Bulk Mod 199", "Bulk Mod 100"]) {
+      const btn = [...document.querySelectorAll<HTMLButtonElement>(".k-mods-list button.k-mod-name")].find((b) => b.textContent === n)!;
+      const t0 = performance.now();
+      btn.click();
+      await frame();
+      if (!document.querySelector("[data-testid='mod-details']")?.textContent?.includes(n)) throw new Error(`no panel for ${n}`);
+      out.push(Math.round(performance.now() - t0));
+    }
+    return out;
+  });
+  console.log("details with 200 mods, ms per open/switch:", times.join(", "));
+  for (const ms of times) expect(ms).toBeLessThan(1000);
+  expect(await placementProblems(page, await rows(page).evaluateAll((els) => els.findIndex((e) => e.textContent?.includes("Bulk Mod 100"))))).toEqual([]);
 });

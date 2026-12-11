@@ -339,7 +339,9 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
 .k-mods-empty { padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
 .k-mods-empty p:first-child { font-size: 19px; color: var(--k-head); }
 
-.k-mod-detail { position: relative; flex: 0 1 auto; min-height: 120px; max-height: min(46%, 280px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+/* the details panel under the list (a narrow column, see the @container rule below): one fixed height, whatever the mod's
+   text, so the list does not grow or shrink as another mod is picked; a longer text scrolls in the panel */
+.k-mod-detail { position: relative; flex: 0 0 auto; height: 230px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   scrollbar-color: var(--k-line-strong) transparent; padding: 14px 16px; border-top: 1px solid var(--k-line);
   background: rgba(14, 9, 7, .55); display: flex; flex-direction: column; gap: 10px; }
 .k-mod-detail-close { position: absolute; top: 8px; right: 8px; }
@@ -370,7 +372,7 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
 .k-mod-detail-entry li { min-width: 0; overflow-wrap: anywhere; }
 
 @media (max-height: 700px) {
-  .k-mod-detail { min-height: 110px; max-height: min(44%, 220px); padding: 12px 14px; }
+  .k-mod-detail { height: 200px; padding: 12px 14px; }
   .k-hero.with-mods { top: calc(84px + var(--k-notice-h)); bottom: 90px; gap: 6px; }
   .k-hero.with-mods .k-title { font-size: 44px; padding-bottom: 0; }
   .k-hero.with-mods .k-hero-say { font-size: 18px; }
@@ -379,13 +381,22 @@ button.k-mod-name:focus-visible { outline: 2px solid var(--k-gold-400); outline-
   .k-mod { min-height: 38px; }
 }
 
-/* The details panel never lies over the list. Where the window leaves the list 470 px or more beside it (the column is
-   as wide as the Play page's column, window - 722 px, less this one's 300 to 360), it is a column beside the list; in a
-   narrower window it sits under the list and the list keeps the row in view (pages/mods/detailsView.ts). */
-@media (min-width: 1500px) {
-  .k-mods-body.has-detail { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 39%, 360px); grid-template-rows: minmax(0, 1fr); min-height: 0; align-items: stretch; }
+/* The details panel never lies over the list (HTR's pick, option A): it is a column beside the list wherever the Play
+   column is 640 px wide or more (a 1366x768 or 1440x900 laptop: the column is about 720 px), else it sits under the list.
+   A container query, not a media query: the column's width depends on the window's height too (the kiln's size), so the
+   window's width alone said "under" on laptops that have the room beside. Beside, the body keeps 240 px of height (the
+   column scrolls a little in a short window, detailsView.ts brings the row and the panel into sight), and while the list is
+   narrower than about 520 px (a column under 840 px) its rows drop the version column: the panel shows the version, and the
+   names keep the room. */
+.k-hero > .k-mods { container: k-play-mods / inline-size; }
+@container k-play-mods (min-width: 640px) {
+  .k-mods-body.has-detail { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 39%, 360px); grid-template-rows: minmax(0, 1fr); min-height: 240px; align-items: stretch; }
   .k-mods-body.has-detail .k-mods-list { height: 100%; }
-  .k-mods-body.has-detail .k-mod-detail { min-height: 0; max-height: none; border-top: 0; border-left: 1px solid var(--k-line); }
+  .k-mods-body.has-detail .k-mod-detail { height: auto; min-height: 0; border-top: 0; border-left: 1px solid var(--k-line); }
+}
+@container k-play-mods (min-width: 640px) and (max-width: 839.98px) {
+  .k-mods-body.has-detail .k-mod { grid-template-columns: 22px 40px minmax(0, 1fr) 104px 30px; }
+  .k-mods-body.has-detail .k-mod-ver { display: none; }
 }
 .k-foot { position: absolute; left: 64px; right: calc(var(--kiln) + 100px); bottom: 0; height: 84px; display: flex; align-items: center; gap: 20px; pointer-events: auto; min-width: 0; }
 .k-foot .k-mono { color: var(--k-text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }

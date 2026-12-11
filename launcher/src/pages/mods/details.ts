@@ -304,3 +304,11 @@ export function nextDetailEscapeAction(opts: {
   }
   return null;
 }
+
+/** The row that takes a removed row's place in the list (the one after it, else the one before it): where the focus goes
+ *  once the mod is removed. Null when it was the only row, or is not in `rows`. */
+export function neighbourKey(rows: readonly { key: string }[], key: string): string | null {
+  const i = rows.findIndex((r) => r.key === key);
+  if (i < 0) return null;
+  return rows[i + 1]?.key ?? rows[i - 1]?.key ?? null;
+}

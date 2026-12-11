@@ -145,9 +145,14 @@ text is about Kiln's own kind it says "Kiln mods".
 - **A mod's details** (`pages/mods/ModDetails.tsx`, `pages/mods/detailsView.ts`): a click on a mod's name or on the empty
   part of its row, or "Details" in its More menu, opens a panel with its name, loader (the kind badge), version,
   description, Side, author, ID, license, homepage and releases links and changelog, and, for a mod of the profile,
-  Turn off / Turn on and Remove (the same as the row's icon switch and More menu). The panel never lies over the list:
-  in a window 1500 px wide or more it is a column beside the list (the list is narrower, every row stays visible and
-  clickable), in a narrower one it sits under the list (`theme/base.css`, `.k-mods-body.has-detail`). Opening it keeps
+  Turn off / Turn on and Remove (the same as the row's icon switch and More menu: Remove opens the same confirm, and
+  after a remove the focus goes to the next row). The panel never lies over the list: where the Play page's column is
+  640 px wide or more it is a column beside the list (the list is narrower, every row stays visible and clickable), in a
+  narrower one it sits under the list, at one fixed height so the list does not move as another mod is picked
+  (`theme/base.css`, the `k-play-mods` container query). The column's width follows the window's height as well as its
+  width (the kiln beside it grows with both): 1366x768 and 1440x900 laptops (a column of about 720 px) have the panel
+  beside the list, a 1280x800 window (620 px) has it under. Beside a list under about 520 px wide (a column under 840 px)
+  the rows leave out their version, which the panel shows, so the names keep the room. Opening it keeps
   the clicked row in the list's view: the list scrolls by the least that does it, and in a short window, where the
   Play page's column scrolls, the panel is brought into sight with the row (`revealDetail`). Another click on the name,
   the close button, or Escape (in the panel, or in the list when nothing is selected) closes it, with the focus back on

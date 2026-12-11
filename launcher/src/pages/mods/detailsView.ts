@@ -1,8 +1,8 @@
 // Keeping the mod details panel and the row it shows in view (pages/mods/MainList.tsx). The panel never lies over the
-// list: beside it where the window is wide, under it where it is not. Either way it takes room the list had (its width
-// or its height), so the list's visible part changes as the panel opens, and a row low in the list could be left outside
-// it. These helpers put the row back in sight and, in a short window where the column around the list scrolls, bring the
-// panel into sight with it.
+// list: beside it where the Play column is wide enough, under it where it is not (theme/base.css). Either way it takes
+// room the list had (its width or its height), so the list's visible part changes as the panel opens, and a row low in
+// the list could be left outside it. These helpers put the row back in sight and, in a short window where the column
+// around the list scrolls, bring the panel into sight with it.
 
 /** A vertical span in viewport pixels (a rect's top and bottom). */
 export interface Span {
@@ -41,4 +41,13 @@ export function revealDetail(list: HTMLElement, row: HTMLElement, panel: HTMLEle
   const p = panel?.getBoundingClientRect();
   const both = p ? { top: Math.min(r.top, p.top), bottom: Math.max(r.bottom, p.bottom) } : r;
   column.scrollTop += shiftToShow(both.bottom - both.top <= view.bottom - view.top ? both : r, view);
+}
+
+/** The list changed size while the panel shows `row`: a row partly cut off by the list's edge is scrolled back whole into
+ *  the list's view; a row wholly out of it (scrolled away by the player) is left where it is. */
+export function keepRowWhole(list: HTMLElement, row: HTMLElement): void {
+  const r = row.getBoundingClientRect();
+  const v = list.getBoundingClientRect();
+  if (r.bottom <= v.top || r.top >= v.bottom) return;
+  list.scrollTop += shiftToShow(r, v, 2);
 }

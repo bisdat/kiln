@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { X } from "lucide-react";
 import * as api from "../../api/commands";
 import { KIND_NAME, KIND_SHORT, KIND_TONE } from "../../api/kinds";
@@ -13,8 +13,11 @@ import { extractModDetails, hostOfUrl, safeExternalUrl } from "./details";
 /** The panel's own actions for the mod, as the row's switch and More menu have them: absent when the row cannot do it. */
 export interface ModDetailsActions {
   toggle?: { on: boolean; onClick: () => void };
-  remove?: { disabled?: boolean; onClick: () => void };
+  remove?: { disabled?: boolean; title?: string; onClick: () => void };
 }
+
+/** The panel's element id: the row's name button points at it (aria-controls) while it shows that row. */
+export const MOD_DETAILS_ID = "k-mod-details";
 
 export interface ModDetailsProps {
   row: ModRow;
@@ -42,6 +45,7 @@ export function ModDetails({
 }: ModDetailsProps) {
   const t = useT();
   const [changelogOpen, setChangelogOpen] = useState(false);
+  const titleId = useId();
 
   useEffect(() => {
     setChangelogOpen(false);
@@ -58,6 +62,7 @@ export function ModDetails({
 
   return (
     <aside
+      id={MOD_DETAILS_ID}
       className="k-mod-detail"
       aria-label={t("mods.details.label", { name: info.title })}
       data-testid="mod-details"
@@ -74,7 +79,7 @@ export function ModDetails({
       <div className="k-mod-detail-head">
         <ModIcon kind={info.kind} entry={iconRef(row.kind, row.lib, row.entry)} />
         <div className="k-mod-detail-titlewrap">
-          <h3 className="k-mod-detail-title">{info.title}</h3>
+          <h3 className="k-mod-detail-title" id={titleId}>{info.title}</h3>
           <div className="k-mod-detail-sub">
             {info.kind && (
               <Badge tone={KIND_TONE[info.kind]} title={KIND_NAME[info.kind]}>
@@ -89,14 +94,15 @@ export function ModDetails({
       </div>
 
       {(actions?.toggle || actions?.remove) && (
-        <div className="k-mod-detail-actions" data-testid="mod-details-actions">
+        // a group named by the title: a screen reader says whose Turn off and Remove these are
+        <div className="k-mod-detail-actions" role="group" aria-labelledby={titleId} data-testid="mod-details-actions">
           {actions.toggle && (
             <Button size="s" variant="secondary" data-testid="mod-details-toggle" onClick={actions.toggle.onClick}>
               {actions.toggle.on ? t("mods.details.turnOff") : t("mods.details.turnOn")}
             </Button>
           )}
           {actions.remove && (
-            <Button size="s" variant="danger" data-testid="mod-details-remove" disabled={actions.remove.disabled} onClick={actions.remove.onClick}>
+            <Button size="s" variant="danger" data-testid="mod-details-remove" disabled={actions.remove.disabled} title={actions.remove.title} onClick={actions.remove.onClick}>
               {t("common.remove")}
             </Button>
           )}

@@ -4,11 +4,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { FoundMod, LibraryEntry, LibraryVersion, ModKind, ProfileMod } from "../src/api/commands";
 import type { ModUpdateStatus } from "../src/api/updates";
 import { resetLocalesForTests, setLanguage } from "../src/i18n";
-import { ModDetails, type ModDetailsActions } from "../src/pages/mods/ModDetails";
+import { MOD_DETAILS_ID, ModDetails, type ModDetailsActions } from "../src/pages/mods/ModDetails";
 import {
   deriveGithubReleasesUrl,
   deriveNexusReleasesUrl,
   extractModDetails,
+  neighbourKey,
   nextDetailEscapeAction,
   resolveDetailRow,
   safeExternalUrl,
@@ -533,4 +534,25 @@ test("ModDetails shows Turn off or Turn on and Remove only for the actions the r
   expect(removeOnly).toContain("mod-details-remove");
   const none = renderDetails(makeRow());
   expect(none).not.toContain("mod-details-actions");
+});
+
+test("ModDetails names its actions' group by the mod's title, says why Remove is off, and has the id the row points at", () => {
+  const noop = () => {};
+  const html = renderDetails(makeRow({ on: true }), { actions: { toggle: { on: true, onClick: noop }, remove: { disabled: true, title: "Close the game first", onClick: noop } } });
+  expect(html).toContain(`id="${MOD_DETAILS_ID}"`);
+  const titleId = html.match(/<h3 class="k-mod-detail-title" id="([^"]+)"/)?.[1];
+  expect(titleId).toBeTruthy();
+  expect(html).toMatch(new RegExp(`<div[^>]*role="group"[^>]*aria-labelledby="${titleId}"[^>]*data-testid="mod-details-actions"`));
+  const remove = html.match(/<button[^>]*data-testid="mod-details-remove"[^>]*>/)?.[0] ?? "";
+  expect(remove).toContain('title="Close the game first"');
+  expect(remove).toContain("disabled");
+});
+
+test("neighbourKey: the row after a removed one, else the one before, else none", () => {
+  const rows = [{ key: "a" }, { key: "b" }, { key: "c" }];
+  expect(neighbourKey(rows, "a")).toBe("b");
+  expect(neighbourKey(rows, "b")).toBe("c");
+  expect(neighbourKey(rows, "c")).toBe("b");
+  expect(neighbourKey([{ key: "a" }], "a")).toBeNull();
+  expect(neighbourKey(rows, "z")).toBeNull();
 });
