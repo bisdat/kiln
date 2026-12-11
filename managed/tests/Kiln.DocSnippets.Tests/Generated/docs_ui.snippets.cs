@@ -11,7 +11,7 @@ namespace DocSnippets.docs_ui_15
     }
     public sealed partial class Snippet : Mod
     {
-#line 1089 "docs/kiln/ui.md"
+#line 1104 "docs/kiln/ui.md"
 private Color _cloak = new(176, 32, 32);
 private static readonly Color[] Dyes = [new(176, 32, 32), new(32, 96, 176), new(212, 175, 55), new(40, 40, 40)];
 
@@ -30,7 +30,7 @@ namespace DocSnippets.docs_ui_28
     {
         public async Task Run()
         {
-#line 1765 "docs/kiln/ui.md"
+#line 1780 "docs/kiln/ui.md"
 // a short thump on the controller the player is using, fading out
 PadRumble.Play(PadRumble.ActiveController, low: 0.8f, high: 0.3f, TimeSpan.FromMilliseconds(250), fade: true);
 
@@ -59,7 +59,7 @@ namespace DocSnippets.docs_ui_29
     {
         public async Task Run()
         {
-#line 1817 "docs/kiln/ui.md"
+#line 1832 "docs/kiln/ui.md"
 if (!ToolInput.Available) return;
 var session = ToolInput.Begin(new ToolInputOptions
 {
@@ -92,7 +92,7 @@ namespace DocSnippets.docs_ui_33
     {
         public async Task Run()
         {
-#line 2796 "docs/kiln/ui.md"
+#line 2811 "docs/kiln/ui.md"
 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 try
 {
@@ -124,7 +124,7 @@ namespace DocSnippets.docs_ui_34
     {
         public async Task Run()
         {
-#line 2869 "docs/kiln/ui.md"
+#line 2884 "docs/kiln/ui.md"
 try
 {
     var result = await Ui.OpenEntityScreen(villager, EntityScreenKind.NpcCrafting);
@@ -153,7 +153,7 @@ namespace DocSnippets.docs_ui_35
     {
         public async Task Run()
         {
-#line 3105 "docs/kiln/ui.md"
+#line 3120 "docs/kiln/ui.md"
 // One entry per survivor; picking one shows that survivor's crafting screen, in the same session.
 EntityId[] survivors = CraftingSurvivors();   // the mod's own list: 1 to 10
 var entries = survivors.Select(s => new EntityScreenNavEntry(SurvivorName(s))).ToArray();  // a string or a UiText.Of(...)
