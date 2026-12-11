@@ -181,4 +181,42 @@ public sealed class AimCacheTests : IDisposable
         Assert.Throws<ArgumentException>(() => Abilities.Natives.DeclareTyped("spoof.XxHpgN7", new NativeArg("any")));
         Assert.Throws<ArgumentException>(() => Abilities.Natives.Declare("spoof.XxHpgN7", 4));
     }
+
+    // The native's work on a program's variables (was Kiln.Blocks.Tests' AimNativeDispatchTests, which called it through a fake
+    // kiln.types backend: review 12-11, the Windows test host stopped part way through with it). NativeCall's reads and writes
+    // are NativesSyncTests'; the core's call is the lab's (mods/tests/aim-effects-test).
+    private AimEntry At(WorldPosition? surface, double distance) =>
+        new(_now, 1, new WorldPosition(0, 1.5, 0), 0, 50, surface, distance, new Dictionary<float, WorldPosition?>());
+
+    [Fact]
+    public void A_known_aim_is_written_and_answers_1()
+    {
+        AimCache.Put(7, At(new WorldPosition(3, 0.5, 4), 5));
+        var point = new byte[56];
+        var position = new byte[12];
+        Assert.Equal(1, AimCache.Fill(7, 30, point, position));
+        Assert.Equal((long)(3 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(point));
+        Assert.Equal((long)(0.5 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(point.AsSpan(8)));
+        Assert.Equal(1f, BinaryPrimitives.ReadSingleLittleEndian(point.AsSpan(40)));  // scale
+        Assert.Equal(4f, BinaryPrimitives.ReadSingleLittleEndian(position.AsSpan(8)));
+        Assert.Contains(30f, AimCache.WantedRanges);  // the call keeps its range cast from now on
+    }
+
+    [Fact]
+    public void No_aim_answers_0_and_leaves_the_place_as_it_was()
+    {
+        var point = new byte[56];
+        BinaryPrimitives.WriteInt64LittleEndian(point, 0x1234);  // a fallback place the native must not touch when it answers 0
+        Assert.Equal(0, AimCache.Fill(8, AimCache.DefaultRange, point, Span<byte>.Empty));  // no entry; the range not connected
+        Assert.Equal(0x1234, BinaryPrimitives.ReadInt64LittleEndian(point));
+        Assert.Contains(AimCache.DefaultRange, AimCache.WantedRanges);
+        Assert.True(AimCache.Demand);  // the first call starts the cache
+        AimCache.Put(9, At(new WorldPosition(30, 0, 0), 30));
+        Assert.Equal(0, AimCache.Fill(9, 10, point, new byte[12]));  // the surface is beyond a 10 m reach, whose ground was not cast
+        _now += AimCache.MaxAgeMs + 1;
+        Assert.Equal(0, AimCache.Fill(9, 50, point, new byte[12]));  // too old
+        Assert.Equal(0x1234, BinaryPrimitives.ReadInt64LittleEndian(point));
+        AimCache.Put(10, At(new WorldPosition(1, 0, 1), 2));               // known, but the point variable is no WorldTransform
+        Assert.Equal(0, AimCache.Fill(10, 30, new byte[12], Span<byte>.Empty));
+    }
 }

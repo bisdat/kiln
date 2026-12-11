@@ -172,14 +172,22 @@ internal static class AimCache
         var player = call.GetEntity(0);
         var range = call.IsConnected(1) ? call.GetFloat(1) : DefaultRange;
         if (player.IsNone) return 0;
-        Touch(player.Value, range);
-        if (Answer(EntryOf(player.Value), range, Now) is not { } a) return 0;
-        if (!WriteTransform(call.BytesCore(2), a.Point, a.Yaw)) return 0;
-        if (call.IsConnected(3) && call.BytesCore(3) is { Length: 12 } p)
+        return Fill(player.Value, range, call.BytesCore(2), call.IsConnected(3) ? call.BytesCore(3) : Span<byte>.Empty);
+    }
+
+    /// <summary>The handler's work on the call's variables (tests call it with arrays): <paramref name="player"/>'s aim within
+    /// <paramref name="range"/> into <paramref name="point"/> (a WorldTransform, 56 bytes) and, when it is 12 bytes,
+    /// <paramref name="position"/> (a float3). 1 when written; 0, and nothing written, when not known.</summary>
+    internal static byte Fill(uint player, float range, Span<byte> point, Span<byte> position)
+    {
+        Touch(player, range);
+        if (Answer(EntryOf(player), range, Now) is not { } a) return 0;
+        if (!WriteTransform(point, a.Point, a.Yaw)) return 0;
+        if (position.Length == 12)
         {
-            BinaryPrimitives.WriteSingleLittleEndian(p, (float)a.Point.X);
-            BinaryPrimitives.WriteSingleLittleEndian(p[4..], (float)a.Point.Y);
-            BinaryPrimitives.WriteSingleLittleEndian(p[8..], (float)a.Point.Z);
+            BinaryPrimitives.WriteSingleLittleEndian(position, (float)a.Point.X);
+            BinaryPrimitives.WriteSingleLittleEndian(position[4..], (float)a.Point.Y);
+            BinaryPrimitives.WriteSingleLittleEndian(position[8..], (float)a.Point.Z);
         }
         return 1;
     }
