@@ -20,7 +20,7 @@ internal static class GearRuntime
     private static readonly object Gate = new();
     private static readonly List<Speed> Speeds = new();
     private static readonly Dictionary<string, (ModBlocks Mod, int Count)> ExtraByName = new(StringComparer.Ordinal);
-    private static readonly Dictionary<uint, int> ExtraById = new();
+    private static readonly Dictionary<uint, (ModBlocks Mod, int Count)> ExtraById = new();
 
     /// <summary>A server world may run in this process: a dedicated server, or a game that hosts (tests set it).</summary>
     internal static Func<bool> ServerHere = () => !BlocksBridge.IsClient || Client.IsHosting;
@@ -55,7 +55,7 @@ internal static class GearRuntime
     /// <summary>The extra arrows a bow block gives its shots, by the bow's item id (0: none). Any thread.</summary>
     internal static int ExtraArrowsOf(uint item)
     {
-        lock (Gate) return ExtraById.TryGetValue(item, out var n) ? n : 0;
+        lock (Gate) return ExtraById.TryGetValue(item, out var n) ? n.Count : 0;
     }
 
     /// <summary>The mod reloads or is gone: its values go.</summary>
@@ -67,7 +67,8 @@ internal static class GearRuntime
             gone = Speeds.Where(s => ReferenceEquals(s.Mod, mod)).ToList();
             Speeds.RemoveAll(s => ReferenceEquals(s.Mod, mod));
             foreach (var name in ExtraByName.Where(e => ReferenceEquals(e.Value.Mod, mod)).Select(e => e.Key).ToList()) ExtraByName.Remove(name);
-            ExtraById.Clear();
+            // only this mod's bows: another mod's keep their extra arrows until its own next pass
+            foreach (var id in ExtraById.Where(e => ReferenceEquals(e.Value.Mod, mod)).Select(e => e.Key).ToList()) ExtraById.Remove(id);
         }
         foreach (var s in gone)
             if (s.Applied != 0)
@@ -87,8 +88,8 @@ internal static class GearRuntime
         {
             merges = [.. mod.RowMerges];
             speeds = Speeds.Where(s => ReferenceEquals(s.Mod, mod)).ToList();
-            foreach (var (name, (_, count)) in ExtraByName)
-                if (BlockRuntime.Host.ItemId(name) is { } id) ExtraById[id] = count;
+            foreach (var (name, (owner, count)) in ExtraByName)
+                if (ReferenceEquals(owner, mod) && BlockRuntime.Host.ItemId(name) is { } id) ExtraById[id] = (owner, count);
         }
         foreach (var (item, rows) in merges)
         {

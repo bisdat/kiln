@@ -120,18 +120,22 @@ Blocks.Define("slow-torch", new ItemBlock { Name = "Slow Torch", Tool = new Tool
 picker), `EquipBonus.Find("crit-chance-melee")` finds one by its JSON key, and each has a `DisplayName`, the game's `Attributes` it goes to, its
 row and format.
 ```csharp
-Stats = new ArmorStats { Level = 20, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08, [EquipBonus.Strength] = 3, [EquipBonus.ResistFire] = 0.1 } }
+Stats = new ArmorStats { Level = 20, Bonus = new Dictionary<EquipBonus, double> { [EquipBonus.CritChanceMelee] = 0.08, [EquipBonus.ManaRegen] = 5, [EquipBonus.ResistFire] = 0.1 } }
 ```
 ```jsonc
-"stats": { "level": 20, "bonus": { "crit-chance-melee": 0.08, "strength": 3, "resist-fire": 0.1 } }
+"stats": { "level": 20, "bonus": { "crit-chance-melee": 0.08, "mana-regen": 5, "resist-fire": 0.1 } }
 ```
+The game's own gear takes the same bonuses through the items registry (`EquipBonusRegistry`): `item.Bonus(EquipBonus.ManaRegen, 5)` on a
+`stage.Items[...]` entry sets the config, adds it (and its row, after the item's own) where the item has none, and a revert or the mod's
+unload puts the game's back ([Weapon numbers](#weapon-numbers) has the whole example).
 - **Units.** `Whole` bonuses take whole numbers: points (`Health`, `Strength`), seconds (`ShroudTime`, `MaxOxygen`, `WetTimeReduction`) or
   milliseconds (`HealthRegenDelay`, `ManaRegenDelay`, `StaminaRegenDelay`; negative: sooner). The rest are numbers, a share for a `Percentage`
   bonus (0.05 is 5%), seconds for `ReviveTime`. A resistance (`ResistFire`, `ResistCut`, ...) is a share of the damage taken away. A fraction
   on a whole bonus is refused by its key.
-- **The tooltip follows.** Where the game's gear shows a row for the config, the block's tooltip shows it with the number written, signed as
-  the game's (`+8%`). 39 bonuses have no row in the game (the armour modifiers, the element damage of one attack kind, the stagger and draw-time
-  modifiers): they work and the tooltip shows nothing for them.
+- **The tooltip follows.** Where the game shows a row for the config (on its gear, or for the same attribute on a perk or potion), the block's
+  tooltip shows it with the number written, signed as the game's (`+8%`). 34 bonuses have no row in the game (the armour share and blowthrough
+  modifiers, all-magical and all-physical resistance, the element damage of one attack kind, the stagger, draw-time and arrow-time modifiers,
+  the shortest Rested time, wood chopping): they work and the tooltip shows nothing for them (`Row` is 0).
 - **The config is added.** The item a block starts from does not need the config: Kiln adds it (kiln.gamedata takes the game's own config of
   that id as its model).
 - **Sprint speed** is a share of the player's base of 8 metres per second (0.1: 10% faster); Kiln writes the game's sprint config (`Movement_Sprint`,
@@ -165,8 +169,9 @@ has takes the new number in its place, a new one goes after); a wand block says 
   run at the kind's multiplier times the weapon class's times the item's, clamped to 0.5..10. Kiln sets it as the mod's value where the world
   runs (a dedicated server, a host); players with Kiln get the rates from the server. The game's own "Attack Speed" number on a weapon is only
   shown (nothing reads it); the row follows this field.
-- **ExtraArrows** is kept in the item's data now; the shots come with a per-weapon release hook of Kiln's (in the works), which reads it. Until
-  then a bow shoots as the game's do and its tooltip shows the Multishot row.
+- **ExtraArrows** is not a mechanism yet: Kiln keeps the number by the bow's item and shows the Multishot row, but no bow shoots more arrows
+  for it until a per-weapon release hook reads it (the release hook `Combat.OnRelease` is a separate lane's). Until then a bow shoots as the
+  game's do. For the game's bows today, raise a release's count or chance on the shot ability (below).
 - **Wand multishot.** `WandMoves.Spread` (`"spread"`) is the game's spread shot, `Attack_Player_Wand_IceChain_spread_slow`: two bolts a little
   apart, each with half the attack's damage, as the game's spread wands do (their projectiles' AttackMod 0.5), and the Multishot row (+1).
   `WandAttack.Multishot` (`multishot`, 1..255) sends that many projectiles from each of the motion's shots, fanned out (up to 5 degrees a
@@ -181,8 +186,18 @@ Blocks.Define("frost-fan", new WandBlock
 });
 Blocks.Define("longbow", new WeaponBlock { Name = "Longbow", Class = WeaponClass.Bow, Stats = new WeaponStats { DrawTime = 0.8, ArrowSpeed = 95, ExtraArrows = 1 } });
 ```
-For the game's own weapons and armour, the same numbers are fields of the items registry: `stage.Items["game:weapon_t5_1h_wand_01_ice"].Overcharge = 0.4`
-([registries/items.md](registries/items.md)).
+For the game's own weapons and armour, the same numbers are fields of the items registry ([registries/items.md](registries/items.md)), and a
+weapon's multishot is its ability's releases ([registries/abilities.md](registries/abilities.md), "A release's chance, count, ammunition and
+skills"). Inside a registry callback (`registry.Alter(stage => ...)`, see [registries/items.md](registries/items.md) "Edit it from C#"):
+```csharp
+var wand = stage.Items["game:weapon_t5_1h_wand_01_ice"];
+wand.Overcharge = 0.4;                         // overcharge 40%: each projectile hit rolls up to 40% more; the "Overcharge" row follows
+wand.AttackSpeed = 1.25;                       // its attacks 25% faster (Kiln's action speed); its "Attack Speed" row follows
+wand.Bonus(EquipBonus.ManaRegen, 5);           // +5 mana regeneration while it is the weapon in use; the row is added if it has none
+stage.Items["game:weapon_t1_2h_greatsword_01"].Bonus(EquipBonus.CritChanceMelee, 0.08);   // any of the 117, on any weapon or armour
+stage.Abilities["game:attack_player_ranged_bow_shoot"].Releases[0].Count.Max = 3;          // multishot: the shot sends up to three arrows
+```
+A bonus applies at the next equip or hotbar switch; a revert, the mod's unload or a hot reload puts the game's configs and rows back.
 
 ## What is derived
 

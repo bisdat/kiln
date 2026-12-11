@@ -321,7 +321,7 @@ public sealed record WandAttack
     public WandMoves? Moves { get; init; }
     /// <summary>Projectiles each of the motion's shots sends (2 and more fan out a little), splitting the attack's damage between them as the
     /// game's spread wands do: with <see cref="WandMoves.Spread"/>'s two shots and 2 here, four projectiles of a quarter each. The tooltip's
-    /// "Multishot" row shows the extra ones. 1..16. Null: 1. Since 0.2.0-dev.32.37.</summary>
+    /// "Multishot" row shows the extra ones. 1..255 (the game's spawn count is one byte). Null: 1. Since 0.2.0-dev.32.37.</summary>
     public int? Multishot { get; init; }
 }
 
@@ -524,8 +524,8 @@ public sealed partial record EquipBonus(string Key, string Config, uint Row, str
     /// <summary>The tooltip row shows a sign (<c>+5%</c>), as the game's gear shows it. Since 0.2.0-dev.32.37.</summary>
     public bool Signed { get; init; } = true;
 
-    /// <summary>The config's id as a number.</summary>
-    public uint ConfigId => Convert.ToUInt32(Config.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? Config[2..] : Config, 16);
+    /// <summary>The config's id as a number; 0 for a bonus that is no item config.</summary>
+    public uint ConfigId => string.IsNullOrEmpty(Config) ? 0 : Convert.ToUInt32(Config.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? Config[2..] : Config, 16);
 
     /// <summary>Every bonus the game's equipment program reads: what a picker offers, in the table's order. Since 0.2.0-dev.32.37.</summary>
     public static IReadOnlyList<EquipBonus> Values => All;

@@ -104,7 +104,8 @@ public sealed class GearStatsTests
                     [EquipBonus.ReviveTime] = -0.5,          // Duration: milliseconds
                     [EquipBonus.CritChanceMelee] = 0.08,     // Percentage
                     [EquipBonus.ParryBase] = 0.7,            // Normal, rounded as the game's (0.7 shows 1), unsigned
-                    [EquipBonus.PhysicalArmor] = 12,         // no row in the game
+                    [EquipBonus.PhysicalArmor] = 12,         // Normal: the game's "Physical Armor Points" row (a gem's)
+                    [EquipBonus.WoodChopping] = 0.1,         // no row in the game
                 },
             },
         }));
@@ -115,7 +116,9 @@ public sealed class GearStatsTests
         Assert.Equal(1, (int)parry["value"]!);
         Assert.Null(parry["isSigned"]);
         Assert.Equal(12, (double)rules["impactValues.0xe3b0c9ec"]!);
-        Assert.Equal(5, rules["uiValues"]!.AsArray().Count);   // the level row and the four with rows
+        Assert.Equal(12, (int)RowOf(rules["uiValues"], 0xe7dc1705)!["value"]!);
+        Assert.Equal(0.1, (double)rules["impactValues.0xcf6f6645"]!, 6);
+        Assert.Equal(6, rules["uiValues"]!.AsArray().Count);   // the level row and the five with rows
     }
 
     [Fact]
@@ -344,6 +347,31 @@ public sealed class GearStatsTests
         }
     }
 
+    [Fact]
+    public void A_mod_that_unloads_takes_only_its_own_bows_extra_arrows()
+    {
+        var was = BlockRuntime.Host;
+        try
+        {
+            BlockRuntime.Host = new RowsHost();
+            var mine = NewMod();
+            var other = NewMod();
+            GearRuntime.AddExtraArrows(mine, "gear-test.it", 2);
+            GearRuntime.AddExtraArrows(other, "gear-test.other", 3);
+            GearRuntime.Ready(mine, new JsonObject(), p => Assert.Fail(p));
+            GearRuntime.Ready(other, new JsonObject(), p => Assert.Fail(p));
+            Assert.Equal((2, 3), (GearRuntime.ExtraArrowsOf(0x1234), GearRuntime.ExtraArrowsOf(0x5678)));
+            GearRuntime.Forget(mine);
+            Assert.Equal((0, 3), (GearRuntime.ExtraArrowsOf(0x1234), GearRuntime.ExtraArrowsOf(0x5678)));
+            GearRuntime.Forget(other);
+            Assert.Equal(0, GearRuntime.ExtraArrowsOf(0x5678));
+        }
+        finally
+        {
+            BlockRuntime.Host = was;
+        }
+    }
+
     // ---- the items registry --------------------------------------------------------------------------------------------
 
 #pragma warning disable KILNX031
@@ -388,6 +416,6 @@ public sealed class GearStatsTests
         public IReadOnlyList<string> ApplyRules(ulong owner, string json, string source) => [];
         public void CheckBalancing() { }
         public JsonArray? ItemRows(string item) => item == "gear-test.it" ? GameRows() : null;
-        public uint? ItemId(string item) => item == "gear-test.it" ? 0x1234u : null;
+        public uint? ItemId(string item) => item switch { "gear-test.it" => 0x1234u, "gear-test.other" => 0x5678u, _ => null };
     }
 }

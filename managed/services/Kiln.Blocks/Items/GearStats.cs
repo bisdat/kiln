@@ -41,6 +41,8 @@ internal static partial class Compiler
         foreach (var (b, value) in bonus)
         {
             if (b == null) throw new BlockError(d.Ctx.Block, path, "a bonus with no name");
+            // a bonus that is no item config (a mod's own attribute: no config id) has nothing to write into the item
+            if (b.ConfigId == 0) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", "this bonus is no item config of the game's equipment program");
             if (!double.IsFinite(value)) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", $"{value} is no number");
             if (b.Whole && value != Math.Floor(value)) throw new BlockError(d.Ctx.Block, $"{path}[{b.Key}]", $"{value}: this bonus is a whole number");
             d.Rules[$"impactValues.{b.Config}"] = value * b.Scale;
