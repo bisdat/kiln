@@ -57,6 +57,7 @@ std::atomic<const CostDispatch*> g_cost_fn{nullptr};
 std::atomic<const RegenDispatch*> g_regen_fn{nullptr};
 Counters g_c;
 Candidates g_cand;
+CheckMemo g_memo;  // the checks' answers, for their payments (one answer per cost)
 std::mutex g_mu;             // installation, the detail text, the candidate parts
 std::string g_cost_detail, g_regen_detail;
 Candidate g_server_part[kMaxCandidates];  // under g_mu
@@ -160,10 +161,11 @@ void on_cost(const gf::combat::costReader::tap_costResult::Event& ev) {
     CostEnv env;
     env.L = &g_cost, env.read = &seh_read, env.entity_of_ctx = &entity_of_ctx, env.get = &get_comp, env.cand = &g_cand;
     KilnCostRead r;
+    CostKey key;
     const uintptr_t result = reinterpret_cast<uintptr_t>(ev.result);
-    if (!cost_read(result, reinterpret_cast<uintptr_t>(ev.frameBase), env, t_cache, &r)) return;
+    if (!cost_read(result, reinterpret_cast<uintptr_t>(ev.frameBase), env, t_cache, &r, &key)) return;
     const uint64_t faults = g_c.faults.load(std::memory_order_relaxed), slow = g_c.slow.load(std::memory_order_relaxed);
-    cost_dispatch(d->fn, d->user, &guarded_cost, &r, result, g_cost, &seh_write, g_c);
+    cost_link(d->fn, d->user, &guarded_cost, &r, key, result, g_cost, &seh_write, g_c, g_memo, GetTickCount64());
     log_after(faults, slow);
 }
 
@@ -263,6 +265,7 @@ bool install_regen() {
 KilnResult KILN_CALL t_set_cost(KilnCostFn fn, void* user) {
     if (!g_api->on_tick_thread()) return KILN_ERR_WRONG_THREAD;
     if (!g_cost_available) return KILN_ERR_UNAVAILABLE;
+    g_memo.forget();  // the answers so far were another dispatcher's
     if (!fn) {
         g_cost_fn.store(nullptr, std::memory_order_release);
         return KILN_OK;
@@ -299,6 +302,7 @@ KilnResult KILN_CALL t_status(KilnResourcesStatus* out) {
     out->regen_pools = g_regen_pools;
     out->cost_seen = g_c.cost_seen.load(), out->cost_changed = g_c.cost_changed.load();
     out->cost_payments = g_c.cost_payments.load(), out->cost_no_entity = g_c.cost_no_entity.load();
+    out->cost_shared = g_c.cost_shared.load();
     out->regen_seen = g_c.regen_seen.load(), out->regen_changed = g_c.regen_changed.load();
     out->regen_unkeyed = g_c.regen_unkeyed.load();
     out->faults = g_c.faults.load(), out->slow = g_c.slow.load();

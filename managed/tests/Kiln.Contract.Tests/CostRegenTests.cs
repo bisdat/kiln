@@ -288,6 +288,7 @@ public sealed unsafe class CostRegenTests : FakeTableTest
         Assert.Equal(28, (int)Marshal.OffsetOf<ResourcesNative.CostRead>(nameof(ResourcesNative.CostRead.Amount)));
         Assert.Equal(20, (int)Marshal.OffsetOf<ResourcesNative.RegenStep>(nameof(ResourcesNative.RegenStep.Rate)));
         Assert.Equal(32, (int)Marshal.OffsetOf<ResourcesNative.Status>(nameof(ResourcesNative.Status.CostSeen)));
-        Assert.Equal(104, (int)Marshal.OffsetOf<ResourcesNative.Status>(nameof(ResourcesNative.Status.Detail)));
+        Assert.Equal(104, (int)Marshal.OffsetOf<ResourcesNative.Status>(nameof(ResourcesNative.Status.CostShared)));
+        Assert.Equal(112, (int)Marshal.OffsetOf<ResourcesNative.Status>(nameof(ResourcesNative.Status.Detail)));
     }
 }

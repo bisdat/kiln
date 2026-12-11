@@ -16,7 +16,7 @@ internal static unsafe class ResourcesNative
     public const int Ok = 0, ErrUnavailable = 3, ErrWrongThread = 4;
     // KILN_COST_*: kiln.combat.resources' own flags (kiln_combat_resources.h), not the game's
     public const uint FlagPayment = 1u << 0, FlagEntity = 1u << 1, FlagItem = 1u << 2;
-    public const int DetailSize = 160;
+    public const int DetailSize = 152;
 
     /// <summary>KilnCostRead (32 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -41,6 +41,7 @@ internal static unsafe class ResourcesNative
     {
         public uint Size, CostAvailable, CostInstalled, CostDispatcher, RegenAvailable, RegenInstalled, RegenDispatcher, RegenPools;
         public ulong CostSeen, CostChanged, CostPayments, CostNoEntity, RegenSeen, RegenChanged, RegenUnkeyed, Faults, Slow;
+        public ulong CostShared;  // payments that took their check's answer (no dispatcher call)
         public fixed byte Detail[DetailSize];
     }
 

@@ -53,7 +53,8 @@ public delegate void CostHandler(ref CostEvent cost);
 /// <remarks>
 /// <para>The game reads every cost of an action through one function: the sequence event's own cost if it has one, else
 /// its cost item's (a spell, a wand, an ability's cost item), ManaCost already times the payer's ManaCostMod. The same
-/// read serves the payment and the can-afford check before an action starts, so both see what the handlers decide.</para>
+/// read serves the can-afford check before an action starts and the payment, so both see what the handlers decide; and
+/// the payment takes the very amount its check answered (see <see cref="Combat.OnCost"/>).</para>
 /// <para>A handler that changes nothing leaves the game's number as it was. There is no Kiln-side limit: 0 makes an
 /// action free, a negative amount gives the pool back.</para>
 /// </remarks>
@@ -72,13 +73,17 @@ public readonly unsafe ref struct CostEvent
     /// <summary>The game's config id of the cost (the impactValues entry: ManaCost 0xaf236ece, StaminaCost 0x727d7f78,
     /// ...): what <see cref="Resource"/> is when it reads <see cref="CostResource.Other"/>.</summary>
     public uint ConfigId => _r->ConfigId;
-    /// <summary>True on the payment: the pool is lowered by <see cref="Amount"/> right after. False on the can-afford check
-    /// (and any other read of a cost).</summary>
+    /// <summary>True on a payment the handlers decide: the pool is lowered by <see cref="Amount"/> right after. A payment
+    /// that follows a can-afford check of the same cost takes the check's answer and does not reach the handlers, so this
+    /// is true only for payments no check came before (a creature's, a sequence that does not check, a long channel's
+    /// later payments). False on the check (and any other read of a cost).</summary>
     public bool IsPayment => (_r->Flags & ResourcesNative.FlagPayment) != 0;
     /// <summary>True when <see cref="Item"/> names the cost item.</summary>
     public bool HasItem => (_r->Flags & ResourcesNative.FlagItem) != 0;
-    /// <summary>The cost item on a payment (the spell a staff casts, the wand, an ability's cost item); default when the
-    /// sequence event pays with its own cost or on a check (<see cref="HasItem"/>).</summary>
+    /// <summary>The cost item on a payment the handlers decide (<see cref="IsPayment"/>: the spell a staff casts, the wand,
+    /// an ability's cost item); default when the sequence event pays with its own cost, and on a check (the game's check
+    /// does not pass it). A per-item rule for players therefore reads the player's held item from
+    /// <see cref="Entity"/>, which every read has, so that the check and the payment answer alike.</summary>
     public ItemId Item => HasItem ? new ItemId(_r->ItemId) : default;
     /// <summary>What the game read, in its own unit (whole points; ManaCost already times ManaCostMod).</summary>
     public int GameAmount => _r->GameAmount;
@@ -157,9 +162,10 @@ public readonly unsafe ref struct RegenEvent
     /// included).</summary>
     public float GameRate => _s->GameRate;
     /// <summary>The rate the game applies this step, in points per second: starts at <see cref="GameRate"/>, or at what
-    /// the handler before this one left. No Kiln-side limit: 0 stops regeneration, a negative rate drains the pool; NaN
-    /// keeps the game's rate, and a rate so large that one step would move the pool by more than 2^30 points is kept at
-    /// that.</summary>
+    /// the handler before this one left. 0 stops regeneration for the step; NaN keeps the game's rate. Kept to what the
+    /// game's ramp can represent (a safety limit, not a rule): it only fills (each pool program adds the gathered whole
+    /// points once they reach 1), so a rate below 0 is 0 (it cannot drain; lower the pool through an attribute or a hit
+    /// instead), and a rate so large that one step would add more than 2^30 points is kept at that.</summary>
     public float Rate
     {
         get => _s->Rate;
@@ -182,9 +188,13 @@ public static unsafe partial class Combat
     /// change nothing, every cost is the game's own. Several handlers chain by <paramref name="priority"/> (highest first,
     /// then in the order they were added); each sees the amount the previous one left. A handler that throws is skipped
     /// for that cost (logged three times).</para>
-    /// <para>One read serves the payment and the can-afford check, so keep the handler a pure function of the event and
-    /// the entity's state: answer the check and the payment alike, or a player could start an action the payment then
-    /// refuses, or be refused one the payment would allow.</para>
+    /// <para>One answer for the check and the payment: the game checks an action's costs before it starts (the handlers
+    /// decide that amount) and pays them at the action's cost event. Kiln keeps each check's answer, per player, cost and
+    /// game amount, and the payment of that cost within 5 seconds takes it without asking the handlers again, so a player
+    /// is never charged differently from what was checked, even by a handler that rolls a chance or reads a value that
+    /// changed in between. A payment with no check before it (a creature's, a long channel's later payments) asks the
+    /// handlers itself, with <see cref="CostEvent.IsPayment"/> true and the cost item in <see cref="CostEvent.Item"/>.
+    /// The check has no item: key a per-item rule on the entity's held item, not on <see cref="CostEvent.Item"/>.</para>
     /// <para>Threads: the handler runs synchronously on the game's job worker that reads the cost, inside the world's
     /// step, possibly on several workers at once. Keep it short; it must not block or call tick-thread API (read
     /// attributes and your own state; queue other work with <c>Context.Scheduler.Post</c>). A call over 0.2 ms is
@@ -234,7 +244,8 @@ public static unsafe partial class Combat
     /// it short and do not block; a call over 0.2 ms is counted and logged.</para>
     /// <para>Where it runs: the server world (a dedicated server, or the host of a local game) regenerates the pools, and
     /// they replicate to every client, so the server's handler decides; clients see the result whether they have the mod
-    /// or not.</para>
+    /// or not. A client with the mod runs the handler too wherever its own world runs a pool's program for its player (its
+    /// prediction); the server's pools are what count.</para>
     /// <para>Health: kiln.combat's own regeneration events come after this rate. The whole points it makes are what
     /// <see cref="EntityHealEvent"/> reports with <see cref="HealCause.Regeneration"/> in the next Pre, where a heal
     /// handler may still change or cancel them. Capability <c>combat.regen_rate</c>: off when the game build's ramp does

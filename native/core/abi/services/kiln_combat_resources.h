@@ -9,19 +9,26 @@
  * times the payer's ManaCostMod. Its callers are the payer (actor_pay_usage_cost: the five reads of each PayUsageCost
  * event, then the attribute is lowered by what they answered) and the can-afford check of player sequences (the same
  * five reads, compared with the pools before an action starts). A mid link at the function's common exit hands each
- * read to the cost dispatcher, which may change `amount`; the game then pays or checks that amount. So the payment and
- * the check agree as long as the dispatcher answers the same for both.
+ * read to the cost dispatcher, which may change `amount`; the game then pays or checks that amount. One answer for both:
+ * a check's answer is kept per cost (the attribute view's Stamina and Mana components, the config, the game's amount) and
+ * the payment of that cost within 5 s takes it without a dispatcher call (status.cost_shared), so a player is never
+ * charged differently from what was checked, whatever the dispatcher would answer the second time. A payment with no
+ * such check (a creature's, a sequence that does not check, a long channel's later ticks) is dispatched itself; a new
+ * dispatcher forgets the kept answers.
  *   entity: the payment: the payer program's current entity (exact, any actor). The check and other readers: the
  *           player whose Stamina or Mana component the read's attribute view names, among the server world's players
  *           and the client world's local player (0 when it is none of them: a creature's check, or a view Kiln cannot
  *           match; KILN_COST_ENTITY tells).
- *   item:   the payment only: the cost item's id (0 when the event pays with its own impactValues).
+ *   item:   a dispatched payment only: the cost item's id (0 when the event pays with its own impactValues; the check
+ *           has no item, and a payment that takes its check's answer is not dispatched).
  *
  * Regeneration (sigdb feature combat.regen_rate). health_recharge, stamina_recharge, mana_regeneration and
  * bodyheat_recharge share one ramp: nothing until the pool's recharge delay has passed since it last dropped, then
  *   acc += Recharge x smootherstep(ramp-up) x <Pool>RechargeMod x rechargeModifier (BalancingTable, 0.2 for players) x dt
  * and the whole points of acc are added to the pool. A mid link where the rate per second is complete (before the x dt)
- * hands it to the regeneration dispatcher; a changed `rate` is what the game multiplies by the step's seconds. The ramp
+ * hands it to the regeneration dispatcher; a changed `rate` is what the game multiplies by the step's seconds, kept in
+ * 0..2^30 points per step (the ramp only fills: each program adds the accumulator's whole points once it reaches 1 and
+ * resets it only when the pool drops, so a negative rate is 0, never a debt that outlasts the handler). The ramp
  * returns before the site while the delay runs and for a pool whose Recharge is 0 or less (mana_regeneration also skips
  * a full pool): nothing is dispatched then. Health: kiln.combat's own regeneration hold (combat/RegenAdd, EntityHealEvent with
  * cause Regeneration) comes after, on the whole points this rate made.
@@ -84,8 +91,8 @@ typedef struct KilnRegenStep {
     KilnEntity entity;    /* whose pool (the program's current entity) */
     uint32_t pool;        /* KILN_REGEN_* */
     float game_rate;      /* the game's rate this step, points per second (Recharge x ramp x mod x factor) */
-    float rate;           /* in/out: the rate applied this step (starts at game_rate); NaN = the game's; the step it makes
-                             (rate x seconds) is kept within +-2^30 points */
+    float rate;           /* in/out: the rate applied this step (starts at game_rate); NaN = the game's; below 0 is 0 (the
+                             ramp cannot drain); the step it makes (rate x seconds) is kept within 2^30 points */
     float seconds;        /* the step's seconds (> 0) */
     uint32_t reserved;
 } KilnRegenStep;
@@ -105,14 +112,15 @@ typedef struct KilnResourcesStatus {
     uint32_t regen_pools;        /* bit (1 << KILN_REGEN_*): the pools whose program call resolved */
     uint64_t cost_seen;          /* reads dispatched */
     uint64_t cost_changed;       /* reads whose amount the dispatcher changed */
-    uint64_t cost_payments;      /* of them, the payer's */
+    uint64_t cost_payments;      /* payments (dispatched, or sharing their check's answer) */
     uint64_t cost_no_entity;     /* reads dispatched without an entity */
     uint64_t regen_seen;         /* ramp steps dispatched */
     uint64_t regen_changed;      /* steps whose rate the dispatcher changed */
     uint64_t regen_unkeyed;      /* ramp steps from a caller that is not a known pool's program (not dispatched) */
     uint64_t faults;             /* dispatcher calls that faulted (the game's value stood) */
     uint64_t slow;               /* dispatcher calls over 0.2 ms */
-    char detail[160];            /* why a feature is off ("" when both are available), NUL-terminated */
+    uint64_t cost_shared;        /* payments that took their check's answer (no dispatcher call) */
+    char detail[152];            /* why a feature is off ("" when both are available), NUL-terminated */
 } KilnResourcesStatus;
 
 typedef struct KilnCombatResourcesApi {
@@ -130,6 +138,8 @@ typedef struct KilnCombatResourcesApi {
 }
 static_assert(sizeof(KilnCostRead) == 32, "KilnCostRead");
 static_assert(sizeof(KilnRegenStep) == 32, "KilnRegenStep");
-static_assert(sizeof(KilnResourcesStatus) == 264, "KilnResourcesStatus");
+static_assert(sizeof(KilnResourcesStatus) == 264 && offsetof(KilnResourcesStatus, cost_shared) == 104 &&
+                  offsetof(KilnResourcesStatus, detail) == 112,
+              "KilnResourcesStatus (managed mirror: Kiln.Combat/CostRegenNative.cs)");
 #endif
 #endif

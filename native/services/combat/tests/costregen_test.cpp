@@ -287,11 +287,13 @@ static void test_regen() {
     set = std::numeric_limits<float>::infinity();
     CHECK(regen_dispatch(&set_rate, &set, &regen_plain, 4, KILN_REGEN_HEALTH, rate, seconds, c, &out) && out == kStepLimit / seconds);
     CHECK(std::isfinite(out * seconds) && out * seconds <= kStepLimit * 1.0001f);
+    // the ramp only fills (its programs add the accumulator's whole points at 1 or more and reset it only when the pool
+    // drops): a negative rate is 0, never a debt that holds regeneration back after the handler stops
     set = -std::numeric_limits<float>::infinity();
-    CHECK(regen_dispatch(&set_rate, &set, &regen_plain, 4, KILN_REGEN_HEALTH, rate, seconds, c, &out) && out == -kStepLimit / seconds);
-    // mechanism, not policy: a negative rate drains, zero stops, a large one goes through as set
+    CHECK(regen_dispatch(&set_rate, &set, &regen_plain, 4, KILN_REGEN_HEALTH, rate, seconds, c, &out) && out == 0.0f);
     set = -3.0f;
-    CHECK(regen_dispatch(&set_rate, &set, &regen_plain, 4, KILN_REGEN_HEALTH, rate, seconds, c, &out) && out == -3.0f);
+    CHECK(regen_dispatch(&set_rate, &set, &regen_plain, 4, KILN_REGEN_HEALTH, rate, seconds, c, &out) && out == 0.0f);
+    // mechanism, not policy: zero stops, a large one goes through as set
     set = 0.0f;
     CHECK(regen_dispatch(&set_rate, &set, &regen_plain, 4, KILN_REGEN_HEALTH, rate, seconds, c, &out) && out == 0.0f);
     set = 5000.0f;
@@ -304,6 +306,120 @@ static void test_regen() {
     // a faulting dispatcher: the game's rate
     set = 9.0f;
     CHECK(!regen_dispatch(&set_rate, &set, &regen_fault, 4, KILN_REGEN_HEALTH, rate, seconds, c, &out) && c.faults.load() == 1);
+}
+
+// ---- one answer for the check and the payment (CheckMemo, cost_link) ----
+// A handler that answers differently each time it is asked (a chance roll, an attribute that changed in between): the
+// first call halves, every later one charges double.
+static int g_fickle_calls = 0;
+static void KILN_CALL fickle(KilnCostRead* r, void*) { r->amount = g_fickle_calls++ == 0 ? r->amount / 2 : r->amount * 2; }
+
+static void test_check_then_payment() {
+    const CostLayout L = layout();
+    g_comps.clear();
+    uint8_t s1[16], m1[16], s2[16], m2[16];
+    const uintptr_t W = 0x5000;
+    g_comps[{W, kStaminaHash, 1}] = reinterpret_cast<uintptr_t>(s1);
+    g_comps[{W, kManaHash, 1}] = reinterpret_cast<uintptr_t>(m1);
+    Candidates cand;
+    const Candidate list[1] = {{W, 1}};
+    cand.publish(list, 1);
+    int prog_ctx = 0;
+    g_prog_ctx = reinterpret_cast<uintptr_t>(&prog_ctx), g_prog_entity = 1;
+    CostEnv env{&L, &plain_read, &fake_entity_of, &fake_get, &cand};
+    PayerCache cache;
+    CheckMemo memo;
+    Counters c;
+    Frame f;
+    KilnCostRead r{};
+    CostKey key;
+    const uintptr_t S1 = reinterpret_cast<uintptr_t>(s1), M1 = reinterpret_cast<uintptr_t>(m1);
+    auto check = [&](int32_t game, uint64_t now) {
+        f.set(L, 0xaf236eceu, game, 0x9999, 0, S1, M1, 0);
+        CHECK(cost_read(reinterpret_cast<uintptr_t>(f.result), f.rbp(), env, cache, &r, &key));
+        CHECK(!(r.flags & KILN_COST_PAYMENT) && key.stamina == S1 && key.mana == M1);
+        cost_link(&fickle, nullptr, &run_plain, &r, key, reinterpret_cast<uintptr_t>(f.result), L, &plain_write, c, memo, now);
+        return f.value(L);
+    };
+    auto pay = [&](int32_t game, uint64_t now, uintptr_t stamina = 0, uintptr_t mana = 0) {
+        f.set(L, 0xaf236eceu, game, L.pay_first + 8, g_prog_ctx, stamina ? stamina : S1, mana ? mana : M1, 0xfeed1234u);
+        CHECK(cost_read(reinterpret_cast<uintptr_t>(f.result), f.rbp(), env, cache, &r, &key));
+        CHECK((r.flags & KILN_COST_PAYMENT) && r.entity == 1);
+        cost_link(&fickle, nullptr, &run_plain, &r, key, reinterpret_cast<uintptr_t>(f.result), L, &plain_write, c, memo, now);
+        return f.value(L);
+    };
+    // the check answers 26 (half of 53); the payment 0.65 s later is charged 26 too, without asking the handler again
+    // (which would now say 106)
+    g_fickle_calls = 0;
+    CHECK(check(53, 1000) == 26);
+    CHECK(pay(53, 1650) == 26 && g_fickle_calls == 1 && c.cost_shared.load() == 1 && c.cost_payments.load() == 1);
+    // a channel's next payments within the window: the same answer
+    CHECK(pay(53, 3000) == 26 && g_fickle_calls == 1 && c.cost_shared.load() == 2);
+    // past the window: the payment asks the handlers itself
+    CHECK(pay(53, 1000 + kShareMs + 1) == 106 && g_fickle_calls == 2 && c.cost_shared.load() == 2);
+    // another cost of the same player (a different game amount), another player's pools: their own answers
+    g_fickle_calls = 1;
+    CHECK(check(40, 9000) == 80);
+    CHECK(pay(53, 9001) == 106 && g_fickle_calls == 3);
+    g_comps[{W, kStaminaHash, 2}] = reinterpret_cast<uintptr_t>(s2);
+    g_comps[{W, kManaHash, 2}] = reinterpret_cast<uintptr_t>(m2);
+    CHECK(pay(40, 9002, reinterpret_cast<uintptr_t>(s2), reinterpret_cast<uintptr_t>(m2)) == 80 && g_fickle_calls == 4);
+    CHECK(pay(40, 9003) == 80 && g_fickle_calls == 4);  // player 1's check of 40 still stands
+    // an unchanged check (the handler kept the game's number) is an answer too: the payment keeps it, the handler unasked
+    f.set(L, 0x727d7f78u, 25, 0x9999, 0, S1, M1, 0);
+    CHECK(cost_read(reinterpret_cast<uintptr_t>(f.result), f.rbp(), env, cache, &r, &key));
+    g_calls = 0;
+    cost_link(&keep, nullptr, &run_plain, &r, key, reinterpret_cast<uintptr_t>(f.result), L, &plain_write, c, memo, 9100);
+    CHECK(g_calls == 1 && f.value(L) == 25);
+    f.set(L, 0x727d7f78u, 25, L.pay_first, g_prog_ctx, S1, M1, 0);
+    CHECK(cost_read(reinterpret_cast<uintptr_t>(f.result), f.rbp(), env, cache, &r, &key));
+    cost_link(&halve, nullptr, &run_plain, &r, key, reinterpret_cast<uintptr_t>(f.result), L, &plain_write, c, memo, 9200);
+    CHECK(g_calls == 1 && f.value(L) == 25);
+    // a check whose handler faulted: the game's number stood there, so it stands at the payment too
+    f.set(L, 0xaf236eceu, 70, 0x9999, 0, S1, M1, 0);
+    CHECK(cost_read(reinterpret_cast<uintptr_t>(f.result), f.rbp(), env, cache, &r, &key));
+    cost_link(&halve, nullptr, &run_faulting, &r, key, reinterpret_cast<uintptr_t>(f.result), L, &plain_write, c, memo, 9300);
+    CHECK(f.value(L) == 70);
+    g_fickle_calls = 0;
+    CHECK(pay(70, 9400) == 70 && g_fickle_calls == 0);
+    // a new dispatcher forgets every kept answer
+    memo.forget();
+    CHECK(pay(70, 9500) == 35 && g_fickle_calls == 1);
+    // a view without pools (no key): no answer is kept, the payment asks
+    f.set(L, 0xaf236eceu, 90, 0x9999, 0, 0, 0, 0);
+    CHECK(cost_read(reinterpret_cast<uintptr_t>(f.result), f.rbp(), env, cache, &r, &key) && !key.known());
+    cost_link(&halve, nullptr, &run_plain, &r, key, reinterpret_cast<uintptr_t>(f.result), L, &plain_write, c, memo, 9600);
+    int32_t kept = 0;
+    CHECK(!memo.get(key, 0xaf236eceu, 90, 9601, &kept));
+    // the clock going backwards (another thread's older now): not an answer
+    memo.put(CostKey{S1, M1}, 0xc8492400u, 3, 1, 20000);
+    CHECK(!memo.get(CostKey{S1, M1}, 0xc8492400u, 3, 19999, &kept) && memo.get(CostKey{S1, M1}, 0xc8492400u, 3, 20000, &kept) && kept == 1);
+}
+
+// Checks and payments on many job threads at once (TSan build): an answer is never torn (each writer stores amount =
+// game x 3 for its own game number), and a payment reads either a whole answer or none.
+static void test_memo_concurrent() {
+    CheckMemo memo;
+    std::atomic<bool> stop{false};
+    std::atomic<int> torn{0}, hits{0};
+    std::vector<std::thread> ts;
+    const CostKey k{0x1000, 0x2000};
+    for (int t = 0; t < 4; ++t)
+        ts.emplace_back([&, t] {
+            for (int i = 0; i < 20000; ++i) {
+                const int32_t game = 1 + (i + t) % 7;
+                memo.put(k, 0xaf236eceu, game, game * 3, 100);
+                int32_t v = 0;
+                for (int32_t g = 1; g <= 7; ++g)
+                    if (memo.get(k, 0xaf236eceu, g, 101, &v)) {
+                        hits.fetch_add(1, std::memory_order_relaxed);
+                        if (v != g * 3) torn.fetch_add(1, std::memory_order_relaxed);
+                    }
+            }
+        });
+    for (auto& t : ts) t.join();
+    CHECK(torn.load() == 0);
+    CHECK(hits.load() > 0);
 }
 
 // ---- the candidate table under concurrent publishes (TSan build) ----
@@ -346,6 +462,8 @@ int main() {
     test_check_path();
     test_cost_dispatch();
     test_regen();
+    test_check_then_payment();
+    test_memo_concurrent();
     test_candidates_concurrent();
     std::printf("costregen: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

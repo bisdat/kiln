@@ -66,7 +66,8 @@ pub struct KilnResourcesStatus {
     pub regen_unkeyed: u64,
     pub faults: u64,
     pub slow: u64,
-    pub detail: [core::ffi::c_char; 160],
+    pub cost_shared: u64,
+    pub detail: [core::ffi::c_char; 152],
 }
 
 #[repr(C)]

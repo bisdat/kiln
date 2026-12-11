@@ -23,7 +23,7 @@ namespace kc::res {
 
 // ---- shared ----
 struct Counters {
-    std::atomic<uint64_t> cost_seen{0}, cost_changed{0}, cost_payments{0}, cost_no_entity{0};
+    std::atomic<uint64_t> cost_seen{0}, cost_changed{0}, cost_payments{0}, cost_no_entity{0}, cost_shared{0};
     std::atomic<uint64_t> regen_seen{0}, regen_changed{0}, regen_unkeyed{0};
     std::atomic<uint64_t> faults{0}, slow{0};
 };
@@ -154,9 +154,17 @@ struct CostEnv {
     const Candidates* cand = nullptr;
 };
 
-// Fills `out` for the read that ends at this exit. false: the read failed (err != 0) or the frame could not be read:
-// nothing to dispatch.
-inline bool cost_read(uintptr_t result, uintptr_t rbp, const CostEnv& env, PayerCache& cache, KilnCostRead* out) {
+// Whose pools a read's attribute view names: its Stamina and Mana component pointers (the payer builds its view from the
+// program's, the check gets the player's: the same components, so the same key for the same player in the same world).
+struct CostKey {
+    uintptr_t stamina = 0, mana = 0;
+    bool known() const { return stamina || mana; }
+};
+
+// Fills `out` for the read that ends at this exit (and `key`, when given, with the view's pools). false: the read failed
+// (err != 0) or the frame could not be read: nothing to dispatch.
+inline bool cost_read(uintptr_t result, uintptr_t rbp, const CostEnv& env, PayerCache& cache, KilnCostRead* out,
+                      CostKey* key = nullptr) {
     const CostLayout& L = *env.L;
     uint8_t err = 1;
     // kiln-game-value: kept: the reader's Result<T> error byte is its first field (`mov byte [rsi], r15b` / `0x1f`, no displacement, both pinned builds; reviewed in attr-custom-costregen)
@@ -184,11 +192,14 @@ inline bool cost_read(uintptr_t result, uintptr_t rbp, const CostEnv& env, Payer
         if (rd(env.read, entry - L.saved_r12, &item) && item && rd(env.read, item + L.item_id, &id) && id)
             out->item_id = id, out->flags |= KILN_COST_ITEM;
     }
-    if (!(out->flags & KILN_COST_ENTITY) && ctx && env.cand) {
-        // the view's component of the cost's own pool first (a stamina cost: Stamina), then the other
-        uintptr_t stamina = 0, mana = 0;
+    uintptr_t stamina = 0, mana = 0;
+    if (ctx) {
         rd(env.read, ctx + L.ctx_stamina, &stamina);
         rd(env.read, ctx + L.ctx_mana, &mana);
+    }
+    if (key) *key = CostKey{stamina, mana};
+    if (!(out->flags & KILN_COST_ENTITY) && ctx && env.cand) {
+        // the view's component of the cost's own pool first (a stamina cost: Stamina), then the other
         uint32_t e = 0;
         if (out->resource == KILN_COST_MANA) {
             e = match_view(*env.cand, mana, kManaHash, env.get, cache);
@@ -208,14 +219,16 @@ using GuardFn = bool (*)(Fn fn, Rec* rec, void* user, uint64_t* elapsed_ns);
 
 constexpr uint64_t kSlowNs = 200000;  // 0.2 ms: a dispatcher call over it is counted (and logged by the caller)
 
-// Runs the cost dispatcher on `r` and writes a changed amount into the result. Returns true when it wrote.
+// Runs the cost dispatcher on `r` and writes a changed amount into the result. Returns true when it wrote. *game_reads
+// (optional): the amount the game reads now (the handler's, or the game's own when it faulted or nothing was written).
 inline bool cost_dispatch(KilnCostFn fn, void* user, GuardFn<KilnCostFn, KilnCostRead> guard, KilnCostRead* r, uintptr_t result,
-                          const CostLayout& L, WriteFn write, Counters& c) {
+                          const CostLayout& L, WriteFn write, Counters& c, int32_t* game_reads = nullptr) {
     c.cost_seen.fetch_add(1, std::memory_order_relaxed);
     if (r->flags & KILN_COST_PAYMENT) c.cost_payments.fetch_add(1, std::memory_order_relaxed);
     if (!(r->flags & KILN_COST_ENTITY)) c.cost_no_entity.fetch_add(1, std::memory_order_relaxed);
     uint64_t ns = 0;
     const KilnCostRead before = *r;
+    if (game_reads) *game_reads = before.game_amount;
     if (!guard(fn, r, user, &ns)) {
         c.faults.fetch_add(1, std::memory_order_relaxed);
         return false;
@@ -225,7 +238,110 @@ inline bool cost_dispatch(KilnCostFn fn, void* user, GuardFn<KilnCostFn, KilnCos
     const int32_t v = r->amount;
     if (!write(result + L.value, &v, sizeof v)) return false;
     c.cost_changed.fetch_add(1, std::memory_order_relaxed);
+    if (game_reads) *game_reads = v;
     return true;
+}
+
+// ---- one answer for the check and the payment ----
+// The can-afford check reads an action's costs before it starts and the payer reads them again at its PayUsageCost
+// event, both through the reader. So that a player is never charged differently from what was checked (a handler that
+// answers the two reads differently, one that rolls a chance, an attribute that changed in between), the check's
+// answer is kept per (the view's pools, config, game amount) and the payment of the same cost within kShareMs takes it
+// without running the handlers again. A payment with no such check (a creature's, a sequence that does not check, a
+// later tick of a long channel) runs the handlers itself. Many job threads write and read at once: each slot is a
+// seqlock whose writers take it with a compare-exchange (a reader never sees a torn answer).
+constexpr uint64_t kShareMs = 5000;
+
+class CheckMemo {
+public:
+    static constexpr uint32_t kSlots = 256;
+
+    void put(const CostKey& k, uint32_t config, int32_t game, int32_t amount, uint64_t now_ms) {
+        if (!k.known()) return;
+        Slot& s = slot(k, config);
+        uint64_t q = 0;
+        for (int attempt = 0;; ++attempt) {  // two checks of colliding costs at once: the second waits out the first's stores
+            q = s.seq.load(std::memory_order_relaxed);
+            if (!(q & 1) && s.seq.compare_exchange_weak(q, q + 1, std::memory_order_acquire)) break;
+            if (attempt == 256) return;
+        }
+        // release stores, acquire loads (no fences: TSan models them): a reader that sees one of these sees the odd
+        // sequence too, and tries again
+        constexpr auto rel = std::memory_order_release;
+        s.stamina.store(k.stamina, rel);
+        s.mana.store(k.mana, rel);
+        s.config.store(config, rel);
+        s.game.store(game, rel);
+        s.amount.store(amount, rel);
+        s.at.store(now_ms, rel);
+        s.gen.store(gen_.load(std::memory_order_relaxed), rel);
+        s.seq.store(q + 2, rel);
+    }
+
+    // The amount the last check of this cost answered, when it is recent and of the current dispatcher.
+    bool get(const CostKey& k, uint32_t config, int32_t game, uint64_t now_ms, int32_t* amount) const {
+        if (!k.known()) return false;
+        const Slot& s = slot(k, config);
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            const uint64_t a = s.seq.load(std::memory_order_acquire);
+            if (a == 0) return false;
+            if (a & 1) continue;
+            constexpr auto acq = std::memory_order_acquire;
+            const bool same = s.stamina.load(acq) == k.stamina && s.mana.load(acq) == k.mana && s.config.load(acq) == config &&
+                              s.game.load(acq) == game && s.gen.load(acq) == gen_.load(std::memory_order_relaxed);
+            const uint64_t at = s.at.load(acq);
+            const int32_t v = s.amount.load(acq);
+            if (s.seq.load(std::memory_order_relaxed) != a) continue;
+            if (!same || now_ms < at || now_ms - at > kShareMs) return false;
+            *amount = v;
+            return true;
+        }
+        return false;
+    }
+
+    // A new dispatcher: earlier answers are not its answers.
+    void forget() { gen_.fetch_add(1, std::memory_order_relaxed); }
+
+private:
+    struct Slot {
+        std::atomic<uint64_t> seq{0};
+        std::atomic<uintptr_t> stamina{0}, mana{0};
+        std::atomic<uint32_t> config{0}, gen{0};
+        std::atomic<int32_t> game{0}, amount{0};
+        std::atomic<uint64_t> at{0};
+    };
+    static uint32_t index(const CostKey& k, uint32_t config) {
+        uint64_t h = (k.stamina ^ (k.mana * 0x9e3779b97f4a7c15ull)) * 0xff51afd7ed558ccdull ^ config;
+        h ^= h >> 29;
+        return static_cast<uint32_t>(h) & (kSlots - 1);
+    }
+    Slot& slot(const CostKey& k, uint32_t config) { return slots_[index(k, config)]; }
+    const Slot& slot(const CostKey& k, uint32_t config) const { return slots_[index(k, config)]; }
+    Slot slots_[kSlots];
+    std::atomic<uint32_t> gen_{0};
+};
+
+// The cost link after cost_read: a payment that follows a check of the same cost (CheckMemo) takes the check's answer;
+// any other read runs the dispatcher, and a check keeps what the game reads now for its payment. Returns true when the
+// result was changed.
+inline bool cost_link(KilnCostFn fn, void* user, GuardFn<KilnCostFn, KilnCostRead> guard, KilnCostRead* r, const CostKey& key,
+                      uintptr_t result, const CostLayout& L, WriteFn write, Counters& c, CheckMemo& memo, uint64_t now_ms) {
+    if (r->flags & KILN_COST_PAYMENT) {
+        int32_t checked = 0;
+        if (memo.get(key, r->config_id, r->game_amount, now_ms, &checked)) {
+            c.cost_shared.fetch_add(1, std::memory_order_relaxed);
+            c.cost_payments.fetch_add(1, std::memory_order_relaxed);
+            if (checked == r->game_amount) return false;
+            if (!write(result + L.value, &checked, sizeof checked)) return false;
+            c.cost_changed.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+        return cost_dispatch(fn, user, guard, r, result, L, write, c);
+    }
+    int32_t reads = r->game_amount;
+    const bool wrote = cost_dispatch(fn, user, guard, r, result, L, write, c, &reads);
+    memo.put(key, r->config_id, r->game_amount, reads, now_ms);
+    return wrote;
 }
 
 // ---- regeneration ----
@@ -242,16 +358,18 @@ inline uint32_t pool_of(const RegenLayout& L, uintptr_t ret) {
 }
 
 // What the game's accumulator can take in one step: its whole points go through a truncating float-to-int32, so a
-// step (rate x seconds) is kept within +-2^30 points (what a 32-bit pool can be changed by in one add).
+// step (rate x seconds) is kept within 2^30 points (what a 32-bit pool can be changed by in one add).
 constexpr float kStepLimit = 1073741824.0f;
 
-// The rate the game multiplies by the step's seconds, from the rate a handler set: kept so that rate x seconds stays
-// within the limit (a NaN = the game's own rate).
+// The rate the game multiplies by the step's seconds, from the rate a handler set (a NaN = the game's own rate), kept to
+// what the ramp can represent: 0 to the limit. The ramp only fills: each program adds the accumulator's whole points once
+// it reaches 1 (`comiss acc, 1.0; jb`, health, stamina, mana and body heat alike) and resets it only when the pool drops,
+// so a negative rate would drain nothing and leave a debt that holds regeneration back after the handler stops.
 inline float rate_of(float rate, float seconds, float game_rate) {
     if (std::isnan(rate)) return game_rate;
     const float limit = kStepLimit / seconds;
     if (rate > limit) return limit;
-    if (rate < -limit) return -limit;
+    if (!(rate > 0.0f)) return 0.0f;
     return rate;
 }
 

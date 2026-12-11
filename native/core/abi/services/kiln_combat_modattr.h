@@ -15,10 +15,14 @@
  * answered here with the game's semantics (ApplyChange keeps |delta| in valueStorage and "it rose" in valueStorageSign,
  * RevertChange takes the same delta back). So gear perks, buffs, food, skill nodes and Kiln's own status, perk and talent
  * programs grant mod attributes exactly as they grant the game's. A write to the root id acts on the Adder slot. A game
- * without Kiln ignores a mod attribute: its natives answer "Ok, nothing applied" (SPIKE.md 1).
+ * without Kiln ignores a mod attribute: its natives answer "Ok, nothing applied" (SPIKE.md 1). The slots are fixed point
+ * (2^-28 steps, +-8.6e9), so a revert takes back exactly what its apply added (no drift over equip/unequip cycles); a
+ * revert for an entity whose values were cleared since (it left, the world closed) takes nothing back.
  *
- * Threads: define/undefine, add, set, set_effective, changes on the tick thread; get, slots, status on any thread (lock-free
- * reads of one 32-bit value). The natives' handler runs on the thread that runs impact_simulation, inside the step.
+ * Threads: define, change, set_effective, changes, clear on the tick thread; get, slots, entities, status on any thread
+ * (lock-free reads). The natives' handler runs on the thread that runs impact_simulation, inside the step. define with
+ * the same ids again updates the definition (default, min, max, flags) and every entity's value follows at once; the
+ * same definition again publishes nothing.
  */
 #ifndef KILN_COMBAT_MODATTR_H
 #define KILN_COMBAT_MODATTR_H

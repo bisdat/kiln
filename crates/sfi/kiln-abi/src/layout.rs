@@ -1603,7 +1603,8 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_combat_resources::KilnResourcesStatus, regen_unkeyed) == 80);
     assert!(core::mem::offset_of!(crate::services::kiln_combat_resources::KilnResourcesStatus, faults) == 88);
     assert!(core::mem::offset_of!(crate::services::kiln_combat_resources::KilnResourcesStatus, slow) == 96);
-    assert!(core::mem::offset_of!(crate::services::kiln_combat_resources::KilnResourcesStatus, detail) == 104);
+    assert!(core::mem::offset_of!(crate::services::kiln_combat_resources::KilnResourcesStatus, cost_shared) == 104);
+    assert!(core::mem::offset_of!(crate::services::kiln_combat_resources::KilnResourcesStatus, detail) == 112);
     assert!(core::mem::size_of::<crate::services::kiln_combat_resources::KilnCombatResourcesApi>() == 32);
     assert!(core::mem::align_of::<crate::services::kiln_combat_resources::KilnCombatResourcesApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_combat_resources::KilnCombatResourcesApi, header) == 0);

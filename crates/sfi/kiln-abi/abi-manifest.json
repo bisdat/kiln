@@ -2201,7 +2201,7 @@
           "size": 28
         }
       },
-      "sha256": "16553df3aed4eb4c65568fedfc27ee16fb440784a159841c5efc1ce4e4108e9d"
+      "sha256": "8a15e91ee857e5d774fdc806e84bf5a5e777ddb8c98ca4c8d77dd41928b437d8"
     },
     "native/core/abi/services/kiln_combat_release.h": {
       "function_macros": [],
@@ -2254,7 +2254,7 @@
           "size": 232
         }
       },
-      "sha256": "ae0174ddd85084352f079b69e2c1ae64753f631658e1e6ec14839ebb654b6ce9"
+      "sha256": "abbf1879f1a0e1be4a2d6e109b8fdfa70b9a6e22c68c488315bdcdd8cc0aad47"
     },
     "native/core/abi/services/kiln_combat_resources.h": {
       "function_macros": [],
@@ -2308,7 +2308,8 @@
             "cost_no_entity": 56,
             "cost_payments": 48,
             "cost_seen": 32,
-            "detail": 104,
+            "cost_shared": 104,
+            "detail": 112,
             "faults": 88,
             "regen_available": 16,
             "regen_changed": 72,
@@ -2323,7 +2324,7 @@
           "size": 264
         }
       },
-      "sha256": "11dc0844eeca16f70032e6ae1bb3bd092261e9427b97ff8bb073c2b2a8f8231a"
+      "sha256": "e3ba60d2c235aa754a200c85978799ef1eee3706af3d457ee636a88181f2c0c3"
     },
     "native/core/abi/services/kiln_combat_shelter.h": {
       "function_macros": [],
@@ -14800,7 +14801,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "6d7201e927e036395145ea12aafe3e479859bfddb5d9ceb704710c7d5c83aef8",
+    "src/layout.rs": "4076a029d5a4acd1e155040ad62f0b8827baa60ff5bb196cbcbb47469b187fe5",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "b10ac0ea141e80e8e079b1eed349c6740cd0678d3f31545f56914ca56f432b8f",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14824,7 +14825,7 @@
     "src/services/kiln_combat_hostility.rs": "d8f6cf1dbe9b38b4d8be20738b07c05dee1f3bd4085f1f047eca4f3acb87fa0b",
     "src/services/kiln_combat_modattr.rs": "5711bd96ae4f1ff6a07c04d90c7dadc101084b150381d9f68e0a10f7dcbe9626",
     "src/services/kiln_combat_release.rs": "e7d476172975852d1a8d14c33042d1727b1039731fecd87eef41c5975ca94e75",
-    "src/services/kiln_combat_resources.rs": "079c57e7f671e725682896aff21401d5848c7829892adc893dde707ea2c89ea7",
+    "src/services/kiln_combat_resources.rs": "402bec1bd728fa83a461fdac371bf351d1f66b054624929afd4f46d4150da82a",
     "src/services/kiln_combat_shelter.rs": "dcff034c19d3adafcabcd8c60bc8054adaec731df566a0ae6aee1926577b964a",
     "src/services/kiln_component_changes.rs": "91d043f6b4257e141af61bc4659fcb8a5d3be65dbcdfac9d338dc9910f108288",
     "src/services/kiln_content.rs": "1bb2a51f64c9b9509979eee682ccfc0f38ab2d98a0175a3e608f370556e56455",
