@@ -77,6 +77,7 @@ struct Layout {
 } L;
 
 // keen::actor::StateFlag bits (unchanged since 26430253)
+// kiln-game-value: kept: keen::actor::StateFlag's InRangeCombat bit, 25 in the sigdb/types captures of all nine pinned builds
 constexpr uint8_t kGrounded = 0, kInRangeCombat = 25;
 
 struct Stats {

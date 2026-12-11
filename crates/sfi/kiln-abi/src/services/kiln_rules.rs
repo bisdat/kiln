@@ -19,6 +19,10 @@ pub const KILN_RULES_CHARACTER_FLIGHT: i32 = 2048;
 pub const KILN_RULES_FLIGHT_BASE_ONLY: i32 = 4096;
 pub const KILN_RULES_FLIGHT_KEY: i32 = 16777216;
 pub const KILN_RULES_FLIGHT_ON: i32 = 33554432;
+pub const KILN_RULES_FLIGHT_POSE_HOVER: i32 = 67108864;
+pub const KILN_RULES_FLIGHT_POSE_MASK: i32 = 201326592;
+pub const KILN_RULES_FLIGHT_POSE_NONE: i32 = 134217728;
+pub const KILN_RULES_FLIGHT_POSE_SUPERMAN: i32 = 0;
 pub const KILN_RULES_FLY_ANYWHERE: i32 = 1;
 pub const KILN_RULES_FREE_CRAFTING: i32 = 512;
 pub const KILN_RULES_GLIDE_BOOST: i32 = 256;
@@ -39,6 +43,8 @@ pub const KILN_RULES_HOOK_DIG: i32 = 8;
 pub const KILN_RULES_HOOK_FALL_SPEED: i32 = 8388608;
 pub const KILN_RULES_HOOK_FLIGHT: i32 = 4096;
 pub const KILN_RULES_HOOK_FLIGHT_KEY: i32 = 536870912;
+pub const KILN_RULES_HOOK_FLIGHT_POSE: i32 = 1073741824;
+pub const KILN_RULES_HOOK_FLIGHT_RANGED: i32 = -2147483648;
 pub const KILN_RULES_HOOK_FLY: i32 = 1;
 pub const KILN_RULES_HOOK_GLIDE: i32 = 64;
 pub const KILN_RULES_HOOK_GLIDE_STEER: i32 = 8192;
@@ -123,6 +129,8 @@ pub struct KilnRulesCreative {
     pub flight_takeoffs: u64,
     pub flight_landings: u64,
     pub flight_ends: u64,
+    pub flight_poses: u64,
+    pub flight_ranged: u64,
 }
 
 #[repr(C)]

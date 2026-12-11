@@ -866,7 +866,7 @@
           "rules.flight"
         ],
         "literals": [
-          "native/services/rules/flight_pose.cpp:80 keen::actor::StateFlag Grounded=0, InRangeCombat=25",
+          "native/services/rules/flight_pose.cpp:81 keen::actor::StateFlag Grounded=0, InRangeCombat=25",
           "native/services/rules/flight_math.h:32 keen::ecs::LocomotionState Walking=0 Falling=2 Swimming=9 Diving=10 BuildingFlying=11"
         ]
       },
@@ -874,12 +874,12 @@
         {
           "symbol": "rules/FlightPoseMode",
           "mode": "steer",
-          "at": "native/services/rules/flight_pose.cpp:192"
+          "at": "native/services/rules/flight_pose.cpp:193"
         },
         {
           "symbol": "rules/FlightPoseState",
           "mode": "steer",
-          "at": "native/services/rules/flight_pose.cpp:193"
+          "at": "native/services/rules/flight_pose.cpp:194"
         }
       ],
       "writes": [
@@ -894,9 +894,9 @@
           ],
           "literals": [
             "native/services/rules/flight_math.h:110 the shown state per pose",
-            "native/services/rules/flight_pose.cpp:80 StateFlag numbers"
+            "native/services/rules/flight_pose.cpp:81 StateFlag numbers"
           ],
-          "at": "native/services/rules/flight_pose.cpp:115"
+          "at": "native/services/rules/flight_pose.cpp:116"
         },
         {
           "what": "the locomotion state the locomotion-mode id input is made from (cl), the same record's shown state",
@@ -906,7 +906,7 @@
           "constants": [
             "rules/anim.dynloco"
           ],
-          "at": "native/services/rules/flight_pose.cpp:128"
+          "at": "native/services/rules/flight_pose.cpp:129"
         }
       ],
       "api": [
@@ -914,9 +914,9 @@
         "RulesStatus.FlightPose"
       ],
       "evidence": [
-        "native/services/rules/flight_pose.cpp:98-119",
-        "native/services/rules/flight_pose.cpp:122-130",
-        "native/services/rules/flight_pose.cpp:173-206"
+        "native/services/rules/flight_pose.cpp:99-120",
+        "native/services/rules/flight_pose.cpp:123-131",
+        "native/services/rules/flight_pose.cpp:174-207"
       ],
       "note": "since 0.2.0-dev.32.37. locomotion_animation's switch has no case for BuildingFlying (11): its default (the ladder's) writes no animation state, so a character in Kiln's flight froze (docs/re/rules.md 10). Installed at the first world with character flight's hooks (rules.flight's ownership decides which characters are Kiln's); the pose bits ride in KilnRulesPlayer.flags (KILN_RULES_FLIGHT_POSE_*). Also on the path, captured inside sigdb patterns: rules/ActorStateTest, rules/CurrentEntityId."
     },
@@ -941,7 +941,7 @@
         {
           "symbol": "rules/FlightRangedGate",
           "mode": "steer",
-          "at": "native/services/rules/flight_pose.cpp:210"
+          "at": "native/services/rules/flight_pose.cpp:211"
         }
       ],
       "writes": [
@@ -953,15 +953,15 @@
           "constants": [
             "rules/ranged.dynloco"
           ],
-          "at": "native/services/rules/flight_pose.cpp:142"
+          "at": "native/services/rules/flight_pose.cpp:143"
         }
       ],
       "api": [
         "RulesStatus.FlightRangedWeapons"
       ],
       "evidence": [
-        "native/services/rules/flight_pose.cpp:133-144",
-        "native/services/rules/flight_pose.cpp:207-220"
+        "native/services/rules/flight_pose.cpp:134-145",
+        "native/services/rules/flight_pose.cpp:208-221"
       ],
       "note": "since 0.2.0-dev.32.37. server_player_ranged_weapon blocks a staff, bow or wand for an actor neither Grounded nor already InRangeCombat (docs/re/rules.md 10); dead, sky diving and sliding stay refused before the site. Installed with character flight's hooks. The iterator's first qword is the ProgramContext (the engine's IterBegin stores it)."
     },
