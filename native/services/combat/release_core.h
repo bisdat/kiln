@@ -31,6 +31,8 @@ struct Layout {
     uint32_t used_item = 0;          // ... its usedItem.itemId (u32)
     uint32_t used_ammo = 0;          // ... its usedAmmunition.itemId (u32)
     uint32_t ev_template = 0;        // SpawnEntityEvent.templateReference (16 bytes)
+    uint32_t ev_skill = 0;           // SpawnEntityEvent.requiredSkill (a 16-byte node GUID reference)
+    uint32_t ev_chance = 0;          // SpawnEntityEvent.chance (float)
     uint32_t ev_consume = 0;         // SpawnEntityEvent.consume (u8)
     uint32_t ev_projectile = 0;      // SpawnEntityEvent.isProjectile (u8)
     uint32_t variant_size = 0;       // keen::BlobVariant<keen::SequenceEvent> (the events' header stride)
@@ -106,6 +108,17 @@ struct Shot {
     bool consume = false;
 };
 
+// The game's id of a GUID reference: FNV-1a-32 over its 16 bytes, 0 for the empty one (skill node ids are made so).
+inline uint32_t guid_id(const uint8_t g[16]) {
+    uint32_t h = 0x811c9dc5u;
+    bool zero = true;
+    for (int i = 0; i < 16; ++i) {
+        zero &= g[i] == 0;
+        h = (h ^ g[i]) * 0x01000193u;
+    }
+    return zero ? 0u : h;
+}
+
 // The event as the dispatcher sees it, from the reads at the count site. actor/sub may be null (then the fields they
 // give stay 0 or -1).
 inline KilnReleaseEvent describe(const Layout& L, const uint8_t* actor, const uint8_t* event, const uint8_t* sub,
@@ -125,6 +138,8 @@ inline KilnReleaseEvent describe(const Layout& L, const uint8_t* actor, const ui
     }
     static const uint8_t kZero[16] = {};
     if (std::memcmp(event + L.ev_template, kZero, 16) == 0) e.flags |= KILN_RELEASE_OWN_PROJECTILE;
+    e.required_skill = guid_id(event + L.ev_skill);
+    std::memcpy(&e.chance, event + L.ev_chance, 4);
     if (event[L.ev_consume]) e.flags |= KILN_RELEASE_EVENT_CONSUMES;
     if (event[L.ev_projectile]) e.flags |= KILN_RELEASE_PROJECTILE;
     if (sub) {

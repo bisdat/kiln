@@ -1142,6 +1142,8 @@
           "keen::actor::SpawnEntityEvent.templateReference",
           "keen::actor::SpawnEntityEvent.consume",
           "keen::actor::SpawnEntityEvent.isProjectile",
+          "keen::actor::SpawnEntityEvent.requiredSkill",
+          "keen::actor::SpawnEntityEvent.chance",
           "keen::BlobVariant<keen::SequenceEvent>@size"
         ]
       },
@@ -1149,12 +1151,12 @@
         {
           "symbol": "combat/ReleaseSpawn",
           "mode": "steer",
-          "at": "native/services/combat/release.cpp:244"
+          "at": "native/services/combat/release.cpp:249"
         },
         {
           "symbol": "combat/ReleaseCount",
           "mode": "steer",
-          "at": "native/services/combat/release.cpp:246"
+          "at": "native/services/combat/release.cpp:251"
         }
       ],
       "writes": [
@@ -1174,14 +1176,14 @@
             "combat/release.params_rot",
             "combat/release.params_consume"
           ],
-          "at": "native/services/combat/release_core.h:164-165"
+          "at": "native/services/combat/release_core.h:179-180"
         }
       ],
       "api": [
         "Combat.OnRelease"
       ],
       "evidence": [
-        "native/services/combat/release.cpp:291",
+        "native/services/combat/release.cpp:296",
         "sigdb/symbols/server.d/combat-release.json:1"
       ],
       "confidence": "checked"
@@ -1209,11 +1211,11 @@
             "combat/release.params_rot",
             "combat/release.params_consume"
           ],
-          "at": "native/services/combat/release_core.h:164-165"
+          "at": "native/services/combat/release_core.h:179-180"
         }
       ],
       "evidence": [
-        "native/core/abi/services/kiln_combat_release.h:49"
+        "native/core/abi/services/kiln_combat_release.h:50"
       ],
       "confidence": "checked",
       "note": "highest class of its table: combat.release"

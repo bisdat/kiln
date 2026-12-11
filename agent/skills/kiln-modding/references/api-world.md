@@ -101,17 +101,18 @@ every spawn event of a shot that fires (a bow's arrow, each Multi Shot event tha
 item), after the game rolled its count, on the server or host. Ask `Capabilities.Is("combat.release")` first: off, it throws
 `KilnUnavailableException`. Returns an `IDisposable` (ends at unload; `priority`: higher runs first).
 ```csharp
-// this bow fires two more arrows with every shot, 8 degrees apart (its own arrow's event only, not the Multi Shot ones)
+// this bow fires two more arrows with every shot, 8 degrees apart (the shot's own arrow, not the Multi Shot ones)
 Combat.OnRelease((ref ReleaseEvent e) =>
 {
-    if (e.Weapon != myBow || !e.IsOwnProjectile || e.EventIndex != 0) return;
+    if (e.Weapon != myBow || !e.IsOwnProjectile || e.IsSkillGated) return;
     e.Count += 2;
     e.Spread = 8f;
 });
 ```
 - **Read:** `Shooter`, `Weapon` (the held bow/wand/staff or the thrown item), `Ammo` (arrow, spell; none for a wand), `ShotItem`
-  (`Ammo`, else `Weapon`), `SequenceId` / `IsSequence(guid)`, `EventIndex` (`SpawnEntityEvent#k` of the sequence part; 0 = the bow's
-  own arrow; -1 unknown), `IsOwnProjectile`, `IsProjectile`, `EventConsumes`, `GameCount`.
+  (`Ammo`, else `Weapon`), `SequenceId` / `IsSequence(guid)`, `EventIndex` (`SpawnEntityEvent#k` of the sequence part; -1 unknown),
+  `RequiredSkill` / `IsSkillGated` (the Multi Shot events need a skill; the shot's own arrow does not), `Chance`, `IsOwnProjectile`,
+  `IsProjectile`, `EventConsumes`, `GameCount`.
 - **Write:** `Count` (0..255; 0 = none), `Spread` (degrees between extras, default 5; extra j turns +1, -1, +2, -2 ... x Spread about
   the shot's up axis; the game's own projectiles keep the aim), `Consume` (default false: extras are free; true spends one each only
   where the event consumes). A per-weapon value or a mod attribute ("extra arrows") is one line in the handler.

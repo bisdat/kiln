@@ -66,15 +66,17 @@ public sealed unsafe class ReleaseTests : FakeTableTest
 
     // A regular arrow's shot as kiln.combat.release hands it over: the arrow's own projectile, consumed, event #0.
     private static ReleaseNative.Event Shot(uint weapon = Bow, int index = 0, uint flags = ReleaseNative.FlagOwnProjectile |
-        ReleaseNative.FlagEventConsumes | ReleaseNative.FlagProjectile | ReleaseNative.FlagIndexKnown)
+        ReleaseNative.FlagEventConsumes | ReleaseNative.FlagProjectile | ReleaseNative.FlagIndexKnown, uint skill = 0, float chance = 1f)
     {
         return new ReleaseNative.Event
         {
             Size = (uint)sizeof(ReleaseNative.Event), Flags = flags, Shooter = 1, Weapon = weapon, Ammo = Arrow,
-            Sequence = ReleaseEvent.SequenceIdOf(BowShot), EventIndex = index, GameCount = 1, Count = 1,
-            Spread = ReleaseNative.DefaultSpread, Consume = 0,
+            Sequence = ReleaseEvent.SequenceIdOf(BowShot), RequiredSkill = skill, EventIndex = index, GameCount = 1, Count = 1,
+            Spread = ReleaseNative.DefaultSpread, Chance = chance, Consume = 0,
         };
     }
+
+    private const uint MultiShot = 0xbd804792u;
 
     private static void Run(ref ReleaseNative.Event e)
     {
@@ -94,6 +96,9 @@ public sealed unsafe class ReleaseTests : FakeTableTest
             Assert.True(e.IsSequence(BowShot));
             Assert.False(e.IsSequence(Guid.NewGuid()));
             Assert.Equal(0, e.EventIndex);
+            Assert.Equal(0u, e.RequiredSkill);
+            Assert.False(e.IsSkillGated);
+            Assert.Equal(1f, e.Chance);
             Assert.True(e.IsOwnProjectile);
             Assert.True(e.IsProjectile);
             Assert.True(e.EventConsumes);
@@ -129,18 +134,21 @@ public sealed unsafe class ReleaseTests : FakeTableTest
     }
 
     [Fact]
-    public void A_per_weapon_rule_adds_arrows_only_for_that_bow_s_own_first_event()
+    public void A_per_weapon_rule_adds_arrows_only_for_that_bow_s_own_arrow()
     {
         using var sub = Combat.OnRelease((ref ReleaseEvent e) =>
         {
-            if (e.Weapon != new ItemId(Bow) || !e.IsOwnProjectile || e.EventIndex != 0) return;
+            if (e.Weapon != new ItemId(Bow) || !e.IsOwnProjectile || e.IsSkillGated) return;
             e.Count += 2;
             e.Spread = 8f;
         });
         var mine = Shot();
         Run(ref mine);
         Assert.Equal((3, 8f, (byte)0), (mine.Count, mine.Spread, mine.Consume));
-        var multiShot = Shot(index: 1);  // the Multi Shot skill's extra event: left alone
+        var eternal = Shot(index: 2, flags: ReleaseNative.FlagOwnProjectile | ReleaseNative.FlagProjectile | ReleaseNative.FlagIndexKnown);
+        Run(ref eternal);  // an eternal arrow's own event (#2): its shot too
+        Assert.Equal(3, eternal.Count);
+        var multiShot = Shot(index: 3, skill: MultiShot, chance: 0.2f);  // the Multi Shot skill's extra event: left alone
         Run(ref multiShot);
         Assert.Equal(1, multiShot.Count);
         var other = Shot(OtherBow);
@@ -290,12 +298,14 @@ public sealed unsafe class ReleaseTests : FakeTableTest
     [Fact]
     public void The_mirrors_are_the_native_sizes()
     {
-        Assert.Equal(48, sizeof(ReleaseNative.Event));
+        Assert.Equal(56, sizeof(ReleaseNative.Event));
         Assert.Equal(232, sizeof(ReleaseNative.Status));
-        Assert.Equal(24, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.EventIndex)));
-        Assert.Equal(32, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Count)));
-        Assert.Equal(36, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Spread)));
-        Assert.Equal(40, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Consume)));
+        Assert.Equal(24, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.RequiredSkill)));
+        Assert.Equal(28, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.EventIndex)));
+        Assert.Equal(36, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Count)));
+        Assert.Equal(40, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Spread)));
+        Assert.Equal(44, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Chance)));
+        Assert.Equal(48, (int)Marshal.OffsetOf<ReleaseNative.Event>(nameof(ReleaseNative.Event.Consume)));
         Assert.Equal(64, (int)Marshal.OffsetOf<ReleaseNative.Status>(nameof(ReleaseNative.Status.Detail)));
         Assert.Equal(255, ReleaseEvent.MaxCount);
     }

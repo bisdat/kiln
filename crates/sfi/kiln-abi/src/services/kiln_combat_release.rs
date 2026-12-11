@@ -21,10 +21,12 @@ pub struct KilnReleaseEvent {
     pub weapon: u32,
     pub ammo: u32,
     pub sequence: u32,
+    pub required_skill: u32,
     pub event_index: i32,
     pub game_count: i32,
     pub count: i32,
     pub spread: f32,
+    pub chance: f32,
     pub consume: u8,
     pub reserved: [u8; 7],
 }

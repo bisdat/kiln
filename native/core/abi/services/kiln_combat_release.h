@@ -36,7 +36,8 @@
  * Per build (sigdb feature combat.release): the two sites, the frame's Actor slot, the spawn parameters' consume byte
  * and rotation; kiln.types: the Actor's trigger context (keen::ecs::Actor.currentAction,
  * keen::actor::ActionSequence.triggerContext, its usedItem, usedAmmunition and sequenceRuntimeId.sequenceId,
- * keen::ItemInstanceInfo.itemId), keen::actor::SpawnEntityEvent's templateReference, consume and isProjectile, and
+ * keen::ItemInstanceInfo.itemId), keen::actor::SpawnEntityEvent's templateReference, requiredSkill, chance, consume and
+ * isProjectile, and
  * keen::BlobVariant<keen::SequenceEvent>'s size. Off with its reason when any of them is missing. The table only grows
  * at the end; check header.size before using a member added later. */
 #ifndef KILN_COMBAT_RELEASE_H
@@ -68,11 +69,14 @@ typedef struct KilnReleaseEvent {
     uint32_t weapon;        /* the used item's id (the trigger's usedItem: the held bow, wand, staff or thrown item; 0 none) */
     uint32_t ammo;          /* the ammunition's id (the trigger's usedAmmunition: the arrow, the spell; 0 none) */
     uint32_t sequence;      /* the playing action sequence: FNV-1a of its ActorSequenceResource GUID */
+    uint32_t required_skill; /* the event's requiredSkill: FNV-1a of the skill node's GUID (Multi Shot 0xbd804792, Multi
+                               Shot Spread 0xb66eb956, Multi Shot Trigger 0xb5331fa3); 0 = none (the shot's own event) */
     int32_t event_index;    /* the event among the playing sub-sequence's SpawnEntityEvents, in its order (0-based;
                                Kiln's registry's SpawnEntityEvent#k); -1 when not found (no INDEX_KNOWN) */
     int32_t game_count;     /* the count the game rolled */
     int32_t count;          /* in/out: the projectiles the event spawns (starts at game_count) */
     float spread;           /* in/out: degrees of yaw between extra projectiles (starts at KILN_RELEASE_DEFAULT_SPREAD) */
+    float chance;           /* the event's chance (1: always; Multi Shot's 0.2); it already passed */
     uint8_t consume;        /* in/out: 1 = the extra projectiles spend the used item as the game's own do (only where the
                                event consumes); 0 (the start) = they are free */
     uint8_t reserved[7];
@@ -108,7 +112,7 @@ typedef struct KilnCombatReleaseApi {
 } KilnCombatReleaseApi;
 
 #ifdef __cplusplus
-static_assert(sizeof(KilnReleaseEvent) == 48, "KilnReleaseEvent layout (managed mirror: Kiln.Combat/ReleaseNative.cs)");
+static_assert(sizeof(KilnReleaseEvent) == 56, "KilnReleaseEvent layout (managed mirror: Kiln.Combat/ReleaseNative.cs)");
 static_assert(sizeof(KilnReleaseStatus) == 232, "KilnReleaseStatus layout (managed mirror: Kiln.Combat/ReleaseNative.cs)");
 }
 #endif

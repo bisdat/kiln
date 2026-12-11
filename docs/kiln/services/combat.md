@@ -1047,7 +1047,7 @@ hook behind "this bow fires two more arrows" and behind a mod attribute such as 
 var myBow = new ItemId(0x6a4f1c2bu);  // the bow's item id
 Combat.OnRelease((ref ReleaseEvent e) =>
 {
-    if (e.Weapon != myBow || !e.IsOwnProjectile || e.EventIndex != 0) return;
+    if (e.Weapon != myBow || !e.IsOwnProjectile || e.IsSkillGated) return;
     e.Count += 2;
     e.Spread = 8f;
 });
@@ -1063,8 +1063,12 @@ Combat.OnRelease((ref ReleaseEvent e) =>
 - **Read** (`ReleaseEvent`): `Shooter`, `Weapon` (the held bow, wand or staff, or the thrown item), `Ammo` (the arrow or
   the spell; none for a wand), `ShotItem` (`Ammo` when there is one, else `Weapon`), `SequenceId` (FNV-1a of the
   sequence's GUID; `IsSequence(guid)`, `ReleaseEvent.SequenceIdOf(guid)`), `EventIndex` (this event among the sequence
-  part's spawn events, the `k` of the registry's `events[SpawnEntityEvent#k]`: 0 is the bow's own arrow; -1 when not
-  found), `IsOwnProjectile` (the event fires the used item's own projectile, not a fixed template), `IsProjectile`,
+  part's spawn events, the `k` of the registry's `events[SpawnEntityEvent#k]`; -1 when not found: in the bow shot each
+  kind of arrow has its own events, the shot's arrow is 0 for regular, 1 for special and 2 for eternal arrows, the Multi
+  Shot events 3 to 11), `RequiredSkill` (the skill node the event needs, the game's node id; 0 for none: Multi Shot
+  `0xbd804792`, Multi Shot Spread `0xb66eb956`, Multi Shot Trigger `0xb5331fa3`) and `IsSkillGated`, `Chance` (the event's
+  chance, already passed: 1, or Multi Shot's 0.2 and 0.25), `IsOwnProjectile` (the event fires the used item's own
+  projectile, not a fixed template), `IsProjectile`,
   `EventConsumes` (the game's own projectiles of this event spend an arrow: regular and special arrows, not eternal
   ones), `GameCount` (the game's roll).
 - **Write:** `Count` (starts at `GameCount`; 0 fires none; kept in 0..`ReleaseEvent.MaxCount` = 255, the event's own count
@@ -1075,9 +1079,10 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   volley fans out evenly around the crosshair; the event's random orientation applies to each as well. The launch speed
   turns with it. Extras are free unless `Consume` is true; then each spends one of the used item where the event itself
   consumes (`EventConsumes`), never more than the game's own would. Fewer than `GameCount` fires fewer.
-- **Per weapon** ("this bow fires N more arrows"): compare `Weapon` with the bow's id, and take only its own projectile's
-  first event (`IsOwnProjectile && EventIndex == 0`) so the Multi Shot events keep their own count; or leave `EventIndex`
-  out to multiply every arrow of the shot. A mod attribute reads the shooter: `e.Count += extraArrows(e.Shooter)`.
+- **Per weapon** ("this bow fires N more arrows"): compare `Weapon` with the bow's id and take the shot's own arrow
+  (`IsOwnProjectile && !IsSkillGated`, every kind of arrow) so the Multi Shot events keep their own count; or leave
+  `IsSkillGated` out to multiply every arrow of the shot. A mod attribute reads the shooter: `e.Count +=
+  extraArrows(e.Shooter)`.
 - **Several mods** chain by priority (highest first, then the order they were added). Each sees what the one before left
   in `Count`, `Spread` and `Consume`; `GameCount` stays the game's. A handler that throws is skipped for that event (its
   changes undone) and logged three times; the chain goes on.
@@ -1100,14 +1105,15 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   after one atomic load), a dispatcher fault or a call over 0.2 ms (the first few).
 - **C table** `kiln.combat.release` v1 (`native/core/abi/services/kiln_combat_release.h`): `set_dispatcher(fn, user)`
   (tick; one dispatcher, Kiln.Combat's) and `status` (`available`, `installed`, `dispatcher`, counters `dispatched`,
-  `changed`, `extras`, `other_world`, `faults`, `slow`, and `detail`). The dispatcher gets a `KilnReleaseEvent` (48 bytes)
-  per event: flags, shooter, weapon, ammo, sequence, event index, the game's count, in/out `count`, `spread`, `consume`.
+  `changed`, `extras`, `other_world`, `faults`, `slow`, and `detail`). The dispatcher gets a `KilnReleaseEvent` (56 bytes)
+  per event: flags, shooter, weapon, ammo, sequence, required skill, event index, the game's count, the event's chance,
+  in/out `count`, `spread`, `consume`.
 - **Per build** (sigdb feature `combat.release`, `sigdb/symbols/server.d/combat-release.json`): in the SpawnEntityEvent
   branch of `items/ActorSpawnUpdate`, the return of the count roll (eax = the count; rbx the event, rdi the playing
   sub-sequence, r12 the program iterator, the Actor component at a frame slot) and the call to `spawn/ActorSpawnEntity`
   in its loop (rdx = the spawn parameters, whose rotation and consume byte Kiln changes for an extra projectile); from
-  kiln.types the trigger context's used item, ammunition and sequence id, the event's template, consume and isProjectile
-  and the event header's size. Qualified statically on server 27235125 and client 27234833
+  kiln.types the trigger context's used item, ammunition and sequence id, the event's template, requiredSkill, chance,
+  consume and isProjectile and the event header's size. Qualified statically on server 27235125 and client 27234833
   (`native/services/combat/tests/release_sigdb_test.py`: the sites, the slots, the register contract, no branch into a
   link, and a changed register turns only this feature off).
 - **Tests.** Host: `native/services/combat/tests/run.sh` (`release_test.cpp`: the count and its clamp, the event as the

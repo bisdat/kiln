@@ -6,6 +6,7 @@ Kiln.ReleaseEvent.Ammo.get -> Kiln.ItemId
 Kiln.ReleaseEvent.Consume.get -> bool
 Kiln.ReleaseEvent.Consume.set -> void
 Kiln.ReleaseEvent.Count.get -> int
+Kiln.ReleaseEvent.Chance.get -> float
 Kiln.ReleaseEvent.Count.set -> void
 Kiln.ReleaseEvent.EventConsumes.get -> bool
 Kiln.ReleaseEvent.EventIndex.get -> int
@@ -13,7 +14,9 @@ Kiln.ReleaseEvent.GameCount.get -> int
 Kiln.ReleaseEvent.IsOwnProjectile.get -> bool
 Kiln.ReleaseEvent.IsProjectile.get -> bool
 Kiln.ReleaseEvent.IsSequence(System.Guid sequence) -> bool
+Kiln.ReleaseEvent.IsSkillGated.get -> bool
 Kiln.ReleaseEvent.ReleaseEvent() -> void
+Kiln.ReleaseEvent.RequiredSkill.get -> uint
 Kiln.ReleaseEvent.SequenceId.get -> uint
 Kiln.ReleaseEvent.Shooter.get -> Kiln.EntityId
 Kiln.ReleaseEvent.ShotItem.get -> Kiln.ItemId

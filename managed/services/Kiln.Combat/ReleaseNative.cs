@@ -20,13 +20,13 @@ internal static unsafe class ReleaseNative
     public const uint FlagOwnProjectile = 1u << 0, FlagEventConsumes = 1u << 1, FlagProjectile = 1u << 2, FlagIndexKnown = 1u << 3;
     public const int DetailSize = 168;
 
-    /// <summary>KilnReleaseEvent (48 bytes).</summary>
+    /// <summary>KilnReleaseEvent (56 bytes).</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct Event
     {
-        public uint Size, Flags, Shooter, Weapon, Ammo, Sequence;
+        public uint Size, Flags, Shooter, Weapon, Ammo, Sequence, RequiredSkill;
         public int EventIndex, GameCount, Count;
-        public float Spread;
+        public float Spread, Chance;
         public byte Consume;
         public fixed byte Reserved[7];
     }
@@ -51,7 +51,7 @@ internal static unsafe class ReleaseNative
     static ReleaseNative()
     {
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_release.h static_asserts)
-        if (sizeof(Event) != 48) throw new InvalidOperationException($"Kiln.Combat: release event is {sizeof(Event)} bytes, expected 48");
+        if (sizeof(Event) != 56) throw new InvalidOperationException($"Kiln.Combat: release event is {sizeof(Event)} bytes, expected 56");
         // kiln-game-value: not a game value: the sizes of Kiln's own ABI records (kiln_combat_release.h static_asserts)
         if (sizeof(Status) != 232) throw new InvalidOperationException($"Kiln.Combat: release status is {sizeof(Status)} bytes, expected 232");
     }

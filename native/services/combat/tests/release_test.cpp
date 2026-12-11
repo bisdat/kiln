@@ -35,6 +35,8 @@ static Layout layout() {
     L.used_item = 0x38;
     L.used_ammo = 0x4c;
     L.ev_template = 0x80;
+    L.ev_skill = 0x60;
+    L.ev_chance = 0x140;
     L.ev_consume = 0xea;
     L.ev_projectile = 0x148;
     L.variant_size = 12;
@@ -161,6 +163,8 @@ struct Fake {
         std::memcpy(actor + 0x4c, &arrow, 4);
         event[0xea] = 1;
         event[0x148] = 1;
+        const float always = 1.f;
+        std::memcpy(event + 0x140, &always, 4);
         uint8_t* a = actor;
         std::memcpy(frame + 0x390, &a, sizeof a);
     }
@@ -176,10 +180,23 @@ static void test_describe() {
     CHECK(e.ammo == 0x33334444u);
     CHECK(e.sequence == 0xca6fdde3u);
     CHECK(e.event_index == 1);
+    CHECK(e.required_skill == 0);  // the shot's own event: no skill
+    CHECK(e.chance == 1.f);
     CHECK(e.game_count == 1 && e.count == 1);
     CHECK(e.spread == kDefaultSpread);
     CHECK(e.consume == 0);
     CHECK(e.flags == (KILN_RELEASE_OWN_PROJECTILE | KILN_RELEASE_EVENT_CONSUMES | KILN_RELEASE_PROJECTILE | KILN_RELEASE_INDEX_KNOWN));
+    // a Multi Shot event: its required skill node 036fd20e-45cf-4b3a-ac28-3345cf304229 (id 0xbd804792), chance 0.2
+    const uint8_t multi_shot[16] = {0x0e, 0xd2, 0x6f, 0x03, 0xcf, 0x45, 0x3a, 0x4b, 0xac, 0x28, 0x33, 0x45, 0xcf, 0x30, 0x42, 0x29};
+    std::memcpy(f.event + 0x60, multi_shot, 16);
+    const float fifth = 0.2f;
+    std::memcpy(f.event + 0x140, &fifth, 4);
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    CHECK(e.required_skill == 0xbd804792u);
+    CHECK(e.chance == 0.2f);
+    CHECK(guid_id(multi_shot) == 0xbd804792u);
+    static const uint8_t none[16] = {};
+    CHECK(guid_id(none) == 0);
     // a fixed template, an event that does not consume, no sub-sequence
     f.event[0x80 + 5] = 0x42;
     f.event[0xea] = 0;

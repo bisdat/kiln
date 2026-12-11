@@ -57,9 +57,21 @@ public readonly unsafe ref struct ReleaseEvent
     public uint SequenceId => _e->Sequence;
 
     /// <summary>This event among the playing sequence part's spawn events, in their order (0-based): the <c>k</c> of the
-    /// registry's <c>events[SpawnEntityEvent#k]</c>. A bow's own arrow is 0 in <c>Attack_Player_Ranged_Bow_Shoot</c>'s
-    /// regular-arrow events; -1 when Kiln could not find it.</summary>
+    /// registry's <c>events[SpawnEntityEvent#k]</c>; -1 when Kiln could not find it. In the bow shot
+    /// (<c>Attack_Player_Ranged_Bow_Shoot</c>) each kind of arrow has events of its own: the shot's arrow is 0 for
+    /// regular arrows, 1 for special and 2 for eternal ones, the Multi Shot events 3 to 11.</summary>
     public int EventIndex => _e->EventIndex;
+
+    /// <summary>The skill node the event needs (the game's node id: FNV-1a-32 of the node's GUID), 0 for none. In the bow
+    /// shot: Multi Shot 0xbd804792, Multi Shot Spread 0xb66eb956, Multi Shot Trigger 0xb5331fa3.</summary>
+    public uint RequiredSkill => _e->RequiredSkill;
+
+    /// <summary>The event needs a skill: an extra a skill adds (the Multi Shot events), not the shot's own projectile.</summary>
+    public bool IsSkillGated => _e->RequiredSkill != 0;
+
+    /// <summary>The event's chance (1: it always fires; the Multi Shot events' 0.2 and 0.25). It already passed when the
+    /// handler sees it.</summary>
+    public float Chance => _e->Chance;
 
     /// <summary>The event spawns the used item's own projectile (its template is empty): an arrow, a spell, a wand's bolt,
     /// a thrown item. False for an event that spawns a fixed template (a skill's effect).</summary>
@@ -116,7 +128,7 @@ public readonly unsafe ref struct ReleaseEvent
 
     /// <summary>The release in one line: shooter, items, sequence and event, the game's count and what the handlers set.</summary>
     public override string ToString() =>
-        $"{Shooter} weapon {Weapon} ammo {Ammo} seq 0x{SequenceId:x8}#{EventIndex}{(IsOwnProjectile ? "" : " template")}: game {GameCount}, count {Count}, spread {Spread:0.##}{(Consume ? " consume" : "")}";
+        $"{Shooter} weapon {Weapon} ammo {Ammo} seq 0x{SequenceId:x8}#{EventIndex}{(IsOwnProjectile ? "" : " template")}{(IsSkillGated ? $" skill 0x{RequiredSkill:x8}" : "")}: game {GameCount}, count {Count}, spread {Spread:0.##}{(Consume ? " consume" : "")}";
 }
 
 public static unsafe partial class Combat
@@ -129,15 +141,16 @@ public static unsafe partial class Combat
     /// <remarks>
     /// <para>Kiln provides the event and fires what the handler decided; the rule is the mod's. With no handler, or
     /// handlers that change nothing, every shot is the game's own. "This bow fires 2 more arrows" is
-    /// <c>if (e.Weapon == myBow &amp;&amp; e.IsOwnProjectile &amp;&amp; e.EventIndex == 0) e.Count += 2;</c>; a mod attribute
-    /// "extra arrows" reads the shooter's value the same way.</para>
+    /// <c>if (e.Weapon == myBow &amp;&amp; e.IsOwnProjectile &amp;&amp; !e.IsSkillGated) e.Count += 2;</c> (the shot's own
+    /// arrow, whatever its kind; the Multi Shot events keep theirs); a mod attribute "extra arrows" reads the shooter's
+    /// value the same way.</para>
     /// <para>Several handlers chain by <paramref name="priority"/> (highest first, then in the order they were added).
     /// Each sees the <see cref="ReleaseEvent.Count"/>, <see cref="ReleaseEvent.Spread"/> and
     /// <see cref="ReleaseEvent.Consume"/> the previous one left; <see cref="ReleaseEvent.GameCount"/> stays the game's. A
     /// handler that throws is skipped for that event (logged three times); the next one runs.</para>
     /// <para>Every spawn event of the shot is its own call: with the Multi Shot skills a bow shot can call the handler up
-    /// to four times (the arrow, then each Multi Shot event that rolled), each with <see cref="ReleaseEvent.EventIndex"/>
-    /// of its own. Events whose skill or chance check failed are not seen. Not seen either: melee and area hits
+    /// to four times (the arrow, then each Multi Shot event that rolled), each with its own
+    /// <see cref="ReleaseEvent.EventIndex"/> and <see cref="ReleaseEvent.RequiredSkill"/>. Events whose skill or chance check failed are not seen. Not seen either: melee and area hits
     /// (SpawnImpact events), what a projectile's own program spawns (an explosion, a gem's shards).</para>
     /// <para>Threads: the handler runs synchronously on the worker thread that runs the server world's action sequences,
     /// inside the simulation step. Keep it short; it must not block or call tick-thread API (queue that work with
@@ -154,11 +167,11 @@ public static unsafe partial class Combat
     /// <exception cref="KilnUnavailableException"><c>combat.release</c> is off here.</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread.</exception>
     /// <example><code>
-    /// // this bow fires two more arrows with every shot (its first event: the arrow every shot fires), 8 degrees apart
+    /// // this bow fires two more arrows with every shot (the shot's own arrow, not the Multi Shot ones), 8 degrees apart
     /// var myBow = new ItemId(0x6a4f1c2bu);  // the bow's item id
     /// Combat.OnRelease((ref ReleaseEvent e) =>
     /// {
-    ///     if (e.Weapon != myBow || !e.IsOwnProjectile || e.EventIndex != 0) return;
+    ///     if (e.Weapon != myBow || !e.IsOwnProjectile || e.IsSkillGated) return;
     ///     e.Count += 2;
     ///     e.Spread = 8f;
     /// });

@@ -202,7 +202,9 @@ bool reflect() {
              {"keen::ItemInstanceInfo", "itemId"},
              {"keen::actor::SpawnEntityEvent", "templateReference"},
              {"keen::actor::SpawnEntityEvent", "consume"},
-             {"keen::actor::SpawnEntityEvent", "isProjectile"}};
+             {"keen::actor::SpawnEntityEvent", "isProjectile"},
+             {"keen::actor::SpawnEntityEvent", "requiredSkill"},
+             {"keen::actor::SpawnEntityEvent", "chance"}};
     for (auto& x : f)
         if (!kiln::game_enum::field(t, x.type, x.name, &x.off, &x.size)) {
             g_detail = std::string(x.type) + "." + x.name + " is not in this build's reflection (kiln.types)";
@@ -210,7 +212,8 @@ bool reflect() {
         }
     const uint32_t stride = kiln::game_enum::type_size(t, "keen::BlobVariant<keen::SequenceEvent>");
     // the sizes the reads take: ids and the sequence id are 4 bytes, the template a 16-byte reference, the flags bytes
-    if (f[3].size != 4 || f[6].size != 4 || f[7].size != 16 || f[8].size != 1 || f[9].size != 1 || stride < 8) {
+    if (f[3].size != 4 || f[6].size != 4 || f[7].size != 16 || f[8].size != 1 || f[9].size != 1 || f[10].size != 16 ||
+        f[11].size != 4 || stride < 8) {
         g_detail = "the shot's reflected fields are not the sizes kiln.combat.release reads (kiln.types)";
         return false;
     }
@@ -221,12 +224,14 @@ bool reflect() {
     g_L.ev_template = static_cast<uint32_t>(f[7].off);
     g_L.ev_consume = static_cast<uint32_t>(f[8].off);
     g_L.ev_projectile = static_cast<uint32_t>(f[9].off);
+    g_L.ev_skill = static_cast<uint32_t>(f[10].off);
+    g_L.ev_chance = static_cast<uint32_t>(f[11].off);
     g_L.variant_size = stride;
     g_reflected = true;
     LOGI("fields from kiln.types: trigger +0x%x (sequence +0x%x, used item +0x%x, ammunition +0x%x), event template +0x%x, "
-         "consume +0x%x, isProjectile +0x%x, event header %u bytes",
-         g_L.trigger, g_L.sequence_id, g_L.used_item, g_L.used_ammo, g_L.ev_template, g_L.ev_consume, g_L.ev_projectile,
-         g_L.variant_size);
+         "requiredSkill +0x%x, chance +0x%x, consume +0x%x, isProjectile +0x%x, event header %u bytes",
+         g_L.trigger, g_L.sequence_id, g_L.used_item, g_L.used_ammo, g_L.ev_template, g_L.ev_skill, g_L.ev_chance,
+         g_L.ev_consume, g_L.ev_projectile, g_L.variant_size);
     return true;
 }
 
