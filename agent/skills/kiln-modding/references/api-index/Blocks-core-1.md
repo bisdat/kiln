@@ -206,6 +206,7 @@ enum: Item, Weapon, Spell, Status, Effect
 ## CastBlock — How a spell is cast.
 - `Animation { get; init; } -> CastAnimation?` — The motion.
 - `Charges { get; init; } -> int?` — How many a cast takes of the spell's stack, or of an ability's item.
+- `ChargeSeconds { get; init; } -> double?` `upcoming` — A spell's charge time in seconds (its tooltip's Charge Time, the time the staff charges before it casts).
 - `ManaCost { get; init; } -> int` — Mana one cast takes.
 - `ReleaseAt { get; init; } -> double?` — Seconds into the animation the spell leaves the staff (cost, sound and effects move with it).
 - `StaminaCost { get; init; } -> int` — Stamina one cast takes.
@@ -274,8 +275,25 @@ enum: Target, Caster
 - `Inline { get; } -> EffectBlock?` — The effect itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The effect's name: `mod:name` when made from a handle.
 
+## EternalSpell `upcoming` — The eternal twin of a `SpellBlock`: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity upgrades and perks stay with...
+- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What having it selected adds, as `SpellBlock.Bonus`.
+- `Damage { get; init; } -> DamageBlock?` — The kinds and amount of its main damage, at its own level.
+- `const DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal" -> string` — The eternal a twin starts from when it names none: the Fireball's (a projectile spell with an item of its own).
+- `Description { get; init; } -> string?` — What it does, as players read it.
+- `Level { get; init; } -> int?` — Its one item level.
+- `Like { get; init; } -> string?` — The game's eternal spell it starts from, by item name or GUID (it brings the item of its own and the flags of an...
+- `ManaCost { get; init; } -> int?` — Mana one cast takes.
+- `Name { get; init; } -> string?` — Its name as players read it.
+- `Perks { get; init; } -> IReadOnlyList<PerkRef>?` — Its enhancements (5 at most): a game perk, a `PerkBlock` of this mod, `none`.
+- `Rarity { get; init; } -> Rarity` — Its rarity.
+- `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
+- `const RecipeCount = 20 -> int` — How many of the spell the default recipe takes, as the game's eternal recipes do.
+
 ## Flinch — How hard a hit makes its target flinch: the game's hit reaction, by its number.
 enum: None, VeryLight, Light, Medium, Heavy
+
+## GameDelivery `upcoming` — A spell's delivery that is the game's own: the projectile, beam or meteor of the game spell the spell is `SpellBlock.Like`, with its own hit (its damage kinds from...
+- `static readonly Keep -> GameDelivery` — The one value: keep the game spell's delivery.
 
 ## IBlock — Something `Blocks.Define` takes: a spell, a weapon, a status, an effect.
 
@@ -333,3 +351,7 @@ enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 - `KindId { get; init; } -> string` — The block's kind: `kiln:item` for a built-in, `provider-mod:kind` for an external one.
 - `ModId { get; init; } -> string` — The id of the mod that defined the block.
 - `Name { get; init; } -> string` — The block's name in that mod.
+
+## ResourceListAppend `0.2.7` — Values a resource patch adds to the end of a list (`ResourcePatchBlock.Append`).
+- `AboveLast { get; init; } -> bool` — Only a value greater than the list's last (the last one added counts) is added: a sorted list stays sorted, and...
+- `Values { get; init; } -> List<ResourceValue>` — The values, in order: numbers, bools or enum members' names (a change such as `ResourceValue.Times` is refused...

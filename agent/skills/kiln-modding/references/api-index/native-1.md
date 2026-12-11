@@ -1,4 +1,4 @@
-# Native ABI rows (mod API 0.2.55): part 1 of 4
+# Native ABI rows (mod API 0.2.56): part 1 of 4
 
 One line per row: header, `Table.row`, @offset, mod API, comment (native.md says more).
 
@@ -33,7 +33,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_api.h `KilnApi.run_idle` @216 `0.2.48` — run_idle (since 0.2.0-dev.32.24): runs fn(user) now, on the calling thread, while no world of any kind is...
 
 ## services/kiln_abilities.h — service `kiln.abilities`
-### KilnAbilitiesApi — 336 bytes
+### KilnAbilitiesApi — 392 bytes
 - kiln_abilities.h `KilnAbilitiesApi.status` @8 — any thread
 - kiln_abilities.h `KilnAbilitiesApi.set_listener` @16 — NULL removes it
 - kiln_abilities.h `KilnAbilitiesApi.hold_filter` @24 — Narrows HOLD to instances of these programs (count 0 = hold every new instance while HOLD interest is set).
@@ -74,7 +74,14 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_abilities.h `KilnAbilitiesApi.native_ecs_write` @304 `0.2.4` — The same through the other_write accessor with the job's tracker (saved and replicated like the game's own...
 - kiln_abilities.h `KilnAbilitiesApi.item_use` @312 `0.2.13` — since 0.2.0-dev.30.3 (mod API 0.2.13): an item used from a player's slot, check header.size (a table...
 - kiln_abilities.h `KilnAbilitiesApi.buff_apply_item` @320 `0.2.47` — Appended item-aware buff request.
-- kiln_abilities.h `KilnAbilitiesApi.impact_self` @328 `upcoming` — Appended since 0.2.0-dev.32.37: the entity a live impact instance runs on (its self: a swing's impact, a...
+- kiln_abilities.h `KilnAbilitiesApi.impact_pool` @328 `upcoming` — since 0.2.0-dev.32.37 (kiln#116): impact instances, check header.size (a table without them ends at 328)...
+- kiln_abilities.h `KilnAbilitiesApi.impact_list` @336 `upcoming` — The live instances (program_id 0: every one; else that program's), in the pool's order: *count = how many...
+- kiln_abilities.h `KilnAbilitiesApi.impact_get` @344 `upcoming` — One live instance by id.
+- kiln_abilities.h `KilnAbilitiesApi.impact_release` @352 `upcoming` — Ends one orphan whose impact entity is gone through the game's own end path: impact/ScheduleEnd, the call...
+- kiln_abilities.h `KilnAbilitiesApi.impact_track` @360 `upcoming` — Tracks the instances of a program or a template (track->guid) for 'owner': Kiln records each new one in...
+- kiln_abilities.h `KilnAbilitiesApi.impact_untrack` @368 `upcoming` — NOT_FOUND: no such track.
+- kiln_abilities.h `KilnAbilitiesApi.impact_notes` @376 `upcoming` — The notes since the last call, oldest first: at most 'cap' (each out[i].size set by the caller), *count =...
+- kiln_abilities.h `KilnAbilitiesApi.impact_self` @384 `upcoming` — Appended since 0.2.0-dev.32.37: the entity a live impact instance runs on (its self: a swing's impact, a...
 
 ## services/kiln_action_speed.h — service `kiln.combat.speed`
 ### KilnActionSpeedApi — 96 bytes
@@ -142,7 +149,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_attributes.h `KilnAttributesApi.read_many` @24 `upcoming` — Several attributes of one entity in one call: out[i] for ids[i] (each out[i].size set by the caller).
 
 ## services/kiln_audio.h — service `kiln.audio`
-### KilnAudioApi — 104 bytes
+### KilnAudioApi — 120 bytes
 - kiln_audio.h `KilnAudioApi.status` @8
 - kiln_audio.h `KilnAudioApi.play` @16 — A cue in a scene: 2D (no AT/FOLLOW), at a position, or following an entity.
 - kiln_audio.h `KilnAudioApi.stop` @24 — fade_ns 0 = the game's default (immediate); typical 20..100 ms.
@@ -155,6 +162,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_audio.h `KilnAudioApi.voiceover_stop` @80
 - kiln_audio.h `KilnAudioApi.narrate` @88
 - kiln_audio.h `KilnAudioApi.status_json` @96 — Diagnostics as JSON (status, live handles, the game's SoundStart threads). out_len gets the full length.
+- kiln_audio.h `KilnAudioApi.subscribe_vibration` @104 `upcoming` — since 0.2.0-dev.32.37 (mod API 0.2.56): the game's vibration sounds (above); check header.size ----...
+- kiln_audio.h `KilnAudioApi.unsubscribe_vibration` @112 `upcoming`
 
 ## services/kiln_base_count.h — service `kiln.rules.base_count`
 ### KilnBaseCountApi — 24 bytes
@@ -289,7 +298,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_client_skill_input.h `KilnClientSkillInputApi.cancel` @24 `0.2.37` — *cancelled 1 for the caller's latest request while QUEUED; a SENT one cannot be called back (0).
 
 ## services/kiln_combat.h — service `kiln.combat`
-### KilnCombatApi — 224 bytes
+### KilnCombatApi — 232 bytes
 - kiln_combat.h `KilnCombatApi.health` @8 — NOT_FOUND: no such entity or it has no Health component.
 - kiln_combat.h `KilnCombatApi.set_health` @16 — Sets current health (clamped to 0..max) with the attribute system's own add (formulas re-evaluated).
 - kiln_combat.h `KilnCombatApi.heal` @24 — Adds 'amount' (> 0) up to max, silently (no HitEvent). *out_healed = health actually added.
@@ -317,6 +326,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat.h `KilnCombatApi.environment_subscribe` @200 `0.2.47` — Environment observations: multicast, owner-scoped and independent of set_listener and hit_subscribe.
 - kiln_combat.h `KilnCombatApi.environment_unsubscribe` @208 `0.2.47`
 - kiln_combat.h `KilnCombatApi.environment_status` @216 `0.2.47`
+- kiln_combat.h `KilnCombatApi.drop_claim` @224 `upcoming` — since 0.2.0-dev.32.37 (kiln#244; appended: check header.size >= offsetof(KilnCombatApi, drop_claim) +...
 
 ## services/kiln_combat_damage.h — service `kiln.combat.damage`
 ### KilnCombatDamageApi — 32 bytes
