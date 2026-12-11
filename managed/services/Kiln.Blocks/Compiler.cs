@@ -282,7 +282,7 @@ internal static partial class Compiler
             throw new BlockError(ctx.Block, "cast.animation", "the channel motion is held: say so with cast.channel (its manaPerSecond), and deliver a beam");
         // The game takes one charge; the rest a cast takes on its way out.
         var onCast = s.Cast.Charges is > 1 ? [.. s.OnCast ?? [], new EffectBlock { On = EffectOn.Caster, TakesCharges = (spellItem, s.Cast.Charges.Value - 1) }] : s.OnCast;
-        var delivery = LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast, channel: channel != null);
+        var delivery = LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast, channel: channel != null, volley: (BlockIds.Derive(mod, "item", key), null));
         var em = delivery.Emitter;
 
         // the item: the look's own spell item, with the rows this spell has. A held cast's is the game's channel spell: the staff's state machine holds

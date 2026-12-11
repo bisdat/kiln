@@ -523,6 +523,11 @@ public sealed record ProjectileBlock : IDeliveryBlock
     /// <summary>How many creatures it flies through, each struck once (<see cref="OnHit"/> on each), before the next one stops it. Anything that is not a creature
     /// stops it at once. <see cref="OnImpact"/> runs where it stops. 0..8; 0: the first one stops it.</summary>
     public int Pierce { get; init; }
+    /// <summary>How many fly at each shot, fanned out by <see cref="Spread"/> around the aim: a staff spell's, a wand attack's or an arrow's (the game fires them;
+    /// Kiln's <c>Combat.OnRelease</c> adds the extra ones). Extra ones take no more charges or ammo. 1..255 (the game's spawn event holds 255 at most). Since 0.2.0-dev.32.37.</summary>
+    public int Count { get; init; } = 1;
+    /// <summary>Degrees between the extra ones (<see cref="Count"/>): the first turns by +Spread, the second by -Spread, the third by +2 x Spread. Since 0.2.0-dev.32.37.</summary>
+    public float Spread { get; init; } = 5;
     /// <summary>Game fields this block does not cover, set on the template it flies as: <c>Tweak = { { GameFields.Templates.LifeTime.LifeTime, 5 } }</c>. It wins over what the block sets.</summary>
     [JsonConverter(typeof(TemplateTweakConverter))]
     public FieldValues Tweak { get; init; } = new();

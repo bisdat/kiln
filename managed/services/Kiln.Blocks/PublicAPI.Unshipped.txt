@@ -290,3 +290,7 @@ static Kiln.StatusHold.operator ==(Kiln.StatusHold? left, Kiln.StatusHold? right
 static Kiln.Blocks.StatusOn(Kiln.EntityId entity, Kiln.BlockHandle! status) -> Kiln.StatusHold?
 static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
 static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan
+Kiln.ProjectileBlock.Count.get -> int
+Kiln.ProjectileBlock.Count.init -> void
+Kiln.ProjectileBlock.Spread.get -> float
+Kiln.ProjectileBlock.Spread.init -> void
