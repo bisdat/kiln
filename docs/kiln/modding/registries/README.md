@@ -882,6 +882,7 @@ what waits for the next start (since 0.2.0-dev.31.17). The rest of the mod's `ki
 | ... an entry add or remove the start did not have, or one it changed or dropped | the start's entry operation stays: `RestartRequired: <registry> entry intent changed after GameStart; ...` |
 | ... a section of a mod that had none at the start | not applied: `RestartRequired: a registry section added after the start needs a restart; ...` |
 | C# `HotReload` / `ModLoad` / `WorldLoad` | runs again (see the entry points above); a restart field or a field the start never read is refused for that pass with `RestartRequired: ...`, like a live edit |
+| an `unload` with no `load` after it | the edits of the mod's live passes (`WorldLoad`, `ModLoad`, `HotReload`, re-authored passes) are taken back at once (configs and tooltip rows an edit added included); what its `GameStart` pass composed into the start stays until the next start (lab, 0.2.0-dev.32.37: a mod with only `WorldLoad`/`HotReload` passes unloads to the game's values; one that also edits at `GameStart` keeps those) |
 | C# `GameStart` only | does not run again: the start's edits stay. When the reloaded code differs from the code the start ran, the reload reply and kiln.log say `RestartRequired: <id>'s OnRegistry runs at GameStart only ([RegistryEntryPoints] has no HotReload or ModLoad): ...` |
 
 Every edit that waits starts with the stable token `RestartRequired: ` in registry.json's `refused` list, with the mod and
