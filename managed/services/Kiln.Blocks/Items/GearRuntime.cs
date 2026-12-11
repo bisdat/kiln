@@ -8,6 +8,8 @@
 //  - extraArrows: the bow's extra arrows, by item id: one Combat.OnRelease handler (server worlds: a dedicated server, a host) adds them to the
 //    shot's own arrow, free and fanned out, while any bow block has some. The handler reads an immutable snapshot (no lock, no allocation on
 //    the game's worker threads).
+//  - a mod attribute bonus (EquipBonus.Of, since lane modattr-equip): the item's data in kiln.combat's item table under the mod's owner, from the
+//    commit (the item id is the block's own); kiln.combat applies it to whoever has the item active, and the mod's unload takes it back.
 using System.Text.Json.Nodes;
 
 namespace Kiln;
@@ -60,6 +62,18 @@ internal static class GearRuntime
         lock (Gate) ExtraByName[item] = (mod, count);
     }
 
+    /// <summary>Sets (tests replace it) one mod attribute bonus of an item in kiln.combat's item table under the owner (0 removes).</summary>
+    internal static Action<ulong, uint, uint, double> SetModBonus = ModAttributeItems.Set;
+    /// <summary>Takes every bonus of the owner out of the table (tests replace it).</summary>
+    internal static Action<ulong> ClearModBonuses = ModAttributeItems.Clear;
+
+    /// <summary>A gear block's mod attribute bonuses (GearStats ModBonuses), after its commit: the item's data under the mod's owner.</summary>
+    public static void AddModBonuses(ModBlocks mod, uint item, IReadOnlyList<(uint Attribute, double Value)> bonuses)
+    {
+        lock (Gate) mod.ModBonusItems.Add(item);
+        foreach (var (attribute, value) in bonuses) SetModBonus(mod.Owner, item, attribute, value);
+    }
+
     /// <summary>The extra arrows a bow block gives its shots, by the bow's item id (0: none). Any thread.</summary>
     internal static int ExtraArrowsOf(uint item)
     {
@@ -70,8 +84,11 @@ internal static class GearRuntime
     public static void Forget(ModBlocks mod)
     {
         List<Speed> gone;
+        bool bonuses;
         lock (Gate)
         {
+            bonuses = mod.ModBonusItems.Count > 0;
+            mod.ModBonusItems.Clear();
             gone = Speeds.Where(s => ReferenceEquals(s.Mod, mod)).ToList();
             Speeds.RemoveAll(s => ReferenceEquals(s.Mod, mod));
             foreach (var name in ExtraByName.Where(e => ReferenceEquals(e.Value.Mod, mod)).Select(e => e.Key).ToList()) ExtraByName.Remove(name);
@@ -80,6 +97,7 @@ internal static class GearRuntime
             Publish();
         }
         Release(_ => { });   // the release handler goes with the last bow that had extra arrows
+        if (bonuses) ClearModBonuses(mod.Owner);   // only this mod's: another mod's bonuses on the same items stay
         foreach (var s in gone)
             if (s.Applied != 0)
             {

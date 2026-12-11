@@ -1451,6 +1451,7 @@ bool gd_item_row_slot(const Entry& e, uint32_t loca, GdValueSlot* out, std::stri
     return *why = "the item has no such tooltip row", false;
 }
 
+
 bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t row, GdConfigAdd* out, std::string* why) {
     std::lock_guard lock(store_mutex());
     const GRegistry& I = greg(KILN_GD_ITEMS);

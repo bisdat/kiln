@@ -48,7 +48,7 @@ Weapon and gear attributes (items 0.1.10, attr-gear), any item, the game's own i
 | `attackSpeed` | how fast every action with the item plays, a factor (1.25: 25 % faster; Kiln's own value, through kiln.combat) | the item's own Attack Speed row, divided |
 | `attackSpeedShown` | the Attack Speed row itself, in seconds (display only: the game reads no attack speed from an item) | itself |
 | `arrowSpeed` | a bow's arrow speed in m/s: one value with `launch.speed` | Arrow Speed, % above 75 m/s |
-| `configs` | raw: every config of the item by its id; a key the item lacks takes a number and adds the config (an equipment bonus with its row) | an equipment bonus's own |
+| `configs` | raw: every config of the item by its id; a key the item lacks takes a number and adds the config (an equipment bonus with its row); a mod attribute's id is that attribute's bonus (below) | an equipment bonus's own; a Kiln line for a mod attribute |
 
 ```json
 { "registry": "items", "select": { "id": "game:weapon_t5_1h_wand_01_ice" }, "field": "overcharge", "op": 0.4 },
@@ -60,6 +60,34 @@ The last line gives a greatsword 8 % melee critical chance (`CritChance_Adder_Me
 knows (117 of them, [the list](../../../../tools/typegen/equip-bonus.json)) into the wearer's attribute while the item is worn or
 held, so any of them reaches any weapon or armour this way, the game's own items included; Kiln.Blocks' `ItemEntry.Bonus` writes it
 by name. A config a named field covers is that field (`configs.0x9d74c0c0` is `bonus.health`): one value, the later edit wins.
+
+**A mod attribute's bonus on any item** (since 0.2.0-dev.32.37): `configs.<mod>:<name>` names that attribute's bonus on the item
+([attributes](../../services/attributes.md#item-bonuses-any-item-the-games-own-too)), with `:base` or `:multiplier` for one of its
+slots. The key is resolved when the pack loads, from the key alone (it works before the defining mod has run); the attribute's id in
+hex (`configs.0x1a2b3c4d`: `echo.Id`, `echo.IdOf(slot)`, `EquipBonusRegistry.KeyOf(EquipBonus.Of(echo))`) is the same key. It is
+Kiln's own value, not a config of the game's: nothing is added to the item's data, it counts from 0 (relative edits stack: two mods'
+`add` sum), and kiln.combat gives it to whoever has the item active (in hand, worn, the arrows or spell the weapon in hand takes,
+never while broken or disabled by a two-handed weapon), from the next step, while the game keeps the item in its equipment slots. A
+mod's unload or a revert takes it back. Kiln clients show a line for it in the item's tooltip ("+15% Spell Echo"), as their server
+has it; a vanilla client shows nothing, and the bonus counts all the same.
+
+```json
+{ "registry": "items", "select": { "id": "game:weapon_t1_1h_sword_01" }, "field": "configs.mymod:spell-echo", "op": 0.1 },
+{ "registry": "items", "select": { "id": "game:armor_t2_*_chest" }, "field": "configs.mymod:spell-echo:base", "op": { "add": 1 } }
+```
+
+```csharp
+var echo = Attributes.Define("spell-echo", new() { DisplayName = "Spell Echo", Format = AttributeFormat.Percent });
+registry.Alter(stage =>
+{
+    stage.Items["game:weapon_t1_1h_sword_01"].Bonus(EquipBonus.Of(echo), 0.1);   // the game's sword: +10% Spell Echo in hand
+    stage.Items["game:armor_t2_warrior_tank_chest"].AddBonus(EquipBonus.Of(echo), 0.05);  // adds to what other mods gave the chest
+});
+```
+
+A key no item carries and no game program declares counts from 0 the same way and grants nothing until a mod attribute has that id.
+A mod attribute's id that is also one of the game's config ids (both are 32-bit hashes: about one attribute in a million) is
+refused on every item in either form, naming both, so neither changes; kiln.log reports it when the attribute is defined.
 
 Configs and rows an edit adds go after the item's own, in a stable order: the named fields by name, then `configs.*` keys by id. An
 added row whose label the item already shows (another config's row of the same name) takes the number there instead of a second row.

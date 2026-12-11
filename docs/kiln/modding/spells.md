@@ -151,7 +151,8 @@ item names none (lab, server 27235125: the Shroud Beam, Shroud Meteor, Ice Bolt 
 configs on the player. A spell with a `Bonus` names the one staffs, wands and worn gear run, so the bonus applies while a staff
 is the weapon in use with that spell selected, and stops when either changes (lab: a spell's Health 40 took a player's max health
 from 100 to 140 with a staff in hand, and back to 100 when the staff was put away). Its tooltip row comes with it. A mod's own
-attribute (`EquipBonus.Of`) goes to Kiln's worn program, which follows the spell slot the same way.
+attribute (`EquipBonus.Of`) is the spell item's mod attribute bonus: Kiln applies it while the spell is in the player's spell slot,
+by the game's own activation of that slot (as for arrows), and takes it back when it leaves (see [attributes.md](../services/attributes.md)).
 
 ## Cooldowns
 

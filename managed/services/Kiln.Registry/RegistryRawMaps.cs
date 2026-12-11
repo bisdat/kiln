@@ -147,6 +147,25 @@ public sealed class RegistryRawMap : IReadOnlyCollection<RegistryRawValue>
         _c.SetKey(_field, KeyText(key), value);
     }
 
+    /// <summary>Adds <paramref name="amount"/> to a number config: a relative edit, composed as a data pack's <c>{"add": amount}</c>, so
+    /// two mods' adds stack. It needs a number to change: a config the entry lacks refuses it where the edit is written (an absolute
+    /// <see cref="Set(uint, double)"/> adds one), except a mod attribute's bonus on an item (<c>items.configs</c>, the key a mod
+    /// attribute's id: Kiln's own value, from 0). Since 0.2.0-dev.32.37.</summary>
+    public void Add(uint key, double amount)
+    {
+        if (!double.IsFinite(amount)) throw new ArgumentException("a registry number is finite", nameof(amount));
+        if (this[key] is { } v && !v.Writable) throw new ArgumentException($"the config {KeyText(key)} is a {v.Kind} config: read, never written through the raw map", nameof(key));
+        _c.AddKey(_field, KeyText(key), amount);
+    }
+
+    /// <summary>A mod attribute's bonus (items.configs): the key of <paramref name="key"/> (the attribute's id) recorded by its
+    /// attribute key <paramref name="modKey"/> (EquipBonusRegistry); <paramref name="add"/>: a relative edit.</summary>
+    internal void SetModKey(uint key, string modKey, double value, bool add)
+    {
+        if (!double.IsFinite(value)) throw new ArgumentException("a registry number is finite", nameof(value));
+        _c.SetModKey(_field, KeyText(key), modKey, value, add);
+    }
+
     /// <summary>Sets a time config.</summary>
     public void Set(uint key, TimeSpan value)
     {

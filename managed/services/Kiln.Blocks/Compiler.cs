@@ -350,7 +350,7 @@ internal static partial class Compiler
                 refs["equipment.visualEntity"] = "item:" + (channel != null && ReferenceEquals(s.Delivery is PlacedDelivery pd ? pd.Look : null, ProjectileLook.IceBolt) ? ChannelStarter : delivery.HandItem);
         }
         // a bonus is read by the game's equipment program, which the spell slot runs only for an item that names it (a spell item names none);
-        // a mod's own attribute (EquipBonus.Of) goes to Kiln's worn program instead, which follows the spell slot too (Hosted)
+        // a mod's own attribute (EquipBonus.Of) is the item's mod bonus (ModBonuses: applied while the spell is in its slot, as arrows are)
         if (GameConfigs(s.Bonus)) refs["equipment.impactEntity"] = SpellEquipmentImpact;
         var perks = SpellPerks(ctx, s.Perks, s.Rarity ?? Rarity.Common, 0, "perks", "rarity", out var perkRules);
         low.Item(new ItemDefinition
@@ -370,8 +370,8 @@ internal static partial class Compiler
         if (charge is { } chargeSeconds) rules["impactValues.0x579b2657"] = chargeSeconds;
         if (cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = cast.StaminaCost;
         var rows = new List<JsonObject>();
-        var worn = new Dictionary<Stat, double>();
-        if (s.Bonus != null) SpellBonus(ctx, s.Bonus, "bonus", rules, rows, worn);
+        var modBonus = new Dictionary<Stat, double>();
+        if (s.Bonus != null) SpellBonus(ctx, s.Bonus, "bonus", rules, rows, modBonus);
         string? sequence = animation?.Sequence;
         // cast moves (docs/kiln/modding/item-blocks.md, "Moves"): the state the cast plays, and hitAt, the release, which retimes the whole motion when content is ready
         if (animation?.HitAt is { } hit && cast.ReleaseAt is { } release && Math.Abs(hit - release) > 1e-9)
@@ -424,7 +424,7 @@ internal static partial class Compiler
         low.ItemRules(game, rules);
         if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
         if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules, "itemDataRules");
-        Hosted(ctx, low, key, itemGuid, game, [], [], [], worn);
+        ModBonuses(ctx, low, itemGuid, modBonus);
         if (s.Recipe != null) DefineRecipe(ctx, low, key, game, s.Recipe);
         var eternal = s.Eternal == null ? null : DefineEternal(ctx, low, key, name, s, cast, delivery, main, sequence, charge);
         return new SpellHandle(mod, name, itemGuid, game, s, eternal);
@@ -450,11 +450,11 @@ internal static partial class Compiler
     }
 
     /// <summary>A spell's bonuses (<see cref="SpellBlock.Bonus"/>): each game config, added where the starter lacks it, with its tooltip row; a mod's own
-    /// attribute into <paramref name="worn"/> (Kiln's worn program, as on a weapon).</summary>
-    private static void SpellBonus(BlockContext ctx, IDictionary<EquipBonus, double> bonus, string path, JsonObject rules, List<JsonObject> rows, Dictionary<Stat, double> worn)
+    /// attribute into <paramref name="modBonus"/> (the item's mod bonus, as on a weapon: <c>ModBonuses</c>).</summary>
+    private static void SpellBonus(BlockContext ctx, IDictionary<EquipBonus, double> bonus, string path, JsonObject rules, List<JsonObject> rows, Dictionary<Stat, double> modBonus)
     {
         var d = new Draft(ctx, new Lowered(ctx.Mod), "bonus", "bonus", "");
-        Bonuses(d, bonus, path, rows, worn);
+        Bonuses(d, bonus, path, rows, modBonus);
         foreach (var (k, v) in d.Rules) rules[k] = v?.DeepClone();
     }
 
@@ -510,8 +510,8 @@ internal static partial class Compiler
         if (charge is { } c) rules["impactValues.0x579b2657"] = c;
         if (cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = cast.StaminaCost;
         var rows = new List<JsonObject>();
-        var worn = new Dictionary<Stat, double>();
-        if ((e.Bonus ?? s.Bonus) is { } bonus) SpellBonus(ctx, bonus, e.Bonus != null ? "eternal.bonus" : "bonus", rules, rows, worn);
+        var modBonus = new Dictionary<Stat, double>();
+        if ((e.Bonus ?? s.Bonus) is { } bonus) SpellBonus(ctx, bonus, e.Bonus != null ? "eternal.bonus" : "bonus", rules, rows, modBonus);
         // it casts what the spell casts (a game spell's own cast: the eternal starter's, of the same kind)
         if (sequence != null) rules["sequences[0].sequence"] = sequence;
         if (s.Like == null) rules["uiValues"] = TooltipRows(e.ManaCost is { } m ? cast with { ManaCost = m } : cast, delivery!.Emitter, rows);
@@ -526,7 +526,7 @@ internal static partial class Compiler
         if (plainRules != null) low.Json["itemRules"] = plainRules;
         if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
         if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules, "eternalItemDataRules");
-        Hosted(ctx, low, eKey, guid, game, [], [], [], worn);
+        ModBonuses(ctx, low, guid, modBonus);
         var recipe = e.Recipe ?? (s.Recipe is { } plain ? new RecipeBlock { Station = plain.Station, Needs = new Dictionary<ItemRef, int> { [new ItemRef($"{mod}.{name}")] = EternalSpell.RecipeCount } } : null);
         if (recipe != null) DefineRecipe(ctx, low, eKey, game, recipe);
         return new SpellItem(guid, game, $"{mod}:{eName}".ToLowerInvariant(), e.Name ?? "Eternal " + s.Name);
@@ -781,6 +781,12 @@ internal sealed class Lowered(ModBlocks mod)
     }
 
     public void AfterCommit(Action a) => _after.Add(a);
+
+    /// <summary>Tests: runs what <see cref="AfterCommit"/> queued (and nothing else of the commit).</summary>
+    internal void RunAfterCommitForTests()
+    {
+        foreach (var a in _after) a();
+    }
 
     /// <summary>Where a commit's registrations go: the services. Tests count them and make one fail (Kinds: a plan that is
     /// refused part way is revoked whole).</summary>

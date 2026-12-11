@@ -421,15 +421,21 @@ internal static unsafe class ModAttributeRegistry
 
     static ModAttributeRegistry()
     {
+        // this side's definitions; on a joined client also the names its server sent with the item bonus table (ModAttributeItems:
+        // a server-side mod's attribute, which this client never defines, named as the server names it)
         ModAttributeNames.Resolver = static (id, _) =>
             Ids.TryGetValue(id, out var x)
                 ? (x.Slot == ModAttributeSlot.Value ? x.Attribute.DisplayName : $"{x.Attribute.DisplayName} ({x.Slot})", DisplayNameSource.Mod)
-                : null;
+                : ModAttributeItems.RemoteNames.TryGetValue(id, out var r)
+                    ? (r.Slot == ModAttributeSlot.Value ? r.DisplayName : $"{r.DisplayName} ({r.Slot})", DisplayNameSource.Mod)
+                    : null;
         ModAttributeNames.Identity = static id =>
             Ids.TryGetValue(id, out var x)
                 ? (x.Slot == ModAttributeSlot.Value ? x.Attribute.Key : x.Attribute.Key + ":" + x.Slot.ToString().ToLowerInvariant(),
                     x.Attribute.GuidOf(x.Slot), x.Attribute.Format)
-                : null;
+                : ModAttributeItems.RemoteNames.TryGetValue(id, out var r)
+                    ? (r.Slot == ModAttributeSlot.Value ? r.Key : r.Key + ":" + r.Slot.ToString().ToLowerInvariant(), r.Guid, r.Format)
+                    : null;
     }
 
     public static IReadOnlyList<ModAttribute> All => _all;
@@ -551,8 +557,13 @@ internal static unsafe class ModAttributeRegistry
                         (a.Options.Replicated ? ModAttributeNative.FlagReplicated : 0),
             };
             uint index = 0;
+            var first = a.NativeIndex < 0;
             var rc = t->Define(0, &d, &index);
             if (rc == ModAttributeNative.ErrWrongThread) return;  // the next tick
+            // the ids a data pack names (an item bonus is items.configs.0x<id>, lane modattr-equip), once per attribute and process
+            if (rc == ModAttributeNative.Ok && first)
+                ModAttributeLog.Info($"{a.Key}: ids 0x{d.Root:x8} (value; an item bonus is the items registry's configs.0x{d.Root:x8}), " +
+                                     $"0x{d.Base:x8} (base), 0x{d.Multiplier:x8} (multiplier), 0x{d.Adder:x8} (adder)");
             lock (Lock)
             {
                 Pending.Remove(a);

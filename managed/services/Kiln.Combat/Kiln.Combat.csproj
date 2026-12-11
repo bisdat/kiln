@@ -21,6 +21,9 @@
     <!-- mods' own attributes (since 0.2.0-dev.32.37): a data file names one by key before the mod's code defines it
          (ModAttribute.TryParseKey / MakeGuid: the ids come from the key alone) -->
     <InternalsVisibleTo Include="Kiln.Blocks" />
+    <!-- item bonuses (lane modattr-equip): the tooltip lines read the table's generation where the world runs (ModAttributeItems) -->
+    <InternalsVisibleTo Include="Kiln.Ui" />
+    <InternalsVisibleTo Include="Kiln.Ui.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../Kiln.Api/Kiln.Api.csproj" Private="false" />

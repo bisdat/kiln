@@ -460,6 +460,54 @@ int main(int argc, char** argv) {
         CHECK(rf.size() == 5 && rf[0].reason.find("one key") != std::string::npos && rf[1].reason.find("0x and 8 hex digits") != std::string::npos &&
                   rf[2].reason.find("config id") != std::string::npos,
               "refused: the whole map, a short key, a config's name for a key, a list op, an unknown op");
+        // review of lane modattr-equip: items.configs names a mod attribute's bonus by the attribute's key, resolved at load to the id
+        // Attributes.Define gives it (test vectors: the ids Kiln.Combat logged for the lab mod modattr-equip-edits' focus and echo)
+        {
+            std::string key;
+            uint32_t id = 0;
+            CHECK(mod_attribute_id("modattr-equip-edits:focus", 0) == 0x756ae0dbu && mod_attribute_id("modattr-equip-edits:echo", 0) == 0xb7542956u,
+                  "a mod attribute's id is Kiln.Combat's (the lab's logged ids)");
+            CHECK(mod_attribute_id("modattr-equip-edits:focus", 1) == 0x3f6fba92u && mod_attribute_id("modattr-equip-edits:focus", 2) == 0x50875234u &&
+                      mod_attribute_id("modattr-equip-edits:focus", 3) == 0x9c88f84bu,
+                  "its slots' ids (base, multiplier, adder)");
+            CHECK(mod_attribute_key("modattr-equip-edits:focus:base", &key, &id) && id == 0x3f6fba92u && key == "modattr-equip-edits:focus:base" &&
+                      mod_attribute_key("Modattr-Equip-Edits:Echo", &key, &id) && id == 0xb7542956u && key == "modattr-equip-edits:echo" &&
+                      mod_attribute_key("modattr-equip-edits:focus:adder", &key, &id) && id == 0x756ae0dbu && key == "modattr-equip-edits:focus" &&
+                      mod_attribute_key("modattr-equip-edits:focus:multiplier", &key, &id) && id == 0x50875234u,
+                  "a key in any case; :adder is the value's own id (as Stat.Of and EquipBonus.Of name it)");
+            for (const char* bad : {"echo", "mod:", ":echo", "mod:1echo", "mod:echo:value", "a:b:c:d", "mod echo:x", "mod:ec ho", "m/x:echo"})
+                CHECK(!mod_attribute_key(bad, nullptr, nullptr), std::string("not a mod attribute key: ") + bad);
+            CHECK(named_mod_attribute(0x3f6fba92u, &key) && key == "modattr-equip-edits:focus:base" && !named_mod_attribute(0x12345678u, nullptr),
+                  "the ids a key named are noted (the composition and the binder ask)");
+            Schema is = ms;
+            RegistrySpec items;
+            items.name = "items", items.version = "0.1.10", items.add = items.remove = false;
+            FieldSpec ic = spec("configs", FieldType::Map);
+            ic.keys = "configId", ic.raw_tier = true, ic.adds_keys = true, ic.ops = FieldOps::Number;
+            items.fields[ic.name] = ic;
+            is.registries["items"] = items;
+            auto iedit = [](const std::string& field, const std::string& op) {
+                return R"({"registry": "items", "select": {"id": "game:material_t1_wood_logs"}, "field": ")" + field + R"(", "op": )" + op + "}";
+            };
+            std::vector<Refusal> ir;
+            const Batch named = batch(is, "a", "alter", "[" + iedit("configs.modattr-equip-edits:echo", "0.1") + "," +
+                                                            iedit("configs.my.mod:echo.v2:base", R"({"add": 1})") + "," +
+                                                            iedit("configs.0xB7542956", "0.2") + "]", &ir);
+            CHECK(ir.empty() && named.edits.size() == 3 && named.edits[0].map_key && named.edits[0].field == "configs.0xb7542956" &&
+                      named.edits[1].field == "configs.0x" + [] {
+                          char h[16];
+                          std::snprintf(h, sizeof h, "%08x", mod_attribute_id("my.mod:echo.v2", 1));
+                          return std::string(h);
+                      }() && named.edits[2].field == "configs.0xb7542956",
+                  "items.configs.<mod>:<name>[:slot] is the key of the attribute's id (a mod and a name with dots too); the hex form still works");
+            batch(is, "a", "alter", "[" + iedit("configs.mymod:echo:value", "1") + "," + iedit("configs.mymod:Echo:x:y", "1") + "," + iedit("configs.mymod:", "1") + "]", &ir);
+            CHECK(ir.size() == 3 && ir[0].reason.find("mod attribute's key is <mod>:<name>") != std::string::npos,
+                  "a malformed mod attribute key is refused in words");
+            std::vector<Refusal> br;
+            batch(ms, "a", "alter", "[" + medit(kBurn, "mymod:echo", "1") + "]", &br);
+            CHECK(br.size() == 1 && br[0].reason.find("config id") != std::string::npos && br[0].reason.find("mod attribute") == std::string::npos,
+                  "another registry's configs map takes config ids only");
+        }
         const json doc = batch_json(x);
         Batch back;
         std::string err;

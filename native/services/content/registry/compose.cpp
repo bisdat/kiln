@@ -10,6 +10,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <initializer_list>
 #include <string_view>
@@ -18,6 +19,14 @@
 #include <unordered_set>
 
 namespace kc::registry {
+
+bool (*g_map_key_facts)(const std::string& registry, const std::string& map, const std::string& key, MapKeyFacts* out) = nullptr;
+namespace {
+// key_kinds' marker (in its value names) of a key that is Kiln's own number (g_map_key_facts): never a game enum's value name
+const std::string kKilnValued = "\x01kiln-valued";
+// key_kinds' marker of a key that is a mod attribute's id and the game's config both; the next value name is the refusal
+const std::string kClash = "\x01kiln-clash";
+}  // namespace
 
 std::string report_value_text(const Value& v) {
     if (v.kind != Value::List) return v.text_of();
@@ -973,6 +982,44 @@ bool map_target(Ctx& c, State& s, const Edit& e, const std::string& id, Target* 
     const std::string place = e.registry + "[" + id + "]." + e.field;
     Value cur;
     std::vector<std::string> values;
+    // what the key is across the registry, once per composition: the kind of the entries that carry it, or Kiln's own number, or
+    // a clash of a mod attribute's id with the game's config (review of lane modattr-equip: refused before anything is written)
+    const std::string ck = e.registry + "|" + map + "|" + key;
+    const bool items_configs = e.registry == "items" && map == "configs";
+    auto classify = [&]() {
+        if (auto kk = c.key_kinds.find(ck); kk != c.key_kinds.end()) return kk;
+        std::pair<std::string, std::vector<std::string>> found{"float", {}};
+        bool carried = false;
+        if (const auto rr = s.root()->regs.find(e.registry); rr != s.root()->regs.end())
+            for (const EntryState& other : rr->second)
+                if (const auto om = other.base.find(map); om != other.base.end() && map_cell(om->second, key, &found.first, nullptr, &found.second)) {
+                    carried = true;
+                    break;
+                }
+        if (items_configs) {
+            MapKeyFacts f;
+            const bool known = g_map_key_facts && g_map_key_facts(e.registry, map, key, &f);
+            const uint32_t kid = static_cast<uint32_t>(std::strtoul(key.c_str() + 2, nullptr, 16));
+            std::string named;
+            const bool is_named = named_mod_attribute(kid, &named);
+            const bool mod = f.mod || is_named;
+            const bool game = carried || (known && f.game == 1);
+            if (mod && game)
+                found.second = {kClash, key + " is the id of " + (is_named ? "the mod attribute " + named : std::string("a mod attribute a loaded mod defines")) +
+                                            " and of a config of the game's (" + (carried ? "an item carries it" : "a game program declares it") +
+                                            "): items.configs cannot tell the two apart, so Kiln changes neither; the attribute needs "
+                                            "another name (Attributes.Define)"};
+            // a mod attribute's id, or a key no item carries and no program declares (a mod attribute its mod defines later; while
+            // the game's programs are unread, only a mod attribute's): Kiln's own number
+            else if (!game && (mod || (known && f.game == 0))) found.second = {kKilnValued};
+        }
+        return c.key_kinds.emplace(ck, std::move(found)).first;
+    };
+    if (items_configs) {
+        const auto kk = classify();
+        if (kk->second.second.size() == 2 && kk->second.second[0] == kClash)
+            return *why = place + ": " + kk->second.second[1] + "; this edit was not applied", false;
+    }
     const auto mb = es ? es->base.find(map) : std::map<std::string, Value>::const_iterator{};
     if (!es || !mf || mb == es->base.end() || !map_cell(mb->second, key, &kind, &cur, &values)) {
         if (!es || !mf || !mf->adds_keys || mb == es->base.end())
@@ -981,16 +1028,13 @@ bool map_target(Ctx& c, State& s, const Edit& e, const std::string& id, Target* 
         // attr-gear R2 (items.configs): a key the entry lacks is added by an absolute value (the entry's own value: none, so a
         // relative op has no number to change), typed by the key's kind on the registry's entries that carry it, else a number (the
         // live back-end builds the config from the game's data for the id and refuses what its storage does not hold)
-        const std::string ck = e.registry + "|" + map + "|" + key;
-        auto kk = c.key_kinds.find(ck);
-        if (kk == c.key_kinds.end()) {
-            std::pair<std::string, std::vector<std::string>> found{"float", {}};
-            if (const auto rr = s.root()->regs.find(e.registry); rr != s.root()->regs.end())
-                for (const EntryState& other : rr->second)
-                    if (const auto om = other.base.find(map); om != other.base.end() && map_cell(om->second, key, &found.first, nullptr, &found.second)) break;
-            kk = c.key_kinds.emplace(ck, std::move(found)).first;
-        }
+        const auto kk = classify();
         kind = kk->second.first, values = kk->second.second, cur = Value{};
+        if (values.size() == 1 && values[0] == kKilnValued) {
+            values.clear();
+            // it counts from 0 below the registry: relative edits compose over it, as over any number the entry has
+            if (EntryState* own = s.entry(e.registry, id)) own->base.try_emplace(e.field, Value::number(0));
+        }
     }
     t->raw_map = e.field;
     t->own = true;

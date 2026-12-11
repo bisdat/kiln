@@ -209,7 +209,7 @@ public sealed class GearLabMod : Mod
     private async Task WeaponPart(EntityId bot)
     {
         var sword = Blocks.Find("hp-sword", Edits)!;
-        // a mod attribute as a weapon's bonus (EquipBonus.Of): the wielder has it while the sword is in hand (attr-custom's worn program)
+        // a mod attribute as a weapon's bonus (EquipBonus.Of): the wielder has it while the sword is in hand (an item bonus: data kiln.combat applies from the equipment)
         var focus = Attributes.FindMod($"{Edits}:focus");
         var fs = await Ensure(bot, Blocks.Find("focus-sword", Edits)!.GameName);
         if (Check(focus != null && fs != null, $"the focus sword and its mod attribute ({focus?.Key})") && EmptyBeside(bot, fs!) is var hole and >= 0)

@@ -221,3 +221,19 @@ virtual Kiln.RegenHandler.Invoke(ref Kiln.RegenEvent step) -> void
 virtual Kiln.ReleaseHandler.Invoke(ref Kiln.ReleaseEvent release) -> void
 ~override Kiln.ModAttributeValues.Equals(object obj) -> bool
 ~override Kiln.ModAttributeValues.ToString() -> string
+Kiln.ModAttributeBonus
+Kiln.ModAttributeBonus.Attribute.get -> Kiln.AttributeId
+Kiln.ModAttributeBonus.DisplayName.get -> string!
+Kiln.ModAttributeBonus.Equals(Kiln.ModAttributeBonus other) -> bool
+Kiln.ModAttributeBonus.ModAttribute.get -> Kiln.ModAttribute?
+Kiln.ModAttributeBonus.ModAttributeBonus() -> void
+Kiln.ModAttributeBonus.Slot.get -> Kiln.ModAttributeSlot
+Kiln.ModAttributeBonus.Text.get -> string!
+Kiln.ModAttributeBonus.Value.get -> double
+override Kiln.ModAttributeBonus.GetHashCode() -> int
+override Kiln.ModAttributeBonus.ToString() -> string!
+static Kiln.Attributes.BonusItems(Kiln.EntityId entity) -> System.Collections.Generic.IReadOnlyList<Kiln.ItemId>!
+static Kiln.Attributes.ItemBonuses(Kiln.ItemId item) -> System.Collections.Generic.IReadOnlyList<Kiln.ModAttributeBonus>!
+static Kiln.ModAttributeBonus.operator !=(Kiln.ModAttributeBonus left, Kiln.ModAttributeBonus right) -> bool
+static Kiln.ModAttributeBonus.operator ==(Kiln.ModAttributeBonus left, Kiln.ModAttributeBonus right) -> bool
+~override Kiln.ModAttributeBonus.Equals(object obj) -> bool

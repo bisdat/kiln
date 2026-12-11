@@ -40,6 +40,7 @@
 [KILNX031]Kiln.Registry.RegistryAbilityReleaseCount.Min.get -> int
 [KILNX031]Kiln.Registry.RegistryAbilityReleaseCount.Min.set -> void
 [KILNX031]Kiln.Registry.RegistryFieldSpec.AddsKeys.get -> bool
+[KILNX031]Kiln.Registry.RegistryRawMap.Add(uint key, double amount) -> void
 [KILNX031]Kiln.Registry.RegistryRawMap.AddsKeys.get -> bool
 [KILNX031]const Kiln.Registry.RegistryText.MaxBytes = 4096 -> int
 [KILNX031]Kiln.Registry.RegistryText

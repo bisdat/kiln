@@ -352,7 +352,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat_hostility.h `KilnCombatHostilityApi.census_rows` @64 `0.2.30` — Copies up to 'capacity' rows; *out_count = how many there are (BUFFER_TOO_SMALL when more than capacity).
 
 ## services/kiln_combat_modattr.h — service `kiln.combat.modattr`
-### KilnCombatModAttrApi — 80 bytes
+### KilnCombatModAttrApi — 120 bytes
 - kiln_combat_modattr.h `KilnCombatModAttrApi.define` @8 `upcoming` — tick.
 - kiln_combat_modattr.h `KilnCombatModAttrApi.get` @16 `upcoming` — any thread.
 - kiln_combat_modattr.h `KilnCombatModAttrApi.slots` @24 `upcoming` — any thread.
@@ -362,6 +362,11 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_combat_modattr.h `KilnCombatModAttrApi.entities` @56 `upcoming` — any thread.
 - kiln_combat_modattr.h `KilnCombatModAttrApi.clear` @64 `upcoming` — tick.
 - kiln_combat_modattr.h `KilnCombatModAttrApi.status` @72 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.item_bonus` @80 `upcoming` — appended in 0.2.0-dev.32.37 (lane modattr-equip): item bonuses applied from equipment; check header.size...
+- kiln_combat_modattr.h `KilnCombatModAttrApi.item_bonus_clear` @88 `upcoming` — tick.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.item_bonuses` @96 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.equipped` @104 `upcoming` — any thread.
+- kiln_combat_modattr.h `KilnCombatModAttrApi.equip_status` @112 `upcoming` — any thread.
 
 ## services/kiln_combat_release.h — service `kiln.combat.release`
 ### KilnCombatReleaseApi — 24 bytes

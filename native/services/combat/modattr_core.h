@@ -157,15 +157,54 @@ struct Cell {
         eff.store(0, std::memory_order_relaxed);
         state.store(0, std::memory_order_release);
     }
-    double slot(uint32_t i) const { return of_q(q[i].load(std::memory_order_relaxed)); }
+};
+
+// The equipment layer of one entity (lane modattr-equip): what the items it has active add to each mod attribute's three
+// slots, in the slots' fixed point, set whole (equip_set) from the item bonuses of the items in the game's equipment impact
+// slots. A slot's value is its own (q) plus this layer, so a grant's apply and revert (natives, code) see the whole slot as
+// the game's gear grants would leave it, and setting the layer again is exact by construction: it is never a sum of past
+// deltas. Made at an entity's first nonzero set, kept with the row (rows are recycled, never freed), wiped with it.
+struct Layer {
+    std::atomic<int64_t> e[kMax][3];
+    Layer() { wipe(); }
+    void wipe() {
+        for (auto& r : e)
+            for (auto& x : r) x.store(0, std::memory_order_relaxed);
+    }
+    bool zero(uint32_t i) const {
+        return !e[i][0].load(std::memory_order_relaxed) && !e[i][1].load(std::memory_order_relaxed) && !e[i][2].load(std::memory_order_relaxed);
+    }
 };
 
 struct Row {
     std::atomic<uint32_t> entity{0};
-    std::atomic<uint32_t> active{0};  // holds values of its own
+    std::atomic<uint32_t> active{0};  // holds values of its own: grants and code (a revert takes back only while it is set)
+    std::atomic<uint32_t> layer_on{0};  // the equipment layer holds something (the row stays; it is no grant: see equip_set)
     std::atomic_flag lock = ATOMIC_FLAG_INIT;
     std::atomic<uint64_t> dirty[kMax / 64] = {};
+    std::atomic<Layer*> layer{nullptr};  // the equipment layer, or none yet
+    std::atomic<uint64_t> gen{0};        // a new value whenever the row is made, cleared or recycled (Store::next_gen)
     Cell cells[kMax];
+    // The equipment layer's q of (index, slot 0..2: Base, Multiplier, Adder); 0 without a layer.
+    int64_t lq(uint32_t index, uint32_t s) const {
+        const Layer* l = layer.load(std::memory_order_acquire);
+        return l ? l->e[index][s].load(std::memory_order_relaxed) : 0;
+    }
+    // A slot's whole value in q (its own plus the layer), as stored: Base - default, Multiplier - 1, Adder.
+    int64_t total_q(uint32_t index, uint32_t s) const {
+        return q_add(cells[index].q[s].load(std::memory_order_relaxed), lq(index, s));
+    }
+    double slot(uint32_t index, uint32_t s) const { return of_q(total_q(index, s)); }
+    bool layer_zero(uint32_t index) const {
+        const Layer* l = layer.load(std::memory_order_acquire);
+        return !l || l->zero(index);
+    }
+    void wipe_layer() {
+        if (Layer* l = layer.load(std::memory_order_acquire)) l->wipe();
+        layer_on.store(0, std::memory_order_release);
+    }
+    // The row is in use: values of its own, or an equipment layer.
+    bool holds() const { return active.load(std::memory_order_acquire) || layer_on.load(std::memory_order_acquire); }
     // held for a few float operations only; a waiter pauses, then yields (job threads rarely meet on one entity)
     void lk() {
         for (uint32_t spins = 0; lock.test_and_set(std::memory_order_acquire); ++spins) {
@@ -196,9 +235,17 @@ public:
         for (auto& r : rows_) r.store(nullptr, std::memory_order_relaxed);
     }
     ~Store() {
-        for (auto& r : rows_) delete r.load();
-        for (Row* r : free_) delete r;
+        for (auto& r : rows_) {
+            if (Row* x = r.load()) delete x->layer.load();
+            delete r.load();
+        }
+        for (Row* r : free_) {
+            delete r->layer.load();
+            delete r;
+        }
     }
+    // A value no row had before (a row made, cleared or recycled takes one): what the equipment layer was set under.
+    uint64_t next_gen() { return gen_.fetch_add(1, std::memory_order_relaxed) + 1; }
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
 
@@ -215,7 +262,8 @@ public:
         return nullptr;
     }
     // The entity's row, made when it has none (*made true). nullptr: kEntities entities already hold values (refused).
-    Row* get_or_make(uint32_t entity, bool* made = nullptr) {
+    // activate false (the equipment layer's): a row made here holds no grant of its own yet (active stays 0).
+    Row* get_or_make(uint32_t entity, bool* made = nullptr, bool activate = true) {
         if (made) *made = false;
         if (Row* r = find(entity)) return r;
         if (!entity || entity == kTomb) return nullptr;
@@ -240,7 +288,8 @@ public:
             if (!r) return nullptr;
         }
         r->entity.store(entity, std::memory_order_relaxed);
-        r->active.store(1, std::memory_order_relaxed);
+        r->active.store(activate ? 1 : 0, std::memory_order_relaxed);
+        r->gen.store(next_gen(), std::memory_order_relaxed);
         rows_[at].store(r, std::memory_order_release);
         keys_[at].store(entity, std::memory_order_release);
         count_.fetch_add(1, std::memory_order_relaxed);
@@ -255,10 +304,12 @@ public:
         r->lk();
         for (uint32_t i = 0; i < kMax; ++i) {
             Cell& c = r->cells[i];
-            if (c.empty()) continue;
+            if (c.empty() && r->layer_zero(i)) continue;
             c.wipe();
             r->dirty[i / 64].fetch_or(1ull << (i % 64), std::memory_order_release);  // reported as the default
         }
+        r->wipe_layer();  // the equipment layer is the entity's too: the applier sets it again for whoever has the id next
+        r->gen.store(next_gen(), std::memory_order_release);
         r->active.store(0, std::memory_order_release);
         r->ul();
     }
@@ -269,11 +320,13 @@ public:
             const uint32_t k = keys_[i].load(std::memory_order_relaxed);
             if (k == 0 || k == kTomb) continue;
             Row* r = rows_[i].load(std::memory_order_relaxed);
-            if (!r || r->active.load() || any_dirty(*r)) continue;
+            if (!r || r->holds() || any_dirty(*r)) continue;
             keys_[i].store(kTomb, std::memory_order_release);
             rows_[i].store(nullptr, std::memory_order_release);
             r->entity.store(0, std::memory_order_release);
             for (auto& c : r->cells) c.wipe();
+            r->wipe_layer();
+            r->gen.store(next_gen(), std::memory_order_relaxed);
             free_.push_back(r);
             count_.fetch_sub(1, std::memory_order_relaxed);
         }
@@ -301,8 +354,11 @@ public:
             if (r) {
                 r->entity.store(0);
                 r->active.store(0);
+                r->layer_on.store(0);
                 for (auto& d : r->dirty) d.store(0);
                 for (auto& c : r->cells) c.wipe();
+                r->wipe_layer();
+                r->gen.store(next_gen());
                 free_.push_back(r);
             }
         }
@@ -336,6 +392,7 @@ private:
     std::atomic<uint32_t> keys_[kMapCap];
     std::atomic<Row*> rows_[kMapCap];
     std::atomic<uint32_t> count_{0};
+    std::atomic<uint64_t> gen_{0};
     std::mutex mu_;
     std::vector<Row*> free_;
 };
@@ -345,7 +402,7 @@ private:
 // Recomputes inner/eff of one cell (row locked); marks it dirty when the effective value changed.
 inline void settle(const Table& t, Row& r, uint32_t index) {
     Cell& c = r.cells[index];
-    const float inner = t.inner(index, c.slot(0), c.slot(1), c.slot(2));
+    const float inner = t.inner(index, r.slot(index, 0), r.slot(index, 1), r.slot(index, 2));
     const uint32_t st = c.state.load(std::memory_order_relaxed);
     const float before = (st & 1) ? c.eff.load(std::memory_order_relaxed) : t.dflt(index);
     c.inner.store(inner, std::memory_order_relaxed);
@@ -356,9 +413,8 @@ inline void settle(const Table& t, Row& r, uint32_t index) {
     if (std::memcmp(&before, &eff, 4) != 0) r.dirty[index / 64].fetch_or(1ull << (index % 64), std::memory_order_release);
 }
 
-inline std::atomic<int64_t>& slot_ref(Cell& c, uint32_t slot) {
-    return c.q[slot == kBase ? 0 : slot == kMult ? 1 : 2];  // root writes act on Adder
-}
+inline uint32_t qslot(uint32_t slot) { return slot == kBase ? 0 : slot == kMult ? 1 : 2; }  // root writes act on Adder
+inline std::atomic<int64_t>& slot_ref(Cell& c, uint32_t slot) { return c.q[qslot(slot)]; }
 inline double slot_abs(const Table& t, uint32_t index, uint32_t slot, double stored) {
     return slot == kBase ? static_cast<double>(t.defs[index].def) + stored : slot == kMult ? 1.0 + stored : stored;
 }
@@ -374,8 +430,7 @@ inline float read_value(const Table& t, const Row* r, uint32_t index, uint32_t s
         return (c.state.load(std::memory_order_acquire) & 1) ? c.eff.load(std::memory_order_acquire) : t.dflt(index);
     }
     if (!r) return static_cast<float>(slot_abs(t, index, slot, 0));
-    Cell& c = const_cast<Cell&>(r->cells[index]);
-    return static_cast<float>(slot_abs(t, index, slot, of_q(slot_ref(c, slot).load(std::memory_order_acquire))));
+    return static_cast<float>(slot_abs(t, index, slot, r->slot(index, qslot(slot))));  // its own and the equipment layer's
 }
 
 inline bool apply_op(uint32_t op, double old, double v, double* out) {
@@ -389,17 +444,20 @@ inline bool apply_op(uint32_t op, double old, double v, double* out) {
     }
 }
 
-// A write to (index, slot) of a locked row: returns the absolute value before; *after the value after.
+// A write to (index, slot) of a locked row: returns the absolute value before; *after the value after. The slot's value is
+// its own plus the equipment layer (as the game's slot holds what gear added): a set leaves the layer under the new value,
+// so the value moves when the layer does, as the game's would when gear comes or goes after a set.
 inline float write_slot(const Table& t, Row& r, uint32_t index, uint32_t slot, uint32_t op, float v, float* after) {
     std::atomic<int64_t>& s = slot_ref(r.cells[index], slot);
     const uint32_t eff_slot = slot == kRoot ? kAdder : slot;
-    const double old = slot_abs(t, index, eff_slot, of_q(s.load(std::memory_order_relaxed)));
+    const int64_t lq = r.lq(index, qslot(eff_slot));
+    const double old = slot_abs(t, index, eff_slot, of_q(q_add(s.load(std::memory_order_relaxed), lq)));
     double nv = old;
     apply_op(op, old, v, &nv);
     if (!std::isfinite(nv)) nv = old;
-    s.store(q_of(slot_store(t, index, eff_slot, nv)), std::memory_order_release);
+    s.store(q_add(q_of(slot_store(t, index, eff_slot, nv)), -lq), std::memory_order_release);
     settle(t, r, index);
-    if (after) *after = static_cast<float>(slot_abs(t, index, eff_slot, of_q(s.load(std::memory_order_relaxed))));
+    if (after) *after = static_cast<float>(slot_abs(t, index, eff_slot, of_q(q_add(s.load(std::memory_order_relaxed), lq))));
     return static_cast<float>(old);
 }
 // Adds `delta` (absolute) to a slot of a locked row: the revert path. Exact: q_of(-d) == -q_of(d).
@@ -615,8 +673,7 @@ inline Answer handle(Native n, const Call& c, const Table& t, Store& s, Counters
             if (stored != 0 && held) add_slot(t, *r, index, wslot, rose ? -stored : stored);
             // the value moves by exactly the delta the site keeps (a whole-number storage keeps a whole delta), so its
             // revert takes back exactly what was added
-            std::atomic<int64_t>& q = slot_ref(r->cells[index], wslot);
-            const double before = slot_abs(t, index, wslot, of_q(q.load(std::memory_order_relaxed)));
+            const double before = slot_abs(t, index, wslot, r->slot(index, qslot(wslot)));  // the whole slot: its own and the layer's
             double nv = before;
             apply_op(op, before, value, &nv);
             if (!std::isfinite(nv)) nv = before;
@@ -676,7 +733,7 @@ inline bool set_formula(const Table& t, Store& s, uint32_t entity, uint32_t inde
     const uint32_t st = c.state.load(std::memory_order_relaxed);
     const float before = (st & 1) ? c.eff.load(std::memory_order_relaxed) : t.dflt(index);
     const float x = std::isfinite(v) ? clampf(v, t.defs[index].min, t.defs[index].max) : t.dflt(index);
-    c.inner.store(t.inner(index, c.slot(0), c.slot(1), c.slot(2)), std::memory_order_relaxed);
+    c.inner.store(t.inner(index, r->slot(index, 0), r->slot(index, 1), r->slot(index, 2)), std::memory_order_relaxed);
     c.eff.store(x, std::memory_order_release);
     c.state.store(st | 3, std::memory_order_release);
     if (std::memcmp(&before, &x, 4) != 0) r->dirty[index / 64].fetch_or(1ull << (index % 64), std::memory_order_release);
@@ -693,12 +750,62 @@ inline void resettle(const Table& t, Store& s, uint32_t index) {
         r.lk();
         Cell& c = r.cells[index];
         const uint32_t st = c.state.load(std::memory_order_relaxed);
-        if (st || !c.slots_zero()) {
+        if (st || !c.slots_zero() || !r.layer_zero(index)) {
             if (!formula && (st & 2)) c.state.store(st & ~2u, std::memory_order_relaxed);
             settle(t, r, index);
         }
         r.ul();
     });
+}
+
+// The equipment layer of `entity` becomes `target` (tick thread, between steps): q per attribute index and slot (Base,
+// Multiplier, Adder as stored: Base - default, Multiplier - 1, Adder), for the first `count` indexes (the others: 0). Exact:
+// each slot's layer is the target's number, never a sum of deltas, so a thousand sets leave what the last one said. Only
+// the cells whose layer moved settle (and are reported when their value moved). An all-zero target for an entity without a
+// row makes none. *out_gen = the row's generation (0: no row): a set made under another generation was cleared since.
+// false: no row could be made (KILN_MODATTR_ENTITIES entities hold values), or no memory for the layer.
+inline bool equip_set(const Table& t, Store& s, uint32_t entity, const int64_t (*target)[3], uint32_t count, uint64_t* out_gen) {
+    if (out_gen) *out_gen = 0;
+    if (count > t.count) count = t.count;
+    bool any = false;
+    for (uint32_t i = 0; i < count && !any; ++i) any = target[i][0] || target[i][1] || target[i][2];
+    Row* r = s.find(entity);
+    if (!r) {
+        if (!any) return true;
+        r = s.get_or_make(entity, nullptr, false);  // the layer is no grant: a late revert of a grant from before still finds no values
+        if (!r) return false;
+    }
+    r->lk();
+    Layer* l = r->layer.load(std::memory_order_relaxed);
+    if (!l) {
+        if (!any) {
+            if (out_gen) *out_gen = r->gen.load(std::memory_order_relaxed);
+            r->ul();
+            return true;
+        }
+        l = new (std::nothrow) Layer();
+        if (!l) {
+            r->ul();
+            return false;
+        }
+        r->layer.store(l, std::memory_order_release);
+    }
+    // The layer never sets `active`: that flag says the row holds grants a revert may take back, and a row cleared since a
+    // grant (a player left; another took the id) must not take a late revert of it because the new holder wears gear.
+    r->layer_on.store(any ? 1 : 0, std::memory_order_release);
+    for (uint32_t i = 0; i < t.count; ++i) {
+        bool moved = false;
+        for (uint32_t k = 0; k < 3; ++k) {
+            const int64_t want = i < count ? target[i][k] : 0;
+            if (l->e[i][k].load(std::memory_order_relaxed) == want) continue;
+            l->e[i][k].store(want, std::memory_order_release);
+            moved = true;
+        }
+        if (moved) settle(t, *r, i);
+    }
+    if (out_gen) *out_gen = r->gen.load(std::memory_order_relaxed);
+    r->ul();
+    return true;
 }
 
 // The effective values that changed (tick thread): emit(entity, index, value) for each, at most `cap`; the rest stay.

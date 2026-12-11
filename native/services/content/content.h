@@ -537,6 +537,15 @@ struct GdConfigAdd {
     uint8_t format = 0;             // its valueFormat
 };
 bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t row, GdConfigAdd* out, std::string* why);
+// lane modattr-equip: 1 when a game program declares a variable of this config id or the game's C++ reads it (kiln.gamedata's
+// vocabulary), 0 when not, 2 while the game's programs are unread. Set by kiln.gamedata (gamedata_walk.cpp) at load; null where it is
+// not linked (host tests): the items registry then counts only a mod attribute's id as Kiln's own number. (An inline accessor: no
+// object file has to define it.)
+using GdConfigDeclaredFn = int (*)(uint32_t id, bool build);  // build false: never walks the programs (a look)
+inline GdConfigDeclaredFn& gd_config_declared_hook() {
+    static GdConfigDeclaredFn fn = nullptr;
+    return fn;
+}
 // dev.32 registries over kiln.gamedata's sections (creatures: KILN_GD_TEMPLATES, arsenals, perks, skills, buffs, abilities:
 // KILN_GD_SEQUENCES), the same shape: the section's entry with this GUID (lower-case text) in this world, else (no GUID: an
 // element entry such as a skill node or a buff record) with this 32-bit id, as kiln.content's Entry (id, name, address, GUID; an

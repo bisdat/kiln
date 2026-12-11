@@ -502,8 +502,8 @@ public sealed record SpellBlock : IBlock, ITweakable
     /// item names no equipment impact, so the game runs nothing of its configs on the player; a spell with a bonus names the one staffs and worn gear run
     /// (the game's equipment program), which the game starts for the spell slot while a staff is the weapon in use with this spell selected, and stops when
     /// either goes (lab, server 27235125: a spell's Health 40 raised a player's max health 100 to 140 with a staff in hand and back to 100
-    /// when the staff was put away). A mod's own attribute (<see cref="EquipBonus.Of(ModAttribute, ModAttributeSlot)"/>) goes to Kiln's worn program,
-    /// which follows the spell slot the same way.</summary>
+    /// when the staff was put away). A mod's own attribute (<see cref="EquipBonus.Of(ModAttribute, ModAttributeSlot)"/>) is the spell item's mod
+    /// attribute bonus, applied while the spell is in the player's spell slot (the game's own activation of the slot, as for arrows).</summary>
     public IDictionary<EquipBonus, double>? Bonus { get; init; }
     /// <summary>Its eternal twin: <c>&lt;name&gt;-eternal</c>, a spell that is never used up, has one item of its own (its rolled attributes, upgrades and perks
     /// stay with it), and the numbers given here. Null: none.</summary>

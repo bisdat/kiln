@@ -91,6 +91,10 @@ OPS_FOR = {"int": ("number", "set"), "float": ("number", "set"), "time": ("numbe
 # The only map, and the only field of the raw tier: its mechanics are proven per build like any field's; what a key means
 # differs per program and is not proven (regmap row "meaning": "unproven").
 MAP_KEYS = {"configId": r"0x[0-9a-fA-F]{8}"}
+# review of lane modattr-equip (0.2.0-dev.32.37): a map with "modAttributeKeys": true (items.configs) also takes a mod attribute's key for
+# its id ("configs.mymod:spell-echo", ":base", ":multiplier", ":adder"; native ir.cpp mod_attribute_key resolves it at load to the hex
+# key, so the field's contract, its keys, does not change). Any case: the native reader makes it lower case, as C#'s Attributes.Define does.
+MOD_ATTRIBUTE_KEY = r"[a-zA-Z0-9._-]{1,64}:[a-zA-Z][a-zA-Z0-9._-]{0,63}(:([bB][aA][sS][eE]|[mM][uU][lL][tT][iI][pP][lL][iI][eE][rR]|[aA][dD][dD][eE][rR]))?"
 TIERS = ("raw",)
 # One id grammar (native regmap.cpp is_kiln_id, C# RegistryId, the data section's schema): <namespace>:<name>, lower case,
 # a game entry's clash suffix "~<8 to 32 hex digits>" at the end.
@@ -616,7 +620,7 @@ def check_aliases(reg):
 
 FIELD_KEYS = {"type", "doc", "applies", "ops", "readOnly", "min", "max", "unit", "values", "registry", "fields", "of",
               "maxItems", "formula", "side", "since", "typeName", "optional", "fixedLength", "lengthField", "lengthOffset", "joinedClient",
-              "nullValue", "csName", "keys", "tier", "addsKeys",
+              "nullValue", "csName", "keys", "tier", "addsKeys", "modAttributeKeys",
               # instance registries (the Gate, DESIGN 2.1)
               "holds", "cadence", "holdLimit", "save", "replicates", "state", "reason", "transactional"}
 
@@ -898,7 +902,7 @@ def walk(reg, fields, prefix, applies, list_path, read_only, errors, known, side
             elif not TYPE_NAME.match(str(spec["csName"])):
                 errors.append(f"{q}: csName must be a C# member name")
         if t != "map":
-            for k in ("keys", "tier", "addsKeys"):
+            for k in ("keys", "tier", "addsKeys", "modAttributeKeys"):
                 if k in spec:
                     errors.append(f"{q}: {k} is for a raw map only (the raw tier: a named field's meaning is proven)")
         if t == "map":
@@ -913,6 +917,8 @@ def walk(reg, fields, prefix, applies, list_path, read_only, errors, known, side
             # attr-gear R2 (items.configs): an absolute value of a key the entry lacks adds it (the live back-end builds it)
             if "addsKeys" in spec and not isinstance(spec["addsKeys"], bool):
                 errors.append(f"{q}: addsKeys is true or false")
+            if "modAttributeKeys" in spec and not isinstance(spec["modAttributeKeys"], bool):
+                errors.append(f"{q}: modAttributeKeys is true or false")
             for k in ("min", "max", "values", "unit", "registry", "of", "fields", "formula", "maxItems", "typeName"):
                 if k in spec:
                     errors.append(f"{q}: {k} is not for a map (each key's value is the game's own kind, checked per entry)")
@@ -1478,6 +1484,8 @@ def type_text(row):
     if row.kind == "ref":
         return f"ref {s.get('registry')}" + (", optional" if s.get("optional") else "")
     if row.kind == "map":
+        if s.get("modAttributeKeys"):
+            return "map: config id (0x and 8 hex digits), or a mod attribute's key (mymod:name), to the config's own kind, raw"
         return "map: config id (0x and 8 hex digits) to the config's own kind, raw"
     if row.kind in ("enum", "flags"):
         return f"{row.kind} ({', '.join(s.get('values', []))})"
@@ -2095,11 +2103,14 @@ def render_section(model, lock):
             rd["$defs"]["fieldIndexed"] = {"type": "string", "pattern": "^(" + "|".join(indexed) + ")$"}
             refs.append({"$ref": f"#/$defs/{name}/$defs/fieldIndexed"})
         # dev.32 R2d: a raw map's key ("configs.0x765574f2"): one key at a time, never the whole map
-        keyed = [re.escape(r.path) + r"\." + MAP_KEYS[r.spec["keys"]] for r in reg.rows
-                 if r.kind == "map" and not r.read_only and r.spec.get("keys") in MAP_KEYS]
+        keyed = [re.escape(r.path) + r"\." + (f"({MAP_KEYS[r.spec['keys']]}|{MOD_ATTRIBUTE_KEY})" if r.spec.get("modAttributeKeys") else MAP_KEYS[r.spec["keys"]])
+                 for r in reg.rows if r.kind == "map" and not r.read_only and r.spec.get("keys") in MAP_KEYS]
         if keyed:
+            mod_keys = any(r.spec.get("modAttributeKeys") for r in reg.rows if r.kind == "map")
             rd["$defs"]["fieldKey"] = {"type": "string", "pattern": "^(" + "|".join(keyed) + ")$",
-                                       "description": "A raw map's key (the raw tier): the game's config id. What it means differs per program and is not proven."}
+                                       "description": "A raw map's key (the raw tier): the game's config id. What it means differs per program and is not proven." +
+                                       (" Or a mod attribute's key (\"configs.mymod:spell-echo\", \":base\", \":multiplier\"): that attribute's bonus "
+                                        "on the item, Kiln's own value, from 0 (since 0.2.0-dev.32.37)." if mod_keys else "")}
             refs.append({"$ref": f"#/$defs/{name}/$defs/fieldKey"})
         field_ref = refs[0] if len(refs) == 1 else {"anyOf": refs}
         e = reg.doc["entry"]

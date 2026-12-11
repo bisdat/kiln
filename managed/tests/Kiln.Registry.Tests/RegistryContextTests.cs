@@ -159,6 +159,29 @@ public sealed class RegistryContextTests
         Assert.Equal(1.25, edits[4]!["op"]!.GetValue<double>());
     }
 
+    // review of lane modattr-equip: a mod attribute's bonus (EquipBonusRegistry) is written by the attribute's key, as a data pack names it
+    // ("configs.mymod:echo": the native reader resolves it to the id, knows it is a mod attribute's before its definition and refuses one
+    // whose id is a game config's too), read back by the id's place; another registry's map keeps the hex key
+    [Fact]
+    public void A_mod_attribute_bonus_is_written_by_its_key()
+    {
+        const string id = "game:weapon_t1_1h_sword_01";
+        var context = new RegistryContext(Mod(), RegistryEntryPoint.GameStart, RegistryPhase.Alter, null, "test-code",
+            (registry, _, field) => (registry, field) switch { ("items", "configs") => "{}", ("buffs", "configs") => "{}", _ => "null" }, (_, _) => new[] { id });
+        using var scope = context.Enter();
+        var registry = DataRegistry.For(context);
+        var configs = registry.Items[id].Configs;
+        configs.SetModKey(0xb7542956, "modattr-equip-edits:echo", 0.1, add: false);
+        configs.SetModKey(0x3f6fba92, "modattr-equip-edits:focus:base", 2, add: true);
+        Assert.Equal(0.1, configs[0xb7542956]!.Value.Value);   // the callback reads its own edits by the id
+        Assert.Equal(2.0, configs[0x3f6fba92]!.Value.Value);
+        Assert.Throws<ArgumentException>(() => configs.SetModKey(0xb7542956, "modattr-equip-edits:echo", double.NaN, add: false));
+        var edits = JsonNode.Parse(context.CaptureIr()!)!["edits"]!.AsArray();
+        Assert.Equal(new[] { "configs.modattr-equip-edits:echo", "configs.modattr-equip-edits:focus:base" }, edits.Select(e => e!["field"]!.GetValue<string>()).ToArray());
+        Assert.Equal(0.1, edits[0]!["op"]!.GetValue<double>());
+        Assert.Equal(2.0, edits[1]!["op"]!["add"]!.GetValue<double>());
+    }
+
     // review of R2d: a raw map key that is a named field's place on the entry (the read marks its cell with "field") and that field
     // are one value: a write through either name reads back through both in the same callback; a key no named field names is its own
     [Fact]

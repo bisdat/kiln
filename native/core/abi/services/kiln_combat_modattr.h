@@ -19,6 +19,19 @@
  * (2^-28 steps, +-8.6e9), so a revert takes back exactly what its apply added (no drift over equip/unequip cycles); a
  * revert for an entity whose values were cleared since (it left, the world closed) takes nothing back.
  *
+ * Item bonuses (appended to v1 in 0.2.0-dev.32.37, lane modattr-equip; check header.size): a mod attribute's bonus on an
+ * item is data, as the game's own config bonuses are. item_bonus sets an owner's bonus of an item (a mod's gear blocks
+ * under the mod's owner; the items registry's composed values through kiln.internal.modbonus); the table is the sum over
+ * owners. Every step, between steps, kiln.combat reads each player's Equipment.equipmentImpacts (the 11 impact slots the
+ * game fills after its own rules: the item in hand, the shield, the five armour pieces, the rings, the arrows or spell the
+ * weapon in hand takes; a broken item, one the game disables or refuses is not there; a slot's itemInstance.itemId, which
+ * the game sets and clears with the item, also for arrows and spells, which run no impact entity) and, when those items,
+ * the table or the definitions moved, sets the player's equipment layer to the sum of their bonuses: a slot's value is its
+ * own plus that layer, so bonuses come and go with the game's own equipment, never drift, and are derived, never saved
+ * (evidence: /dev32/out/modattr-equip/RE.md and its review). Item bonuses are off (equip_status: on 0, detail says why)
+ * on a build whose Equipment layout is not the one Kiln reads (another slot count, a missing member). Server worlds only
+ * (a dedicated server, a host).
+ *
  * Threads: define, change, set_effective, changes, clear on the tick thread; get, slots, entities, status on any thread
  * (lock-free reads). The natives' handler runs on the thread that runs impact_simulation, inside the step. define with
  * the same ids again updates the definition (default, min, max, flags) and every entity's value follows at once; the
@@ -35,6 +48,8 @@ extern "C" {
 #define KILN_COMBAT_MODATTR_VERSION 1u
 #define KILN_MODATTR_MAX 256u      /* mod attributes at once, every mod together */
 #define KILN_MODATTR_ENTITIES 4096u /* entities holding a value of their own at once (more: their writes are refused) */
+
+#define KILN_MODATTR_SLOTS 11u     /* the game's equipment impact slots (keen::ImpactEquippedItems) */
 
 /* KilnModAttrDef.flags */
 enum {
@@ -84,6 +99,34 @@ typedef struct KilnModAttrStatus {
     char detail[160];       /* why attached is 0 ("" when on, or when nothing is defined) */
 } KilnModAttrStatus;
 
+/* One mod attribute bonus on one item. */
+typedef struct KilnModAttrItemBonus {
+    uint32_t item;      /* the item's id (FNV-1a-32 of its GUID) */
+    uint32_t attribute; /* any of a mod attribute's four ids: the root (adds to the Adder) or a slot */
+    double value;       /* in the attribute's units: 0.15 is 0.15 on the value */
+} KilnModAttrItemBonus;
+
+/* What the equipment applier set for one entity. */
+typedef struct KilnModAttrEquipped {
+    uint32_t size;                        /* in: sizeof(KilnModAttrEquipped) */
+    uint32_t items[KILN_MODATTR_SLOTS];   /* the active item of each impact slot (ImpactEquippedItems order: MainHand, Shield,
+                                             Armour_Head, Armour_UpperBody, Armour_Arms, Armour_LowerBody, Armour_Feet, Ring0,
+                                             Ring1, Arrow, Spell); 0: none */
+    uint64_t step;                        /* the Pre it was set in */
+    uint64_t generation;                  /* the item table's generation it was computed from */
+} KilnModAttrEquipped;
+
+typedef struct KilnModAttrEquipStatus {
+    uint32_t size;          /* in: sizeof(KilnModAttrEquipStatus) */
+    uint32_t on;            /* 1: the applier reads equipment (a server world runs and Equipment's layout is reflected) */
+    uint32_t holders;       /* entities it has looked at */
+    uint32_t items;         /* items that carry a bonus */
+    uint64_t generation;    /* the item table's generation (moves with every change of the sums) */
+    uint64_t applied;       /* equipment layers set */
+    uint64_t refused;       /* sets refused (KILN_MODATTR_ENTITIES entities hold values already) */
+    char detail[160];       /* why on is 0 ("" when on) */
+} KilnModAttrEquipStatus;
+
 typedef struct KilnCombatModAttrApi {
     KilnServiceHeader header; /* { sizeof(KilnCombatModAttrApi), KILN_COMBAT_MODATTR_VERSION } */
     /* tick. Defines (or, for the same root id, redefines: default, clamp and flags change; values stay) a mod attribute;
@@ -112,6 +155,21 @@ typedef struct KilnCombatModAttrApi {
     KilnResult(KILN_CALL* clear)(KilnEntity entity);
     /* any thread. */
     KilnResult(KILN_CALL* status)(KilnModAttrStatus* out);
+    /* ---- appended in 0.2.0-dev.32.37 (lane modattr-equip): item bonuses applied from equipment; check header.size ---- */
+    /* tick. owner's bonus `attribute` on `item` becomes `value` (0 removes it). The attribute need not be defined yet (a
+     * bonus of an id no mod attribute has grants nothing until one does). INVALID_ARGUMENT: owner 0, item or attribute 0,
+     * a value that is no finite number; BUFFER_TOO_SMALL: the table holds 1,048,576 bonuses already. */
+    KilnResult(KILN_CALL* item_bonus)(KilnOwner owner, uint32_t item, uint32_t attribute, double value);
+    /* tick. Every bonus of owner goes (its mod unloads). */
+    KilnResult(KILN_CALL* item_bonus_clear)(KilnOwner owner);
+    /* any thread. The bonuses as applied (summed over owners) of `item`, or of every item for item 0, at most capacity
+     * into out (may be NULL); returns how many there are. *out_generation (may be NULL) the table's generation. On the
+     * tick thread the latest; elsewhere as of the last step. */
+    uint32_t(KILN_CALL* item_bonuses)(uint32_t item, KilnModAttrItemBonus* out, uint32_t capacity, uint64_t* out_generation);
+    /* any thread. What the applier last set for `entity`. NOT_FOUND: it has not looked at that entity in this world. */
+    KilnResult(KILN_CALL* equipped)(KilnEntity entity, KilnModAttrEquipped* out);
+    /* any thread. */
+    KilnResult(KILN_CALL* equip_status)(KilnModAttrEquipStatus* out);
 } KilnCombatModAttrApi;
 
 #ifdef __cplusplus
@@ -119,6 +177,12 @@ static_assert(sizeof(KilnModAttrDef) == 36, "KilnModAttrDef layout (managed mirr
 static_assert(sizeof(KilnModAttrValue) == 28, "KilnModAttrValue layout (managed mirror)");
 static_assert(sizeof(KilnModAttrChange) == 16, "KilnModAttrChange layout (managed mirror)");
 static_assert(sizeof(KilnModAttrStatus) == 208, "KilnModAttrStatus layout (managed mirror)");
+static_assert(sizeof(KilnModAttrItemBonus) == 16, "KilnModAttrItemBonus layout (managed mirror)");
+static_assert(sizeof(KilnModAttrEquipped) == 64, "KilnModAttrEquipped layout (managed mirror)");
+static_assert(sizeof(KilnModAttrEquipStatus) == 200, "KilnModAttrEquipStatus layout (managed mirror)");
+static_assert(offsetof(KilnCombatModAttrApi, status) == 72 && offsetof(KilnCombatModAttrApi, item_bonus) == 80 &&
+                  offsetof(KilnCombatModAttrApi, equip_status) == 112 && sizeof(KilnCombatModAttrApi) == 120,
+              "kiln.combat.modattr v1 table: the 0.2.0-dev.32.37 appends after status");
 }
 #endif
 

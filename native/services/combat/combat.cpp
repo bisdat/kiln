@@ -91,6 +91,7 @@ void boot(const KilnApi* api, KilnOwner owner);
 void on_ready();
 void pre(uintptr_t world);
 void world_reset();
+void release_owner(KilnOwner owner);  // a revoked owner's item bonuses (lane modattr-equip)
 }  // namespace kc::modattr
 namespace kc::damage {  // damage.cpp: kiln.combat.damage (Combat.OnDamageCalculated), published by this plugin too
 void boot(const KilnApi* api, KilnOwner owner, bool hits, bool (*pending_index)(uintptr_t record, uint32_t* index));
@@ -2844,6 +2845,7 @@ KilnResult t_release_owner(KilnOwner owner) {
 }
 void release_held(KilnOwner owner) {
     kc::gatebind::owner_released(owner);
+    kc::modattr::release_owner(owner);  // its gear blocks' mod attribute bonuses on items go in the next Pre
     max_health_release_owner(owner);  // its max-health raises end (the next Pre gives the share back); before g_mu
     std::lock_guard lock(g_mu);
     for (auto it = g_god.begin(); it != g_god.end();) {

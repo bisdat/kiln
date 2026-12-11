@@ -55,6 +55,8 @@ Kiln.EffectBlock.AimRange.get -> float?
 Kiln.EffectBlock.AimRange.init -> void
 Kiln.EffectBlock.At.get -> Kiln.PlaceAt
 Kiln.EffectBlock.At.init -> void
+Kiln.EffectBlock.Cleanses.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>?
+Kiln.EffectBlock.Cleanses.init -> void
 Kiln.EffectBlock.Dig.get -> Kiln.DigBlock?
 Kiln.EffectBlock.Dig.init -> void
 Kiln.EffectBlock.Gives.get -> Kiln.GiveBlock?
@@ -114,6 +116,20 @@ Kiln.GiveBlock.Equals(Kiln.GiveBlock? other) -> bool
 Kiln.GiveBlock.GiveBlock() -> void
 Kiln.GiveBlock.Item.get -> string!
 Kiln.GiveBlock.Item.init -> void
+Kiln.HitsDealtBlock
+Kiln.HitsDealtBlock.<Clone>$() -> Kiln.HitsDealtBlock!
+Kiln.HitsDealtBlock.Attacks.get -> Kiln.AttackCategories
+Kiln.HitsDealtBlock.Attacks.init -> void
+Kiln.HitsDealtBlock.Consume.get -> bool
+Kiln.HitsDealtBlock.Consume.init -> void
+Kiln.HitsDealtBlock.CountKilnHits.get -> bool
+Kiln.HitsDealtBlock.CountKilnHits.init -> void
+Kiln.HitsDealtBlock.Effects.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>!
+Kiln.HitsDealtBlock.Effects.init -> void
+Kiln.HitsDealtBlock.Equals(Kiln.HitsDealtBlock? other) -> bool
+Kiln.HitsDealtBlock.Hits.get -> int?
+Kiln.HitsDealtBlock.Hits.init -> void
+Kiln.HitsDealtBlock.HitsDealtBlock() -> void
 Kiln.LeechBlock
 Kiln.LeechBlock.<Clone>$() -> Kiln.LeechBlock!
 Kiln.LeechBlock.Equals(Kiln.LeechBlock? other) -> bool
@@ -185,6 +201,10 @@ Kiln.StatusBlock.Absorbs.get -> Kiln.AbsorbBlock?
 Kiln.StatusBlock.Absorbs.init -> void
 Kiln.StatusBlock.Controls.get -> Kiln.StatusControl
 Kiln.StatusBlock.Controls.init -> void
+Kiln.StatusBlock.OnHitDealt.get -> Kiln.HitsDealtBlock?
+Kiln.StatusBlock.OnHitDealt.init -> void
+Kiln.StatusBlock.Tags.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>?
+Kiln.StatusBlock.Tags.init -> void
 Kiln.StatusControl
 Kiln.StatusControl.None = 0 -> Kiln.StatusControl
 Kiln.StatusControl.Root = 1 -> Kiln.StatusControl
@@ -289,8 +309,10 @@ Kiln.ZoneToward.Aim = 2 -> Kiln.ZoneToward
 Kiln.ZoneToward.Forward = 0 -> Kiln.ZoneToward
 Kiln.ZoneToward.NearestEnemy = 1 -> Kiln.ZoneToward
 [KILNX031]Kiln.EquipBonusRegistry
+[KILNX031]static Kiln.EquipBonusRegistry.AddBonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus, double amount) -> void
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus) -> double?
 [KILNX031]static Kiln.EquipBonusRegistry.Bonus(this Kiln.Registry.ItemEntry! item, Kiln.EquipBonus! bonus, double value) -> void
+[KILNX031]static Kiln.EquipBonusRegistry.KeyOf(Kiln.EquipBonus! bonus) -> uint
 const Kiln.EternalSpell.DefaultStarter = "Ammo_T7_Spell_Fire_Ball_lvl45_Eternal" -> string!
 const Kiln.EternalSpell.RecipeCount = 20 -> int
 const Kiln.Stations.TimeLeftCapability = "stations.time_left" -> string!
@@ -312,6 +334,9 @@ override Kiln.GameDelivery.ToString() -> string!
 override Kiln.GiveBlock.Equals(object? obj) -> bool
 override Kiln.GiveBlock.GetHashCode() -> int
 override Kiln.GiveBlock.ToString() -> string!
+override Kiln.HitsDealtBlock.Equals(object? obj) -> bool
+override Kiln.HitsDealtBlock.GetHashCode() -> int
+override Kiln.HitsDealtBlock.ToString() -> string!
 override Kiln.LeechBlock.Equals(object? obj) -> bool
 override Kiln.LeechBlock.GetHashCode() -> int
 override Kiln.LeechBlock.ToString() -> string!
@@ -347,12 +372,15 @@ static Kiln.GameDelivery.operator !=(Kiln.GameDelivery? left, Kiln.GameDelivery?
 static Kiln.GameDelivery.operator ==(Kiln.GameDelivery? left, Kiln.GameDelivery? right) -> bool
 static Kiln.GiveBlock.operator !=(Kiln.GiveBlock? left, Kiln.GiveBlock? right) -> bool
 static Kiln.GiveBlock.operator ==(Kiln.GiveBlock? left, Kiln.GiveBlock? right) -> bool
+static Kiln.HitsDealtBlock.operator !=(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
+static Kiln.HitsDealtBlock.operator ==(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
 static Kiln.LeechBlock.operator !=(Kiln.LeechBlock? left, Kiln.LeechBlock? right) -> bool
 static Kiln.LeechBlock.operator ==(Kiln.LeechBlock? left, Kiln.LeechBlock? right) -> bool
 static Kiln.SpellItem.implicit operator Kiln.ItemRef(Kiln.SpellItem! item) -> Kiln.ItemRef
 static Kiln.SpellItem.operator !=(Kiln.SpellItem? left, Kiln.SpellItem? right) -> bool
 static Kiln.SpellItem.operator ==(Kiln.SpellItem? left, Kiln.SpellItem? right) -> bool
 static Kiln.Spells.Define(string! name, Kiln.SpellBlock! spell) -> Kiln.SpellHandle!
+static Kiln.Stat.HealingReceived.get -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.AttributeId attribute) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.AttributeId attribute, Kiln.StatKind kind) -> Kiln.Stat!
 static Kiln.Stat.Of(Kiln.ModAttribute! attribute, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Value) -> Kiln.Stat!
@@ -514,30 +542,4 @@ static readonly Kiln.Stat.UnarmedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
 static readonly Kiln.StationKind.Loom -> Kiln.StationKind!
 static readonly Kiln.Stations.MaxTimeLeft -> System.TimeSpan
-Kiln.EffectBlock.Cleanses.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>?
-Kiln.EffectBlock.Cleanses.init -> void
-Kiln.HitsDealtBlock
-Kiln.HitsDealtBlock.<Clone>$() -> Kiln.HitsDealtBlock!
-Kiln.HitsDealtBlock.Attacks.get -> Kiln.AttackCategories
-Kiln.HitsDealtBlock.Attacks.init -> void
-Kiln.HitsDealtBlock.Consume.get -> bool
-Kiln.HitsDealtBlock.Consume.init -> void
-Kiln.HitsDealtBlock.CountKilnHits.get -> bool
-Kiln.HitsDealtBlock.CountKilnHits.init -> void
-Kiln.HitsDealtBlock.Effects.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>!
-Kiln.HitsDealtBlock.Effects.init -> void
-Kiln.HitsDealtBlock.Equals(Kiln.HitsDealtBlock? other) -> bool
-Kiln.HitsDealtBlock.Hits.get -> int?
-Kiln.HitsDealtBlock.Hits.init -> void
-Kiln.HitsDealtBlock.HitsDealtBlock() -> void
-Kiln.StatusBlock.OnHitDealt.get -> Kiln.HitsDealtBlock?
-Kiln.StatusBlock.OnHitDealt.init -> void
-Kiln.StatusBlock.Tags.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>?
-Kiln.StatusBlock.Tags.init -> void
-override Kiln.HitsDealtBlock.Equals(object? obj) -> bool
-override Kiln.HitsDealtBlock.GetHashCode() -> int
-override Kiln.HitsDealtBlock.ToString() -> string!
-static Kiln.HitsDealtBlock.operator !=(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
-static Kiln.HitsDealtBlock.operator ==(Kiln.HitsDealtBlock? left, Kiln.HitsDealtBlock? right) -> bool
-static Kiln.Stat.HealingReceived.get -> Kiln.Stat!
 static readonly Kiln.WandMoves.Spread -> Kiln.WandMoves!

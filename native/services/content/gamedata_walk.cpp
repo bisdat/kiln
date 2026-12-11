@@ -822,6 +822,20 @@ std::vector<uint32_t> config_ids(const std::string& alias) {
     return {};
 }
 
+// lane modattr-equip (and its review): 1 when a game program declares a variable of this config id or the game's C++ reads it (the
+// config vocabulary), 0 when not, 2 while the vocabulary has not seen the game's programs (early in boot). build false: a look at
+// what is built, never a walk of the programs (kiln.combat's define, on the tick thread).
+int config_declared(uint32_t id, bool build) {
+    if (build) configs_build();
+    std::lock_guard lock(g_cfg_mu);
+    if (!g_program_count) return 2;
+    return g_var_type.count(id) || g_programs.count(id) || g_cpp_ids.count(id) ? 1 : 0;
+}
+namespace {
+// the items registry and kiln.internal.gameconfig ask through content.h's hook (host tests without this file leave it null)
+const bool g_config_declared_set = (gd_config_declared_hook() = &config_declared, true);
+}  // namespace
+
 std::string config_name(uint32_t id) {
     configs_build();
     std::lock_guard lock(g_cfg_mu);
@@ -982,7 +996,9 @@ bool config_exemplar(uint32_t id, Exemplar* out, std::string* err) {
         }
     }
     *err = "config " + config_name(id) + " (" + hex8(id) + ") is not set anywhere in the game data" +
-           (vt ? " and no config has its program variable's type" : " and no program declares it") + ", so Kiln cannot build one";
+           (vt ? " and no config has its program variable's type" : " and no program declares it (nor is it a loaded mod's attribute: a mod "
+                                                                    "attribute's id is its bonus on the item once its mod defines it)") +
+           ", so Kiln cannot build one";
     return false;
 }
 
