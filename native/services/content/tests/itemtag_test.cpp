@@ -8,7 +8,9 @@
 // name 67 shape models, isTerrain clear; 11 name 11 terrain models, isTerrain set). So each field takes only its own
 // kind, read through the reflection. Drop tables (kiln#198: DefaultInventory.defaultInventory on a template clone): a GUID or a
 // drops registry id, checked against what kiln.assets has (tables load on demand, so not against what is loaded); a game
-// template keeps its table (drop_table_refusal). Hand-made types and bytes on the host; no game.
+// template keeps its table (drop_table_refusal). An icon's image (UiTexture.image, ObjectReference<keen::UiImage>): the editor type is
+// cooked as keen::UiTextureResource under the same GUID, so a game perk's icon is checked against that (a client refused every one).
+// Hand-made types and bytes on the host; no game.
 #include "../gamedata_walk.cpp"
 
 #include <cstdarg>
@@ -103,6 +105,10 @@ TType drop_setup, drop_obj_ref, drop_ref;
 TType skill_node, skill_obj_ref, skill_ref;
 // keen::ObjectReference<keen::LogicEntityTypeDefinition>: editor-only type cooked into keen::LogicSystemResource.entityTypes
 // (LogicEntityTypeResource {typeId: LogicEntityTypeId {id: HashKey32 {value: uint32}}, ...}; client 27093864 / server 27094742).
+// keen::ObjectReference<keen::UiImage> (UiTexture.image; client 27093864): cooked as keen::UiTextureResource (0xf9e86997)
+TType ui_image, ui_image_ref;
+std::vector<uint8_t> ui_texture(56, 0);
+const uint8_t icon_key[16] = {0x1c, 0x0e, 0x5a, 0x77};  // a game perk's icon (Perk_Armor_Cut's, as a UiTextureResource the client lists)
 TType logic_u32, logic_hash32, logic_type_id, logic_entry, logic_entry_list, logic_system, logic_type_def, logic_type_ref;
 std::vector<uint8_t> shape_model(24, 0), terrain_model(24, 0);
 const uint8_t shape_key[16] = {0x5a, 1}, terrain_key[16] = {0x7e, 2};
@@ -141,6 +147,8 @@ void types() {
     skill_obj_ref.name = "keen::ObjectReference<keen::skilltree_nodes::Node>", skill_obj_ref.kind = K_REF, skill_obj_ref.size = 16,
     skill_obj_ref.inner_rec = rec(skill_node);
     skill_ref.name = "keen::skilltree_nodes::NodeReference", skill_ref.kind = K_TYPEDEF, skill_ref.size = 16, skill_ref.inner_rec = rec(skill_obj_ref);
+    ui_image.name = "keen::UiImage", ui_image.kind = K_STRUCT;
+    ui_image_ref.name = "keen::ObjectReference<keen::UiImage>", ui_image_ref.kind = K_REF, ui_image_ref.size = 16, ui_image_ref.inner_rec = rec(ui_image);
     logic_u32.name = "keen::uint32", logic_u32.kind = K_U32, logic_u32.size = 4;
     logic_hash32.name = "keen::HashKey32", logic_hash32.kind = K_STRUCT, logic_hash32.size = 4, logic_hash32.fields = {{"value", rec(logic_u32), 0}};
     logic_type_id.name = "keen::LogicEntityTypeId", logic_type_id.kind = K_STRUCT, logic_type_id.size = 4, logic_type_id.fields = {{"id", rec(logic_hash32), 0}};
@@ -192,7 +200,7 @@ const TType* type_hash(uint32_t h) { return h == item_registry.hash ? &item_regi
 const TType* type_named(const std::string& n) {
     for (const TType* t : {&item_registry, &tag_ref, &obj_ref, &info, &item_tag, &model, &shape_def, &terrain_def, &shape_ref, &terrain_ref, &drop_setup, &drop_obj_ref,
                           &drop_ref, &logic_u32, &logic_hash32, &logic_type_id, &logic_entry, &logic_entry_list, &logic_system, &logic_type_def, &logic_type_ref,
-                          &skill_node, &skill_obj_ref, &skill_ref})
+                          &skill_node, &skill_obj_ref, &skill_ref, &ui_image, &ui_image_ref})
         if (t->name == n) return t;
     return nullptr;
 }
@@ -216,6 +224,10 @@ uintptr_t res_data(const uint8_t g[16], uint32_t type, uint64_t* size) {
         if (!m) return 0;
         if (size) *size = m->size();
         return reinterpret_cast<uintptr_t>(m->data());
+    }
+    if (type == kc::fnv1a(std::string("keen::UiTextureResource")) && std::memcmp(g, icon_key, 16) == 0) {  // no resource has the editor type keen::UiImage
+        if (size) *size = ui_texture.size();
+        return reinterpret_cast<uintptr_t>(ui_texture.data());
     }
     if (type == logic_system.hash && std::memcmp(g, logic_key, 16) == 0) {
         if (size) *size = logic_resource.size();
@@ -401,6 +413,27 @@ void logic_entity_types() {
         lay_out_logic(3);
     }
 }
+bool encode_icon(const std::string& value, uint8_t out[16]) {
+    kc::Field f;
+    f.path = "icon.image", f.type_name = ui_image_ref.name, f.bytes = 16, f.vt = KILN_CV_GUID, f.ref = true;
+    const uint8_t original[16] = {};
+    bool reset = false;
+    err.clear();
+    return parse_leaf(f, kc::gjson(value), original, out, &reset, &err) && !reset;
+}
+// 32.37 (More Spells on a client): a perk block's icon by game-perk name copies that perk's icon.image; a client checked the GUID against
+// the editor type keen::UiImage, which no resource has, so every one was refused and the perk kept the starter's icon. (A dedicated
+// server checks none: it loads no UI textures.)
+void ui_images() {
+    uint8_t out[16];
+    check(kc::fnv1a(std::string("keen::UiTextureResource")) == 0xf9e86997u, "sanity: the UI texture cache's key type is keen::UiTextureResource's hash");
+    check(encode_icon(guid36(icon_key), out) && !std::memcmp(out, icon_key, 16),
+          "a game icon's GUID (a UiTextureResource the client has) is accepted on a client: " + err);
+    const uint8_t nobody[16] = {0x42, 0x42};
+    check(!encode_icon(guid36(nobody), out) && err.find("is not a loaded keen::ObjectReference<keen::UiImage>") != std::string::npos,
+          "a GUID no UI texture has stays refused (the UI texture cache stops the game on a key it does not know): " + err);
+    check(encode_icon("none", out) && !std::any_of(out, out + 16, [](uint8_t b) { return b != 0; }), "none clears the icon");
+}
 }  // namespace
 
 // attr-gear R4: a skill node reference (a release's requiredSkill / forbiddenSkill) takes a GUID whose FNV-1a is a node of the world's
@@ -439,6 +472,7 @@ int main() {
         drop_tables();
         logic_entity_types();
         skill_nodes();
+        ui_images();
         std::printf("itemtag-test: %d checks passed, 0 failed\n", checks);
         return 0;
     } catch (const std::exception& e) {

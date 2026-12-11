@@ -65,7 +65,7 @@ public sealed class ModAttrLabMod : Mod
         if (!Enabled) { Info("control file is absent; inert (data/modattr-lab/enable)"); return; }
         _echo = Attributes.Define("echo", new() { DisplayName = "Lab Echo", Description = "lab probe", Format = AttributeFormat.Percent });
         _status = Blocks.Define("echo-status", new StatusBlock { Name = "Echo Focus", Seconds = 4, Kind = StatusKind.Buff, Modifies = { [Stat.Of(_echo)] = 0.25 } });
-        var perk = Blocks.Define("echo-perk", new PerkBlock { Name = "Echoing", Modifies = { [Stat.Of(_echo)] = 0.1 } });
+        var perk = Blocks.Define("echo-perk", new PerkBlock { Name = "Echoing", Value = "10%", Modifies = { [Stat.Of(_echo)] = 0.1 } });
         _sword = Blocks.Define("echo-sword", new WeaponBlock { Name = "Echo Sword", Class = WeaponClass.Sword, Stats = new WeaponStats { Level = 5, Power = 20, Rarity = Rarity.Uncommon }, Perks = [perk] });
         _ring = Blocks.Define("echo-ring", new ArmorBlock
         {

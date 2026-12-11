@@ -189,29 +189,40 @@ public enum AttributeFormat
 public static class AttributeFormats
 {
     /// <summary><paramref name="value"/> in <paramref name="format"/>: "120", "+10%", "+25%", "5%", "20%", "0.5 s",
-    /// "4:00 min", "8 m/s". Invariant culture; never null.</summary>
+    /// "4:00 min", "8 m/s". Zero has its number too ("0", "+0%", "0%", "0 s", "0 m/s"), never "-0"; NaN is "?". Invariant culture;
+    /// never null or empty.</summary>
     public static string Display(AttributeFormat format, double value)
     {
-        var c = CultureInfo.InvariantCulture;
         if (double.IsNaN(value)) return "?";
         return format switch
         {
-            AttributeFormat.Points => Math.Round(value).ToString("0", c),
+            AttributeFormat.Points => Number(Math.Round(value), "0"),
             AttributeFormat.Share => Signed(value * 100) + "%",
             AttributeFormat.Multiplier => Signed((value - 1) * 100) + "%",
-            AttributeFormat.Percent => (value * 100).ToString("0.##", c) + "%",
-            AttributeFormat.Susceptibility => ((1 - value) * 100).ToString("0.##", c) + "%",
+            AttributeFormat.Percent => Number(value * 100, "0.##") + "%",
+            AttributeFormat.Susceptibility => Number((1 - value) * 100, "0.##") + "%",
             AttributeFormat.Milliseconds => Time(value / 1000),
             AttributeFormat.Seconds => Time(value),
-            AttributeFormat.MetersPerSecond => value.ToString("0.##", c) + " m/s",
-            _ => value.ToString("0.####", c),
+            AttributeFormat.MetersPerSecond => Number(value, "0.##") + " m/s",
+            _ => Number(value, "0.####"),
         };
 
-        static string Signed(double v) => (v >= 0 ? "+" : "") + Math.Round(v, 2).ToString("0.##", CultureInfo.InvariantCulture);
+        // a value that rounds to zero is "0", not "-0" (a tiny negative left by a sum of shares)
+        static string Number(double v, string pattern)
+        {
+            var text = v.ToString(pattern, CultureInfo.InvariantCulture);
+            return text == "-0" ? "0" : text;
+        }
+
+        static string Signed(double v)
+        {
+            var text = Number(Math.Round(v, 2), "0.##");
+            return text[0] == '-' ? text : "+" + text;
+        }
 
         static string Time(double seconds)
         {
-            if (Math.Abs(seconds) < 60) return seconds.ToString("0.##", CultureInfo.InvariantCulture) + " s";
+            if (Math.Abs(seconds) < 60) return Number(seconds, "0.##") + " s";
             var t = TimeSpan.FromSeconds(Math.Round(Math.Abs(seconds)));
             var text = t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00} h" : $"{(int)t.TotalMinutes}:{t.Seconds:00} min";
             return seconds < 0 ? "-" + text : text;

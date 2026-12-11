@@ -427,13 +427,16 @@ Events.On<ModAttributeChangedEvent>(e =>
 - **The Kiln Attributes panel** (Kiln clients): the game's Attributes screen draws a fixed set of rows from a fixed struct, so
   Kiln shows the local player's mod attributes in a panel in the game's look, docked beside the backpack and character slots
   (`Ui.Inventory.AddPanel`): each shown attribute's name, its value in its format, its description and mod on hover. Only
-  while at least one shown mod attribute is defined. `Shown = false` leaves one out.
+  while at least one shown mod attribute is defined. `Shown = false` leaves one out. A shown attribute has its row at its
+  default too, with nothing granting it ("Healing Received +0%"), as the game's Attributes screen lists its own rows whatever
+  their value; zero always has its number in every format ("0", "+0%", "0%", "0 s"), and the value is never cut by a long name.
 - **Item tooltips**: any item with a mod attribute bonus, the game's and mods', shows a line per bonus after its stats
   ("+15% Spell Echo", "+3 Rage", "+20% Rage (base)" for a Multiplier slot) on a Kiln client, from the bonuses the world that
   runs has: a host its own, a joined client its server's, named as the server names them (an attribute of a server-side mod
   the client lacks too) ([Item bonuses](#item-bonuses-any-item-the-games-own-too)).
-- **Perk tooltips**: a perk that modifies one attribute shows its value in front of its name; one that modifies several says
-  them in its description, by the attribute's display name.
+- **Perk tooltips**: a perk shows its `Value` in front of its name (since 0.2.0-dev.32.37 none is guessed from a single
+  `Modifies` entry: give the number players should read, `kiln lint` KL342); one that modifies several attributes says them in
+  its description, by the attribute's display name.
 
 ### Item bonuses: any item, the game's own too
 A mod attribute's bonus on an item is data, as the game's own gear bonuses are (an item carries configs; the game's equipment

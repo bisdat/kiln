@@ -1133,6 +1133,10 @@ uint32_t ref_target(const std::string& type_name, int* voxel_model = nullptr) {
             if (target == "keen::ecs::DefaultInventorySetup") target = "keen::ecs::DefaultInventoryResource";
             if (target == "keen::Model") target = "keen::RenderModel";  // cooked under the editor type's GUID, as a sound below
             if (target == "keen::SoundContainer") target = "keen::SoundContainerResource";
+            // an icon's image (UiTexture.image, a perk's or a status's icon): cooked as keen::UiTextureResource (0xf9e86997) under the same
+            // GUID, the key the UI texture cache lists (docs/re/resources.md section 4). No resource has the editor type, so a client refused
+            // every game icon by name ("is not a loaded keen::ObjectReference<keen::UiImage>", 32.37 More Spells on a client)
+            if (target == "keen::UiImage") target = "keen::UiTextureResource";
             // shape and terrain-shape models: both editor types are cooked as keen::VoxelModelResource under the same GUID
             if (target == "keen::VoxelObjectDefinition" || target == "keen::TerrainVoxelObjectDefinition") {
                 if (voxel_model) *voxel_model = target == "keen::VoxelObjectDefinition" ? 1 : 2;

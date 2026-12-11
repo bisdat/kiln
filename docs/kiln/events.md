@@ -136,7 +136,9 @@ Every event class on this page is posted on the tick thread (Pre), where any API
 not events: Kiln calls them inside the game's simulation step, on the game's own threads, possibly several at once.
 There: read and decide, keep shared state thread-safe (`ConcurrentDictionary`, `Interlocked`, `lock` held briefly),
 don't block, don't call `[TickThreadOnly]` APIs, and queue other work with `Context.Scheduler.Post` (in an impact native,
-`ctx.Post`). Register every one of them on the tick thread (in `OnLoad`).
+`ctx.Post`). This table is about the thread a *handler* runs on, not where you subscribe: subscribe from your mod's code
+(`OnLoad` as a rule); which threads may subscribe, and when a subscription takes effect (at once, or once a server world steps
+on a client), is each hook's own page's to say.
 
 | Handler | Runs on | Source of truth |
 |---|---|---|
@@ -146,10 +148,10 @@ don't block, don't call `[TickThreadOnly]` APIs, and queue other work with `Cont
 | `Combat.OnRelease` | the worker thread that runs the server world's action sequences | `Kiln.Combat/ReleaseEvent.cs`, [services/combat.md](services/combat.md) |
 | `Combat.OnCost`, `Combat.OnRegen` | the game's job threads | `Kiln.Combat/CostRegenNative.cs` |
 | `Combat.OnDamageCalculated` | the worker thread that concludes the step's hits | `Kiln.Combat/DamageCalculation.cs` |
-| `Abilities.OnDamage`, `Abilities.Natives.Wrap` | the thread that runs the program (a job thread; the dedicated server's lab saw the tick thread, a client host's job threads) | `Kiln.Abilities/Natives.cs`, [services/abilities.md](services/abilities.md) |
+| `Abilities.OnDamage`, `Abilities.Natives.Wrap` | the thread that runs the program: a job thread (a dedicated server's lab saw the tick thread, a client host's job threads; rely on neither) | `Kiln.Abilities/Natives.cs`, [services/abilities.md](services/abilities.md) |
 | an `[ImpactNative]` method, `Abilities.Natives.RegisterSync` | inside the program's call, on impact_simulation's thread, never the tick thread | `Kiln.Abilities/ImpactNatives.cs`, [modding/impact.md](modding/impact.md) |
 | `Content.OnRoll` | a game job thread, server world only | [services/content.md](services/content.md) |
-| `Players.OnJumpSelecting` | the game's job thread (prediction may replay it) | [services/player-state.md](services/player-state.md) |
+| `Players.OnJumpSelecting` | a game job thread, in the server world and in the client's prediction (a host runs both; prediction may replay it) | [services/player-state.md](services/player-state.md) |
 | `RenderFrameEvent` | the game's render thread (client) | [render.md](render.md) |
 
 What these handlers may read: their own event or call, `Attributes` (mod attributes), and Kiln calls marked `[AnyThread]`,

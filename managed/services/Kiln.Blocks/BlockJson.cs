@@ -408,6 +408,9 @@ internal static class BlocksStartup
     {
         try
         {
+            // a mod unloaded and loaded again since the last pass (no ModReloadedEvent yet): its new load's files, not the old load's
+            foreach (var m in Mods.All)
+                if (m.IsLoaded) FollowLoad(m);
             CompileLoaded();
         }
         catch (Exception e) when (e is not OutOfMemoryException)
