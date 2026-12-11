@@ -1,36 +1,5 @@
 # Abilities (Kiln.Abilities): part 2 of 3
 
-## Explosions `upcoming` — Explosions at any position: the game's own blast with your damage, push, reaction, debuff and owner, an optional crater, and what it looks like.
-- `static CarrierFor(ExplosionLook look, float radius) -> (string Template, float HitRadius)?` — The game's explosion `Explosions.Explode` uses for `look` and `radius` (the one closest in size): its template's...
-- `static Explode(WorldPosition at, ExplosionSpec spec) -> Task<ExplosionResult>` — An explosion at `at`.
-- `const ExplosionsPerTick = 16 -> int` — Explosions one mod starts in one server step; more wait for the next steps.
-- `const LargeRadiusLimit = 16 -> float` — The largest radius with `ExplosionSpec.AllowLargeRadius`, in metres.
-- `const MaxRadius = 8 -> float` — The largest radius by default, in metres (a crater of 8 m is about 17,000 cells).
-- `const MinRadius = 0.5 -> float` — The smallest explosion radius, in metres.
-- `const MinTerrainRadius = 0.25 -> float` — The smallest crater radius, in metres.
-- `const QueueLimit = 256 -> int` — Explosions (and, apart, blasts) of one mod that may wait at once; one more is refused (`TerrainRefusal.Budget`).
-- `const TerrainBlastsPerTick = 8 -> int` — Craters (and `Terrain.Damage` blasts) one mod starts in one server step; more wait.
-
-## ExplosionSpec `upcoming` — An explosion for `Explosions.Explode`.
-- `AllowLargeRadius { get; init; } -> bool` — Lets `ExplosionSpec.Radius` (and the crater's) go up to `Explosions.LargeRadiusLimit`.
-- `Damage { get; init; } -> DamageSetup` — The damage of each hit (`ExplosionSpec.DefaultDamage` by default), in points, not factors: with no item behind the...
-- `Debuff { get; init; } -> Guid?` — A buff each landed hit also applies (a buff GUID, as `Abilities.ApplyBuff` takes), or null.
-- `DebuffDuration { get; init; } -> TimeSpan` — How long `ExplosionSpec.Debuff` lasts; zero = the game's 12 seconds.
-- `static readonly DefaultDamage -> DamageSetup` — The damage a blast deals when the spec gives none: 150 explosion and 40 fire, about a first-tier bomb's hit.
-- `ExactRadius { get; init; } -> bool` — Hit exactly within `ExplosionSpec.Radius` with Kiln's program instead of the game's explosion closest in size...
-- `HitsOwner { get; init; } -> bool` — The owner is hit too.
-- `Look { get; init; } -> ExplosionLook` — What it looks and sounds like.
-- `NoiseRange { get; init; } -> float` — How far creatures hear it, in metres (the game's explosions: 35).
-- `Owner { get; init; } -> EntityId` — Who caused it: kill credit, the friends it spares, and (for the crater) the base permissions it obeys.
-- `PushBack { get; init; } -> PushBack` — How hard a hit pushes.
-- `Radius { get; init; } -> float` — How far the blast reaches, in metres (0.5 to `Explosions.MaxRadius`, 2.5 by default).
-- `Reaction { get; init; } -> HitReaction` — How a hit creature staggers.
-- `Targets { get; init; } -> ExplosionTargets` — Whom it hits.
-- `Terrain { get; init; } -> TerrainBlast?` — A crater at the centre, or null for none (the default).
-
-## ExplosionTargets `upcoming` — Whom an explosion hits.
-enum: NotFriends, Everyone
-
 ## GemAttribution `0.2.51` — Provenance tying a damage hit, buff, or entity back to the player and socketed gem that caused it.
 - `DisplayName { get; } -> string` — Readable display name of the gem (never null).
 - `Gem { get; } -> EquippedGem` — The socketed gem and slot metadata.
@@ -445,3 +414,70 @@ enum: Owned, Ending, Orphaned
 - `SetInt(string key, int value) -> bool` — `ImpactInstance.Set` with an int.
 - `Variables { get; } -> IReadOnlyList<ImpactVariable>` — The instance's variables (read once, then kept).
 - `Write(ImpactVariable v, ReadOnlySpan<byte> bytes) -> bool` — Writes a variable.
+
+## ImpactInstanceInfo `upcoming` — A snapshot of one live impact instance of the server world (`Impacts.Live`, `Impacts.Get`, the impact events).
+- `Age { get; } -> TimeSpan?` — How long it has existed; null when Kiln did not note its creation (made before Kiln watched the pool).
+- `DisplayName { get; } -> string` — The name players would see for what made it, never null or empty: its template's name (`TemplateInfo.DisplayName`)...
+- `DisplayNameSource { get; } -> DisplayNameSource` — Where `ImpactInstanceInfo.DisplayName` comes from.
+- `Fate { get; } -> ImpactFate` — What the game can still do with it.
+- `Flags { get; } -> uint` — The instance's flags: Initialized 1, Executed 2, Halt 8, Error 0x10, Destroy 0x40, ShutdownScheduled 0x80.
+- `HasTemplate { get; } -> bool` — True when `ImpactInstanceInfo.Template` is known.
+- `ImpactId { get; } -> uint` — The game's id of the instance (its generation in the top byte: a reused slot gets a new id).
+- `Instance { get; } -> ImpactInstance` — The live handle of this instance (variables, `ImpactInstance.Release`).
+- `IsOrphaned { get; } -> bool` — True when the game will never end it by itself.
+- `OrphanedFor { get; } -> TimeSpan?` — How long it has been orphaned, as far as a track saw it; null when no track noted it.
+- `Parent { get; } -> EntityId` — Its ImpactHierarchy parent; none when it has none or Kiln did not see it.
+- `Program { get; } -> Guid` — Its program's GUID (`Guid.Empty` when this world's registry no longer has the program).
+- `ProgramId { get; } -> uint` — Its program's id (FNV-1a of the program GUID's bytes).
+- `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned (`ImpactOrphanReason.None` unless `ImpactInstanceInfo.Fate` is `ImpactFate.Orphaned`).
+- `Release() -> ImpactReleaseResult` — Ends it through the game's end path when it is an orphan whose entity is gone (`Impacts.Release`).
+- `Root { get; } -> EntityId` — Its impact entity's ImpactHierarchy root: the attacker, caster or owner (the source); none when it has none or Kiln...
+- `Self { get; } -> EntityId` — Its impact entity (the entity it runs on).
+- `Target { get; } -> EntityId` — Its impact entity's target (keen::ecs::TargetEntity); none when it has none or Kiln did not see it.
+- `Template { get; } -> Guid` — Its impact entity's template (the hit, projectile, zone or buff template), read while that entity lived...
+- `TemplateName { get; } -> string` — The template's engine name ("Base_Melee_Hit"), or "" when the template is not known.
+- `Tracked { get; } -> bool` — True when a track (any mod's) covers it.
+
+## ImpactNativeAccess `0.2.4` — Generated code of `ImpactNativeAttribute` methods: typed views of a call's arguments, and the registration hand-over.
+- `static Connected(ref NativeCall call, int i) -> bool` — Argument `i` is a variable (not 0, not a raw value).
+- `static Context(ref NativeCall call) -> NativeContext` — The call as the method's `NativeContext`.
+- `static Provide(Action register) -> void` — The generated module initializer of a mod's [ImpactNative] methods: `register` runs at the next tick for the mod...
+- `static RawValue(ref NativeCall call, int i) -> uint` — A `[Raw] uint` argument: the variable's value, or the raw value the program pushed.
+- `static Ref<T>(ref NativeCall call, int i, uint type) -> T` — A live view of argument `i`'s variable as `T`.
+- `static SetTime(ref NativeCall call, int i, TimeSpan value) -> void` — Writes a `TimeSpan` into a Time variable (ns = ticks * 100, saturated).
+- `static Time(ref NativeCall call, int i) -> TimeSpan` — A Time variable (int64 nanoseconds) as a `TimeSpan` (ticks = ns / 100).
+
+## ImpactNativeAttribute `0.2.4` — Makes a static method of a mod a synchronous Impact native "\<modid>.`ImpactNativeAttribute.Name`" (since 0.2.0-dev.29).
+- `ImpactNativeAttribute(string name)`
+- `Name { get; } -> string` — The native's name without the mod id.
+
+## ImpactNativeEntryAttribute `0.2.4` — Generated code: the impact/natives.json entry of one [ImpactNative] method ("args" as JSON), which the SDK's KilnImpactNatives build task writes into the output's...
+- `ImpactNativeEntryAttribute(string name, string args)`
+- `Args { get; } -> string` — The entry's "args" array as JSON text.
+- `Name { get; } -> string` — The native's name without the mod id.
+
+## ImpactNativeEvent — A vanilla native ran inside a program (observe only; posted in the next Pre).
+- `ArgBytes(int i) -> ReadOnlySpan<byte>` — The bytes of argument i's variable when it was larger than 4 bytes (else empty).
+- `ArgCount { get; } -> int` — The number of arguments of the call.
+- `ArgEntity(int i) -> EntityId` — Argument `i` as an entity; none when it is not connected.
+- `ArgFloat(int i) -> float` — `ImpactNativeEvent.ArgU32` read as a float.
+- `ArgU32(int i) -> uint` — The first 4 bytes of argument i's variable after the call (or the raw value).
+- `Error { get; } -> byte` — The native's error byte: 0 = ok, 1 to 3 = the call suspended.
+- `Impact { get; } -> ImpactRef` — The instance whose program called the native.
+- `IsConnected(int i) -> bool` — True when argument `i` is a variable handle (0xFFFF0000|index), not 0 or a raw value.
+- `Native { get; } -> uint` — The native's hash: FNV-1a-32 of its name.
+- `NativeName { get; } -> string` — The native's name; its hash as `0x<hash>` when it is unknown.
+- `RawArg(int i) -> uint` — The raw argument (a handle 0xFFFF0000|index, 0 = not connected, or a raw value).
+- `Result { get; } -> byte` — The value the native pushed (applyDamage: 1 = the hit was not blocked).
+- `Site { get; } -> uint` — The call-site id of the call in the program.
+- `Step { get; } -> ulong` — The step the call ran in.
+
+## ImpactNativeInfo — A native in the game's registry.
+- `ImpactNativeInfo(uint Hash, string Name, int Argc, ImpactNativeKind Kind)`
+- `Argc { get; init; } -> int` — The number of arguments.
+- `Hash { get; init; } -> uint` — FNV-1a-32 of the native's name: what a program's call names.
+- `Kind { get; init; } -> ImpactNativeKind` — Who registered it.
+- `Name { get; init; } -> string` — The native's display name.
+
+## ImpactNativeKind — Who registered a native in the game's registry (`ImpactNativeInfo.Kind`).
+enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
