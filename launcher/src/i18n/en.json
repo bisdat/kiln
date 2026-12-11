@@ -1511,7 +1511,10 @@
       "filterLabel": "Filter mods and settings",
       "filterPlaceholder": "Filter…",
       "summary": "{locked} of {total} settings locked",
-      "serving": "{configs} configs sent to players now",
+      "serving": {
+        "one": "{count} config sent to players now",
+        "other": "{count} configs sent to players now"
+      },
       "none": "No mod settings to lock",
       "noneHint": "Mods that register a config show up here.",
       "noMatch": "Nothing matches that.",

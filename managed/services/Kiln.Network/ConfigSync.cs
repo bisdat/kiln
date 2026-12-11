@@ -260,7 +260,7 @@ public static class ConfigSync
     /// <summary>Server: configs with [Synced] entries being sent, and the state id.</summary>
     public static (uint StateId, int Configs)? Serving => _state is { } s ? (s.StateId, s.Items.Count) : null;
 
-    /// <summary>Client: the server's locked settings are in use (the lock state id and its configs), or null.</summary>
+    /// <summary>Client: the server's locked settings are in use (the lock state id and its configs), or null. Mod API 0.2.56.</summary>
     public static (uint StateId, int Configs)? LockedReceived
     {
         get

@@ -192,8 +192,9 @@ test("the page at the launcher's default and smallest widths: nothing runs off t
       .filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 1)
       .map((el) => `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`).slice(0, 5));
     expect(over, `at ${width}px`).toEqual([]);
+    await page.getByRole("radiogroup", { name: "Settings or locked for players" }).scrollIntoViewIfNeeded();
     const shot = testInfo.outputPath(`locks-stopped-${width}.png`);
-    await page.screenshot({ path: shot, fullPage: true });
+    await page.screenshot({ path: shot, fullPage: true, animations: "disabled" });
     await testInfo.attach(`locks-stopped-${width}`, { path: shot, contentType: "image/png" });
   }
 });

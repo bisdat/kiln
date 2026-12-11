@@ -168,7 +168,7 @@ test("the live page at a wide and a narrow width: nothing runs off the right edg
       .map((el) => `${el.tagName.toLowerCase()}.${(el as HTMLElement).className}`).slice(0, 5));
     expect(over, `at ${width}px`).toEqual([]);
     const shot = testInfo.outputPath(`locks-live-${width}.png`);
-    await page.screenshot({ path: shot, fullPage: true });
+    await page.screenshot({ path: shot, fullPage: true, animations: "disabled" });
     await testInfo.attach(`locks-live-${width}`, { path: shot, contentType: "image/png" });
   }
 });

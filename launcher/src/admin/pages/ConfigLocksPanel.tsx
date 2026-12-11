@@ -110,7 +110,7 @@ export function ConfigLocksPanel({ rules, configs, busy, stopped, file, error, s
         <TextInput aria-label={t("admin.locks.filterLabel")} placeholder={t("admin.locks.filterPlaceholder")} value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 220 }} />
         <span className="k-hint">
           {t("admin.locks.summary", { locked: total.locked, total: total.total })}
-          {serving ? <> · {t("admin.locks.serving", { configs: serving.configs })}</> : null}
+          {serving ? <> · {t("admin.locks.serving", { count: serving.configs })}</> : null}
         </span>
       </div>
       {!groups.length ? <EmptyState title={t("admin.locks.none")} hint={t("admin.locks.noneHint")} /> : null}

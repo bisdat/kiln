@@ -49,7 +49,7 @@ Events (event bus, tick thread; on a joined client that is the main thread):
 
 Status for displays: `ContentSync.Status` (client: state, fields, bytes), `ContentSync.Serving` (server),
 `ConfigSync.LastReceived`, `ConfigSync.ServerConfigs` (configs holding server values, locked ones included),
-`ConfigSync.Serving`, `ConfigSync.LockedReceived` (client: the locked settings in use, or null). The Kiln menu's Network
+`ConfigSync.Serving`, `ConfigSync.LockedReceived` (client, mod API 0.2.56: the locked settings in use, or null). The Kiln menu's Network
 tab shows them.
 
 A server owner can lock more than the author marked, or unlock a `[Synced]` entry

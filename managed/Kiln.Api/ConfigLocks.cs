@@ -16,7 +16,8 @@ namespace Kiln;
 internal sealed class LockedSettings
 {
     [Comment("Lock every mod setting: joined Kiln players use this server's values while connected (their own come back\n" +
-             "when they leave), in every config of every mod, client configs too. \"unlock\" makes exceptions.")]
+             "when they leave), in every config of every mod, client configs too. \"unlock\" makes exceptions. Kiln's own\n" +
+             "settings (menus, window looks) only when \"lock\" names them; sync and this file never.")]
     public bool LockAll { get; set; }
 
     [Comment("Locked even without lockAll. Each item is \"mod:<mod id>\" (all of a mod's configs), \"<config id>\" (one\n" +
