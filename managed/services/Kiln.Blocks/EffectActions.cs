@@ -183,12 +183,14 @@ public sealed record DigBlock
     /// <summary>How hard it digs.</summary>
     public DigStrength Strength { get; init; } = DigStrength.Meteor;
     /// <summary>True: a bore into the surface: from the place on, along the line from the caster's chest through it, blasts
-    /// <see cref="Radius"/> metres apart down to <see cref="Depth"/> metres past the place (at most
-    /// <see cref="MaxBlasts"/>: a mod starts 8 blasts a server step, more wait their turn). False (the default): one blast at
+    /// at most <see cref="Radius"/> metres apart down to <see cref="Depth"/> metres past the place, at most
+    /// <see cref="MaxBlasts"/> of them (a mod starts 8 blasts a server step, more wait their turn), so a bore of a small radius
+    /// ends short of a deep <see cref="Depth"/> (7 radii past the place). False (the default): one blast at
     /// the place. Since the teleport-blink lane of 0.2.0-dev.32.37 it digs from where a projectile stopped on into what it hit;
     /// before, it dug the flown path from the caster, which is air.</summary>
     public bool Along { get; init; }
-    /// <summary>With <see cref="Along"/>: how far past the place the bore reaches, in metres (0 to 32, default 4). Since
+    /// <summary>With <see cref="Along"/>: how far past the place the bore reaches, in metres (0 to 32, default 4; at most 7
+    /// <see cref="Radius"/> past it, as far as <see cref="MaxBlasts"/> blasts reach). Since
     /// 0.2.0-dev.32.37 (teleport-blink).</summary>
     public float Depth { get; init; } = 4;
     /// <summary>True: natural ground only, as the shipped world has it. A blast whose sphere holds a voxel a player placed or one
@@ -548,8 +550,9 @@ internal static class EffectActions
         _ => TerrainStrength.Meteor,
     };
 
-    /// <summary>The centres of a dig: the place, or with <see cref="DigBlock.Along"/> a blast every radius metres from the
-    /// caster's chest to the place (the first one radius out, at most 16, the place last). Pure.</summary>
+    /// <summary>The centres of a dig: the place, or with <see cref="DigBlock.Along"/> a bore from the place on, along the line from
+    /// the caster's chest through it: blasts at most a radius apart (so they make one tunnel), down to the depth or as far as
+    /// <see cref="DigBlock.MaxBlasts"/> reach, the place first. Pure.</summary>
     internal static List<WorldPosition> Centres(DigBlock d, WorldPosition? chest, WorldPosition place)
     {
         if (!d.Along || chest is not { } start) return [place];
@@ -557,10 +560,12 @@ internal static class EffectActions
         var length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
         if (length < 1e-6) return [place];
         (dx, dy, dz) = (dx / length, dy / length, dz / length);
-        // from the place (the surface hit) on into it: a blast every radius, the last at the depth, at most MaxBlasts
+        // from the place (the surface hit) on into it: at most a radius apart, the last at the depth; past MaxBlasts the bore is
+        // shorter than the depth rather than a row of separate pockets (review 12-11: radius 0.25, depth 32 put them 4.6 m apart)
         var depth = Math.Max(0, d.Depth);
-        var n = (int)Math.Clamp(Math.Ceiling(depth / Math.Max(0.25, d.Radius)) + 1, 1, DigBlock.MaxBlasts);
-        var step = n > 1 ? depth / (n - 1) : 0;
+        var radius = Math.Max(0.25, d.Radius);
+        var n = (int)Math.Clamp(Math.Ceiling(depth / radius) + 1, 1, DigBlock.MaxBlasts);
+        var step = n > 1 ? Math.Min(depth / (n - 1), radius) : 0;
         var list = new List<WorldPosition>(n);
         for (var i = 0; i < n; i++) list.Add(new WorldPosition(place.X + dx * step * i, place.Y + dy * step * i, place.Z + dz * step * i));
         return list;
@@ -735,7 +740,7 @@ internal sealed partial class EffectEmitter
 
     /// <summary>The caster's aim point, written into a place made of what is here first: a transform and its position. The native writes
     /// nothing when there is no aim (not a player, nothing on the ground within reach), so the place stays where it happens; with
-    /// <see cref="EffectBlock.OnFail"/>, a <see cref="EffectBlock.Dig"/> or a <see cref="EffectBlock.Teleport"/>, the effect fails instead
+    /// <see cref="EffectBlock.OnFail"/>, a <see cref="EffectBlock.Dig"/> or a <see cref="EffectBlock.Teleport"/> to the place, the effect fails instead
     /// (to <paramref name="end"/>, its OnFail on the server).</summary>
     private (int Transform, int Position) AimPlace(EffectBlock e, int? target, int? origin, int id, string path, ProgramBuilder.Label end, int? failOn)
     {
@@ -749,9 +754,10 @@ internal sealed partial class EffectEmitter
         _b.Call("getTransform", null, t, p, here);
         _b.Pop();
         AimCall(_b, Caster, _b.VFloat($"aimRange{id}", e.AimReach), t, p, $"aim{id}");
-        // no aim: where it happens, as before; but an effect with onFail, and a dig or a teleport at the aim, fail instead (More Spells
-        // review: a dig at the aim must never dig at the caster's feet)
-        if (e.OnFail is null && e.Dig is null && e.Teleport is null) _b.Pop();
+        // no aim: where it happens, as before; but an effect with onFail, and a dig or a teleport to the place at the aim, fail instead
+        // (More Spells review: a dig at the aim must never dig at the caster's feet). A teleport to the aim asks for its own aim (and
+        // fails without one); one home needs no aim.
+        if (e.OnFail is null && e.Dig is null && e.Teleport is not { To: TeleportTo.Place }) _b.Pop();
         else
         {
             var aimed = _b.NewLabel();

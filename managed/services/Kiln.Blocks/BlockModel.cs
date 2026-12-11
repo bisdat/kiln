@@ -158,7 +158,7 @@ public sealed record EffectBlock : IBlock
     /// had no aim. They run on the server a step or a few later, on the teleport's target (for a dig and a missing aim with no
     /// target, the caster), with the same caster: <c>OnFail = [new EffectBlock { On = EffectOn.Caster, Restores = Restore.Mana(20) }]</c>
     /// gives a blink's mana back. With OnFail set, an effect at the aim that finds none does not happen where it is (without
-    /// it, it does, as before, except a <see cref="Dig"/> or a <see cref="Teleport"/>, which never happen at the caster for want of an aim);
+    /// it, it does, as before, except a <see cref="Dig"/> or a <see cref="Teleport"/> to the place, which never happen at the caster for want of an aim);
     /// <c>[]</c> just refuses. C# sees each failure as an <see cref="EffectFailedEvent"/>.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<EffectRef>? OnFail { get; init; }

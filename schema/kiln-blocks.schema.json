@@ -677,7 +677,7 @@
           },
           "additionalProperties": false
         },
-        "onFail": { "$ref": "#/$defs/effects", "description": "Effects that run when this one could not happen: its teleport was refused or did not move the target, its sighted dig was blocked, or at: aim (or a teleport to the aim) found no aim. On the server a step or a few later, on the teleport's target (else the caster), same caster: [{ \"on\": \"caster\", \"restores\": { \"mana\": 20 } }] gives the cost back. With onFail an effect at the aim that finds none does not happen where it is (a dig or a teleport at the aim never does); [] just refuses. Since 0.2.0-dev.32.37." },
+        "onFail": { "$ref": "#/$defs/effects", "description": "Effects that run when this one could not happen: its teleport was refused or did not move the target, its sighted dig was blocked, or at: aim (or a teleport to the aim) found no aim. On the server a step or a few later, on the teleport's target (else the caster), same caster: [{ \"on\": \"caster\", \"restores\": { \"mana\": 20 } }] gives the cost back. With onFail an effect at the aim that finds none does not happen where it is (a dig or a teleport to the place at the aim never does); [] just refuses. Since 0.2.0-dev.32.37." },
         "dig": {
           "type": "object",
           "description": "The ground at the effect's place is blasted out once, as a bomb's crater, owned by the caster (Kiln's zones and the game's terraform and base rights apply). Since 0.2.0-dev.32.37.",
@@ -685,7 +685,7 @@
             "radius": { "type": "number", "minimum": 0.25, "maximum": 8, "description": "Metres (default 2.5)." },
             "strength": { "enum": ["meteor", "soft", "tnt", "tntT3", "tntT4", "mine", "barrel"], "description": "How hard: the game's own blasts (default meteor)." },
             "along": { "type": "boolean", "description": "True: a bore from the place on into the surface (along the line from the caster's chest through it), blasts radius metres apart down to depth metres past the place, at most 8 (a mod starts 8 blasts a server step). Before 0.2.0-dev.32.37's teleport-blink lane it dug the flown path (air)." },
-            "depth": { "type": "number", "minimum": 0, "maximum": 32, "description": "With along: metres past the place the bore reaches (default 4)." },
+            "depth": { "type": "number", "minimum": 0, "maximum": 32, "description": "With along: metres past the place the bore reaches (default 4); its blasts are at most a radius apart and at most 8, so a small radius ends short of a deep depth." },
             "natural": { "type": "boolean", "description": "True: natural ground only, as the shipped world has it: a blast whose sphere holds a player-placed voxel (one that differs from the shipped world; the game's ruins and refilled natural ground count as natural) or one of unknown origin is not dug, a bore stops there, and with none dug onFail runs. Radius at most 4. Default false." },
             "keep": { "type": "boolean", "description": "True (default): the crater stays after a restart outside a base." },
             "sight": { "$ref": "#/$defs/sight", "description": "off (default): no check. voxels or doors: the line from the caster's chest to the place (with along, the first blast) has to be clear up to 0.5 m short of it, or nothing is dug and onFail runs: a modified client's camera can't dig behind a wall." }

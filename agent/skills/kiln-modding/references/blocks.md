@@ -57,7 +57,7 @@ dev.32.37+ effect parts (generic, server side):
 - `At = PlaceAt.Aim` (JSON `"at": "aim"`, `AimRange` default 50) puts the effect's place at the caster's aim: `Area`,
   `Spawns`, `Vfx`, `Sound`, `Dig` and a teleport to `Place` move there. `ZoneBlock.At` and `SummonBlock.At` do the
   same for a zone or a summon. With no aim, it stays where it happens; with `OnFail` set (and always for a dig or a
-  teleport) the effect fails instead.
+  teleport to the place) the effect fails instead.
 - `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = LineOfSight.Voxels | Doors | null, StopShort,
   FindGround = GroundSearch.Below | Game | Off, MaxGroundOffset = 10 }` moves the target (`On = Caster`: the caster)
   after Kiln's checks (`Blink`, Kiln.Queries), then the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`.
@@ -81,7 +81,7 @@ dev.32.37+ effect parts (generic, server side):
   drops at their feet (`Items.GiveOrDrop`).
 - `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Depth = 4, Natural, Keep, Sight }` blasts the
   ground, owned by the caster (zones and build rights apply). It cannot raise ground. `Along` bores from the place into
-  the surface (`Depth` m, at most 8 blasts; a mod starts 8 blasts/step, more wait). `Natural` skips any blast reaching a
+  the surface (`Depth` m, blasts at most a radius apart, at most 8; a mod starts 8 blasts/step, more wait). `Natural` skips any blast reaching a
   player-placed (or unknown-origin) voxel and stops a bore there, radius <= 4; "player-placed" = differs from the
   shipped world (`Build.BlockAt` provenance), so ruins and refilled natural ground count as natural. `Sight` (default off; `"voxels"`/`"doors"`) refuses a dig
   behind a wall (`OnFail`). A dig at the aim with no aim fails, never digs at the caster.

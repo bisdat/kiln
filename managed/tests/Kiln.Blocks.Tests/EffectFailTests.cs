@@ -48,6 +48,9 @@ public sealed class EffectFailTests
         // a dig or a teleport at the aim fail without an aim even with no onFail: never at the caster's feet
         Assert.Contains("noAim1", Point([new EffectBlock { At = PlaceAt.Aim, Dig = new DigBlock() }], "fail-aim-dig"));
         Assert.Contains("noAim1", Point([new EffectBlock { On = EffectOn.Caster, At = PlaceAt.Aim, Teleport = new TeleportBlock { To = TeleportTo.Place } }], "fail-aim-tp"));
+        // a recall needs no aim: at: aim with no aim leaves its place where it happens and the recall goes on
+        Assert.DoesNotContain("noAim", Point([new EffectBlock { On = EffectOn.Caster, At = PlaceAt.Aim, Spawns = "Animal_Bunny",
+            Teleport = new TeleportBlock { To = TeleportTo.Respawn } }], "fail-aim-home"));
         // without onFail: as before, the place stays where it happens and nothing fails
         Assert.DoesNotContain("noAim", Point([new EffectBlock { At = PlaceAt.Aim, Spawns = "Animal_Bunny" }], "fail-aim-none"));
         // onFail: [] refuses with nothing to run

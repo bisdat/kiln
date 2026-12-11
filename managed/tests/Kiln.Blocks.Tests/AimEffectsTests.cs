@@ -237,7 +237,8 @@ public sealed class AimEffectsTests
         Assert.All(bore, p => Assert.True(p.Z >= place.Z));                     // never the flown path
         var deep = EffectActions.Centres(new DigBlock { Radius = 0.25f, Along = true, Depth = 32 }, chest, place);
         Assert.Equal(DigBlock.MaxBlasts, deep.Count);                          // a mod starts 8 blasts a step
-        Assert.Equal(42, deep[^1].Z, 3);                                       // the last at the depth
+        Assert.Equal(10 + 7 * 0.25, deep[^1].Z, 3);                            // a radius apart: one tunnel, shorter than the depth
+        Assert.All(deep.Zip(deep.Skip(1)), p => Assert.True(p.Second.Z - p.First.Z <= 0.25 + 1e-9));
         Assert.Equal([place], EffectActions.Centres(new DigBlock { Along = true }, null, place));
         Assert.Equal([place], EffectActions.Centres(new DigBlock { Along = true, Depth = 0 }, chest, place));
         Assert.Equal(TerrainStrength.TntT4, EffectActions.StrengthOf(DigStrength.TntT4));
