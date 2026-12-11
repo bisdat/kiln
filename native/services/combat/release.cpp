@@ -206,7 +206,7 @@ bool reflect() {
              {"keen::actor::SpawnEntityEvent", "requiredSkill"},
              {"keen::actor::SpawnEntityEvent", "chance"}};
     for (auto& x : f)
-        if (!kiln::game_enum::field(t, x.type, x.name, &x.off, &x.size)) {
+        if (!reflected_field(t, x.type, x.name, &x.off, &x.size)) {  // a base's fields too (Actor.currentAction is BaseActor's)
             g_detail = std::string(x.type) + "." + x.name + " is not in this build's reflection (kiln.types)";
             return false;
         }

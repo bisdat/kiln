@@ -1644,7 +1644,7 @@
             "combat/release.params_rot",
             "combat/release.params_consume"
           ],
-          "at": "native/services/combat/release_core.h:182-183"
+          "at": "native/services/combat/release_core.h:221-222"
         }
       ],
       "api": [
@@ -1679,7 +1679,7 @@
             "combat/release.params_rot",
             "combat/release.params_consume"
           ],
-          "at": "native/services/combat/release_core.h:182-183"
+          "at": "native/services/combat/release_core.h:221-222"
         }
       ],
       "evidence": [

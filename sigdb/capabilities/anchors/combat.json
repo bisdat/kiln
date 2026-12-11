@@ -90,7 +90,7 @@
     "native/services/combat/release.cpp:249": "gf::Subscription s_spawn",
     "native/services/combat/release.cpp:251": "gf::Subscription s_count",
     "native/services/combat/release.cpp:296": "bool resolve() {",
-    "native/services/combat/release_core.h:182-183": "std::memcpy(params +",
+    "native/services/combat/release_core.h:221-222": "std::memcpy(params +",
     "native/services/combat/sampler_bind.h:71-79": "const Want w[] = {{v",
     "native/services/combat/shelter.cpp:1-20": "// SPDX-License-Identifier",
     "native/services/combat/shelter.cpp:157-167": {"text": "std::string buffs;", "offset": 1},

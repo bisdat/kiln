@@ -15,8 +15,47 @@
 #include <cstring>
 
 #include "services/kiln_combat_release.h"
+#include "services/kiln_types.h"
 
 namespace kc::release {
+
+// A field of a reflected struct, its own or a base's: keen::ecs::Actor's currentAction is declared in its base
+// keen::ecs::BaseActor, and kiln::game_enum::field reads a type's own fields only (Combat.OnRelease was off on every build:
+// "keen::ecs::Actor.currentAction is not in this build's reflection", seen in the attr-custom lab on server 27235125). A
+// base is at offset 0 (single inheritance, as kiln.abilities' field paths read the Actor). *size: the field's type size,
+// typedefs followed.
+inline bool reflected_field(const KilnTypesApi* t, const char* type, const char* name, uint64_t* offset, uint32_t* size) {
+    if (!t || !t->type_by_name || !t->type_info || !t->type_field || !type || !name) return false;
+    const auto strip = [&](const KilnType* ty, KilnTypeInfo* info) -> const KilnType* {
+        for (int i = 0; ty && i < 8; ++i) {
+            *info = KilnTypeInfo{};
+            info->size = sizeof *info;
+            if (t->type_info(ty, info) != KILN_OK) return nullptr;
+            if (info->kind != KILN_TYPE_TYPEDEF) return ty;
+            ty = info->inner;
+        }
+        return nullptr;
+    };
+    const size_t n = std::strlen(name);
+    const KilnType* st = t->type_by_name(KilnStr{type, std::strlen(type)});
+    for (int depth = 0; st && depth < 8; ++depth) {  // the type, then its bases
+        KilnTypeInfo ti{};
+        st = strip(st, &ti);
+        if (!st || ti.kind != KILN_TYPE_STRUCT) return false;
+        for (uint32_t i = 0; i < ti.field_count; ++i) {
+            KilnTypeField f{};
+            if (t->type_field(st, i, &f) != KILN_OK || !f.name.ptr || f.name.len != n || std::memcmp(f.name.ptr, name, n) != 0)
+                continue;
+            KilnTypeInfo fi{};
+            if (!strip(f.type, &fi)) return false;
+            *offset = f.offset;
+            *size = fi.type_size;
+            return true;
+        }
+        st = ti.inner;
+    }
+    return false;
+}
 
 constexpr int32_t kMaxCount = KILN_RELEASE_MAX_COUNT;
 constexpr float kDefaultSpread = KILN_RELEASE_DEFAULT_SPREAD;

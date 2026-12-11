@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../release_core.h"
+#include "kiln_game_enum.hpp"
 
 using namespace kc::release;
 
@@ -333,8 +334,66 @@ static void test_threads() {
     for (int w = 0; w < 4; ++w) CHECK(bad[w] == 0);
 }
 
+// ---- reflection: a field of the type or of a base (keen::ecs::Actor.currentAction is keen::ecs::BaseActor's) ----
+struct FakeField { const char* name; const struct FakeType* type; uint64_t offset; };
+struct FakeType {
+    const char* name;
+    uint8_t kind;
+    uint32_t size;
+    const FakeType* inner;
+    std::vector<FakeField> fields;
+};
+static std::vector<const FakeType*> g_ftypes;
+static const KilnType* KILN_CALL ft_by_name(KilnStr n) {
+    for (auto* t : g_ftypes)
+        if (std::strlen(t->name) == n.len && std::memcmp(t->name, n.ptr, n.len) == 0) return reinterpret_cast<const KilnType*>(t);
+    return nullptr;
+}
+static KilnResult KILN_CALL ft_info(const KilnType* ty, KilnTypeInfo* out) {
+    auto* t = reinterpret_cast<const FakeType*>(ty);
+    if (!t || !out) return KILN_ERR_INVALID_ARGUMENT;
+    out->qualified_name = KilnStr{t->name, std::strlen(t->name)};
+    out->type_size = t->size;
+    out->kind = t->kind;
+    out->field_count = static_cast<uint32_t>(t->fields.size());
+    out->inner = reinterpret_cast<const KilnType*>(t->inner);
+    return KILN_OK;
+}
+static KilnResult KILN_CALL ft_field(const KilnType* ty, uint32_t i, KilnTypeField* out) {
+    auto* t = reinterpret_cast<const FakeType*>(ty);
+    if (i >= t->fields.size()) return KILN_ERR_NOT_FOUND;
+    out->name = KilnStr{t->fields[i].name, std::strlen(t->fields[i].name)};
+    out->type = reinterpret_cast<const KilnType*>(t->fields[i].type);
+    out->offset = t->fields[i].offset;
+    return KILN_OK;
+}
+static void test_reflection() {
+    static const FakeType u32{"keen::uint32", KILN_TYPE_U32, 4, nullptr, {}};
+    static const FakeType id{"keen::SequenceId", KILN_TYPE_TYPEDEF, 4, &u32, {}};
+    static const FakeType action{"keen::actor::ActionSequence", KILN_TYPE_STRUCT, 0x200, nullptr, {{"triggerContext", &u32, 0x40}}};
+    static const FakeType base{"keen::ecs::BaseActor", KILN_TYPE_STRUCT, 0x400, nullptr, {{"currentAction", &action, 0x180}, {"seq", &id, 0x10}}};
+    static const FakeType actor{"keen::ecs::Actor", KILN_TYPE_STRUCT, 0x500, &base, {{"own", &u32, 0x400}}};
+    g_ftypes = {&u32, &id, &action, &base, &actor};
+    KilnTypesApi api{};
+    api.header = KilnServiceHeader{sizeof(KilnTypesApi), KILN_TYPES_VERSION};
+    api.type_by_name = &ft_by_name;
+    api.type_info = &ft_info;
+    api.type_field = &ft_field;
+    uint64_t off = 0;
+    uint32_t size = 0;
+    CHECK(reflected_field(&api, "keen::ecs::Actor", "currentAction", &off, &size) && off == 0x180 && size == 0x200);  // the base's
+    CHECK(reflected_field(&api, "keen::ecs::Actor", "own", &off, &size) && off == 0x400 && size == 4);                // its own
+    CHECK(reflected_field(&api, "keen::ecs::Actor", "seq", &off, &size) && off == 0x10 && size == 4);                 // a typedef's size
+    CHECK(!reflected_field(&api, "keen::ecs::Actor", "missing", &off, &size));
+    CHECK(!reflected_field(&api, "keen::ecs::Nothing", "currentAction", &off, &size));
+    CHECK(!reflected_field(nullptr, "keen::ecs::Actor", "currentAction", &off, &size));
+    // what release.cpp read before: the type's own fields only, so OnRelease never came on
+    CHECK(!kiln::game_enum::field(&api, "keen::ecs::Actor", "currentAction", &off, &size));
+}
+
 int main() {
     test_values();
+    test_reflection();
     test_turn();
     test_index();
     test_describe();
