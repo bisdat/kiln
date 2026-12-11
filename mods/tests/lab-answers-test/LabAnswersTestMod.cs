@@ -261,7 +261,7 @@ public sealed class LabAnswersTestMod : Mod
         await Steps(10);
         Info($"impacts so far are the bot's {World.Position(bot)}");
         Info($"Items.PowerAvailable {Items.PowerAvailable}");
-        foreach (var name in new[] { "pool", "pool-flat" })
+        foreach (var name in new[] { "pool", "bolt", "pool-flat" })
         {
             var spell = (SpellHandle)Blocks.Find(name)!;
             var twin = new ItemId(spell.Eternal!.Id);
@@ -283,20 +283,23 @@ public sealed class LabAnswersTestMod : Mod
                 await Steps(5);
                 Combat.SetInvulnerable(target, true);
                 Combat.SetInvulnerable(bot, true);
+                // a Vukah ahead (+X, where the bot looks): what a projectile spell hits
+                var ahead = name == "bolt" ? await Enemy(new WorldPosition(here.X + 6, here.Y + 0.5, here.Z)) : EntityId.None;
                 await Steps(20);
                 lock (_applied) _applied.Clear();
                 lock (_templates) _templates.Clear();
                 var how = await Cast(botId, bot, twin);
                 await Seconds(5);
                 List<(EntityId Target, float Ice, float Fire, float AttackMod)> got;
-                lock (_applied) got = _applied.Where(a => a.Target == target).ToList();
+                lock (_applied) got = _applied.Where(a => a.Target == target || (!ahead.IsNone && a.Target == ahead)).ToList();
                 var ice = got.Where(a => a.Ice > 0).Select(a => $"{a.Ice:0.##}x{a.AttackMod:0.##}").ToList();
                 var fire = got.Where(a => a.Fire > 0 && a.Ice == 0).Select(a => $"{a.Fire:0.##}x{a.AttackMod:0.##}").ToList();
                 List<string> started;
                 lock (_templates) started = [.. _templates.Distinct()];
                 Info($"ANSWER2 {name} power x{power}: {how}; impacts [{string.Join(", ", started)}]; ice (main) per tick [{string.Join(", ", ice)}], fire (second) per tick [{string.Join(", ", fire)}]");
-                Check(ice.Count >= 2, $"{name} x{power}: the zone ticked on the target ({ice.Count} main hits)");
+                Check(ice.Count >= (name == "bolt" ? 1 : 2), $"{name} x{power}: it hit ({ice.Count} main hits)");
                 Gone(target);
+                Gone(ahead);
                 Combat.SetInvulnerable(bot, false);
                 await Seconds(2);
             }
