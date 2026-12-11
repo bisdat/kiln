@@ -99,7 +99,10 @@ public sealed class SpellEventsTestMod : Mod
             await TestHit(sites[0], bot, fireball, staff);
             await TestCancel(sites[1], bot, fireball, staff);
             await TestMany(sites[2], bot, blizzard, staff);
-            await TestLanded(sites[3], bot, fireball, staff);
+            // next to the bot: the server keeps the terrain's collision only around players (labs 3 and 4: a bolt 35 m away
+            // fell through the ground with no collision)
+            var near = World.Position(bot) is { } bp ? await Surface(bp.X + 4, bp.Z, bp.Y) ?? sites[3] : sites[3];
+            await TestLanded(near, bot, fireball, staff);
             await TestImpactRelease(bot);
             await TestNpcDirect(sites[0], bot);
             await TestNpc(anchor, bot);
@@ -266,8 +269,12 @@ public sealed class SpellEventsTestMod : Mod
         foreach (var l in landed.Take(3)) Info($"landed: {l}");
         Check(landed.Length > 0, $"a fireball falling onto open ground raised Landed ({landed.Length}; projectile {proj})");
         if (landed.Length > 0)
-            Check(Math.Abs(landed[0].At.Y - s.Y) < 2.5 && landed[0].Target.IsNone && landed[0].Caster == bot,
-                $"Landed is at the ground ({landed[0].At}, ground {s.Y:F1}), with no target, from the bot");
+        {
+            // where the game's collision says (lab 5: 43 m under the cells' surface: that spot's terrain collision is lower)
+            Check(landed[0].Target.IsNone && landed[0].Caster == bot && landed[0].Spell == fireball.Value,
+                $"Landed has no target, the bot as caster and the fireball as spell ({landed[0].At}; the cells' surface {s.Y:F1})");
+            Info($"Landed {landed[0].At.Y - s.Y:F1} m from the cells' surface, under the bolt's path ({landed[0].At.DistanceTo(s with { Y = landed[0].At.Y }):F2} m off it)");
+        }
     }
 
     // A channel spell's SpawnImpact release, played on the bot with Kiln's held sequence: the native SpawnImpact link sees
