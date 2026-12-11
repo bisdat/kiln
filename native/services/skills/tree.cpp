@@ -88,7 +88,7 @@ void icon_guid(const uint8_t guid[16], uint8_t out[16]) {
     out[15] ^= 0x2a;
 }
 
-// 937e39f4-4863-490c-96a4-b7b9b385d0ed in the game's (.NET) byte order
+// kiln-game-value: kept: a content GUID: asset identity (the game's attribute program resource 937e39f4-4863-490c-96a4-b7b9b385d0ed, in the game's (.NET) byte order), not an exe layout (rel3237 integrator, kiln#236)
 const uint8_t kAttributeProgram[16] = {0xf4, 0x39, 0x7e, 0x93, 0x63, 0x48, 0x0c, 0x49, 0x96, 0xa4, 0xb7, 0xb9, 0xb3, 0x85, 0xd0, 0xed};
 
 void edit_guid(uint32_t node, uint8_t out[16]) {
