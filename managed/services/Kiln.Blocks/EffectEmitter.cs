@@ -313,7 +313,10 @@ internal sealed partial class EffectEmitter
         InRange(origin, area.Radius, area.Affects, id, null, (who, _, _) => OnTarget(area.Effects, who, $"{path}.effects"));
 
     /// <summary>Everyone in range who counts. <paramref name="filter"/> jumps to its label to skip one; <paramref name="body"/> gets the one found, and the labels of the next and of the end.</summary>
-    private void InRange(int origin, float range, AreaAffects affects, int id, Action<int, ProgramBuilder.Label>? filter, Action<int, ProgramBuilder.Label, ProgramBuilder.Label> body)
+    /// <param name="any">Enemies and friends alike: no side test.</param>
+    /// <param name="notSelf">Never the caster.</param>
+    private void InRange(int origin, float range, AreaAffects affects, int id, Action<int, ProgramBuilder.Label>? filter, Action<int, ProgramBuilder.Label, ProgramBuilder.Label> body,
+        bool any = false, bool notSelf = false)
     {
         var site = $"area{id}";
         var who = _b.V($"who{id}", ImpactType.Entity);
@@ -327,8 +330,16 @@ internal sealed partial class EffectEmitter
         _b.Mark(next);
         _b.Call("forEachEntityWithFactionInRange", site, who, null, index, factions, origin, radius);
         _b.IfFalse(done);
-        _b.Call(affects == AreaAffects.Enemies ? "isEnemy" : "isFriend", null, Caster, who);
-        _b.IfFalse(next);
+        if (notSelf)
+        {
+            _b.Call("isSameEntity", null, Caster, who);
+            _b.IfTrue(next);
+        }
+        if (!any)
+        {
+            _b.Call(affects == AreaAffects.Enemies ? "isEnemy" : "isFriend", null, Caster, who);
+            _b.IfFalse(next);
+        }
         // Only what has health: the query also finds a creature's child entities (weak spots, VFX links). The game keeps one hit per root
         // target and impact, and a hit kept on a VFX link is lost, so hitting those too lost the damage at random.
         var health = _b.V($"whoHealth{id}", ImpactType.Sint32);

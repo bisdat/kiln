@@ -50,3 +50,80 @@ static readonly Kiln.Stat.ThrowingDamage -> Kiln.Stat!
 static readonly Kiln.Stat.TwoHandedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.UnarmedDamage -> Kiln.Stat!
 static readonly Kiln.Stat.WandDamage -> Kiln.Stat!
+Kiln.CastBlock.Channel.get -> Kiln.ChannelBlock?
+Kiln.CastBlock.Channel.init -> void
+Kiln.ChannelBlock
+Kiln.ChannelBlock.ChannelBlock() -> void
+Kiln.ChannelBlock.<Clone>$() -> Kiln.ChannelBlock!
+Kiln.ChannelBlock.Equals(Kiln.ChannelBlock? other) -> bool
+Kiln.ChannelBlock.ManaPerSecond.get -> int
+Kiln.ChannelBlock.ManaPerSecond.init -> void
+Kiln.SummonBlock.Side.get -> Kiln.Faction?
+Kiln.SummonBlock.Side.init -> void
+Kiln.ZoneBlock.FollowsCaster.get -> bool
+Kiln.ZoneBlock.FollowsCaster.init -> void
+Kiln.ZoneBlock.Inner.get -> float
+Kiln.ZoneBlock.Inner.init -> void
+Kiln.ZoneBlock.Length.get -> float
+Kiln.ZoneBlock.Length.init -> void
+Kiln.ZoneBlock.Moves.get -> Kiln.ZoneMotion?
+Kiln.ZoneBlock.Moves.init -> void
+Kiln.ZoneBlock.Shape.get -> Kiln.AreaShape
+Kiln.ZoneBlock.Shape.init -> void
+Kiln.ZoneBlock.Width.get -> float
+Kiln.ZoneBlock.Width.init -> void
+Kiln.ZoneMotion
+Kiln.ZoneMotion.<Clone>$() -> Kiln.ZoneMotion!
+Kiln.ZoneMotion.Equals(Kiln.ZoneMotion? other) -> bool
+Kiln.ZoneMotion.SeekRange.get -> float
+Kiln.ZoneMotion.SeekRange.init -> void
+Kiln.ZoneMotion.Speed.get -> float
+Kiln.ZoneMotion.Speed.init -> void
+Kiln.ZoneMotion.Toward.get -> Kiln.ZoneToward
+Kiln.ZoneMotion.Toward.init -> void
+Kiln.ZoneMotion.ZoneMotion() -> void
+Kiln.AreaShape
+Kiln.AreaShape.Circle = 0 -> Kiln.AreaShape
+Kiln.AreaShape.Line = 1 -> Kiln.AreaShape
+Kiln.AreaShape.Ring = 2 -> Kiln.AreaShape
+Kiln.ZoneToward
+Kiln.ZoneToward.Forward = 0 -> Kiln.ZoneToward
+Kiln.ZoneToward.NearestEnemy = 1 -> Kiln.ZoneToward
+override Kiln.ChannelBlock.Equals(object? obj) -> bool
+override Kiln.ChannelBlock.GetHashCode() -> int
+override Kiln.ChannelBlock.ToString() -> string!
+override Kiln.ZoneMotion.Equals(object? obj) -> bool
+override Kiln.ZoneMotion.GetHashCode() -> int
+override Kiln.ZoneMotion.ToString() -> string!
+static Kiln.ChannelBlock.operator !=(Kiln.ChannelBlock? left, Kiln.ChannelBlock? right) -> bool
+static Kiln.ChannelBlock.operator ==(Kiln.ChannelBlock? left, Kiln.ChannelBlock? right) -> bool
+static Kiln.ZoneMotion.operator !=(Kiln.ZoneMotion? left, Kiln.ZoneMotion? right) -> bool
+static Kiln.ZoneMotion.operator ==(Kiln.ZoneMotion? left, Kiln.ZoneMotion? right) -> bool
+static readonly Kiln.CastAnimation.Channel -> Kiln.CastAnimation!
+Kiln.ChainBlock.Targets.get -> Kiln.DeliveryTargets?
+Kiln.ChainBlock.Targets.init -> void
+Kiln.DeliveryTargets
+Kiln.DeliveryTargets.Ally = 1 -> Kiln.DeliveryTargets
+Kiln.DeliveryTargets.AllyOrSelf = 2 -> Kiln.DeliveryTargets
+Kiln.DeliveryTargets.Any = 4 -> Kiln.DeliveryTargets
+Kiln.DeliveryTargets.Enemy = 0 -> Kiln.DeliveryTargets
+Kiln.DeliveryTargets.Self = 3 -> Kiln.DeliveryTargets
+Kiln.SummonBlock.Style.get -> Kiln.SummonStyle?
+Kiln.SummonBlock.Style.init -> void
+Kiln.SummonStyle
+Kiln.SummonStyle.<Clone>$() -> Kiln.SummonStyle!
+Kiln.SummonStyle.Equals(Kiln.SummonStyle? other) -> bool
+Kiln.SummonStyle.Scale.get -> double?
+Kiln.SummonStyle.Scale.init -> void
+Kiln.SummonStyle.SummonStyle() -> void
+Kiln.SummonStyle.Tweak.get -> Kiln.FieldValues!
+Kiln.SummonStyle.Tweak.init -> void
+Kiln.SummonStyle.Vfx.get -> Kiln.VfxRef?
+Kiln.SummonStyle.Vfx.init -> void
+Kiln.ZoneBlock.OnStart.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
+Kiln.ZoneBlock.OnStart.init -> void
+override Kiln.SummonStyle.Equals(object? obj) -> bool
+override Kiln.SummonStyle.GetHashCode() -> int
+override Kiln.SummonStyle.ToString() -> string!
+static Kiln.SummonStyle.operator !=(Kiln.SummonStyle? left, Kiln.SummonStyle? right) -> bool
+static Kiln.SummonStyle.operator ==(Kiln.SummonStyle? left, Kiln.SummonStyle? right) -> bool

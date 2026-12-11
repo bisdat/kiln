@@ -53,28 +53,46 @@ public sealed record ConeBlock : PlacedDelivery
     public required IReadOnlyList<EffectRef> Effects { get; init; }
 }
 
-/// <summary>Everyone along a line in front of the caster. It goes through what it hits, and through walls.</summary>
+/// <summary>Everyone along a line in front of the caster. It goes through what it hits, and through walls.
+/// <para>On a spell with <see cref="CastBlock.Channel"/> it is the game's own channel beam (Shroud Beam's) instead: it lasts while the cast is held, goes
+/// where the player's camera aims (an NPC's: at its combat target), stops at the first wall, and hits what the beam touches, each one once every
+/// <see cref="TickEvery"/>. Its VFX goes from the staff to the beam's end, as the game's beams do. Since 0.2.0-dev.32.37.</para></summary>
 public sealed record BeamBlock : PlacedDelivery
 {
-    /// <summary>Metres.</summary>
+    /// <summary>Metres. On a channel, the longest the beam gets (the game's Shroud Beam: 20).</summary>
     public float Range { get; init; } = 20;
-    /// <summary>Metres across.</summary>
+    /// <summary>Metres across. On a channel, the width of what the beam touches.</summary>
     public float Width { get; init; } = 1;
     /// <summary>Whom it reaches: enemies of the caster (the default) or its friends, as the game's own enemy and friend checks tell.</summary>
     public AreaAffects Affects { get; init; } = AreaAffects.Enemies;
     /// <summary>What each one along the line gets, at every hit.</summary>
     public required IReadOnlyList<EffectRef> Effects { get; init; }
-    /// <summary>How long it keeps hitting, turning with the caster. 0: one hit, along the aim it was cast at.</summary>
+    /// <summary>How long it keeps hitting, turning with the caster. 0: one hit, along the aim it was cast at. A channel lasts while it is held: leave it 0.</summary>
     public double Seconds { get; init; }
     /// <summary>Seconds between hits while it lasts.</summary>
     public double TickEvery { get; init; } = 0.25;
 }
 
-/// <summary>A place that keeps hitting whoever is in it.</summary>
+/// <summary>A place that keeps hitting whoever is in it: a circle (the default), a line or a ring, where it was put, moving on its own, or going with the caster.</summary>
 public sealed record ZoneBlock : PlacedDelivery
 {
-    /// <summary>Metres.</summary>
-    public required float Radius { get; init; }
+    /// <summary>Metres: a circle's or a ring's. A line has <see cref="Length"/> and <see cref="Width"/> instead.</summary>
+    public float Radius { get; init; }
+    /// <summary>Its shape. Since 0.2.0-dev.32.37.</summary>
+    public AreaShape Shape { get; init; } = AreaShape.Circle;
+    /// <summary>A line's length in metres, from where it is put along where it faces (a wall of fire ahead of the caster). Since 0.2.0-dev.32.37.</summary>
+    public float Length { get; init; }
+    /// <summary>A line's width in metres. Since 0.2.0-dev.32.37.</summary>
+    public float Width { get; init; } = 2;
+    /// <summary>A ring's inside, in metres from its middle: who stands closer than this is not in it. Less than <see cref="Radius"/>. Since 0.2.0-dev.32.37.</summary>
+    public float Inner { get; init; }
+    /// <summary>It goes with the caster, at their place and facing theirs (<see cref="Ahead"/> in front of them) at each hit: an aura. Since 0.2.0-dev.32.37.</summary>
+    public bool FollowsCaster { get; init; }
+    /// <summary>It moves while it lasts: on along where it faces, or after the nearest enemy. Null: it stays. Since 0.2.0-dev.32.37.</summary>
+    public ZoneMotion? Moves { get; init; }
+    /// <summary>What each one in it gets when it starts, at its first hit, before that hit's <see cref="Effects"/>: a storm's first blow, then what lingers.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public IReadOnlyList<EffectRef>? OnStart { get; init; }
     /// <summary>How long the place keeps hitting, in seconds.</summary>
     public required double Seconds { get; init; }
     /// <summary>Seconds between hits on whoever is in it.</summary>
@@ -85,6 +103,37 @@ public sealed record ZoneBlock : PlacedDelivery
     public AreaAffects Affects { get; init; } = AreaAffects.Enemies;
     /// <summary>What each one in the place gets, at every hit.</summary>
     public required IReadOnlyList<EffectRef> Effects { get; init; }
+}
+
+/// <summary>The shape of a <see cref="ZoneBlock"/>. Since 0.2.0-dev.32.37.</summary>
+public enum AreaShape
+{
+    /// <summary>Everyone within <see cref="ZoneBlock.Radius"/> of its middle.</summary>
+    Circle,
+    /// <summary>Everyone on a line <see cref="ZoneBlock.Length"/> long and <see cref="ZoneBlock.Width"/> across, from where it is put along where it faces: a wall.</summary>
+    Line,
+    /// <summary>Everyone within <see cref="ZoneBlock.Radius"/> of its middle and not within <see cref="ZoneBlock.Inner"/>.</summary>
+    Ring,
+}
+
+/// <summary>How a <see cref="ZoneBlock"/> moves while it lasts: a step at each of its hits. Since 0.2.0-dev.32.37.</summary>
+public sealed record ZoneMotion
+{
+    /// <summary>Metres per second.</summary>
+    public float Speed { get; init; } = 2;
+    /// <summary>Where it goes.</summary>
+    public ZoneToward Toward { get; init; } = ZoneToward.Forward;
+    /// <summary>With <see cref="ZoneToward.NearestEnemy"/>: how far from it, in metres, it looks for the caster's enemies. Nobody there: it stays.</summary>
+    public float SeekRange { get; init; } = 15;
+}
+
+/// <summary>Where a moving <see cref="ZoneBlock"/> goes. Since 0.2.0-dev.32.37.</summary>
+public enum ZoneToward
+{
+    /// <summary>On, along where it was put facing.</summary>
+    Forward,
+    /// <summary>After the caster's nearest enemy (to the zone), at each hit; it stops on them.</summary>
+    NearestEnemy,
 }
 
 /// <summary>From the first one in front of the caster, on to the next within reach of each, never the same one twice.</summary>
@@ -100,11 +149,31 @@ public sealed record ChainBlock : PlacedDelivery
     public float JumpRange { get; init; } = 6;
     /// <summary>Whom it reaches: enemies of the caster (the default) or its friends, as the game's own enemy and friend checks tell.</summary>
     public AreaAffects Affects { get; init; } = AreaAffects.Enemies;
+    /// <summary>Whom it reaches, the caster included or not, in place of <see cref="Affects"/>: <see cref="DeliveryTargets.AllyOrSelf"/> heals the ally in front, or
+    /// the caster when there is none. With <see cref="Jumps"/> 0 it is one target. Null: <see cref="Affects"/>. Since 0.2.0-dev.32.37.</summary>
+    public DeliveryTargets? Targets { get; init; }
     /// <summary>What each one it reaches gets.</summary>
     public required IReadOnlyList<EffectRef> Effects { get; init; }
 }
 
-/// <summary>Something spawned in front of the caster: a <c>GameTemplates</c> constant or a template's GUID, as a child of the caster, at its level and of its faction.</summary>
+/// <summary>Whom a <see cref="ChainBlock"/> reaches first; the jumps after it go to the same kind (to allies, never the caster, after the caster or an
+/// ally). Since 0.2.0-dev.32.37.</summary>
+public enum DeliveryTargets
+{
+    /// <summary>An enemy of the caster in front of them.</summary>
+    Enemy,
+    /// <summary>A friend of the caster in front of them, never the caster.</summary>
+    Ally,
+    /// <summary>A friend of the caster in front of them; with none, the caster.</summary>
+    AllyOrSelf,
+    /// <summary>The caster.</summary>
+    Self,
+    /// <summary>Anyone in front of the caster, enemy or friend, never the caster.</summary>
+    Any,
+}
+
+/// <summary>Something spawned in front of the caster: a <c>GameTemplates</c> constant or a template's GUID, as a child of the caster, at its level and of its faction
+/// (or the <see cref="Side"/> it is given).</summary>
 public sealed record SummonBlock : PlacedDelivery
 {
     /// <summary>What is spawned: a <c>GameTemplates</c> constant or a template's GUID.</summary>
@@ -115,6 +184,25 @@ public sealed record SummonBlock : PlacedDelivery
     public float Ahead { get; init; } = 2;
     /// <summary>When they are taken away. Null: they live on.</summary>
     public double? Seconds { get; init; }
+    /// <summary>Whose side they are on: a faction of the game's. <see cref="Kiln.Faction.PlayerAlly"/> fights on the players' side, whatever the template
+    /// (an allied summon of a Vukah). Null: the caster's faction, as the summon is the caster's child. Since 0.2.0-dev.32.37.</summary>
+    public Faction? Side { get; init; }
+    /// <summary>A look of its own: the summon is a copy of <see cref="Template"/> with these changes, the template itself unchanged. Null: the template as it is.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public SummonStyle? Style { get; init; }
+}
+
+/// <summary>How a <see cref="SummonBlock"/>'s copy of its template looks. Since 0.2.0-dev.32.37.</summary>
+public sealed record SummonStyle
+{
+    /// <summary>Its size, as a factor of the template's (its <c>ScaleComponent.uniformScale</c>). Null: the template's.</summary>
+    public double? Scale { get; init; }
+    /// <summary>A VFX it carries while it lives, in place of the template's own (its <c>VfxComponentResource</c>): a template that has none can't take one.</summary>
+    [ClientsModWhen(VfxRef.OwnName)]
+    public VfxRef? Vfx { get; init; }
+    /// <summary>Game fields of the copy this does not cover: another model (<c>ModelResource.model</c>), another material. It wins over what the style sets.</summary>
+    [JsonConverter(typeof(TemplateTweakConverter))]
+    public FieldValues Tweak { get; init; } = new();
 }
 
 /// <summary>A projectile that turns toward what it was aimed at: what the game's own homing projectiles do.</summary>

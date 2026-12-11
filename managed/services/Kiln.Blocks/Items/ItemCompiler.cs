@@ -460,6 +460,7 @@ internal static partial class Compiler
         if (a.Cast.ManaCost < 0) throw new BlockError(ctx.Block, $"{slot}.cast.manaCost", $"{a.Cast.ManaCost} is less than 0");
         if (a.Cast.ReleaseAt is <= 0) throw new BlockError(ctx.Block, $"{slot}.cast.releaseAt", $"{a.Cast.ReleaseAt} must be more than 0");
         if (a.Cast.Charges != null) throw new BlockError(ctx.Block, $"{slot}.cast.charges", "a wand has no charges: its attacks are its own");
+        if (a.Cast.Channel != null) throw new BlockError(ctx.Block, $"{slot}.cast.channel", "a held cast is a staff spell's (SpellBlock): a wand's attack is not held");
         if (a.Cast.StaminaCost < 0) throw new BlockError(ctx.Block, $"{slot}.cast.staminaCost", $"{a.Cast.StaminaCost} is less than 0");
         if (a.Cast.Animation is { } animation && animation != CastAnimation.FastBolt) throw new BlockError(ctx.Block, $"{slot}.cast.animation", "that is a staff's: a wand's motion is its attack's moves");
         var lowered = LowerDelivery(ctx, low, $"{key}.{slot}", $"{name}.{slot}", a.Delivery, $"{slot}.delivery", primary: main);

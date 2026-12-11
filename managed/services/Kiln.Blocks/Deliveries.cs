@@ -21,8 +21,13 @@ internal static partial class Compiler
     /// <param name="onCastPath">Where <paramref name="onCast"/> is in the block, for errors.</param>
     /// <param name="primary">Its first damage is what the item's power stands for: bound to the Damage config a real cast overwrites with the used
     /// item's power. An item has one power, so only one attack of it can be bound; with false, the delivery deals exactly the numbers written.</param>
-    internal static DeliveryLowered LowerDelivery(BlockContext ctx, Lowered low, string key, string name, IDeliveryBlock d, string path, IReadOnlyList<EffectRef>? onCast = null, string onCastPath = "onCast", bool primary = true)
+    /// <param name="channel">The cast is held (<see cref="CastBlock.Channel"/>): the delivery is the game's channel beam, which lasts while it is held.</param>
+    internal static DeliveryLowered LowerDelivery(BlockContext ctx, Lowered low, string key, string name, IDeliveryBlock d, string path, IReadOnlyList<EffectRef>? onCast = null, string onCastPath = "onCast", bool primary = true,
+        bool channel = false)
     {
+        if (channel)
+            return d is BeamBlock beam ? LowerChannelBeam(ctx, low, key, name, beam, path, onCast, onCastPath, primary)
+                : throw new BlockError(ctx.Block, path, $"a held cast (cast.channel) delivers a beam: {d.GetType().Name} can't be held yet");
         if (d is PlacedDelivery placed) return LowerPlaced(ctx, low, key, name, placed, path, onCast, onCastPath, primary);
         if (d is not ProjectileBlock p) throw new BlockError(ctx.Block, path, $"{d.GetType().Name} is not a delivery Kiln can compile yet");
         if (p.Speed <= 0) throw new BlockError(ctx.Block, $"{path}.speed", $"{p.Speed} must be more than 0");

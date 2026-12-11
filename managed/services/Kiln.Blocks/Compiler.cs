@@ -275,13 +275,19 @@ internal static partial class Compiler
         var mod = ctx.Mod.Id;
 
         var spellItem = $"{mod}.{name}";
+        var channel = s.Cast.Channel;
+        if (channel != null) CheckChannel(ctx, s);
+        else if (s.Cast.Animation?.Sequence == CastAnimation.Channel.Sequence)
+            throw new BlockError(ctx.Block, "cast.animation", "the channel motion is held: say so with cast.channel (its manaPerSecond), and deliver a beam");
         // The game takes one charge; the rest a cast takes on its way out.
         var onCast = s.Cast.Charges is > 1 ? [.. s.OnCast ?? [], new EffectBlock { On = EffectOn.Caster, TakesCharges = (spellItem, s.Cast.Charges.Value - 1) }] : s.OnCast;
-        var delivery = LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast);
+        var delivery = LowerDelivery(ctx, low, key, name, s.Delivery, "delivery", onCast, channel: channel != null);
         var em = delivery.Emitter;
 
-        // the item: the look's own spell item, with the rows this spell has
-        var starter = delivery.HandItem;
+        // the item: the look's own spell item, with the rows this spell has. A held cast's is the game's channel spell: the staff's state machine holds
+        // a cast only for an item that says it is channelled (its config 0xd2a76272), and that config is the starter's.
+        var starter = channel != null ? ChannelStarter : delivery.HandItem;
+        var hand = channel != null && ReferenceEquals(s.Delivery is PlacedDelivery pd ? pd.Look : null, ProjectileLook.IceBolt) ? ChannelStarter : delivery.HandItem;
         var itemGuid = BlockIds.Derive(mod, "item", key);
         var game = $"{mod}.{name}";
         var main = em.PrimaryDamage;
@@ -296,7 +302,7 @@ internal static partial class Compiler
         var refs = new Dictionary<string, string>
         {
             ["equipment.placedEntity"] = delivery.PlacedEntity.ToString(),
-            ["equipment.visualEntity"] = "item:" + delivery.HandItem,
+            ["equipment.visualEntity"] = "item:" + hand,
         };
         low.Item(new ItemDefinition
         {
@@ -306,8 +312,10 @@ internal static partial class Compiler
         });
 
         // what the game reads from configs, and the tooltip rows (uiValues show what these configs say; they are tooltip-only)
-        var animation = s.Cast.Animation ?? CastAnimation.FastBolt;
-        var rules = new JsonObject { ["impactValues.ManaCost"] = s.Cast.ManaCost, ["impactValues.0x579b2657"] = animation.ChargeSeconds };
+        var animation = s.Cast.Animation ?? (channel != null ? CastAnimation.Channel : CastAnimation.FastBolt);
+        // a held cast pays at each of its channel's payments, half a second's mana each (the first half of an odd number is the larger)
+        var (firstHalf, secondHalf) = channel != null ? ((channel.ManaPerSecond + 1) / 2, channel.ManaPerSecond / 2) : (0, 0);
+        var rules = new JsonObject { ["impactValues.ManaCost"] = channel != null ? firstHalf : s.Cast.ManaCost, ["impactValues.0x579b2657"] = animation.ChargeSeconds };
         if (s.Cast.StaminaCost > 0) rules["impactValues.StaminaCost"] = s.Cast.StaminaCost;
         var sequence = animation.Sequence;
         // cast moves (docs/kiln/modding/item-blocks.md, "Moves"): the state the cast plays, and hitAt, the release, which retimes the whole motion when content is ready
@@ -315,7 +323,22 @@ internal static partial class Compiler
             throw new BlockError(ctx.Block, "cast.animation.hitAt", $"{hit} s, while cast.releaseAt says {release} s: both are the moment the spell leaves the staff. Give one of them, or the same number");
         var moved = animation.Animation != null || animation.HitAt != null;
         var states = moved ? CheckMove(ctx, animation.Animation, null, animation.HitAt, null, "cast.animation") : null;
-        if (s.Cast.ReleaseAt != null || s.Cast.Vfx != null || s.Cast.Charges == 0 || moved)
+        if (channel != null)
+        {
+            // the channel's sequence places the game's beam by name: its copy places this spell's (a rule: one clone names another once both are there)
+            var seqGuid = BlockIds.Derive(mod, "sequence", key);
+            var seqName = $"{mod}.{name}.cast";
+            var times = new JsonObject();
+            if (s.Cast.Charges == 0)
+                for (var k = 0; k < ChannelPayments; k++) times[$"events[PayUsageCost#{k}].consume"] = false;
+            low.Clone("sequences", seqGuid, seqName, sequence, times);
+            var seqRules = new JsonObject { ["events[SpawnEntityEvent#0].templateReference"] = delivery.PlacedEntity.ToString() };
+            // an event's own cost replaces the item's: the payments of the loop's second half pay the second half of the second
+            for (var k = 0; k < ChannelPayments; k++) seqRules[$"events[PayUsageCost#{k}].impactValues.0xaf236ece"] = k < ChannelPayments / 2 ? firstHalf : secondHalf;
+            low.Rules("sequences", seqName, seqRules);
+            rules["sequences[0].sequence"] = seqName;
+        }
+        else if (s.Cast.ReleaseAt != null || s.Cast.Vfx != null || s.Cast.Charges == 0 || moved)
         {
             var seqGuid = BlockIds.Derive(mod, "sequence", key);
             var seqName = $"{mod}.{name}.cast";
@@ -335,10 +358,29 @@ internal static partial class Compiler
             if (moved) CastMoves(ctx, low, "cast.animation", seqName, animation.Key, sequence, states, animation.HitAt, e => e.Type == "SpawnEntityEvent");
         }
         else rules["sequences[0].sequence"] = sequence;
-        rules["uiValues"] = TooltipRows(s.Cast, em);
+        rules["uiValues"] = TooltipRows(channel != null ? s.Cast with { ManaCost = firstHalf, Animation = animation } : s.Cast, em);
         low.ItemRules(game, rules);
         if (s.Recipe != null) DefineRecipe(ctx, low, key, game, s.Recipe);
         return new BlockHandle<SpellBlock>(mod, name, itemGuid, game, s);
+    }
+
+    /// <summary>The game's channel spell a held cast's item starts from: channelled (config 0xd2a76272), with the channel's sequence and its tags.</summary>
+    internal const string ChannelStarter = "Ammo_T5_Spell_Fog_Beam_Channel_lvl30";
+    /// <summary>The channel's payments (kiln-game-value: Attack_Player_Staff_Overlay_Channel_ShroudBeam, decoded with kfc): four PayUsageCost events in its
+    /// one-second loop, in time order two at 0.767 s and two at 1.267 s, one of each pair for a spell that is used up and one for an eternal one (their
+    /// requiredEntityTag). So it pays twice a second.</summary>
+    internal const int ChannelPayments = 4;
+
+    private static void CheckChannel(BlockContext ctx, SpellBlock s)
+    {
+        var c = s.Cast.Channel!;
+        if (c.ManaPerSecond < 0) throw new BlockError(ctx.Block, "cast.channel.manaPerSecond", $"{c.ManaPerSecond} is less than 0");
+        if (s.Cast.ManaCost != 0) throw new BlockError(ctx.Block, "cast.manaCost", "a held cast pays cast.channel.manaPerSecond while it is held: leave manaCost out");
+        if (s.Cast.Charges is > 1) throw new BlockError(ctx.Block, "cast.charges", $"{s.Cast.Charges}: a held cast takes one charge at each payment (twice a second), or none with 0");
+        if (s.Cast.ReleaseAt != null) throw new BlockError(ctx.Block, "cast.releaseAt", "a held cast's beam comes when its charge is done and lasts while it is held: leave releaseAt out");
+        if (s.Cast.Vfx != null) throw new BlockError(ctx.Block, "cast.vfx", "the channel's motion has no hand VFX of its own to replace: give the beam a vfx instead");
+        if (s.Cast.Animation is { } a && (a.Sequence != CastAnimation.Channel.Sequence || a.Animation != null || a.HitAt != null))
+            throw new BlockError(ctx.Block, "cast.animation", "a held cast plays the game's channel motion: leave the animation out, or give \"channel\" (C#: CastAnimation.Channel, its ChargeSeconds may change)");
     }
 
     // The rows a spell's tooltip shows, each only if the spell has it. Loca ids are the game's: Mana Cost, Charge Time, Debuff Duration, Radius.
@@ -520,6 +562,13 @@ internal sealed class Lowered(ModBlocks mod)
     {
         _rules.Add(("templates", template, rules));
         Json["templateRules"] = rules.DeepClone();
+    }
+
+    /// <summary>Rules on an entry of any section, applied when content is ready: one clone naming another.</summary>
+    public void Rules(string section, string entry, JsonObject rules)
+    {
+        _rules.Add((section, entry, rules));
+        Json[section == "sequences" ? "sequenceRules" : $"{section}Rules"] = rules.DeepClone();
     }
 
     public void AfterCommit(Action a) => _after.Add(a);

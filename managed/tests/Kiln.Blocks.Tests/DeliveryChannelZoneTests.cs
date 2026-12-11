@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: MIT
+// More Spells' delivery primitives (32.37): a held cast's beam (the game's channel), zones that move, follow or take a line or a ring, and summons
+// on a side of their own. What a block lowers to is checked in its JSON; what a generated program does is checked by running its Impact
+// instructions on a small machine whose game natives are stubs (positions, a collision stream, a clock). The game's own outcome is the lab's.
+using System.Numerics;
+using System.Text.Json.Nodes;
+using Xunit;
+
+namespace Kiln.BlockTests;
+
+public sealed class DeliveryChannelZoneTests
+{
+    private static JsonObject Spell(string json) => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "lance", BlockJson.Parse<SpellBlock>(json)).Low.Json;
+
+    private const string Beam = """{ "type": "beam", "range": 25, "width": 1.5, "tickEvery": 0.25, "effects": [ { "damage": { "shroud": 12 } } ] }""";
+
+    // ---- K2: a held cast ----------------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_held_beam_is_the_games_channel_with_this_spells_beam_and_mana_per_second()
+    {
+        var low = Spell($$"""{ "name": "Lance", "cast": { "channel": { "manaPerSecond": 15 } }, "delivery": {{Beam}} }""");
+        var item = low["items"]![0]!;
+        Assert.Equal(Compiler.ChannelStarter, (string?)item["base"]);
+        Assert.Equal("item:" + Compiler.ChannelStarter, (string?)item["refs"]!["equipment.visualEntity"]);
+        var beam = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".delivery"))!;
+        Assert.Equal(Compiler.ChannelBeamBase, (string?)beam["base"]);
+        Assert.Equal(25, (float)beam["fields"]!["MoveColliderWithRay.maxLength"]!);
+        Assert.Equal(0.75, (float)beam["fields"]!["ColliderResourceComponent.colliders[0].dataArray[0].shape.radius"]!, 3);
+        // the game's own VFX, its length the beam's
+        Assert.Equal(BitConverter.SingleToUInt32Bits(25), (uint)beam["fields"]!["VfxParametersTemplateComponent.parameters.data[4]"]!);
+        Assert.Equal((string?)item["refs"]!["equipment.placedEntity"], (string?)beam["guid"]);
+        var seq = low["sequences"]![0]!;
+        Assert.Equal(CastAnimation.Channel.Sequence, (string?)seq["base"]);
+        var rules = low["sequenceRules"]!;
+        Assert.Equal((string?)beam["guid"], (string?)rules["events[SpawnEntityEvent#0].templateReference"]);
+        // 15 a second, paid twice: 8 then 7, on the used-up and the eternal payment alike
+        Assert.Equal([8, 8, 7, 7], Enumerable.Range(0, 4).Select(k => (int)rules[$"events[PayUsageCost#{k}].impactValues.0xaf236ece"]!));
+        var itemRules = low["itemRules"]!;
+        Assert.Equal(8, (int)itemRules["impactValues.ManaCost"]!);
+        Assert.Equal(2.0, (double)itemRules["impactValues.0x579b2657"]!);
+        Assert.Equal((string?)seq["name"], (string?)itemRules["sequences[0].sequence"]);
+    }
+
+    [Fact]
+    public void A_held_beam_at_the_games_length_keeps_its_vfx_and_free_charges_turn_every_payment_off()
+    {
+        var low = Spell("""{ "name": "Lance", "cast": { "channel": { "manaPerSecond": 10 }, "charges": 0 }, "delivery": { "type": "beam", "effects": [ { "heal": 2 } ] } }""");
+        var beam = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".delivery"))!;
+        Assert.Null(beam["fields"]!["VfxParametersTemplateComponent.parameters.data[4]"]);
+        var seq = low["sequences"]![0]!;
+        for (var k = 0; k < Compiler.ChannelPayments; k++) Assert.False((bool)seq["fields"]![$"events[PayUsageCost#{k}].consume"]!);
+    }
+
+    [Theory]
+    [InlineData("""{ "name": "L", "cast": { "channel": { "manaPerSecond": 4 } }, "delivery": { "type": "cone", "effects": [ { "heal": 1 } ] } }""", "delivery")]
+    [InlineData("""{ "name": "L", "cast": { "manaCost": 5, "channel": { "manaPerSecond": 4 } }, "delivery": { "type": "beam", "effects": [ { "heal": 1 } ] } }""", "cast.manaCost")]
+    [InlineData("""{ "name": "L", "cast": { "channel": { "manaPerSecond": -2 } }, "delivery": { "type": "beam", "effects": [ { "heal": 1 } ] } }""", "cast.channel.manaPerSecond")]
+    [InlineData("""{ "name": "L", "cast": { "channel": {}, "charges": 2 }, "delivery": { "type": "beam", "effects": [ { "heal": 1 } ] } }""", "cast.charges")]
+    [InlineData("""{ "name": "L", "cast": { "channel": {}, "animation": "lob" }, "delivery": { "type": "beam", "effects": [ { "heal": 1 } ] } }""", "cast.animation")]
+    [InlineData("""{ "name": "L", "cast": { "channel": {} }, "delivery": { "type": "beam", "seconds": 2, "effects": [ { "heal": 1 } ] } }""", "delivery.seconds")]
+    [InlineData("""{ "name": "L", "cast": { "animation": "channel" }, "delivery": { "type": "beam", "effects": [ { "heal": 1 } ] } }""", "cast.animation")]
+    public void A_held_cast_says_what_it_cannot_do(string json, string field)
+    {
+        var e = Assert.Throws<BlockError>(() => Spell(json));
+        Assert.Equal(field, e.Field);
+    }
+
+    [Fact]
+    public void Only_a_staff_spell_holds_a_cast()
+    {
+        var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "a", new AbilityBlock
+        {
+            Name = "A", Cast = new CastBlock { Channel = new ChannelBlock() }, Delivery = new BeamBlock { Effects = [new EffectBlock { Heal = 1 }] },
+        }));
+        Assert.Equal("cast.channel", e.Field);
+    }
+
+    [Fact]
+    public void A_held_beam_hits_each_enemy_it_touches_once_a_tick_however_many_of_its_colliders()
+    {
+        var ctx = new BlockContext(new ModBlocks("channel-test", 1), "spell lance");
+        var (_, blob, _, _) = EffectEmitter.ChannelBeamProgram(ctx, "lance", new BeamBlock { TickEvery = 0.25, Effects = [new EffectBlock { Heal = 1 }] }, "delivery", null, "onCast", false);
+        // 5 twice (two colliders), 6, a friend (9), and something that is no combat target (7)
+        var vm = new Vm(blob) { Collisions = [(5, true), (5, true), (6, true), (9, true), (7, false)], Friends = [9] };
+        vm.Run(steps: 20, dt: 0.05);   // 1 s: hits at 0, 0.25, 0.5, 0.75 (and 1.0 on its edge)
+        var ticks = vm.Hits.GroupBy(h => h.Step).ToList();
+        Assert.InRange(ticks.Count, 4, 5);
+        Assert.All(ticks, t => Assert.Equal([5u, 6u], t.Select(h => h.Who).Order()));
+    }
+
+    // ---- K8 / K9: zones -----------------------------------------------------------------------------------------
+
+    private static Vm Zone(ZoneBlock z, Vector3[] positions, Vector3 caster = default)
+    {
+        var ctx = new BlockContext(new ModBlocks("zone-test", 1), "ability zone");
+        var (_, blob, _, _) = EffectEmitter.DeliveryProgram(ctx, "zone", z, "delivery", null, "onCast", false);
+        var vm = new Vm(blob) { Positions = positions, CasterAt = caster };
+        vm.Run(steps: 400, dt: 0.05);
+        return vm;
+    }
+
+    private static IEnumerable<uint> FirstTick(Vm vm) => vm.Hits.Where(h => h.Step == vm.Hits[0].Step).Select(h => h.Who).Order();
+
+    [Fact]
+    public void A_line_zone_hits_only_what_stands_on_its_line()
+    {
+        var vm = Zone(new ZoneBlock { Shape = AreaShape.Line, Length = 10, Width = 2, Seconds = 1, Effects = [new EffectBlock { Heal = 1 }] },
+            [new(0, 0, 5), new(3, 0, 5), new(0, 0, -3), new(0, 0, 12), new(0.5f, 0, 9)]);
+        Assert.Equal([1u, 5u], FirstTick(vm));
+    }
+
+    [Fact]
+    public void A_ring_zone_leaves_its_inside_out()
+    {
+        var vm = Zone(new ZoneBlock { Shape = AreaShape.Ring, Radius = 6, Inner = 3, Seconds = 1, Effects = [new EffectBlock { Heal = 1 }] },
+            [new(0, 0, 2), new(0, 0, 4), new(5, 0, 0), new(0, 0, 7)]);
+        Assert.Equal([2u, 3u], FirstTick(vm));
+    }
+
+    [Fact]
+    public void A_zone_that_moves_forward_steps_along_its_facing_at_each_hit()
+    {
+        var vm = Zone(new ZoneBlock { Radius = 2, Seconds = 3, TickEvery = 1, Moves = new ZoneMotion { Speed = 2 }, Effects = [new EffectBlock { Heal = 1 }] },
+            [new(0, 0, 4.5f)]);
+        // put at its place first, then a step after each hit
+        Assert.Equal([0f, 2f, 4f], vm.Moves.Take(3).Select(p => p.Z));
+        // the enemy at 4.5 is reached once the zone has come within 2 m of it
+        Assert.Contains(vm.Hits, h => h.Who == 1);
+        Assert.DoesNotContain(vm.Hits, h => h.Who == 1 && h.Step < 20);
+    }
+
+    [Fact]
+    public void A_zone_after_the_nearest_enemy_goes_to_it_and_stops_there()
+    {
+        var vm = Zone(new ZoneBlock { Radius = 1, Seconds = 4, TickEvery = 1, Moves = new ZoneMotion { Speed = 2, Toward = ZoneToward.NearestEnemy }, Effects = [new EffectBlock { Heal = 1 }] },
+            [new(0, 0, 9), new(3, 0, 0)]);
+        Assert.Equal([Vector3.Zero, new Vector3(2, 0, 0), new Vector3(3, 0, 0), new Vector3(3, 0, 0)], vm.Moves);
+    }
+
+    [Fact]
+    public void A_zone_that_follows_the_caster_is_where_the_caster_is_at_each_hit()
+    {
+        var vm = Zone(new ZoneBlock { Radius = 3, Seconds = 1, FollowsCaster = true, Effects = [new EffectBlock { Heal = 1 }] },
+            [new(10, 0, 1), new(0, 0, 1)], caster: new Vector3(10, 0, 0));
+        Assert.Equal(new Vector3(10, 0, 0), vm.Moves[0]);
+        Assert.Equal([1u], FirstTick(vm));
+    }
+
+    [Theory]
+    [InlineData("""{ "type": "zone", "shape": "line", "radius": 3, "seconds": 2, "effects": [ { "heal": 1 } ] }""", "delivery.length")]
+    [InlineData("""{ "type": "zone", "shape": "line", "length": 6, "radius": 3, "seconds": 2, "effects": [ { "heal": 1 } ] }""", "delivery.radius")]
+    [InlineData("""{ "type": "zone", "shape": "ring", "radius": 3, "inner": 3, "seconds": 2, "effects": [ { "heal": 1 } ] }""", "delivery.inner")]
+    [InlineData("""{ "type": "zone", "radius": 3, "inner": 1, "seconds": 2, "effects": [ { "heal": 1 } ] }""", "delivery.inner")]
+    [InlineData("""{ "type": "zone", "seconds": 2, "effects": [ { "heal": 1 } ] }""", "delivery.radius")]
+    [InlineData("""{ "type": "zone", "radius": 3, "seconds": 2, "followsCaster": true, "moves": {}, "effects": [ { "heal": 1 } ] }""", "delivery.moves")]
+    [InlineData("""{ "type": "zone", "radius": 3, "seconds": 2, "moves": { "speed": 0 }, "effects": [ { "heal": 1 } ] }""", "delivery.moves.speed")]
+    public void A_zone_says_what_is_wrong_with_its_shape_or_motion(string delivery, string field)
+    {
+        var e = Assert.Throws<BlockError>(() => Spell($$"""{ "name": "Z", "cast": { "manaCost": 1 }, "delivery": {{delivery}} }"""));
+        Assert.Equal(field, e.Field);
+    }
+
+    // ---- K13: a summon's side -----------------------------------------------------------------------------------
+
+    [Fact]
+    public void A_summon_on_a_side_is_spawned_of_that_faction_and_not_the_casters()
+    {
+        var ctx = new BlockContext(new ModBlocks("summon-test", 1), "ability ally");
+        var (_, blob, _, listing) = EffectEmitter.DeliveryProgram(ctx, "ally", new SummonBlock { Template = "5f3b5b6a-0000-4000-8000-000000000001", Side = Faction.PlayerAlly }, "delivery", null, "onCast", false);
+        Assert.Contains("spawnEntity(summoned0, no, no, yes, no, summon, summonAt0, _, _, _, _, _, summonSide)", listing);
+        var vm = new Vm(blob);
+        vm.Run(steps: 2, dt: 0.05);
+        Assert.Equal([(byte)11], vm.SpawnFactions);
+        var (_, _, _, plain) = EffectEmitter.DeliveryProgram(ctx, "plain", new SummonBlock { Template = "5f3b5b6a-0000-4000-8000-000000000001" }, "delivery", null, "onCast", false);
+        Assert.Contains("spawnEntity(summoned0, no, no, yes, yes, summon, summonAt0, _, _, _, _, _, _)", plain);
+    }
+
+    [Fact]
+    public void A_summon_side_is_one_of_the_games_factions()
+    {
+        var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "a", new AbilityBlock
+        {
+            Name = "A", Delivery = new SummonBlock { Template = "5f3b5b6a-0000-4000-8000-000000000001", Side = Faction.None },
+        }));
+        Assert.Equal("delivery.side", e.Field);
+        Assert.Equal(Faction.PlayerAlly, System.Text.Json.JsonSerializer.Deserialize<SummonBlock>("""{ "template": "x", "side": "playerAlly" }""", BlockJson.SharedOptions)!.Side);
+    }
+
+    // ---- chain targets, zone bursts, a summon's own look (the More Spells author's asks) ------------------------------
+
+    private static Vm Chain(ChainBlock c, Vector3[] positions, uint[] friends)
+    {
+        var ctx = new BlockContext(new ModBlocks("chain-test", 1), "spell mend");
+        var (_, blob, _, _) = EffectEmitter.DeliveryProgram(ctx, "mend", c, "delivery", null, "onCast", false);
+        var vm = new Vm(blob) { Positions = positions, Friends = friends };
+        vm.Run(steps: 4, dt: 0.05);
+        return vm;
+    }
+
+    private static ChainBlock Mend(DeliveryTargets targets, int jumps = 0) => new() { Range = 10, Jumps = jumps, Targets = targets, Effects = [new EffectBlock { Heal = 4 }] };
+
+    [Fact]
+    public void Ally_or_self_heals_the_ally_in_front_or_else_the_caster()
+    {
+        Assert.Equal([1u], Chain(Mend(DeliveryTargets.AllyOrSelf), [new(0, 0, 5)], [1]).Hits.Select(h => h.Who));
+        Assert.Equal([101u], Chain(Mend(DeliveryTargets.AllyOrSelf), [new(0, 0, 5)], []).Hits.Select(h => h.Who));
+        // and jumps on from whoever was first, to allies only
+        Assert.Equal([101u, 2u], Chain(Mend(DeliveryTargets.AllyOrSelf, jumps: 1), [new(0, 0, -5), new(2, 0, 0)], [2]).Hits.Select(h => h.Who));
+    }
+
+    [Fact]
+    public void Self_ally_and_any_reach_whom_they_say()
+    {
+        Assert.Equal([101u], Chain(Mend(DeliveryTargets.Self), [new(0, 0, 5)], [1]).Hits.Select(h => h.Who));
+        Assert.Equal([2u], Chain(Mend(DeliveryTargets.Ally), [new(0, 0, 3), new(0, 0, 6)], [2]).Hits.Select(h => h.Who));
+        Assert.Equal([1u], Chain(Mend(DeliveryTargets.Any), [new(0, 0, 3), new(0, 0, 6)], [2]).Hits.Select(h => h.Who));
+        Assert.Equal([1u], Chain(Mend(DeliveryTargets.Enemy), [new(0, 0, 3), new(0, 0, 6)], [2]).Hits.Select(h => h.Who));
+        var e = Assert.Throws<BlockError>(() => Spell("""{ "name": "M", "cast": { "manaCost": 1 }, "delivery": { "type": "chain", "targets": "ally", "affects": "friends", "effects": [ { "heal": 1 } ] } }"""));
+        Assert.Equal("delivery.affects", e.Field);
+    }
+
+    [Fact]
+    public void A_zones_onStart_is_its_first_hits_burst_and_its_effects_go_on()
+    {
+        var vm = Zone(new ZoneBlock { Radius = 3, Seconds = 2.5, TickEvery = 1, OnStart = [new EffectBlock { Heal = 9 }], Effects = [new EffectBlock { Heal = 1 }] }, [new(0, 0, 1)]);
+        Assert.Equal([(0, 9), (0, 1), (20, 1), (40, 1)], vm.Heals.Select(h => (h.Step, h.Amount)));
+    }
+
+    [Fact]
+    public void A_styled_summon_spawns_its_own_copy_of_the_template()
+    {
+        var low = Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imp", BlockJson.Parse<AbilityBlock>("""
+            { "name": "Imp", "delivery": { "type": "summon", "template": "Enemy_Vukah_Melee", "side": "playerAlly",
+              "style": { "scale": 0.6, "tweak": { "ModelResource.model": "11111111-2222-4333-8444-555555555555" } } } }
+            """)).Low.Json;
+        var copy = low["templates"]!.AsArray().Single(t => ((string?)t!["name"])!.EndsWith(".summon"))!;
+        Assert.Equal("Enemy_Vukah_Melee", (string?)copy["base"]);
+        Assert.Equal(0.6, (double)copy["fields"]!["ScaleComponent.uniformScale"]!);
+        Assert.Equal("11111111-2222-4333-8444-555555555555", (string?)low["templateTweak"]!["ModelResource.model"]);
+        var e = Assert.Throws<BlockError>(() => Compiler.Lower(ItemCompileGoldenTests.NewMod(), "imp", new AbilityBlock
+        {
+            Name = "Imp", Delivery = new SummonBlock { Template = "Enemy_Vukah_Melee", Style = new SummonStyle { Scale = 0 } },
+        }));
+        Assert.Equal("delivery.style.scale", e.Field);
+    }
+
+    // ---- the machine ------------------------------------------------------------------------------------------------
+
+    // The emitted instructions run as the game's VM would, step by step on a clock; the game natives are stubs. Entities: 1..n stand at
+    // Positions[i - 1], 100 is the program's own (at the origin, facing +Z), 101 the caster (at CasterAt). A Transform is its position, unrotated.
+    private sealed class Vm
+    {
+        private readonly uint[] _code;
+        private readonly byte[][] _values;
+        private readonly Stack<long> _stack = new();
+        private readonly Dictionary<uint, int> _argc;
+        private int _pc;
+        private long _now;
+        private int _step;
+        private bool _done;
+        public Vector3[] Positions = [];
+        public Vector3 CasterAt;
+        public (uint Who, bool Combat)[] Collisions = [];
+        public uint[] Friends = [];
+        public readonly List<(int Step, uint Who)> Hits = [];
+        public readonly List<(int Step, uint Who, int Amount)> Heals = [];
+        public readonly List<Vector3> Moves = [];
+        public readonly List<byte> SpawnFactions = [];
+
+        public Vm(byte[] blob)
+        {
+            uint Word(int at) => BitConverter.ToUInt32(blob, at);
+            var start = 0x18 + (int)Word(0x18);
+            _code = Enumerable.Range(0, (int)Word(0x1c)).Select(i => Word(start + 4 * i)).ToArray();
+            var layout = 0x28 + (int)Word(0x28);
+            var data = 0x30 + (int)Word(0x30);
+            _values = Enumerable.Range(0, (int)Word(0x2c)).Select(i =>
+            {
+                var entry = layout + 24 * i;
+                return blob.AsSpan(data + BitConverter.ToUInt16(blob, entry + 14), BitConverter.ToUInt16(blob, entry + 12)).ToArray();
+            }).ToArray();
+            var natives = (Dictionary<string, (uint Hash, int Argc)>)typeof(ProgramBuilder)
+                .GetField("Natives", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+            _argc = natives.Values.ToDictionary(n => n.Hash, n => n.Argc);
+        }
+
+        private byte[] Value(long h) => _values[(int)(h & 0xffff)];
+        private long Get(long h) => h == 0 ? 0 : Value(h).Length switch { 1 => Value(h)[0], 8 => BitConverter.ToInt64(Value(h)), _ => BitConverter.ToUInt32(Value(h)) };
+        private void Put(long h, long v)
+        {
+            if (h == 0) return;
+            var to = Value(h);
+            if (to.Length == 1) to[0] = (byte)v;
+            else if (to.Length == 8) BitConverter.GetBytes(v).CopyTo(to, 0);
+            else BitConverter.GetBytes((uint)v).CopyTo(to, 0);
+        }
+        private float Float(long h) => BitConverter.ToSingle(Value(h));
+        private void PutFloat(long h, float v) { if (h != 0) BitConverter.GetBytes(v).CopyTo(Value(h), 0); }
+        private Vector3 Vec(long h) => h == 0 ? Vector3.Zero : new(BitConverter.ToSingle(Value(h), 0), BitConverter.ToSingle(Value(h), 4), BitConverter.ToSingle(Value(h), 8));
+        private void PutVec(long h, Vector3 v)
+        {
+            if (h == 0) return;
+            BitConverter.GetBytes(v.X).CopyTo(Value(h), 0);
+            BitConverter.GetBytes(v.Y).CopyTo(Value(h), 4);
+            BitConverter.GetBytes(v.Z).CopyTo(Value(h), 8);
+        }
+        private Vector3 Position(long e) => e == 101 ? CasterAt : e is >= 1 && e <= 99 && e <= Positions.Length ? Positions[e - 1] : Vector3.Zero;
+
+        public void Run(int steps, double dt)
+        {
+            for (_step = 0; _step < steps && !_done; _step++)
+            {
+                _now = (long)Math.Round(_step * dt * 1e9);
+                for (var guard = 0; ; guard++)
+                {
+                    if (guard > 100000) throw new InvalidOperationException("no yield in a step");
+                    var op = _code[_pc++];
+                    switch (op)
+                    {
+                        case 1: { var b = _stack.Pop(); var a = _stack.Pop(); _stack.Push(a + b); break; }
+                        case 7: { var b = _stack.Pop(); var a = _stack.Pop(); _stack.Push(a <= b ? 1 : 0); break; }
+                        case 8: _pc = (int)_code[_pc]; break;
+                        case 9:
+                        case 10:
+                        {
+                            var at = (int)_code[_pc++];
+                            if ((_stack.Pop() != 0) == (op == 9)) _pc = at;
+                            break;
+                        }
+                        case 11: _stack.Push(_code[_pc++]); break;
+                        case 12: _stack.Push(0); break;
+                        case 17: _stack.Push(_stack.Peek()); break;
+                        case 19: _pc++; _stack.Push(Call(_code[_pc++])); break;
+                        case 22: _stack.Push(Get(_code[_pc++])); break;
+                        case 24: Put(_code[_pc++], _stack.Pop()); break;
+                        case 25: _stack.Push(_now); break;
+                        case 27: _stack.Pop(); break;
+                        case 28: goto next;
+                        case 29: break;
+                        case 30: _done = true; return;
+                        default: throw new InvalidOperationException($"unexpected opcode {op}");
+                    }
+                }
+                next: ;
+            }
+        }
+
+        private long Call(uint hash)
+        {
+            var a = Enumerable.Range(0, _argc[hash]).Select(_ => _stack.Pop()).ToArray();
+            switch (hash)
+            {
+                case 0x01d09759: Put(a[0], 100); break; // getSelf
+                case 0xbf5ad13b: Put(a[0], 101); break; // getRoot: the caster
+                case 0xa18f5959: PutVec(a[0], Position(Get(a[2]))); PutVec(a[1], Position(Get(a[2]))); break; // getTransform
+                case 0x3e1c0b5d: PutVec(a[0], Position(Get(a[3]))); PutVec(a[1], Position(Get(a[3]))); break; // GetSlotTransform
+                case 0x90cf9818: PutVec(a[0], Vec(a[1]) + Vec(a[2]) + Vec(a[3])); break; // applyOffset, unrotated
+                case 0x866dfbeb: PutVec(a[3], Vec(a[5]) - Vec(a[4])); break; // fromTransform: the direction
+                case 0xd367cdeb: PutVec(a[0], Vec(a[2]) - Vec(a[3])); break; // sub
+                case 0x53f7fdba: PutVec(a[0], Vec(a[2]) + Vec(a[3])); break; // add
+                case 0xd8e52c57: PutFloat(a[0], Vec(a[1]).Length()); break;
+                case 0xa5ff238b: PutVec(a[0], Vec(a[1]) == Vector3.Zero ? Vector3.Zero : Vector3.Normalize(Vec(a[1])) * Float(a[2])); break;
+                case 0xc19163a7: PutFloat(a[0], Float(a[2]) * Float(a[3])); break;
+                case 0x69190348: return Float(a[1]) < Float(a[2]) ? 1 : 0; // less
+                case 0x236b6555: Moves.Add(Vec(a[0])); break; // SetTransform
+                case 0x19143416: // forEachEntityWithFactionInRange: the next one within range of the origin
+                {
+                    var origin = Vec(a[4]);
+                    var range = Float(a[5]);
+                    for (var j = (int)Get(a[2]); j < Positions.Length; j++)
+                        if (Vector3.Distance(Positions[j], origin) <= range)
+                        {
+                            Put(a[0], j + 1);
+                            Put(a[2], j + 1);
+                            return 1;
+                        }
+                    return 0;
+                }
+                case 0x45dbf538: case 0xf52a5619: break; // onEvent, filterSameRoot
+                case 0xd0a532b0: // forEachCollisionInStream: root, isCombatTarget; the index moves on
+                {
+                    var i = (int)Get(a[9]);
+                    if (i >= Collisions.Length) return 0;
+                    Put(a[1], Collisions[i].Who);
+                    Put(a[7], Collisions[i].Combat ? 1 : 0);
+                    Put(a[9], i + 1);
+                    return 1;
+                }
+                case 0x79b5a97b: return Friends.Contains((uint)Get(a[1])) ? 0 : 1; // isEnemy
+                case 0x530b5054: return Get(a[0]) == Get(a[1]) ? 1 : 0; // isSameEntity
+                case 0xa385dcb9: Put(a[0], 1); break; // every candidate has health
+                case 0x044e4187: // changeAttributeValue: the heal
+                    Hits.Add((_step, (uint)Get(a[3])));
+                    Heals.Add((_step, (uint)Get(a[3]), (int)Get(a[5])));
+                    break;
+                case 0xac31b17d: return Friends.Contains((uint)Get(a[1])) ? 1 : 0; // isFriend
+                case 0x61b11b03: Put(a[0], 200); SpawnFactions.Add((byte)Get(a[12])); break; // spawnEntity
+                case 0xcf3810a6: case 0x93e40aa9: break; // isValidEntity, destroyFactionQuery
+                default: throw new InvalidOperationException($"unexpected native {hash:x8}");
+            }
+            return 1;
+        }
+    }
+}

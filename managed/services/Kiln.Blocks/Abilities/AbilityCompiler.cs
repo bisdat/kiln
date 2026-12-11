@@ -35,6 +35,7 @@ internal static partial class Compiler
     private static DeliveryLowered LowerPlaced(BlockContext ctx, Lowered low, string key, string name, PlacedDelivery d, string path, IReadOnlyList<EffectRef>? onCast, string onCastPath, bool primary)
     {
         CheckPlaced(ctx, d, path);
+        if (d is SummonBlock { Style: { } style } summon) d = summon with { Template = StyledSummon(ctx, low, key, name, summon, style, path).ToString(), Style = null };
         var (program, blob, em, listing) = EffectEmitter.DeliveryProgram(ctx, $"{key}.delivery", d, path, onCast, onCastPath, primary);
         low.Program(program, $"{key}.delivery", blob, listing);
         var mod = ctx.Mod.Id;
@@ -43,6 +44,79 @@ internal static partial class Compiler
         low.Clone("templates", guid, game, PlacedBase, new JsonObject { ["Impact.program"] = program.ToString() });
         if (d.Tweak.Count > 0) low.Tweak($"{ctx.Block}, {path}", "templates", game, d.Tweak);
         return new DeliveryLowered(guid, 0, em, d.Look.HandItem);
+    }
+
+    /// <summary>The game's channel beam (Shroud Beam's), which a held cast's sequence places at the staff.</summary>
+    internal const string ChannelBeamBase = "Attack_Player_ShroudBeam_Follow";
+    /// <summary>The longest the game's channel beam gets, its VFX's length parameter (word 4 of its parameter block) and its ray's
+    /// <c>MoveColliderWithRay.maxLength</c> (kiln-game-value: kfc decode of Attack_Player_ShroudBeam_Follow, VFX f1e95f07).</summary>
+    internal const float ChannelBeamLength = 20;
+    /// <summary>Where the game's beam VFX keeps the beam's longest length: the fifth 32-bit word of its 64-byte parameter block (bytes 16..19, a float,
+    /// 20.0 in the game's beam). kiln-game-value: VfxResource f1e95f07 parameters, dataRange 16..19.</summary>
+    internal const int ChannelBeamLengthWord = 4;
+
+    // A held cast's beam: the game's own follow-beam template, its program ours. The game does what makes a beam: the ray from the crosshair (the
+    // camera's aim, or an NPC's combat target) cut at the first wall (MoveColliderWithRay, one ray a step), the collider that touches what is on it,
+    // the VFX from the staff to the beam's end (TargetPosition), and the life while the cast is held (LifeCondition InRangeCombatShooting).
+    private static DeliveryLowered LowerChannelBeam(BlockContext ctx, Lowered low, string key, string name, BeamBlock b, string path, IReadOnlyList<EffectRef>? onCast, string onCastPath, bool primary)
+    {
+        CheckPlaced(ctx, b, path);
+        if (b.Seconds != 0) throw new BlockError(ctx.Block, $"{path}.seconds", $"{b.Seconds}: a held cast's beam lasts while it is held. Leave seconds out");
+        var (program, blob, em, listing) = EffectEmitter.ChannelBeamProgram(ctx, $"{key}.delivery", b, path, onCast, onCastPath, primary);
+        low.Program(program, $"{key}.delivery", blob, listing);
+        var mod = ctx.Mod.Id;
+        var guid = BlockIds.Derive(mod, "template", $"{key}.delivery");
+        var game = $"{mod}.{name}.delivery";
+        var fields = new JsonObject
+        {
+            ["Impact.program"] = program.ToString(),
+            ["MoveColliderWithRay.maxLength"] = b.Range,
+            ["ColliderResourceComponent.colliders[0].dataArray[0].shape.radius"] = b.Width / 2,
+        };
+        if (b.Vfx is { } vfx) ChannelVfx(ctx, fields, VfxData.Lower(ctx, vfx, $"{path}.vfx"), game);
+        // the game's own beam VFX: its length follows the beam's Range
+        else if (b.Range != ChannelBeamLength) fields[$"VfxParametersTemplateComponent.parameters.data[{ChannelBeamLengthWord}]"] = BitConverter.SingleToUInt32Bits(b.Range);
+        low.Clone("templates", guid, game, ChannelBeamBase, fields);
+        if (b.Tweak.Count > 0) low.Tweak($"{ctx.Block}, {path}", "templates", game, b.Tweak);
+        return new DeliveryLowered(guid, 0, em, b.Look.HandItem);
+    }
+
+    // The beam's VFX stays where the game's is, on the staff's head, and the game gives it the beam's end (targetPosition) as it does its own. The
+    // template has a parameter block, so a Kiln VFX's parameters go into it.
+    private static void ChannelVfx(BlockContext ctx, JsonObject fields, VfxTarget v, string template)
+    {
+        void Play(JsonObject into, uint[]? play)
+        {
+            if (play == null) return;
+            for (var i = 0; i < play.Length; i++) into[$"VfxParametersTemplateComponent.parameters.data[{i}]"] = play[i];
+        }
+        Play(fields, v.Play);
+        if (v.Known is { } g)
+        {
+            fields["VfxComponentResource.vfx"] = g.ToString();
+            return;
+        }
+        fields["VfxComponentResource.vfx"] = "none";
+        ctx.Low!.Late(v, "templates", template, (rules, r) =>
+        {
+            rules["VfxComponentResource.vfx"] = r.Vfx.ToString();
+            Play(rules, r.Parameters);
+        });
+    }
+
+    // A summon's own look: a copy of its template (the game's own template clone), which the delivery spawns instead.
+    private static Guid StyledSummon(BlockContext ctx, Lowered low, string key, string name, SummonBlock s, SummonStyle style, string path)
+    {
+        if (style.Scale is { } scale && !(scale > 0)) throw new BlockError(ctx.Block, $"{path}.style.scale", $"{scale} must be more than 0");
+        var mod = ctx.Mod.Id;
+        var guid = BlockIds.Derive(mod, "template", $"{key}.summon");
+        var game = $"{mod}.{name}.summon";
+        var fields = new JsonObject();
+        if (style.Scale is { } size) fields["ScaleComponent.uniformScale"] = size;
+        if (style.Vfx is { } vfx) Merge(fields, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.style.vfx"), game));
+        low.Clone("templates", guid, game, s.Template.Value, fields);
+        if (style.Tweak.Count > 0) low.Tweak($"{ctx.Block}, {path}.style", "templates", game, style.Tweak);
+        return guid;
     }
 
     private static void CheckPlaced(BlockContext ctx, PlacedDelivery d, string path)
@@ -82,9 +156,30 @@ internal static partial class Compiler
                 Does(b.Effects);
                 break;
             case ZoneBlock z:
-                Positive(z.Radius, "radius");
+                if (z.Shape == AreaShape.Line)
+                {
+                    Positive(z.Length, "length");
+                    Positive(z.Width, "width");
+                    if (z.Radius != 0) throw new BlockError(ctx.Block, $"{path}.radius", "a line has a length and a width: leave radius out");
+                }
+                else
+                {
+                    Positive(z.Radius, "radius");
+                    if (z.Length != 0) throw new BlockError(ctx.Block, $"{path}.length", $"a {z.Shape.ToString().ToLowerInvariant()} has a radius: length is a line's");
+                }
+                if (z.Shape == AreaShape.Ring && !(z.Inner > 0 && z.Inner < z.Radius))
+                    throw new BlockError(ctx.Block, $"{path}.inner", $"{z.Inner}: a ring's inside is more than 0 and less than its radius ({z.Radius})");
+                if (z.Shape != AreaShape.Ring && z.Inner != 0) throw new BlockError(ctx.Block, $"{path}.inner", "inner is a ring's: say shape ring, or leave it out");
+                if (!Enum.IsDefined(z.Shape)) throw new BlockError(ctx.Block, $"{path}.shape", $"{z.Shape} is not a shape: circle, line or ring");
                 Positive(z.Seconds, "seconds");
                 Positive(z.TickEvery, "tickEvery");
+                if (z.Moves is { } m)
+                {
+                    if (z.FollowsCaster) throw new BlockError(ctx.Block, $"{path}.moves", "it goes with the caster (followsCaster): it can't move on its own too");
+                    if (!(m.Speed > 0)) throw new BlockError(ctx.Block, $"{path}.moves.speed", $"{m.Speed} must be more than 0");
+                    if (!(m.SeekRange > 0)) throw new BlockError(ctx.Block, $"{path}.moves.seekRange", $"{m.SeekRange} must be more than 0");
+                    if (!Enum.IsDefined(m.Toward)) throw new BlockError(ctx.Block, $"{path}.moves.toward", $"{m.Toward}: forward or nearestEnemy");
+                }
                 Does(z.Effects);
                 break;
             case ChainBlock c:
@@ -92,12 +187,19 @@ internal static partial class Compiler
                 Positive(c.JumpRange, "jumpRange");
                 Angle(c.Angle);
                 if (c.Jumps is < 0 or > 8) throw new BlockError(ctx.Block, $"{path}.jumps", $"{c.Jumps} is outside 0..8");
+                if (c.Targets is { } targets)
+                {
+                    if (!Enum.IsDefined(targets)) throw new BlockError(ctx.Block, $"{path}.targets", $"{targets}: enemy, ally, allyOrSelf, self or any");
+                    if (c.Affects != AreaAffects.Enemies) throw new BlockError(ctx.Block, $"{path}.affects", "targets says whom it reaches: leave affects out");
+                }
                 Does(c.Effects);
                 break;
             case SummonBlock s:
                 if (string.IsNullOrWhiteSpace(s.Template.Value)) throw new BlockError(ctx.Block, $"{path}.template", "a summon needs a template: a GameTemplates constant or a GUID");
                 if (s.Count is < 1 or > 16) throw new BlockError(ctx.Block, $"{path}.count", $"{s.Count} is outside 1..16");
                 if (s.Seconds is <= 0) throw new BlockError(ctx.Block, $"{path}.seconds", $"{s.Seconds} must be more than 0");
+                if (s.Side is { } side && (side == Faction.None || !Enum.IsDefined(side)))
+                    throw new BlockError(ctx.Block, $"{path}.side", $"{side} is not one of the game's factions: playerAlly, vukah, scavenger, ...");
                 break;
         }
     }
@@ -212,6 +314,8 @@ internal static partial class Compiler
         if (a.Cooldown < 0) throw new BlockError(ctx.Block, "cooldown", $"{a.Cooldown} is less than 0");
         if (a.Range <= 0) throw new BlockError(ctx.Block, "range", $"{a.Range} must be more than 0");
         if (cast.ReleaseAt is <= 0) throw new BlockError(ctx.Block, "cast.releaseAt", $"{cast.ReleaseAt} must be more than 0");
+        if (cast.Channel != null) throw new BlockError(ctx.Block, "cast.channel", "a held cast is a staff spell's (SpellBlock): the staff holds it while the player does");
+        if (cast.Animation == CastAnimation.Channel) throw new BlockError(ctx.Block, "cast.animation", "the channel motion is a held staff spell's (SpellBlock with cast.channel)");
         if (cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{cast.Charges} is less than 0");
         if (cast.Charges != null && a.Item == null) throw new BlockError(ctx.Block, "cast.charges", "an ability with no item has no charges to take: give it an item, or use cooldown");
         if (a.Delivery == null && a.OnCast is not { Count: > 0 }) throw new BlockError(ctx.Block, "delivery", "an ability that does nothing: give it a delivery or onCast");

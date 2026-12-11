@@ -159,6 +159,106 @@ internal sealed partial class EffectEmitter
         return (guid, blob, e, b.Listing.ToString());
     }
 
+    /// <summary>The most different ones a held beam hits in one of its hits: each is an entity the program remembers for that hit.</summary>
+    internal const int ChannelBeamTargets = 8;
+
+    /// <summary>The program of a held cast's beam, on the game's own follow-beam template (<see cref="Compiler.ChannelBeamBase"/>). The game moves its
+    /// collider along the ray and ends the entity when the cast is let go; every <see cref="BeamBlock.TickEvery"/> this reads what the collider touches
+    /// in that step and runs the effects on each one, once per hit however many of its colliders the beam touches.</summary>
+    public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) ChannelBeamProgram(BlockContext ctx, string key, BeamBlock beam, string path,
+        IReadOnlyList<EffectRef>? onCast, string onCastPath, bool primary)
+    {
+        var b = new ProgramBuilder(key) { Streams = 1 << 0 };
+        var e = new EffectEmitter(b, ctx) { Primary = primary };
+        var all = b.V("collisions", ImpactType.EventStream);
+        var notOurs = b.V("notOurs", ImpactType.EventStream);
+        var streamType = b.VByte("onCollision", ImpactType.StreamType, 0);
+        var yes = b.VBool("yes", true);
+        var no = b.VBool("no", false);
+        var i = b.V("i", ImpactType.Uint32);
+        var at = b.V("collisionAt", ImpactType.Uint32);
+        var back = b.V("collisionAgain", ImpactType.Uint32);
+        var struck = b.V("struck", ImpactType.Entity);
+        var combat = b.V("isCombatTarget", ImpactType.Bool);
+        var health = b.V("struckHealth", ImpactType.Sint32);
+        var every = b.VTime("every", beam.TickEvery);
+        var tick = b.NewLabel();
+        var next = b.NewLabel();
+        var found = b.NewLabel();
+        var wait = b.NewLabel();
+        b.BeginCode();
+        b.Call("getRoot", null, e.Caster);
+        b.Pop();
+        if (onCast is { Count: > 0 })
+        {
+            var cast = new EffectEmitter(b, ctx, e.Caster, 1000);
+            cast.OnTarget(onCast, e.Caster, onCastPath);
+            e._areas.AddRange(cast._areas);
+            e.Adopt(cast);
+        }
+        b.Mark(tick);
+        // who this hit has reached already: a creature's colliders meet the beam apart, and it is one target
+        var seen = new (int Entity, int Taken)[ChannelBeamTargets];
+        for (var k = 0; k < seen.Length; k++)
+        {
+            seen[k] = (b.V($"hit{k}", ImpactType.Entity), b.VBool($"hit{k}Taken", false));
+            b.Set(seen[k].Taken, no);
+        }
+        b.Call("onEvent", null, all, streamType);
+        b.Pop();
+        b.Call("filterSameRoot", null, notOurs, yes, all, null);
+        b.Pop();
+        b.Zero(i);
+        b.Mark(next);
+        b.Set(at, i);
+        // the root of what was touched: the creature, not one of its weak spots
+        b.Call("forEachCollisionInStream", null, null, struck, null, null, null, null, null, combat, null, i, notOurs);
+        b.IfFalse(wait);
+        b.Load(combat);
+        b.IfFalse(next);
+        b.Call("isValidEntity", null, struck);
+        b.IfFalse(next);
+        b.Call(beam.Affects == AreaAffects.Enemies ? "isEnemy" : "isFriend", null, e.Caster, struck);
+        b.IfFalse(next);
+        b.Zero(health);
+        b.Call("fetchOptionalAttribute", null, health, b.VGuid("attrHealth", ImpactType.Attribute, Health), struck);
+        b.Pop();
+        b.Load(health);
+        b.IfFalse(next);
+        for (var k = 0; k < seen.Length; k++)
+        {
+            var free = b.NewLabel();
+            var other = b.NewLabel();
+            b.Load(seen[k].Taken);
+            b.IfFalse(free);
+            b.Call("isSameEntity", null, struck, seen[k].Entity);
+            b.IfTrue(next);
+            b.Goto(other);
+            b.Mark(free);
+            // an entity can't be copied by a load and a store: the stream gives the same collision again, into this slot
+            b.Set(back, at);
+            b.Call("forEachCollisionInStream", null, null, seen[k].Entity, null, null, null, null, null, null, null, back, notOurs);
+            b.Pop();
+            b.Set(seen[k].Taken, yes);
+            b.Goto(found);
+            b.Mark(other);
+        }
+        // more than it remembers in one hit: the rest wait for the next
+        b.Goto(wait);
+        b.Mark(found);
+        e.OnTarget(beam.Effects, struck, $"{path}.effects");
+        b.Goto(next);
+        b.Mark(wait);
+        b.Wait(every);
+        b.Goto(tick);
+        b.Halt();
+        b.BeginShutdown();
+        e.EmitShutdown();
+        b.Halt();
+        var (guid, blob) = ctx.Build(b);
+        return (guid, blob, e, b.Listing.ToString());
+    }
+
     private void Beam(BeamBlock beam, int origin, int id, string path)
     {
         if (beam.Vfx is { } vfx) PlaceVfx(beam.Seconds > 0 && vfx.Seconds == null ? vfx with { Seconds = beam.Seconds } : vfx, null, origin, "Delivery", $"{path}.vfx");
@@ -192,52 +292,240 @@ internal sealed partial class EffectEmitter
 
     private void Zone(ZoneBlock z, int origin, int id, string path)
     {
-        FirstRadius ??= z.Radius;
+        if (z.Shape != AreaShape.Line) FirstRadius ??= z.Radius;
+        var moving = z.FollowsCaster || z.Moves != null;
+        var self = _b.V("self", ImpactType.Entity);
+        // The place as a transform (what the queries take) and as a position (what a shape's test measures from), kept side by side: a move changes both.
         var place = origin;
-        if (z.Ahead != 0)
+        var at = _originPosition;
+        var ahead = _b.V("zoneOffset", ImpactType.Float3, Float3(0, 0, z.Ahead));
+        if (moving || z.Ahead != 0)
         {
             place = _b.V("zonePlace", ImpactType.Transform);
-            _b.Call("applyOffset", null, place, origin, _b.V("zoneOffset", ImpactType.Float3, Float3(0, 0, z.Ahead)), null, null);
+            at = _b.V("zoneAt", ImpactType.Float3);
+        }
+        if (!z.FollowsCaster && place != origin)
+        {
+            _b.Call("applyOffset", null, place, origin, ahead, null, null);
             _b.Pop();
+            Add(at, _originPosition, AheadOf(origin, z.Ahead, "Zone"));
             _b.Call("SetTransform", null, place);
             _b.Pop();
         }
-        if (z.Vfx is { } vfx) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.Seconds } : vfx, null, place, "Delivery", $"{path}.vfx");
+        var vfx = z.Vfx;
+        if (vfx != null && !moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.Seconds } : vfx, null, place, "Delivery", $"{path}.vfx");
         var end = _b.V("end", ImpactType.Time);
         _b.Deadline(end, _b.VTime("seconds", z.Seconds));
         var every = _b.VTime("every", z.TickEvery);
         var tick = _b.NewLabel();
         var done = _b.NewLabel();
         _b.Mark(tick);
-        InRange(place, z.Radius, z.Affects, id, null, (who, _, _) => OnTarget(z.Effects, who, $"{path}.effects"));
+        if (z.FollowsCaster)
+        {
+            // where the caster is now, facing their way
+            _b.Call("getTransform", null, place, at, Caster);
+            _b.Pop();
+            if (z.Ahead != 0)
+            {
+                var step = AheadOf(place, z.Ahead, "Follow");
+                _b.Call("applyOffset", null, place, place, ahead, null, null);
+                _b.Pop();
+                Add(at, at, step);
+            }
+            _b.Call("SetTransform", null, place);
+            _b.Pop();
+        }
+        // a zone that moves shows its VFX again where it is at each hit
+        if (vfx != null && moving) PlaceVfx(vfx.Seconds == null ? vfx with { Seconds = z.TickEvery } : vfx, null, place, "Delivery", $"{path}.vfx");
+        void Hits(IReadOnlyList<EffectRef> effects, int site, string at2)
+        {
+            switch (z.Shape)
+            {
+                case AreaShape.Line:
+                {
+                    var forward = ForwardOf(place, "Line");
+                    InRange(place, z.Length, z.Affects, site, (who, next) => WithinLine(who, at, forward, z.Width / 2, site, next),
+                        (who, _, _) => OnTarget(effects, who, at2));
+                    break;
+                }
+                case AreaShape.Ring:
+                    InRange(place, z.Radius, z.Affects, site, (who, next) => Outside(who, at, z.Inner, site, next),
+                        (who, _, _) => OnTarget(effects, who, at2));
+                    break;
+                default:
+                    InRange(place, z.Radius, z.Affects, site, null, (who, _, _) => OnTarget(effects, who, at2));
+                    break;
+            }
+        }
+        if (z.OnStart is { Count: > 0 } onStart)
+        {
+            // the first hit's burst: once, before the first of the lasting hits
+            var started = _b.V("zoneStarted", ImpactType.Bool);
+            var later = _b.NewLabel();
+            _b.Load(started);
+            _b.IfTrue(later);
+            _b.Set(started, _b.VBool("yes", true));
+            Hits(onStart, id + 70, $"{path}.onStart");
+            _b.Mark(later);
+        }
+        Hits(z.Effects, id, $"{path}.effects");
         _b.Wait(every);
         _b.IfPassed(end, done);
+        if (z.Moves is { } m) Move(m, place, at, (float)(m.Speed * z.TickEvery), id + 50);
         _b.Goto(tick);
         _b.Mark(done);
     }
 
+    // A zone's step: on along where it faces, or after the caster's nearest enemy, as far as the step goes (and no further than them).
+    private void Move(ZoneMotion m, int place, int at, float stepLength, int id)
+    {
+        int step;
+        var moved = _b.NewLabel();
+        if (m.Toward == ZoneToward.NearestEnemy)
+        {
+            var best = _b.V("nearestDistance", ImpactType.Float);
+            var bestAt = _b.V("nearestAt", ImpactType.Float3);
+            var found = _b.V("nearestFound", ImpactType.Bool);
+            var no = _b.VBool("no", false);
+            var yes = _b.VBool("yes", true);
+            _b.Set(best, _b.VFloat("seekRange", m.SeekRange));
+            _b.Set(found, no);
+            InRange(place, m.SeekRange, AreaAffects.Enemies, id, null, (who, next, _) =>
+            {
+                var whoAt = _b.V($"whoAt{id}", ImpactType.Float3);
+                _b.Call("getTransform", null, null, whoAt, who);
+                _b.Pop();
+                var rel = Sub(_b.V($"rel{id}", ImpactType.Float3), whoAt, at);
+                var distance = _b.V($"distance{id}", ImpactType.Float);
+                _b.Call("GetLength", null, distance, rel);
+                _b.Pop();
+                _b.Call("less", null, _b.VByte("cmpLess", ImpactType.CompareOp, CmpLess), distance, best);
+                _b.IfFalse(next);
+                _b.Set(best, distance);
+                // a float3 has no load and store: the difference from nothing copies it
+                Sub(bestAt, whoAt, _b.V("zero3", ImpactType.Float3));
+                _b.Set(found, yes);
+            });
+            _b.Load(found);
+            _b.IfFalse(moved);
+            step = Sub(_b.V("toNearest", ImpactType.Float3), bestAt, at);
+            var length = _b.V("toNearestLength", ImpactType.Float);
+            _b.Call("GetLength", null, length, step);
+            _b.Pop();
+            var whole = _b.NewLabel();
+            _b.Call("less", null, _b.VByte("cmpLess", ImpactType.CompareOp, CmpLess), length, _b.VFloat("stepLength", stepLength));
+            _b.IfTrue(whole);
+            _b.Call("SetLength", null, step, step, _b.VFloat("stepLength", stepLength));
+            _b.Pop();
+            _b.Mark(whole);
+        }
+        else step = AheadOf(place, stepLength, "Move");
+        _b.Call("applyOffset", null, place, place, null, step, null);
+        _b.Pop();
+        Add(at, at, step);
+        _b.Call("SetTransform", null, place);
+        _b.Pop();
+        _b.Mark(moved);
+    }
+
+    // The world offset of a distance along where a transform faces.
+    private int AheadOf(int transform, float distance, string tag)
+    {
+        var forward = ForwardOf(transform, tag);
+        var step = _b.V($"step{tag}", ImpactType.Float3);
+        _b.Call("SetLength", null, step, forward, _b.VFloat($"distance{tag}", distance));
+        _b.Pop();
+        return step;
+    }
+
+    private int Add(int to, int a, int b)
+    {
+        _b.Call("add", null, to, _b.VByte("opAdd", ImpactType.MathOp, 0), a, b);
+        _b.Pop();
+        return to;
+    }
+
+    /// <summary>Jumps to <paramref name="skip"/> unless who stands (where they stand, as a zone's query counts them) within half a width of the line from
+    /// <paramref name="at"/> along <paramref name="forward"/>: the beam's measure (see the file's head).</summary>
+    private void WithinLine(int who, int at, int forward, float halfWidth, int id, ProgramBuilder.Label skip)
+    {
+        var whoAt = _b.V($"whoAt{id}", ImpactType.Float3);
+        _b.Call("getTransform", null, null, whoAt, who);
+        _b.Pop();
+        var rel = Sub(_b.V($"rel{id}", ImpactType.Float3), whoAt, at);
+        var length = _b.V($"length{id}", ImpactType.Float);
+        _b.Call("GetLength", null, length, rel);
+        _b.Pop();
+        var along = _b.V($"along{id}", ImpactType.Float3);
+        _b.Call("SetLength", null, along, forward, length);
+        _b.Pop();
+        var off = Sub(_b.V($"off{id}", ImpactType.Float3), rel, along);
+        var away = _b.V($"away{id}", ImpactType.Float);
+        _b.Call("GetLength", null, away, off);
+        _b.Pop();
+        _b.Call("less", null, _b.VByte("cmpLess", ImpactType.CompareOp, CmpLess), away, _b.VFloat($"halfWidth{id}", halfWidth));
+        _b.IfFalse(skip);
+    }
+
+    /// <summary>Jumps to <paramref name="skip"/> when who stands closer than <paramref name="inner"/> to <paramref name="at"/>: a ring's inside.</summary>
+    private void Outside(int who, int at, float inner, int id, ProgramBuilder.Label skip)
+    {
+        var whoAt = _b.V($"whoAt{id}", ImpactType.Float3);
+        _b.Call("getTransform", null, null, whoAt, who);
+        _b.Pop();
+        var rel = Sub(_b.V($"rel{id}", ImpactType.Float3), whoAt, at);
+        var length = _b.V($"length{id}", ImpactType.Float);
+        _b.Call("GetLength", null, length, rel);
+        _b.Pop();
+        _b.Call("less", null, _b.VByte("cmpLess", ImpactType.CompareOp, CmpLess), length, _b.VFloat($"inner{id}", inner));
+        _b.IfTrue(skip);
+    }
+
     private void Chain(ChainBlock c, int origin, int id, string path)
     {
+        var targets = c.Targets ?? (c.Affects == AreaAffects.Enemies ? DeliveryTargets.Enemy : DeliveryTargets.Ally);
         var chest = ChestOf(Caster, "casterChest");
         var forward = ForwardOf(origin, "");
         var share = ConeShare(c.Angle);
         var end = _b.NewLabel();
         var hit = new List<int>();
         var from = origin;
-        for (var k = 0; k <= c.Jumps; k++)
+        var first = 0;
+        int? fellBack = targets == DeliveryTargets.AllyOrSelf && c.Jumps > 0 ? _b.VBool("fellBackOnCaster", false) : null;
+        if (targets == DeliveryTargets.Self)
+        {
+            // the caster is the first; the jumps go on from them, to allies
+            hit.Add(Caster);
+            if (c.Vfx is { } vfx) PlaceVfx(vfx, Caster, null, "Hop0", $"{path}.vfx");
+            OnTarget(c.Effects, Caster, $"{path}.effects");
+            from = _b.V("hopAt0", ImpactType.Transform);
+            _b.Call("getTransform", null, from, null, Caster);
+            _b.Pop();
+            first = 1;
+        }
+        for (var k = first; k <= c.Jumps; k++)
         {
             var hop = id + 100 * (k + 1);
             var before = hit.ToArray();
             var found = _b.NewLabel();
             var here = _b.V($"hopAt{k}", ImpactType.Transform);
-            InRange(from, k == 0 ? c.Range + 1 : c.JumpRange, c.Affects, hop,
+            var enemies = targets == DeliveryTargets.Enemy;
+            InRange(from, k == 0 ? c.Range + 1 : c.JumpRange, enemies ? AreaAffects.Enemies : AreaAffects.Friends, hop,
                 (who, next) =>
                 {
                     if (k == 0) WithinAim(who, chest, forward, share, null, hop, next);
-                    foreach (var was in before)
+                    for (var w = 0; w < before.Length; w++)
                     {
-                        _b.Call("isSameEntity", null, who, was);
+                        // the first hop's entity holds whoever its query looked at last when it fell back on the caster: not someone it reached
+                        var check = _b.NewLabel();
+                        if (w == 0 && fellBack is { } fb)
+                        {
+                            _b.Load(fb);
+                            _b.IfTrue(check);
+                        }
+                        _b.Call("isSameEntity", null, who, before[w]);
                         _b.IfTrue(next);
+                        _b.Mark(check);
                     }
                 },
                 (who, _, _) =>
@@ -248,9 +536,24 @@ internal sealed partial class EffectEmitter
                     _b.Call("getTransform", null, here, null, who);
                     _b.Pop();
                     _b.Goto(found);
-                });
-            // the query ran out: nobody left to reach
-            _b.Goto(end);
+                },
+                any: targets == DeliveryTargets.Any, notSelf: !enemies);
+            // the query ran out: nobody left to reach. With AllyOrSelf and no ally in front, the caster is the first
+            if (k == 0 && targets == DeliveryTargets.AllyOrSelf)
+            {
+                if (c.Vfx is { } vfx) PlaceVfx(vfx, Caster, null, "HopSelf", $"{path}.vfx");
+                OnTarget(c.Effects, Caster, $"{path}.effects");
+                if (c.Jumps == 0) _b.Goto(end);
+                else
+                {
+                    // and the jumps go on from the caster
+                    _b.Set(fellBack!.Value, _b.VBool("yes", true));
+                    _b.Call("getTransform", null, here, null, Caster);
+                    _b.Pop();
+                    _b.Goto(found);
+                }
+            }
+            else _b.Goto(end);
             _b.Mark(found);
             from = here;
         }
@@ -273,7 +576,10 @@ internal sealed partial class EffectEmitter
             if (i == 0 && s.Vfx is { } vfx) PlaceVfx(vfx, null, place, "Delivery", $"{path}.vfx");
             var entity = _b.V($"summoned{i}", ImpactType.Entity);
             spawned.Add(entity);
-            _b.Call("spawnEntity", null, entity, no, no, yes, yes, template, place, null, null, null, null, null, null);
+            // a side of its own: not the caster's faction, the one given (the game's own programs pass an OverrideFaction here)
+            if (s.Side is { } side)
+                _b.Call("spawnEntity", null, entity, no, no, yes, no, template, place, null, null, null, null, null, _b.VByte($"summonSide", ImpactType.FactionType, (byte)side));
+            else _b.Call("spawnEntity", null, entity, no, no, yes, yes, template, place, null, null, null, null, null, null);
             _b.Pop();
         }
         if (s.Seconds is not { } seconds) return;
