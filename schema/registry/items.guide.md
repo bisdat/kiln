@@ -59,21 +59,22 @@ by name. A config a named field covers is that field (`configs.0x9d74c0c0` is `b
 
 Configs and rows an edit adds go after the item's own, in a stable order: the named fields by name, then `configs.*` keys by id. An
 added row whose label the item already shows (another config's row of the same name) takes the number there instead of a second row.
-- `bonus.shroudTime` (items 0.1.11): the Time in the Shroud the item gives or takes, in seconds (fog armour +30, rings +60).
-  The Shroud Beam and Shroud Meteor spells carry -240: what casting them costs in the Shroud. A fire or ice copy of one keeps
-  it unless you set it to 0: `{ "registry": "items", "select": "my-mod:fire-beam", "field": "bonus.shroudTime", "op": 0 }`.
+- `bonus.shroudTime` (items 0.1.11): the Time in the Shroud the item gives or takes from its wearer, in seconds (fog armour +30,
+  rings +60), through the game's equipment program while it is worn. The Shroud Beam and Shroud Meteor spells carry -240 and its
+  tooltip row, but a game spell item names no equipment impact, so nothing applies it to the player (lab, server 27235125). A
+  copy of one shows the row unless you set it to 0: `{ "registry": "items", "select": "my-mod:fire-beam", "field": "bonus.shroudTime", "op": 0 }`.
 - `bonus.fellDamage` (items 0.1.5): the damage against the Fell the Fog Elixir's buff adds, as a share (its 0.1 on this build). A
   food's or a ring's damage against the Fell is another config, not this field.
 - Read-only (items 0.1.6, round 3): `category` (where the inventory sorts it), `equipSlot` (the slot it goes in: a weapon, a
   tool, an armour piece, a ring, a body part, a building material; `none` for an item no slot takes) and `visualTemplate` (what it
   is drawn with while equipped, the template a holster shows). Select by them with `where`: `{"where": {"equipSlot": "ring"}}`.
 
-A spell item's links (items 0.1.11, spells-registry-builder): a spell is an item that names its cast, what it launches and what
-that applies. These three are cross-registry references, so a cloned spell can use cloned parts:
+A spell item's links (items 0.1.11): a spell is an item that names its cast, what it launches and what that applies. These are
+cross-registry references, so a cloned spell can use cloned parts:
 
 | Field | What it names | Reads |
 |---|---|---|
-| `placedTemplate` | what the item places, casts or throws: a `templates` id, a game template or a mod's own (an `impacts` or `creatures` entry the mod added, a block's or kiln.gamedata's clone). Read-only until 0.1.10 | at each spawn: a cast's, a shot's, a throw's, a placement's |
+| `placedTemplate` | what the item places, casts or throws: a `templates` id, a game template or a mod's own (an `impacts` or `creatures` entry the mod added, a block's or kiln.gamedata's clone). Read-only up to items 0.1.10 | at each spawn: a cast's, a shot's, a throw's, a placement's |
 | `ability` | the ability (an `abilities` id: a timed sequence) its first use entry plays: a spell's cast, a weapon's first attack | at each use |
 | `debuff`, `debuffDuration` | the status (a `buffs` id) and its time that the hits made with the item apply, for programs that read them from the item (the game's explosions); added to an item without them | at each hit's start |
 
@@ -188,11 +189,13 @@ and `mod` for assets of your own ([choosing clients](README.md#registry-only-pac
   vanilla client keeps the game's values in its prediction, so its glide stutters toward the server's; Kiln clients get the edit.
   The drags are never negative (a negative drag grows the speed at every step without end). `altarSlot` is read at each
   placement: altars already placed keep counting as they did.
-- `placedTemplate`, `ability` and `debuff` (items 0.1.11) are unproven on the game builds before the lab proof of their lane: an edit
-  is refused there with "no lab round trip of its write on this build yet". A new template or ability (a clone) needs Kiln on a
-  joined client to be drawn and played; a vanilla client predicts its own spell's cast and charge time (docs/re/abilities.md).
-  `debuff` matters only for programs that read it from the item: a Kiln block's own program applies the statuses its effects name.
-  `ability` names the item's first use entry; an item without one refuses it.
+- `placedTemplate`, `ability`, `debuff`, `debuffDuration` and `bonus.shroudTime` (items 0.1.11) are proven only on the game
+  builds a lab proof covered (the current ones when a release ships them); on an older build an edit is refused with "no lab round
+  trip of its write on this build yet". A new template or ability (a clone) needs Kiln on a joined client to be drawn and played;
+  a vanilla client predicts its own spell's cast and charge time (docs/re/abilities.md). `debuff` matters only for programs that
+  read it from the item: a Kiln block's own program applies the statuses its effects name. `ability` names the item's first use
+  entry; an item without one refuses it. Null writes a zero reference and id into the entry: what the game does when such an item
+  is used is not traced, so point it at another ability instead.
 - `placedMaterial` and `placedTerrain` (since 0.2.0-dev.32.1) are read-only: what a block or terrain item places is named by a
   material number and the material's own reference, and Kiln does not yet write the reference in step with the number.
 - Not yet seen in a real game: a glide and a Flame Altar placement after an edit (both traced in the game's code only).

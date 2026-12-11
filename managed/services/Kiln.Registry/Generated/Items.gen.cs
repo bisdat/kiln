@@ -429,7 +429,7 @@ public sealed partial class ItemBonus
     [RegistryField("items.bonus.attribute", RegistryApplies.Now, JoinedClient = "now")]
     public double Attribute { get => RegistryCells.Double(_c, ItemFields.BonusAttribute, _i); set => RegistryCells.Set(_c, ItemFields.BonusAttribute, _i, value); }
 
-    /// <summary>The Time in the Shroud the item gives or takes from its user, in seconds (a fog armour piece +30, a ring +60; the Shroud Beam and Shroud Meteor spells -240: what casting them costs in the Shroud). 0 removes it: a fire or ice copy of a Shroud spell takes no Shroud time. Since items 0.1.11. Items without it read null; an absolute value adds it to such an item with its tooltip row, a relative edit is refused there.</summary>
+    /// <summary>The Time in the Shroud the item gives or takes from its wearer, in seconds (a fog armour piece +30, a ring +60), through the game's equipment program while the item is worn. The Shroud Beam and Shroud Meteor spells carry -240 with its tooltip row, but a game spell item names no equipment impact, so no program applies it to the player (lab, server 27235125); a Kiln spell with a bonus names one (SpellBlock.Bonus), and then its value applies while the spell is selected. 0 removes it and its row. Since items 0.1.11. Items without it read null; an absolute value adds it to such an item with its tooltip row, a relative edit is refused there.</summary>
     [RegistryField("items.bonus.shroudTime", RegistryApplies.Now, JoinedClient = "now")]
     public int ShroudTime { get => RegistryCells.Int(_c, ItemFields.BonusShroudTime, _i); set => RegistryCells.Set(_c, ItemFields.BonusShroudTime, _i, value); }
 
