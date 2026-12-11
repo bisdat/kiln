@@ -1,5 +1,18 @@
 # Players (Kiln.Players)
 
+## AimTarget `upcoming` — The point a player aims at (`Players.AimPoint`).
+- `AimTarget(WorldPosition Position, AimTargetKind Kind, double Distance, PlayerAim Aim, WorldPosition From)`
+- `Aim { get; init; } -> PlayerAim` — The camera the point was found from (`PlayerStates.AimOf`).
+- `Distance { get; init; } -> double` — Metres from the player's chest (1.5 m above where the player stands) to `Position`.
+- `From { get; init; } -> WorldPosition` — The player's chest: where the ray was measured from.
+- `Kind { get; init; } -> AimTargetKind` — What it is: on a surface the view ray met, the ground below the ray's end, or the ray's end in the air.
+- `OnGround { get; } -> bool` — True when the point is on something: a surface the ray met or the ground below its end (`AimTargetKind.Air` is not).
+- `Position { get; init; } -> WorldPosition` — The point, in world metres.
+- `YawDegrees { get; } -> float` — The heading from the player to the point, in degrees about +Y (0 = +Z, 90 = +X, 0..360), counted as...
+
+## AimTargetKind `upcoming` — What `Players.AimPoint` found along a player's view.
+enum: Surface, Ground, Air
+
 ## AttributeRow `upcoming` — One row of the game's Attributes screen (`PlayerAttributeSheet`).
 - `AttributeRow()`
 - `AttributeRow(string Key, string Label, double Value, AttributeFormat Format, AttributeId Attribute, string Field, AttributeTab Tab, bool IsKnown)`
@@ -517,11 +530,13 @@ enum: None, KickBan, AccessInventories, EditBase, EditWorld, ExtendBase, Receive
 - `What { get; } -> string` — `Experience` or `SkillPoints`.
 
 ## Players — Who is on the server (kiln.players).
+- `static AimPoint(EntityId player, double maxRange = 50) -> AimTarget?` `upcoming` — The point `player` aims at, as a ground-target spell picks it (since 0.2.0-dev.32.37): the first voxel surface...
 - `static All { get; } -> IReadOnlyList<Player>` — Players in game, in slot order.
 - `static Available { get; } -> bool` — True when kiln.players is loaded and works on this game build (capability `kiln.players`).
 - `static CharacterName(EntityId player) -> string?` `0.2.47` — The custom character name sent by this player's game, read now from the server's string table, not their platform name.
 - `static Connected { get; } -> IReadOnlyList<Player>` — Every connection: joining, in game and leaving.
 - `static Count { get; } -> int` — How many players are in game.
+- `const DefaultAimRange = 50 -> double` `upcoming` — The default reach of `Players.AimPoint`, in metres.
 - `static Find(EntityId entity) -> Player?` — The player with this entity id (any state), or null.
 - `static Find(string name) -> Player?` — The player with this name, or null.
 - `static FindBySteamId(ulong steamId) -> Player?` — The player with this SteamID64, or null.
@@ -532,8 +547,10 @@ enum: None, KickBan, AccessInventories, EditBase, EditWorld, ExtendBase, Receive
 - `static JoinedOrPresent -> Action<Player>` `0.2.30` — Every player in game, once: first those already in game when you subscribe (a hot reload, a mod that starts late, a...
 - `static Kick(PlayerRef player, string reason) -> Task<KickResult>` `0.2.2` — Kicks a player who is in game: Kiln sends a Kiln client the reason (its overlay shows it), then the game's login...
 - `static Left -> Action<Player>` — A player left (disconnect, kick, shutdown).
+- `const MaxAimRange = 200 -> double` `upcoming` — The longest reach `Players.AimPoint` takes, in metres.
 - `static OnJumpSelecting(JumpSelectingHandler handler) -> IDisposable` `0.2.35` — Changes a candidate jump type before the caller consumes it.
 - `static PositionOf(EntityId entity) -> WorldPosition?` — The player's position now (tick thread) or at the last step (other threads); null if the entity is not a player in...
+- `static RespawnPointOf(EntityId player) -> RespawnPoint?` `upcoming` — Where `player` respawns (since 0.2.0-dev.32.37): the respawn point the game keeps for the character (a Flame Altar...
 - `static Source { get; } -> PlayerSource` — Where the data comes from on this build.
 
 ## Players.Diagnostics — Diagnostics and testing: status, raw records, the log tracker.
@@ -786,6 +803,18 @@ enum: SetLevel, AddExperience, SetExperience, GiveSkillPoints, Unlock, Lock, Res
 - `Submitted { get; init; } -> ulong` — Requests submitted so far.
 - `TreeNodes { get; init; } -> int` — How many nodes the skill tree has.
 - `World { get; init; } -> bool` — The server world's singletons were found.
+
+## RespawnKind `upcoming` — What kind of respawn point a player has (the game's `keen::ecs::PlayerSpawnType`).
+enum: StartLocation, SavePoint, Base, NoRespawn
+
+## RespawnPoint `upcoming` — Where a player respawns (`Players.RespawnPointOf`).
+- `RespawnPoint(RespawnKind Kind, uint SceneId, EntityId SpawnPoint, WorldPosition Position)`
+- `DisplayName { get; } -> string` — The respawn point's kind in words, never null or empty: "Start location", "Save point", "Base", "No respawn".
+- `IsDefault { get; } -> bool` — True when the player has no respawn point of their own and returns to the start location.
+- `Kind { get; init; } -> RespawnKind` — The spawn point's kind, as the game marks it.
+- `Position { get; init; } -> WorldPosition` — Where the spawn point stands.
+- `SceneId { get; init; } -> uint` — The respawn point's scene id as the player record holds it (0: none set, the start location).
+- `SpawnPoint { get; init; } -> EntityId` — The spawn point entity (it has the game's `PlayerSpawnPoint`): `Teleport.ToSpawnPoint` lands on its pads as a...
 
 ## SkillBuildCheck `0.2.39` — What `Progression.CheckBuild` found: the build can be restored (`SkillBuildCheck.Ok`, with an `SkillBuildCheck.Order`), or the first reason it cannot.
 - `SkillBuildCheck(EntityId Player, SkillBuildProblem Problem, uint Node, int Level, int CurrentLevel, int MaxLevel, int PointsNeeded, int PointsHave, IReadOnlyList<uint> Order, string Reason)`

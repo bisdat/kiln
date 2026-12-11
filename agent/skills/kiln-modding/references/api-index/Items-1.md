@@ -518,6 +518,14 @@ enum: Done, Stale, Full
 ## GiveOptions — Options of `Items.Give` and the calls like it.
 enum: None, Notify, AllOrNothing, NoMerge, DryRun
 
+## GiveOrDropResult `upcoming` — What `Items.GiveOrDrop` did.
+- `GiveOrDropResult(ItemsResult Given, int Dropped, EntityId Drop, string? Reason)`
+- `Drop { get; init; } -> EntityId` — The pickup that dropped; none when nothing dropped.
+- `Dropped { get; init; } -> int` — How many dropped at the holder's feet because they did not fit.
+- `Given { get; init; } -> ItemsResult` — The give into the inventory.
+- `Ok { get; } -> bool` — Every one requested arrived: given, or dropped.
+- `Reason { get; init; } -> string?` — Why some were neither given nor dropped; null when all arrived.
+
 ## InstanceEquipment `0.2.4` — One item instance.
 - `InstanceEquipment(ItemInstanceRef Item)`
 - `Item { get; init; } -> ItemInstanceRef` — The item.
