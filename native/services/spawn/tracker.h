@@ -52,6 +52,11 @@ void save_now();
 // The sidecar goes to disk on the tracker's own thread (0.2.0-dev.29.17): every call above returns without waiting for
 // the disk. flush waits (at most timeout_ms) until every queued write is on disk; false on timeout.
 bool flush(uint64_t timeout_ms);
+// The sidecar's writes are paced (0.2.0-dev.32.37): the next write comes no sooner than this after the last one ended
+// (four times the last write's time when that is longer, at most 30 s); waiting texts are replaced by newer ones. 2000
+// by default; flush ends a wait at once.
+void set_write_gap_ms(uint64_t ms);
+uint64_t write_gap_ms();
 // Told (on the disk thread) when one write or removal took over 1 s.
 using SlowDiskFn = void (*)(const char* what, double ms);
 void on_slow_disk(SlowDiskFn fn);

@@ -10,6 +10,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 #include "tracker.h"
 #include <windows.h>  // tests/host/windows.h: the slow MoveFileExW
@@ -109,6 +110,44 @@ int main(int argc, char** argv) {
 
     g_test_disk_ms = 0;
     check(tr::flush(1000), "flush with nothing waiting");
+
+    // paced writes (0.2.0-dev.32.37): a creature spawned every 125 ms by the console rewrote the sidecar back to back on a
+    // busy disk (1.7 s a write; under Wine the tick waited for wineserver meanwhile). A burst is one write per gap now.
+    check(tr::write_gap_ms() == 2000, "the default gap is 2 s");
+    tr::set_write_gap_ms(300);
+    int calls = g_test_disk_calls.load();
+    t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i) {
+        tr::add(rec(tr::next_serial(), i == 19 ? "burst-last" : "burst"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    check(ms_since(t0) < 1000, "a burst of 20 adds never waits for the disk");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    const int burst = g_test_disk_calls.load() - calls;
+    check(burst >= 1 && burst <= 2, "20 adds within one gap are at most two writes (the first, then the newest after the gap)");
+    check(read(keyed).find("burst-last") != std::string::npos, "the paced write has the newest text");
+
+    // a slow disk spaces them further: four times the last write's time when that is longer than the gap
+    g_test_disk_ms = 200;
+    tr::add(rec(tr::next_serial(), "slow"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));  // written at once (the gap is over), took 200 ms: next gap 800 ms
+    calls = g_test_disk_calls.load();
+    tr::add(rec(tr::next_serial(), "slow-2"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    check(g_test_disk_calls.load() == calls, "after a 200 ms write the next waits 800 ms, not 300");
+    std::this_thread::sleep_for(std::chrono::milliseconds(700));
+    check(g_test_disk_calls.load() == calls + 1 && read(keyed).find("slow-2") != std::string::npos, "and then comes");
+
+    // flush (a world's open, the process exit) ends the wait at once
+    g_test_disk_ms = 0;
+    tr::set_write_gap_ms(60000);
+    tr::add(rec(tr::next_serial(), "now"));  // the first after the gap's change: written at once
+    check(tr::flush(2000), "flush");
+    tr::add(rec(tr::next_serial(), "flushed"));  // paced: would wait a minute
+    t0 = std::chrono::steady_clock::now();
+    check(tr::flush(2000) && ms_since(t0) < 1000, "flush writes a paced text at once");
+    check(read(keyed).find("flushed") != std::string::npos, "the flushed text is on disk");
+    tr::set_write_gap_ms(2000);
     std::filesystem::remove_all(dir.parent_path(), ec);
     std::printf("tracker_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

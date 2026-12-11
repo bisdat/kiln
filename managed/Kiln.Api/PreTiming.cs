@@ -69,7 +69,7 @@ internal static class PreTiming
         label.WarnedIn = _session;
         try
         {
-            Warn($"{label.Name} took {MsOf(ticks):F0} ms in Pre");
+            Warn(WarnText(label.Name, MsOf(ticks), (Pause() - _stepPause).TotalMilliseconds));
         }
         catch
         {
@@ -82,7 +82,24 @@ internal static class PreTiming
     {
         _worst = null;
         _worstTicks = 0;
+        _stepPause = Pause();
     }
+
+    /// <summary>The runtime's GC pauses so far (<see cref="GC.GetTotalPauseDuration"/>; tests: a fake).</summary>
+    internal static Func<TimeSpan> Pause = GC.GetTotalPauseDuration;
+
+    private static TimeSpan _stepPause;
+
+    /// <summary>The warning's text. 0.2.0-dev.32.37 (the owner's hosted world under Wine): "kiln gc pacing took 1341 ms" was a
+    /// gen0 collection that waited 1.3 s for the runtime to stop the other threads, and the next stats line said "pause
+    /// +1369.59 ms". When the step's GC pauses reach <see cref="NoteMs"/> the line says so, so a GC's wait is not taken for
+    /// the named handler's own work.</summary>
+    internal static string WarnText(string name, double ms, double gcMs) =>
+        gcMs < NoteMs
+            ? $"{name} took {ms:F0} ms in Pre"
+            : string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{name} took {ms:F0} ms in Pre ({gcMs:F0} ms of this step were GC pauses: a collection stops every managed thread, and " +
+                "under Wine that waits for wineserver, which a slow file create or rename on a busy disk holds)");
 
     // ---- what the tick thread runs now, for another thread to name ----
     // HTR, 2026-12-10: a service tick handler that waited seconds for the disk held the hosted world, and Kiln.Host's
@@ -156,6 +173,7 @@ internal static class PreTiming
         NoteTicks = TicksOf(NoteMs);
         Clock = null;
         Warn = DefaultWarn;
+        Pause = GC.GetTotalPauseDuration;
         _session++;
         BeginStep();
         EndWork();

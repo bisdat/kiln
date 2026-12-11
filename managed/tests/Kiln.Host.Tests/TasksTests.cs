@@ -66,6 +66,10 @@ public sealed class TasksTests : HostTaskTest
         Assert.Contains(FakeNativeTasks.Stamp, Tasks.UnavailableReason);
         Assert.Equal(0, Native.Binds + Native.EndedBinds);
         Assert.Throws<KilnUnavailableException>(() => NewMod("alpha").Tasks.Run("x", _ => { }));
+        // one warning that names the mismatch and what to do (0.2.0-dev.32.37, the owner's hosted world)
+        Assert.Equal(1, Host.Count("C# tasks are off: Kiln's core and Kiln.Host are from different builds"));
+        Assert.True(Host.Has("(the core is build 0.2.0-test+20260102.1234567, Kiln.Host is build " + FakeNativeTasks.Stamp + ")"), Host.Dump());
+        Assert.True(Host.Has("Reinstall or update Kiln so both are the same build"), Host.Dump());
     }
 
     [Fact]

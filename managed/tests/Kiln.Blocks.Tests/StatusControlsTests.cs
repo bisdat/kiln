@@ -140,6 +140,50 @@ public sealed class StatusControlsTests
         StatusControls.Forget("controls-gone");
     }
 
+    // Micro-benchmark (0.2.0-dev.32.37, "kiln blocks statuses took 1510 ms in Pre" on the owner's hosted world ~10 s after False Life and
+    // Faerie Fire casts). That stall ended within 1 ms of a 1.6 s state.json write on another thread (wineserver under Wine, not this
+    // code), but the runtime walked every holder of every status for each hit, each death and each holder's check: 5000 holders
+    // and a prune of all of them was 25M steps. Per holder now: a hit, a death and a check look at that holder's statuses only.
+    [Fact]
+    public void Many_holders_cost_a_hit_a_death_and_a_prune_little()
+    {
+        const int holders = 5000;
+        var shield = StatusControls.TagOf("controls-bench", "shield");
+        var debuff = StatusControls.TagOf("controls-bench", "debuff-stun");
+        StatusControls.Add(shield, new StatusControls.Spec("controls-bench", "shield", 1_000_000, null, null, false));
+        StatusControls.Add(debuff, new StatusControls.Spec("controls-bench", "debuff-stun", null, null, null, true));
+        using var holds = new FakeHolds();
+        try
+        {
+            for (uint i = 0; i < holders; i++)
+            {
+                StatusControls.OnSignal(Signal(shield, new EntityId(50_000 + i)));
+                if (i % 2 == 0) StatusControls.OnSignal(Signal(debuff, new EntityId(50_000 + i)));
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (var n = 0; n < 20_000; n++)
+            {
+                var hit = Hit(new EntityId(50_000 + (uint)(n * 7919 % holders)), 3);
+                StatusControls.OnHurt(hit);
+                Assert.Equal(0, hit.Amount);
+            }
+            var hits = sw.Elapsed.TotalMilliseconds;
+            sw.Restart();
+            for (uint i = 0; i < holders / 2; i++) StatusControls.Drop(new EntityId(50_000 + i));       // deaths
+            for (uint i = holders / 2; i < holders; i++) holds.Gone.Add(50_000 + i);                     // the rest despawned
+            StatusControls.Prune();
+            var drops = sw.Elapsed.TotalMilliseconds;
+            Assert.True(hits < 250, $"20000 hits on 5000 holders took {hits:F0} ms");
+            Assert.True(drops < 250, $"2500 deaths and a prune of 2500 gone holders took {drops:F0} ms");
+            for (uint i = 0; i < holders; i += 499) Assert.Null(StatusControls.HeldOf(new EntityId(50_000 + i), shield));
+            Assert.Equal(holds.Taken.Count, holds.Let.Count);  // every stun's hold was let go with its holder
+        }
+        finally
+        {
+            StatusControls.Forget("controls-bench");
+        }
+    }
+
     [Fact]
     public void Shields_take_a_hit_in_the_order_they_started()
     {

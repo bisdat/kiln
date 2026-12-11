@@ -39,7 +39,9 @@ internal static class StatusControls
     private static readonly object Gate = new();
     private static readonly Dictionary<string, uint> Tags = new(StringComparer.Ordinal);
     private static readonly Dictionary<uint, Spec> Specs = new();
-    private static readonly Dictionary<(uint Entity, uint Tag), Held> Holders = new();
+    /// <summary>Who holds which status, by holder (0.2.0-dev.32.37: per holder, so a hit, a death and a holder's check look at that holder's
+    /// statuses only; a list of (entity, status) pairs made every one of them a walk over every holder of every status).</summary>
+    private static readonly Dictionary<uint, Dictionary<uint, Held>> Holders = new();
     /// <summary>One Kiln.CreatureControl hold per stunned creature, whichever of its stuns took it.</summary>
     private static readonly Dictionary<uint, ControlLeaseId> Holds = new();
     private static long _order;
@@ -92,11 +94,12 @@ internal static class StatusControls
             var gone = Specs.Where(x => x.Value.Mod == mod).Select(x => x.Key).ToHashSet();
             foreach (var t in gone) Specs.Remove(t);
             var entities = new HashSet<uint>();
-            foreach (var k in Holders.Keys.Where(k => gone.Contains(k.Tag)).ToList())
-            {
-                Holders.Remove(k);
-                entities.Add(k.Entity);
-            }
+            foreach (var (entity, mine) in Holders)
+                foreach (var t in gone)
+                    if (mine.Remove(t))
+                        entities.Add(entity);
+            foreach (var e in entities)
+                if (Holders.TryGetValue(e, out var left) && left.Count == 0) Holders.Remove(e);
             release = Unwanted(entities);
         }
         foreach (var l in release) Release(l);
@@ -105,7 +108,7 @@ internal static class StatusControls
     /// <summary>For tests: what the runtime holds for an entity's status.</summary>
     internal static Held? HeldOf(EntityId entity, uint tag)
     {
-        lock (Gate) return Holders.GetValueOrDefault((entity.Value, tag));
+        lock (Gate) return Holders.TryGetValue(entity.Value, out var mine) ? mine.GetValueOrDefault(tag) : null;
     }
 
     /// <summary>For tests: what a status asks for.</summary>
@@ -157,7 +160,7 @@ internal static class StatusControls
     internal static void Prune()
     {
         uint[] entities;
-        lock (Gate) entities = Holders.Keys.Select(k => k.Entity).Distinct().ToArray();
+        lock (Gate) entities = [.. Holders.Keys];
         foreach (var e in entities)
             if (!InWorld(new EntityId(e))) Drop(new EntityId(e));
     }
@@ -169,7 +172,7 @@ internal static class StatusControls
         ControlLeaseId? release = null;
         lock (Gate)
         {
-            foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList()) Holders.Remove(k);
+            Holders.Remove(entity.Value);
             if (Holds.Remove(entity.Value, out var l)) release = l;
         }
         if (release is { } lease) Release(lease);
@@ -185,8 +188,14 @@ internal static class StatusControls
     }
 
     // Under Gate: a stun status of this entity still runs.
-    private static bool WantsHold(uint entity) =>
-        Holders.Keys.Any(k => k.Entity == entity && Specs.TryGetValue(k.Tag, out var s) && s.Stun);
+    private static bool WantsHold(uint entity)
+    {
+        if (!Holders.TryGetValue(entity, out var mine)) return false;
+        foreach (var tag in mine.Keys)
+            if (Specs.TryGetValue(tag, out var s) && s.Stun)
+                return true;
+        return false;
+    }
 
     internal static void OnSignal(ImpactSignalEvent e)
     {
@@ -202,15 +211,16 @@ internal static class StatusControls
             if (!Specs.TryGetValue(tag, out spec)) return;
             if (ended)
             {
-                Holders.Remove((holder.Value, tag));
+                if (Holders.TryGetValue(holder.Value, out var mine) && mine.Remove(tag) && mine.Count == 0) Holders.Remove(holder.Value);
                 // one stun of several ending leaves the hold to the others
                 release = Unwanted([holder.Value]);
             }
             else
             {
                 // a start while it runs (the game replaced it): the pool is full again, a hold stays
-                if (!Holders.TryGetValue((holder.Value, tag), out var held))
-                    Holders[(holder.Value, tag)] = held = new Held { Order = ++_order };
+                if (!Holders.TryGetValue(holder.Value, out var mine)) Holders[holder.Value] = mine = [];
+                if (!mine.TryGetValue(tag, out var held))
+                    mine[tag] = held = new Held { Order = ++_order };
                 held.Pool = spec.Absorb ?? 0;
             }
         }
@@ -301,12 +311,11 @@ internal static class StatusControls
         List<(Spec Spec, int Absorbed)>? done = null;
         lock (Gate)
         {
-            if (Holders.Count == 0) return;
-            var target = e.Target.Value;
-            var mine = Holders.Where(x => x.Key.Entity == target && x.Value.Pool > 0).OrderBy(x => x.Value.Order).ToList();
-            foreach (var (key, held) in mine)
+            if (!Holders.TryGetValue(e.Target.Value, out var statuses)) return;
+            var mine = statuses.Where(x => x.Value.Pool > 0).OrderBy(x => x.Value.Order).ToList();
+            foreach (var (tag, held) in mine)
             {
-                if (!Specs.TryGetValue(key.Tag, out var spec) || spec.Absorb == null) continue;
+                if (!Specs.TryGetValue(tag, out var spec) || spec.Absorb == null) continue;
                 var absorbed = Math.Min(held.Pool, Takes(e.DamageByType, e.Amount, spec.Types));
                 if (absorbed <= 0) continue;
                 held.Pool -= absorbed;

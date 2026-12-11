@@ -283,6 +283,52 @@ public sealed class WriterPoolTests : IDisposable
     }
 
     [Fact]
+    public void WhenTheHostsPoolIsOffTheWriterRunsOnAThreadOfItsOwnNotOnTheTick()
+    {
+        // 0.2.0-dev.32.37, the owner's hosted world: a core and a Kiln.Host of two builds leave C# tasks off; every autosave held
+        // the tick (0.3 to 3.7 s on a busy disk). A bound pool that is off now gets the writer's own thread.
+        const string why = "the core is build 0.2.0-dev+1.aaaaaaa, Kiln.Host is build 0.2.0-dev+1.bbbbbbb: the task table is only used within one build";
+        TestPool.Pool.Unavailable = why;
+        try
+        {
+            using var native = new FakeSavesTable();
+            var seen = new List<(int Thread, string? Name)>();
+            WorldStore.IoHook = _ =>
+            {
+                lock (seen) seen.Add((Environment.CurrentManagedThreadId, Thread.CurrentThread.Name));
+            };
+            var before = TestPool.WriterAdmissions();
+            Bundles(1);
+            Save(1);
+            Bundles(10);
+            Save(2);
+            Written();
+            Assert.True(File.Exists(Confirmed(2, 1002)));
+            Assert.False(File.Exists(Pending(2)));
+            Assert.Equal(before, TestPool.WriterAdmissions());  // nothing was admitted on the pool that is off
+            lock (seen)
+            {
+                Assert.NotEmpty(seen);
+                Assert.All(seen, t => Assert.NotEqual(Environment.CurrentManagedThreadId, t.Thread));
+                Assert.All(seen, t => Assert.Equal(SaveWriter.OwnThreadName, t.Name));
+            }
+            var line = _log.Single("Kiln.Saves: Kiln's task pool is off here");
+            Assert.Contains(why, line.Text);
+            Assert.Contains("a thread of its own", line.Text);
+            Assert.DoesNotContain(_log.Lines, l => l.Text.Contains("cannot run on Kiln's task pool") || l.Text.Contains("all of it ("));
+            // the thread stays between saves (one thread, no new one per save), and goes at a stop
+            Assert.True(Store.Writer.Started);
+            Assert.True(Store.Writer.Stop("test"), "the own thread did not stop");
+            Assert.False(Store.Writer.Started);
+            Assert.Equal(DataMatch.Exact, _h.Restart(2, new FakeInstanceWorld()));
+        }
+        finally
+        {
+            TestPool.Pool.Unavailable = null;
+        }
+    }
+
+    [Fact]
     public void ARunnerThatDoesNotStartNeverStrandsAJob()
     {
         SetKnob("StartGrace", TimeSpan.FromMilliseconds(500));
