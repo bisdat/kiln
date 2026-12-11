@@ -38,14 +38,14 @@ public sealed class AttributesTestMod : Mod
 
     public override void OnUnload() => _cmd?.Dispose();
 
-    private static void Check(CommandContext c, bool ok, string what)
+    private void Check(CommandContext c, bool ok, string what)
     {
         var line = (ok ? "PASS " : "FAIL ") + what;
         Log.Info("attributes-test: " + line);
         c.Reply(line);
     }
 
-    private static void Info(CommandContext c, string what)
+    private void Info(CommandContext c, string what)
     {
         Log.Info("attributes-test: INFO " + what);
         c.Reply("INFO " + what);
@@ -72,7 +72,7 @@ public sealed class AttributesTestMod : Mod
         }
     }
 
-    private static void RunCheck(CommandContext c, Player p)
+    private void RunCheck(CommandContext c, Player p)
     {
         var st = AttributeValues.Status;
         Check(c, st.Ready && st.Attributes == GameAttributes.All.Count, $"kiln.attributes ready: {st}");

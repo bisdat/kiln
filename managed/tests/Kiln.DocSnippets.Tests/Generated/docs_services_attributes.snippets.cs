@@ -8,7 +8,7 @@ namespace DocSnippets.docs_services_attributes_1
     {
         public async Task Run()
         {
-#line 40 "docs/kiln/services/attributes.md"
+#line 42 "docs/kiln/services/attributes.md"
 AttributeId crit = GameAttributes.CritChance_Adder_Melee;     // every attribute by its debug name
 uint id = GameAttributes.Ids.CritChance_Adder_Melee;           // 0xaca624c1, a constant (switch cases)
 string guid = GameAttributes.Guids.CritChance_Adder_Melee;     // its GUID (a stand-in for the 142 without one)
@@ -28,7 +28,7 @@ namespace DocSnippets.docs_services_attributes_2
     {
         public async Task Run()
         {
-#line 78 "docs/kiln/services/attributes.md"
+#line 80 "docs/kiln/services/attributes.md"
 var swift = Blocks.Define("swift", new StatusBlock
 {
     Name = "Swift", Seconds = 30,
@@ -57,7 +57,7 @@ namespace DocSnippets.docs_services_attributes_3
     {
         public async Task Run()
         {
-#line 133 "docs/kiln/services/attributes.md"
+#line 135 "docs/kiln/services/attributes.md"
 // the server world's thread (a dedicated server or a host)
 var crit = player.Attribute(GameAttributes.CritChance);          // AttributeValue?: the effective value, after formulas
 Log.Info($"{crit}");                                              // "Critical Strike Chance: 12%"
@@ -79,7 +79,7 @@ namespace DocSnippets.docs_services_attributes_4
     {
         public async Task Run()
         {
-#line 151 "docs/kiln/services/attributes.md"
+#line 153 "docs/kiln/services/attributes.md"
 var sheet = player.Attributes();                       // PlayerAttributeSheet?: every row, any side
 Log.Info($"{sheet!.CritChanceMelee}");                 // "Melee Critical Strike Chance: 6%"
 double armour = sheet.PhysicalArmor.Value;             // the number, in game units

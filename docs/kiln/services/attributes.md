@@ -24,7 +24,9 @@ reads any of them on the server, and reads every row of the game's Attributes sc
   the game's data. That is no limit: the game's six attribute natives (`applyAttributeValue`, its revert,
   `changeAttributeValue`, `setAttribute`, `fetchAttribute`, `fetchOptionalAttribute`) hash the 16 bytes they are given
   with a pure FNV-1a (server 27235125 `0x41550`, client 27234833 `0x2259f0`) and go on with the id alone. So any 16
-  bytes with the right hash name the attribute, and Kiln ships a **stand-in GUID** for the other 142.
+  bytes with the right hash name the attribute, and Kiln ships a **stand-in GUID** for the other 142. Lab-checked on a
+  27235125 server (`mods/tests/attributes-test`): a status naming `Movement_Walk` and `Movement_SwimRun` by stand-ins
+  moves each by exactly its amount and takes it back when it ends, as one naming attributes by the game's own GUIDs does.
 - **The effective value is a slot.** A modifier changes one slot (`_Base`, `_Adder`, `_Multiplier`), the game re-runs
   the group's formulas, and the slot a formula writes is the effective value:
   `CritChance = Clamp(CritChance_Base × CritChance_Multiplier + CritChance_Adder, 0, CritChance_Max)` (the player's
@@ -205,6 +207,13 @@ world's thread; `KILN_ERR_UNAVAILABLE` on a joined client and until the first se
 `kiln.playerstate` (since 0.2.0-dev.32.37, check `header.size`): `attributes_field(index, KilnPlayerAttributeField*)`
 lists the component's leaf fields from the game's reflection (dotted names, offset, width, reflected kind), and
 `attributes_bytes(entity, out, capacity, &bytes, &world)` copies the component (threads as `scan`).
+
+## The lab
+
+`mods/tests/attributes-test/run.sh <lab> <out>` (from the worktree root, `KILN_OUT` holding a build with the mods
+`labbot-test` and `attributes-test`) starts a lab server with one bot player and checks, on the real game: kiln.attributes
+reads all 307 attributes, `Player.Attribute` and `Player.Attributes` agree row by row, the four groups players lack read
+null, and a status's `Modifies` by stand-in and by game GUIDs apply and revert exactly, with the screen's copy following.
 
 ## A new game build
 

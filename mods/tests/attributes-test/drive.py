@@ -37,7 +37,18 @@ lab = labbot.Lab(int(os.environ["LAB_PORT"]))
 log("status", lab.status())
 bot = lab.spawn("Attr Bot")
 log("bot", bot.info())
-time.sleep(3)  # a few steps in the world: NetworkPlayerAttributes is filled each step
+# a bot sends no input, so the game never marks it ready and never spawns its character (docs/re/labbot.md,
+# "Readiness"): labbot-test's ready op says it is, then the game plays the first-time spawn and the character has a place
+log("ready", lab.call("ready", id=bot.id, ready=True))
+for _ in range(90):
+    try:
+        log("position", bot.position())
+        break
+    except labbot.LabBotError as e:
+        time.sleep(1)
+else:
+    log("FAIL the bot never got a position")
+time.sleep(2)  # a few steps in the world: NetworkPlayerAttributes is filled each step
 run(bot, "at check")
 run(bot, "at apply")
 time.sleep(4)

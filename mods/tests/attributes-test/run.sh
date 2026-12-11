@@ -17,6 +17,7 @@ for d in "$dir"/kiln/mods/*/; do
   case $(basename "$d") in labbot-test|attributes-test) ;; *) rm -rf "${d:?}" ;; esac
 done
 say "mods: $(ls "$dir/kiln/mods" | tr '\n' ' ')"
+mkdir -p "$dir/kiln/config"  # a new lab's first deploy has no config folder yet
 printf '{ "labPort": %s }\n' "$lport" > "$dir/kiln/config/network.json"
 rm -f "$dir/kiln/logs/kiln.log"
 "$LABSTART" "$lab" > "$out/start.txt" 2>&1
