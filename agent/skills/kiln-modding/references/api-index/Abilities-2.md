@@ -284,7 +284,7 @@ enum: None, EntityGone, ImpactGone, Replaced
 - `Crossed -> Action<ImpactPoolPressureEvent>?` — The pool reached `ImpactPressureWatch.Percent` (also posted as `ImpactPoolPressureEvent`), in this mod's context.
 - `Dispose() -> void` — Stops the watch.
 - `Percent { get; } -> double` — The threshold, in percent of the pool's capacity.
-- `RearmBelow { get; } -> double` — The usage it must fall below before the watch fires again.
+- `RearmBelow { get; } -> double` — The usage it must fall below before the watch fires again (0: it fires once).
 
 ## ImpactProgramInfo — A program in the game's ImpactRegistry.
 - `ImpactProgramInfo(uint Id, Guid Guid, int CodeWords, int ShutdownWords, int Variables, int DataBytes, int StackSize, int Streams, bool FromKiln)`
