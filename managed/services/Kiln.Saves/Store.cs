@@ -50,6 +50,15 @@ internal sealed unsafe class WorldStore
     private uint _loadedRevision, _loadedUnix;
     private int _commits;
 
+    /// <summary>The confirmation of the process that prunes first; then every 10th after it. The 3rd (about a minute and a
+    /// half of autosaves after load, 0.2.0-dev.32.36.1; was the 1st): the first pruning reads every manifest (about 200 files,
+    /// 10-11 s on HTR's hard drive, 2026-12-10) while the game was still streaming the world in from the same disk. A
+    /// test seam: Kiln.Saves.Tests runs at 1, the schedule its pruning tests were written for.</summary>
+    internal const int DefaultPruneFirst = 3;
+    internal static int PruneFirst = DefaultPruneFirst;
+
+    internal static bool PrunesAt(int confirmation) => confirmation >= PruneFirst && (confirmation - PruneFirst) % 10 == 0;
+
     /// <summary>The world session the writer's jobs belong to: a load and a world close start a new one, so what the writer
     /// knows of one session (the generation it confirmed last, the newest one forced to disk) never counts in another.
     /// Unique in the process (tests make stores of their own; they share the one writer).</summary>
@@ -722,7 +731,7 @@ internal sealed unsafe class WorldStore
     }
 
     /// <summary>The world file of generation <paramref name="rev"/> is complete: the <see cref="Writer"/> confirms the
-    /// staged manifest (and prunes, at the 1st, 11th, 21st... confirmation of the process) off this thread. Tick thread.
+    /// staged manifest (and prunes, at the 3rd, 13th, 23rd... confirmation of the process: <see cref="PruneFirst"/>) off this thread. Tick thread.
     /// The shutdown event drains the writer after it also queues the final character sidecars (SavesRuntime.Dispatch).</summary>
     public void Commit(uint rev, uint unix, SaveReason reason)
     {
@@ -735,7 +744,7 @@ internal sealed unsafe class WorldStore
         ServiceCharacters.RaiseCommitted(rev, unix, _epoch);
         var job = new SaveWriter.CommitJob
         {
-            Epoch = _epoch, Root = Root, WorldId = WorldId, Rev = rev, Unix = unix, Reason = reason, Prune = ++_commits % 10 == 1,
+            Epoch = _epoch, Root = Root, WorldId = WorldId, Rev = rev, Unix = unix, Reason = reason, Prune = PrunesAt(++_commits),
             WorldFile = unix == 0 ? SavesRuntime.WorldFile : null,
         };
         // Every confirmation carries the save folder: a pruning that stopped for a staging runs again at the next one, and

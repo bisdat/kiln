@@ -151,7 +151,10 @@ data (objects are serialized when the mod unloads and read into the new instance
   known to follow waits for it (at most 1 s), so a save is written once ("One write per save", below). Pruning stops between two files when a staging waits, and runs again (with the save folder, so it still
   keeps the generations of the game's backups) after the next confirmation. A pruning reads only the world files,
   backups and kept manifests that changed since the last one (by size and write time, from the folder listing); the
-  first pruning of a process reads them all. Without the barrier (a kiln.saves older
+  first pruning of a process reads them all. Since 0.2.0-dev.32.36.1 that first pruning waits for the 3rd confirmation
+  after load (then every 10th: 13th, 23rd, ...; it was the 1st, 11th, ...), so its reads stay out of the world's
+  load-in, and on Windows pruning runs at background I/O priority: the game's own reads (sounds, icons, models) go
+  first on a busy drive. Without the barrier (a kiln.saves older
   than the managed Kiln.Saves, or a build whose world write is not hooked) the tick thread writes the files itself, as
   before.
 - **What still touches the disk on the tick thread:** a load's reads (at world load), a backup's copy (explicit), the

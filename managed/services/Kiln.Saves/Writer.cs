@@ -72,6 +72,43 @@ internal sealed unsafe class SaveWriter
     /// <summary>The process's one writer (one runner at a time, started at the first save).</summary>
     internal static readonly SaveWriter Shared = new();
 
+    // kiln-game-value: not a game value: Win32 SetThreadPriority THREAD_MODE_BACKGROUND_BEGIN / _END.
+    private const int BackgroundBegin = 0x00010000, BackgroundEnd = 0x00020000;
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
+    private static extern nint GetCurrentThread();
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", ExactSpelling = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool SetThreadPriority(nint thread, int priority);
+
+    /// <summary>This thread's file work goes behind everyone else's until <see cref="EndBackgroundIo"/> (Windows background
+    /// mode: very low I/O and CPU priority; 0.2.0-dev.32.36.1, for pruning). False where it is not available (not Windows,
+    /// or the call refused): then nothing is to be ended. Runs on a pool thread: always end it before the thread goes back.</summary>
+    internal static bool BeginBackgroundIo()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            return SetThreadPriority(GetCurrentThread(), BackgroundBegin);
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    internal static void EndBackgroundIo()
+    {
+        try
+        {
+            SetThreadPriority(GetCurrentThread(), BackgroundEnd);
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException)
+        {
+        }
+    }
+
     /// <summary>How long a world load, a world close, the shutdown save or a backup waits for the writer.</summary>
     internal static TimeSpan DrainLimit = TimeSpan.FromSeconds(10);
 

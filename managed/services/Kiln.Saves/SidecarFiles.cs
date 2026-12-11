@@ -274,7 +274,18 @@ internal sealed class SidecarFiles(Func<bool> stagingWaiting)
         {
             var p = Stopwatch.GetTimestamp();
             var pd = new DiskTime();
-            var stopped = !Prune(job, ref pd);
+            bool stopped;
+            // pruning is clean-up: its reads and deletes go behind the game's own (it streams sounds, icons and models from
+            // the same disk; HTR, 2026-12-10). Windows background mode lowers this thread's I/O priority until the end.
+            var background = SaveWriter.BeginBackgroundIo();
+            try
+            {
+                stopped = !Prune(job, ref pd);
+            }
+            finally
+            {
+                if (background) SaveWriter.EndBackgroundIo();
+            }
             _pruneDue = stopped;
             pm = Since(p);
             pruning = $"; pruning {pm:F1} ms{(stopped ? " (stopped for a staging; it runs again at the next confirmation)" : "")}: {pd.Text(pm)}";
