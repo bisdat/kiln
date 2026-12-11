@@ -86,8 +86,11 @@ public sealed partial class BlocksAbilitiesTestMod
         Info($"kiln hits: the spell's hits' kinds {string.Join(", ", mine.Select(e => e.Attacks.DisplayName()).Distinct())}; health {before} -> {after}");
         Check(main > 0 && second > 0, $"kiln hits: the spell's zone hits the Vukah each tick, its main and its second hit: {main} + {second}");
         Check(mine.Any(e => e.Attacks == AttackCategories.Magic), $"kiln hits: its second hit is a plain magic hit, not marked Other: {string.Join(", ", mine.Select(e => e.Attacks.DisplayName()).Distinct())}");
-        Check(procs == main + second,
-            $"kiln hits: the perk's onHit runs on every hit of the spell's delivery, its second hit too, once each (no loop: its own hits do not run it): {procs} proc(s) for {main} + {second} hits");
+        // the game lands one hit per program, target and step (the conclusion keeps the larger: here the zone's second hit, fire 8, a plain
+        // Magic hit that was marked Other before 32.37): the perk runs once on each landed hit, never on its own (run blocks7: 2 for 2)
+        var landed = mine.Where(e => !e.Attacks.HasFlag(AttackCategories.Other)).Select(e => e.Step).Distinct().Count();
+        Check(landed > 0 && procs == landed,
+            $"kiln hits: the perk's onHit runs on every landed hit of the spell's delivery, the plain second hit too, once each (no loop: its own hits do not run it): {procs} proc(s) for {landed} landed hit(s) of {main} + {second} applied");
         Check(spellTook > 0 && after - before >= spellTook * 0.4,
             $"kiln hits: the perk's leech heals from every hit of the spell: {after - before} health back for {spellTook} the spell's hits took (half of it is the leech)");
 

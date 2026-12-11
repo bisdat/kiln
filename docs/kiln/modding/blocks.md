@@ -232,8 +232,11 @@ deals damage, applies a burning status or casts an ability never runs itself aga
 alike: a kill by a spell's zone tick runs a perk's `OnKill`, a kill by an ability's zone (or by a status's tick) does not, since an
 ability is also what an effect's `Casts` starts. Only a perk that `Spawns` a spell's own
 template (its projectile) by name makes hits that count again: bound it with `Chance`. A creature's summoned helpers hit as
-themselves, not as their caster. `Combat.Damage` from C# is true damage with no attack kind; whether a trigger sees it is the
-game's hit stream's business (combat.md, "Attack kinds": [combat.md](../services/combat.md)).
+themselves, not as their caster. The game lands one hit of one program on one creature in one step (the larger), so a zone's
+two damages at the same tick are one landed hit, and a perk runs once for it. `Combat.Damage` from C# with the holder as attacker
+is a hit of no kind, and a perk's `OnHit` runs on it too (lab, 32.37); a status's `OnHitDealt` counts it only with `CountKilnHits`.
+Seen in a lab (server 27235125, a lab bot holding a sword with the perk unlocked, a spell's zone on a Vukah): the perk ran on each
+landed plain hit of the zone and its leech gave back half of what the zone took (10 of 20); an ability's zone (3 hits) ran it none.
 ```csharp
 // a staff's enhancement: once unlocked, every hit of every spell cast with the staff in hand gives back 10% of what it took
 // (a zone's ticks included)
