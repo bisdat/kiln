@@ -119,11 +119,12 @@ int main() {
         // registries take no raw game paths; G11b: items 0.1.7 (toolWear); G6b (37749683): skills 0.1.2 (skills.links of game
         // nodes writable); EMBER Q2: balance 0.1.3 (its aliases); EMBER Q1a: items 0.1.8, balance 0.1.4 (added fields);
         // reg-abilities: abilities 0.1.2 (event lists); abil-range: abilities 0.1.3 (timing.* and length up to the keen::Time range);
+        // attr-gear R4: abilities 0.1.4 (a release's chance, counts, consume and skill references);
         // cstock-live step 2: storage 0.1.1 (craftingStock applies now through the crafting stock overlay); loot-registry:
         // storage 0.1.2 (loot.slots.min and .max: the random loot a chest or loot container gives, and the read-only
         // loot.slotsCap: the container's slot count); creatures 0.1.3 (the same read-only loot.slotsCap)
-        CHECK(r.version == (n == "items" ? "0.1.9" : n == "balance" ? "0.1.5" : n == "creatures" ? "0.1.3" : n == "buffs" || n == "skills" || n == "storage" ? "0.1.2"
-                            : n == "knowledge" ? "0.1.1" : n == "abilities" ? "0.1.3" : n == "impacts" || n == "difficulty" || n == "perks" ? "0.1.1" : "0.1.0") &&
+        CHECK(r.version == (n == "items" ? "0.1.10" : n == "balance" ? "0.1.5" : n == "creatures" ? "0.1.3" : n == "buffs" || n == "skills" || n == "storage" ? "0.1.2"
+                            : n == "knowledge" ? "0.1.1" : n == "abilities" ? "0.1.4" : n == "impacts" || n == "difficulty" || n == "perks" ? "0.1.1" : "0.1.0") &&
               r.raw == (n != "knowledge" && n != "skills" && n != "stations" && n != "buffs" && n != "abilities" && n != "limits" && n != "storage" && n != "materials" &&
                         n != "terrainMaterials"));
     }
@@ -222,13 +223,30 @@ int main() {
         size_t raw_tier = 0;
         for (const auto& [rn, rr] : s.registries)
             for (const auto& [fn, ff] : rr.fields) raw_tier += ff.raw_tier;
-        CHECK(raw_tier == 1);  // the only raw-tier field
+        CHECK(raw_tier == 2);  // the raw-tier fields: buffs.configs and (attr-gear R2) items.configs
+        const RegistrySpec* itemsr = s.registry("items");
+        const FieldSpec* icfg = itemsr ? itemsr->field("configs") : nullptr;
+        CHECK(icfg && icfg->type == FieldType::Map && icfg->raw_tier && icfg->adds_keys && cfg && !cfg->adds_keys && itemsr->field("configs.0x7a1297c6") == icfg);
         // abil-range (abilities 0.1.3): every first moment and the length take the keen::Time range in whole seconds (was 600)
         for (const char* t : {"timing.release", "timing.hit", "timing.cost", "timing.buff", "timing.sound", "timing.effect", "timing.shake",
                               "timing.noise", "length"}) {
             const FieldSpec* f = abil ? abil->field(t) : nullptr;
             CHECK(f && f->type == FieldType::Float && f->applies == Applies::Now && f->min == 0 && f->max == 9223372036.0);
         }
+        // attr-gear R4 (abilities 0.1.4): a release's chance (0..1), its counts (whole numbers in a byte), consume, and two optional
+        // references to the skills registry, all read at each release
+        const FieldSpec* releases = abil ? abil->field("releases") : nullptr;
+        const FieldSpec* chance = releases ? releases->element_field("chance") : nullptr;
+        const FieldSpec* cmin = releases ? releases->element_field("count.min") : nullptr;
+        const FieldSpec* cmax = releases ? releases->element_field("count.max") : nullptr;
+        const FieldSpec* consume = releases ? releases->element_field("consume") : nullptr;
+        const FieldSpec* skill = releases ? releases->element_field("skill") : nullptr;
+        const FieldSpec* forbidden = releases ? releases->element_field("forbiddenSkill") : nullptr;
+        CHECK(chance && chance->type == FieldType::Float && chance->min == 0 && chance->max == 1 && chance->ops == FieldOps::Number);
+        CHECK(cmin && cmax && cmin->type == FieldType::Int && cmax->type == FieldType::Int && cmin->min == 0 && cmin->max == 255 && cmax->max == 255);
+        CHECK(consume && consume->type == FieldType::Bool);
+        CHECK(skill && forbidden && skill->type == FieldType::Id && skill->ref == "skills" && skill->optional && forbidden->ref == "skills" && forbidden->optional);
+        CHECK(abil && abil->field("releases[].skill") && abil->field("releases[].skill")->applies == Applies::Now);
         BaseModel b = base();
         BaseModel::Entry poison, fireball;
         poison.id = "game:buff_5f425faf";
@@ -420,7 +438,7 @@ int main() {
     meta.regmap = {"server", "f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2", "regmap/server/f0d824be7fcd48ebfe2458ff5c28da26060c2074e3ec1fcac587e5a1d508aeb2.json", true};
     meta.order = {{"newstuff", "1.0.0", ""}, {"tuner", "1.0.0", ""}, {"remover", "1.0.0", ""}};
     const json doc = report_json(s, r, meta);
-    CHECK(doc["schema"]["registrySchema"] == 1 && doc["schema"]["registries"]["items"] == "0.1.9" && doc["schema"]["registries"].size() == s.registries.size() &&
+    CHECK(doc["schema"]["registrySchema"] == 1 && doc["schema"]["registries"]["items"] == "0.1.10" && doc["schema"]["registries"].size() == s.registries.size() &&
           doc["schema"]["registries"]["creatures"] == "0.1.3" && doc["schema"]["registries"]["randomLoot"] == "0.1.0" &&  // creatures: TAME's fields, G11's sight
           doc["schema"]["registries"]["materials"] == "0.1.0" && doc["schema"]["registries"]["spawns"] == "0.1.0" &&      // round 3 (G11)
           doc["schema"]["registries"]["lootRules"] == "0.1.0");

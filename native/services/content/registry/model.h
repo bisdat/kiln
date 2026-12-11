@@ -155,7 +155,7 @@ class Model {
    private:
     // dev.32 R2d: the keys of an entry's raw map that are a named field's place there (BaseModel::Entry::covers)
     void map_covers(const map::RegistryMap& rm, const Place& place, const std::string& map_field, const Value& map,
-                    std::map<std::string, std::string>* covers);
+                    std::map<std::string, std::string>* covers, bool adds_keys = false);
     struct Impl;
     std::unique_ptr<Impl> d_;
     Source& src_;

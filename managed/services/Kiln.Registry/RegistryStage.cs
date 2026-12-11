@@ -505,7 +505,9 @@ public sealed class RegistryStage
             var node = Json(value);
             key = RegistryRawMap.KeyText(k);
             stage.Record(new JsonObject { ["registry"] = registry, ["select"] = id, ["field"] = spec.Path + "." + key, ["op"] = node?.DeepClone() });
-            if (stage.Read(registry, id, spec.Path) is JsonObject map && map[key] is JsonObject cell)
+            if (spec.AddsKeys && stage.Read(registry, id, spec.Path) is JsonObject adds && adds[key] is null)
+                adds[key] = new JsonObject { ["kind"] = "float", ["value"] = node?.DeepClone() };  // attr-gear R2: the config this edit adds
+            else if (stage.Read(registry, id, spec.Path) is JsonObject map && map[key] is JsonObject cell)
             {
                 cell["value"] = node?.DeepClone();  // its own later reads
                 // review of R2d: a key that is a named field's place on the entry (the read's "field") is that field: one value

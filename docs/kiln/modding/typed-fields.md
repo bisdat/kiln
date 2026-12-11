@@ -70,6 +70,15 @@ burst.Set(GameFields.Templates.ImpactConfiguration.ConfigValues.PushBackStrength
 A config your own program declares isn't in the catalog: `ImpactValues.Named<float>("mymod.Radius")`, or by id with
 `ById<float>(0xa19409b2)`.
 
+**A weapon's or armour's attributes** (since 0.2.0-dev.32.37). A config the item lacks is added when you set it, so any of the game's
+117 gear bonuses fits any item, by the id `EquipBonus` has for it:
+```csharp
+sword.Set(GameFields.Items.ImpactValues.ById<float>(EquipBonus.CritChanceMelee.ConfigId), 0.08f);   // the attribute moves at the next equip
+```
+This path changes the config and nothing else: an added config has no tooltip row. The items registry adds the row with it, and has the
+weapon numbers as fields of their own (`stage.Items["game:weapon_t5_1h_wand_01_ice"].Overcharge = 0.4`, `item.Bonus(EquipBonus.CritChanceMelee,
+0.08)`: [registries/items.md](registries/items.md)); a block of your own says them in its stats ([item-blocks.md](item-blocks.md#bonuses)).
+
 **Lists:**
 ```csharp
 GameFields.Items.Tags[2].Tag                          // one element

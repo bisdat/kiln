@@ -38,6 +38,7 @@ struct Field {
     Side side = Side::Both;  // which game process reads the field
     const char* joined_client = "unknown";  // additive schema metadata, not local applies
     bool raw = false;      // a raw map (dev.32 R2d, kind Map): the raw tier, what a key means is not proven
+    bool adds_keys = false;  // a raw map whose absent keys an absolute value adds (attr-gear R2, items.configs)
 };
 
 struct Registry {
@@ -57,36 +58,36 @@ struct Registry {
 inline constexpr uint32_t kRegistrySchema = 1;
 
 inline constexpr Registry kRegistries[] = {
-    {1, "items", "0.1.9", true, true, "hidden", true, 0, 76, 4096u, "", "GameStart only. Retains records and usable saved copies in inventory, equipment and containers; hides random loot and dependent recipes, and disables direct-drop slots without resizing. Whole removal is refused for unproven drop/recipe dependencies, missing group metadata or a group with no surviving spawnable stack. Removal wins later registry chance/weight conflicts."},
-    {2, "recipes", "0.1.0", true, true, "hidden", true, 76, 10, 4096u, "", "GameStart only. Hides the recipe from station lists and the all-recipes/crafting view. Keeps the recipe record, id lookup and already-running crafts."},
-    {3, "loot", "0.1.0", true, true, "disabled", true, 86, 6, 4096u, "GameStart only. Makes an item the same mod adds (items add, the same id) drop as random loot like another item: its labels, rarities and where it drops, with the stack sizes given. Loot entries need random loot of new items on the build (content.loot_new).", "GameStart only. Excludes the entry from random-loot candidates, retaining its record and item. Recipes, direct drops and already-owned copies are unchanged."},
-    {4, "drops", "0.1.0", true, true, "", true, 92, 6, 4096u, "GameStart only. A drop table of the mod's own: a copy of a game table (its stacks, with their counts and chances) under the mod's id, served to the game as a table of its own, so the game's table never changes. Its stacks are edited like any table's (counts, chances, weights; appended stacks), or cleared/replaced at GameStart so only the mod's own harvest stacks remain (plant harvests read the table's direct stacks and ignore chance and count.min). A crop's growth stage the mod clones through kiln.gamedata names it by its id (docs/kiln/services/gamedata.md, drop tables). A copy of another added table is refused (kiln#198). Since 0.2.0-dev.32.25.", "Drop tables are never removed: templates name them by GUID. Set a stack's chance to 0 instead."},
-    {5, "balance", "0.1.5", true, false, "", true, 98, 71, 4096u, "", ""},
-    {6, "arsenals", "0.1.0", true, false, "", true, 169, 6, 4096u, "", ""},
-    {7, "creatures", "0.1.3", true, true, "", true, 175, 46, 4096u, "GameStart only. A copy of a game creature's template (its components, behaviour, loot and values) under the mod's id, made by kiln.gamedata's template clones; the fields given are the entry's own. A copy of another added creature is refused. Template clones a mod makes through kiln.gamedata or a block are entries of their mod too.", ""},
-    {8, "perks", "0.1.1", true, true, "", true, 221, 25, 4096u, "GameStart only. A copy of a game perk under the mod's id (kiln.gamedata's perk clones); items name it in their perks. The clones of perks a mod makes through kiln.gamedata or a perk block are entries of their mod too.", ""},
-    {9, "skills", "0.1.2", true, true, "", false, 246, 8, 4096u, "GameStart only. A node of the game's tree like a game node (its effect, kind, class and levels) under the mod's id, made by Kiln's skill tree service (kiln.skills) and built into the tree when a world loads; links (given at the add, else the like node's) name the nodes it is unlocked from. Every character's save stays valid with or without the mod (a node that is gone is taken off before the game checks the tree). A node like a root is refused: a mod's node is never a new root.", "A game node is never removed: a character whose save holds it, or a node it links to, would get the game's free reset of the whole tree at the next join."},
-    {10, "stations", "0.1.0", true, true, "", false, 254, 2, 4096u, "GameStart only. A crafting station of the mod's own like a game station, placed by the item given in item (an item a mod adds): the recipes that name it as their station are its recipes (a workshop of the mod's own). The game reads its stations once at start, so an added station is there from the next start a mod's recipe names it.", "A station is never removed: every placed one in a saved world names it. Hide its recipes instead (recipes remove with where station)."},
-    {11, "abilities", "0.1.3", true, true, "", false, 256, 42, 4096u, "GameStart only. A copy of a game ability's timed sequence under the mod's id (kiln.gamedata's sequence clones); the fields given are the entry's own. Sequence clones a mod makes through kiln.gamedata or an ability block are entries of their mod too.", "Abilities are never removed: items and creatures play them by their sequences."},
-    {12, "buffs", "0.1.2", true, true, "", false, 298, 7, 4096u, "GameStart only. A copy of a game buff's record (its program, configs and look) under the mod's id, made by kiln.gamedata's buff clones (they take a record of the process's buff room). Buff clones a mod makes through kiln.gamedata or a status block are entries of their mod too.", "Buffs are never removed: a character's save and a running effect name a buff by its id."},
-    {13, "difficulty", "0.1.1", true, false, "", true, 305, 54, 4096u, "", ""},
-    {14, "world", "0.1.0", true, false, "", true, 359, 14, 4096u, "", ""},
-    {15, "limits", "0.1.0", true, false, "", false, 373, 2, 4096u, "", ""},
-    {16, "lootRules", "0.1.0", true, false, "", true, 375, 5, 4096u, "", ""},
-    {17, "randomLoot", "0.1.0", true, false, "", true, 380, 16, 16384u, "", ""},
-    {18, "impacts", "0.1.1", true, true, "", true, 396, 5, 4096u, "GameStart only. A copy of a game impact's template under the mod's id (kiln.gamedata's template clones); the fields given are the entry's own. The impact runs its like's program: what it does stays its like's. Template clones a mod makes through kiln.gamedata or Kiln.Blocks (projectiles, areas) are entries of their mod too.", "Impacts are never removed: an ability or item that spawns one names it."},
-    {19, "storage", "0.1.2", true, false, "", false, 401, 6, 4096u, "Containers are the game's templates: a mod adds a new container as a template of its own (a kiln.gamedata template clone or a placeable block), and gives it crafting stock here by its id.", "A template is never removed: every container of it placed in a saved world needs it. Set craftingStock to false to take a container out of the base's crafting stock."},
-    {20, "materials", "0.1.0", true, false, "", false, 407, 5, 4096u, "A mod adds a building material with a buildingMaterials block (BuildingMaterialBlock): kiln.worldtables gives it one of the 49 free ids and keeps worlds' cells of it while its mod is away.", "A game material is never removed: every saved world's cells name it."},
-    {21, "terrainMaterials", "0.1.0", true, false, "", false, 412, 5, 4096u, "A mod adds a terrain material with a terrainMaterials block (TerrainMaterialBlock): kiln.worldtables gives it one of the 11 free terrain ids and keeps worlds' cells of it while its mod is away.", "A game material is never removed: every saved world's cells name it."},
-    {22, "spawns", "0.1.0", true, false, "", true, 417, 10, 4096u, "A spawner is a template placed in the world's scene: a mod adds one as a template of its own (a kiln.gamedata clone) placed by its own code.", "A spawner is never removed: the world's scene places it."},
-    {45, "movement", "0.1.0", true, false, "", true, 427, 14, 4096u, "A player template is the game's: the game makes every player's character from game:1_player, so a template a mod adds would make no character.", "A player template is never removed: every player's character is made from it."},
-    {46, "difficultyPresets", "0.1.0", true, false, "", true, 441, 39, 4096u, "Only the four named preset identities are supported by the game; Custom is a separate settings mode, not an added preset.", "The game must be able to find each named preset when a server starts or a world session is established."},
-    {47, "difficultyUi", "0.1.0", true, false, "", true, 480, 29, 4096u, "The menu's sliders are the game's: a mod changes their steps, it cannot add a slider.", "The menu reads every slider's steps: one cannot be removed (an empty list is an edit of its steps)."},
-    {48, "fog", "0.1.0", true, false, "", true, 509, 17, 4096u, "The game has one fog setting: a mod changes its values, it cannot add another.", "The game's renderer needs its fog setting: it cannot be removed."},
-    {49, "mapZoom", "0.1.0", true, false, "", true, 526, 2, 4096u, "The map has one set of zoom levels: a mod changes their scales, it cannot add another set.", "The map needs its zoom levels: they cannot be removed."},
-    {50, "intro", "0.1.0", true, false, "", true, 528, 4, 4096u, "The game has one start-up sequence: a mod changes its timing, it cannot add another.", "The game plays its start-up sequence at every start: it cannot be removed."},
-    {51, "mapMarkerLooks", "0.1.0", true, false, "", true, 532, 1, 4096u, "The kinds of map markers are the game's: a mod changes how the map treats one, it cannot add a kind here.", "Every kind of marker stays the game's: one cannot be removed."},
-    {53, "knowledge", "0.1.1", true, false, "", false, 533, 2, 4096u, "", ""},
+    {1, "items", "0.1.10", true, true, "hidden", true, 0, 85, 4096u, "", "GameStart only. Retains records and usable saved copies in inventory, equipment and containers; hides random loot and dependent recipes, and disables direct-drop slots without resizing. Whole removal is refused for unproven drop/recipe dependencies, missing group metadata or a group with no surviving spawnable stack. Removal wins later registry chance/weight conflicts."},
+    {2, "recipes", "0.1.0", true, true, "hidden", true, 85, 10, 4096u, "", "GameStart only. Hides the recipe from station lists and the all-recipes/crafting view. Keeps the recipe record, id lookup and already-running crafts."},
+    {3, "loot", "0.1.0", true, true, "disabled", true, 95, 6, 4096u, "GameStart only. Makes an item the same mod adds (items add, the same id) drop as random loot like another item: its labels, rarities and where it drops, with the stack sizes given. Loot entries need random loot of new items on the build (content.loot_new).", "GameStart only. Excludes the entry from random-loot candidates, retaining its record and item. Recipes, direct drops and already-owned copies are unchanged."},
+    {4, "drops", "0.1.0", true, true, "", true, 101, 6, 4096u, "GameStart only. A drop table of the mod's own: a copy of a game table (its stacks, with their counts and chances) under the mod's id, served to the game as a table of its own, so the game's table never changes. Its stacks are edited like any table's (counts, chances, weights; appended stacks), or cleared/replaced at GameStart so only the mod's own harvest stacks remain (plant harvests read the table's direct stacks and ignore chance and count.min). A crop's growth stage the mod clones through kiln.gamedata names it by its id (docs/kiln/services/gamedata.md, drop tables). A copy of another added table is refused (kiln#198). Since 0.2.0-dev.32.25.", "Drop tables are never removed: templates name them by GUID. Set a stack's chance to 0 instead."},
+    {5, "balance", "0.1.5", true, false, "", true, 107, 71, 4096u, "", ""},
+    {6, "arsenals", "0.1.0", true, false, "", true, 178, 6, 4096u, "", ""},
+    {7, "creatures", "0.1.3", true, true, "", true, 184, 46, 4096u, "GameStart only. A copy of a game creature's template (its components, behaviour, loot and values) under the mod's id, made by kiln.gamedata's template clones; the fields given are the entry's own. A copy of another added creature is refused. Template clones a mod makes through kiln.gamedata or a block are entries of their mod too.", ""},
+    {8, "perks", "0.1.1", true, true, "", true, 230, 25, 4096u, "GameStart only. A copy of a game perk under the mod's id (kiln.gamedata's perk clones); items name it in their perks. The clones of perks a mod makes through kiln.gamedata or a perk block are entries of their mod too.", ""},
+    {9, "skills", "0.1.2", true, true, "", false, 255, 8, 4096u, "GameStart only. A node of the game's tree like a game node (its effect, kind, class and levels) under the mod's id, made by Kiln's skill tree service (kiln.skills) and built into the tree when a world loads; links (given at the add, else the like node's) name the nodes it is unlocked from. Every character's save stays valid with or without the mod (a node that is gone is taken off before the game checks the tree). A node like a root is refused: a mod's node is never a new root.", "A game node is never removed: a character whose save holds it, or a node it links to, would get the game's free reset of the whole tree at the next join."},
+    {10, "stations", "0.1.0", true, true, "", false, 263, 2, 4096u, "GameStart only. A crafting station of the mod's own like a game station, placed by the item given in item (an item a mod adds): the recipes that name it as their station are its recipes (a workshop of the mod's own). The game reads its stations once at start, so an added station is there from the next start a mod's recipe names it.", "A station is never removed: every placed one in a saved world names it. Hide its recipes instead (recipes remove with where station)."},
+    {11, "abilities", "0.1.4", true, true, "", false, 265, 48, 4096u, "GameStart only. A copy of a game ability's timed sequence under the mod's id (kiln.gamedata's sequence clones); the fields given are the entry's own. Sequence clones a mod makes through kiln.gamedata or an ability block are entries of their mod too.", "Abilities are never removed: items and creatures play them by their sequences."},
+    {12, "buffs", "0.1.2", true, true, "", false, 313, 7, 4096u, "GameStart only. A copy of a game buff's record (its program, configs and look) under the mod's id, made by kiln.gamedata's buff clones (they take a record of the process's buff room). Buff clones a mod makes through kiln.gamedata or a status block are entries of their mod too.", "Buffs are never removed: a character's save and a running effect name a buff by its id."},
+    {13, "difficulty", "0.1.1", true, false, "", true, 320, 54, 4096u, "", ""},
+    {14, "world", "0.1.0", true, false, "", true, 374, 14, 4096u, "", ""},
+    {15, "limits", "0.1.0", true, false, "", false, 388, 2, 4096u, "", ""},
+    {16, "lootRules", "0.1.0", true, false, "", true, 390, 5, 4096u, "", ""},
+    {17, "randomLoot", "0.1.0", true, false, "", true, 395, 16, 16384u, "", ""},
+    {18, "impacts", "0.1.1", true, true, "", true, 411, 5, 4096u, "GameStart only. A copy of a game impact's template under the mod's id (kiln.gamedata's template clones); the fields given are the entry's own. The impact runs its like's program: what it does stays its like's. Template clones a mod makes through kiln.gamedata or Kiln.Blocks (projectiles, areas) are entries of their mod too.", "Impacts are never removed: an ability or item that spawns one names it."},
+    {19, "storage", "0.1.2", true, false, "", false, 416, 6, 4096u, "Containers are the game's templates: a mod adds a new container as a template of its own (a kiln.gamedata template clone or a placeable block), and gives it crafting stock here by its id.", "A template is never removed: every container of it placed in a saved world needs it. Set craftingStock to false to take a container out of the base's crafting stock."},
+    {20, "materials", "0.1.0", true, false, "", false, 422, 5, 4096u, "A mod adds a building material with a buildingMaterials block (BuildingMaterialBlock): kiln.worldtables gives it one of the 49 free ids and keeps worlds' cells of it while its mod is away.", "A game material is never removed: every saved world's cells name it."},
+    {21, "terrainMaterials", "0.1.0", true, false, "", false, 427, 5, 4096u, "A mod adds a terrain material with a terrainMaterials block (TerrainMaterialBlock): kiln.worldtables gives it one of the 11 free terrain ids and keeps worlds' cells of it while its mod is away.", "A game material is never removed: every saved world's cells name it."},
+    {22, "spawns", "0.1.0", true, false, "", true, 432, 10, 4096u, "A spawner is a template placed in the world's scene: a mod adds one as a template of its own (a kiln.gamedata clone) placed by its own code.", "A spawner is never removed: the world's scene places it."},
+    {45, "movement", "0.1.0", true, false, "", true, 442, 14, 4096u, "A player template is the game's: the game makes every player's character from game:1_player, so a template a mod adds would make no character.", "A player template is never removed: every player's character is made from it."},
+    {46, "difficultyPresets", "0.1.0", true, false, "", true, 456, 39, 4096u, "Only the four named preset identities are supported by the game; Custom is a separate settings mode, not an added preset.", "The game must be able to find each named preset when a server starts or a world session is established."},
+    {47, "difficultyUi", "0.1.0", true, false, "", true, 495, 29, 4096u, "The menu's sliders are the game's: a mod changes their steps, it cannot add a slider.", "The menu reads every slider's steps: one cannot be removed (an empty list is an edit of its steps)."},
+    {48, "fog", "0.1.0", true, false, "", true, 524, 17, 4096u, "The game has one fog setting: a mod changes its values, it cannot add another.", "The game's renderer needs its fog setting: it cannot be removed."},
+    {49, "mapZoom", "0.1.0", true, false, "", true, 541, 2, 4096u, "The map has one set of zoom levels: a mod changes their scales, it cannot add another set.", "The map needs its zoom levels: they cannot be removed."},
+    {50, "intro", "0.1.0", true, false, "", true, 543, 4, 4096u, "The game has one start-up sequence: a mod changes its timing, it cannot add another.", "The game plays its start-up sequence at every start: it cannot be removed."},
+    {51, "mapMarkerLooks", "0.1.0", true, false, "", true, 547, 1, 4096u, "The kinds of map markers are the game's: a mod changes how the map treats one, it cannot add a kind here.", "Every kind of marker stays the game's: one cannot be removed."},
+    {53, "knowledge", "0.1.1", true, false, "", false, 548, 2, 4096u, "", ""},
 };
 
 inline constexpr Field kFields[] = {
@@ -131,6 +132,15 @@ inline constexpr Field kFields[] = {
     {0x00010041u, "items", "toolWear", Kind::Int, Kind::Int, true, true, 0.0, 32767.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "serverOnly"},
     {0x00010027u, "items", "launch.speed", Kind::Float, Kind::Float, true, true, 0.0, 1000.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "m/s", "", false, 0u, "", 0, Side::Both, "now"},
     {0x00010028u, "items", "launch.lift", Kind::Float, Kind::Float, true, true, -1000.0, 1000.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "m/s", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x0001004du, "items", "configs", Kind::Map, Kind::Map, false, false, 0.0, 0.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now", true, true},
+    {0x0001004eu, "items", "overcharge", Kind::Float, Kind::Float, true, true, 0.0, 10.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "share", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x0001004fu, "items", "drawTime", Kind::Float, Kind::Float, true, true, 0.0, 3600.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x00010050u, "items", "chargeTime", Kind::Float, Kind::Float, true, true, 0.0, 3600.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x00010051u, "items", "fireTime", Kind::Float, Kind::Float, true, true, 0.0, 3600.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x00010052u, "items", "parryPower", Kind::Float, Kind::Float, true, true, 0.0, 10000.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x00010053u, "items", "attackSpeedShown", Kind::Float, Kind::Float, true, true, 0.0, 3600.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x00010054u, "items", "attackSpeed", Kind::Float, Kind::Float, true, true, 0.5, 10.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x00010055u, "items", "arrowSpeed", Kind::Float, Kind::Float, true, true, 0.0, 1000.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "m/s", "", false, 0u, "", 0, Side::Both, "now"},
     {0x00010029u, "items", "gem.damage", Kind::Float, Kind::Float, true, true, 0.0, 100000.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now"},
     {0x0001002au, "items", "gem.debuffDuration", Kind::Time, Kind::Time, true, true, 0.0, 3600.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
     {0x00010037u, "items", "gem.debuffDamageMod", Kind::Float, Kind::Float, true, true, 0.0, 100.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now"},
@@ -357,6 +367,12 @@ inline constexpr Field kFields[] = {
     {0x000b0009u, "abilities", "length", Kind::Time, Kind::Time, true, true, 0.0, 9223372036.0, 0u, "", "", "", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
     {0x000b000au, "abilities", "releases", Kind::List, Kind::Struct, false, false, 0.0, 0.0, 4096u, "", "", "", false, Applies::Now, Ops::List, "", "", false, 0u, "", 0, Side::Both, "now"},
     {0x000b000bu, "abilities", "releases[].time", Kind::Time, Kind::Time, true, true, 0.0, 9223372036.0, 0u, "", "", "releases", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x000b002bu, "abilities", "releases[].chance", Kind::Float, Kind::Float, true, true, 0.0, 1.0, 0u, "", "", "releases", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x000b002cu, "abilities", "releases[].count.min", Kind::Int, Kind::Int, true, true, 0.0, 255.0, 0u, "", "", "releases", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x000b002du, "abilities", "releases[].count.max", Kind::Int, Kind::Int, true, true, 0.0, 255.0, 0u, "", "", "releases", false, Applies::Now, Ops::Number, "", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x000b002eu, "abilities", "releases[].consume", Kind::Bool, Kind::Bool, false, false, 0.0, 0.0, 0u, "", "", "releases", false, Applies::Now, Ops::Set, "", "", false, 0u, "", 0, Side::Both, "now"},
+    {0x000b002fu, "abilities", "releases[].skill", Kind::Ref, Kind::Ref, false, false, 0.0, 0.0, 0u, "", "skills", "releases", false, Applies::Now, Ops::Set, "", "", true, 0u, "", 0, Side::Both, "now"},
+    {0x000b0030u, "abilities", "releases[].forbiddenSkill", Kind::Ref, Kind::Ref, false, false, 0.0, 0.0, 0u, "", "skills", "releases", false, Applies::Now, Ops::Set, "", "", true, 0u, "", 0, Side::Both, "now"},
     {0x000b000cu, "abilities", "hits", Kind::List, Kind::Struct, false, false, 0.0, 0.0, 4096u, "", "", "", false, Applies::Now, Ops::List, "", "", false, 0u, "", 0, Side::Both, "now"},
     {0x000b000du, "abilities", "hits[].time", Kind::Time, Kind::Time, true, true, 0.0, 9223372036.0, 0u, "", "", "hits", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
     {0x000b000eu, "abilities", "hits[].duration", Kind::Time, Kind::Time, true, true, 0.0, 9223372036.0, 0u, "", "", "hits", false, Applies::Now, Ops::Number, "s", "", false, 0u, "", 0, Side::Both, "now"},
@@ -702,6 +718,15 @@ inline constexpr uint32_t items_comfort = 0x00010026u;
 inline constexpr uint32_t items_toolWear = 0x00010041u;
 inline constexpr uint32_t items_launch_speed = 0x00010027u;
 inline constexpr uint32_t items_launch_lift = 0x00010028u;
+inline constexpr uint32_t items_configs = 0x0001004du;
+inline constexpr uint32_t items_overcharge = 0x0001004eu;
+inline constexpr uint32_t items_drawTime = 0x0001004fu;
+inline constexpr uint32_t items_chargeTime = 0x00010050u;
+inline constexpr uint32_t items_fireTime = 0x00010051u;
+inline constexpr uint32_t items_parryPower = 0x00010052u;
+inline constexpr uint32_t items_attackSpeedShown = 0x00010053u;
+inline constexpr uint32_t items_attackSpeed = 0x00010054u;
+inline constexpr uint32_t items_arrowSpeed = 0x00010055u;
 inline constexpr uint32_t items_gem_damage = 0x00010029u;
 inline constexpr uint32_t items_gem_debuffDuration = 0x0001002au;
 inline constexpr uint32_t items_gem_debuffDamageMod = 0x00010037u;
@@ -928,6 +953,12 @@ inline constexpr uint32_t abilities_timing_noise = 0x000b0008u;
 inline constexpr uint32_t abilities_length = 0x000b0009u;
 inline constexpr uint32_t abilities_releases = 0x000b000au;
 inline constexpr uint32_t abilities_releases_time = 0x000b000bu;
+inline constexpr uint32_t abilities_releases_chance = 0x000b002bu;
+inline constexpr uint32_t abilities_releases_count_min = 0x000b002cu;
+inline constexpr uint32_t abilities_releases_count_max = 0x000b002du;
+inline constexpr uint32_t abilities_releases_consume = 0x000b002eu;
+inline constexpr uint32_t abilities_releases_skill = 0x000b002fu;
+inline constexpr uint32_t abilities_releases_forbiddenSkill = 0x000b0030u;
 inline constexpr uint32_t abilities_hits = 0x000b000cu;
 inline constexpr uint32_t abilities_hits_time = 0x000b000du;
 inline constexpr uint32_t abilities_hits_duration = 0x000b000eu;

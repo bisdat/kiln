@@ -178,6 +178,14 @@
             "toolWear",
             "launch.speed",
             "launch.lift",
+            "overcharge",
+            "drawTime",
+            "chargeTime",
+            "fireTime",
+            "parryPower",
+            "attackSpeedShown",
+            "attackSpeed",
+            "arrowSpeed",
             "gem.damage",
             "gem.debuffDuration",
             "gem.debuffDamageMod",
@@ -211,6 +219,11 @@
         "fieldIndexed": {
           "type": "string",
           "pattern": "^(perks\\[([0-9]+|\\*)\\])$"
+        },
+        "fieldKey": {
+          "type": "string",
+          "pattern": "^(configs\\.0x[0-9a-fA-F]{8})$",
+          "description": "A raw map's key (the raw tier): the game's config id. What it means differs per program and is not proven."
         },
         "list.perks": {
           "anyOf": [
@@ -274,6 +287,9 @@
                 },
                 {
                   "$ref": "#/$defs/items/$defs/fieldIndexed"
+                },
+                {
+                  "$ref": "#/$defs/items/$defs/fieldKey"
                 }
               ]
             },
@@ -1984,6 +2000,12 @@
             "length",
             "releases",
             "releases[].time",
+            "releases[].chance",
+            "releases[].count.min",
+            "releases[].count.max",
+            "releases[].consume",
+            "releases[].skill",
+            "releases[].forbiddenSkill",
             "hits",
             "hits[].time",
             "hits[].duration",
@@ -2019,7 +2041,7 @@
         },
         "fieldIndexed": {
           "type": "string",
-          "pattern": "^(releases\\[([0-9]+|\\*)\\]\\.time|hits\\[([0-9]+|\\*)\\]\\.time|hits\\[([0-9]+|\\*)\\]\\.duration|costs\\[([0-9]+|\\*)\\]\\.time|costs\\[([0-9]+|\\*)\\]\\.ignore|costs\\[([0-9]+|\\*)\\]\\.stamina|costs\\[([0-9]+|\\*)\\]\\.mana|costs\\[([0-9]+|\\*)\\]\\.fuel|costs\\[([0-9]+|\\*)\\]\\.fuelCharges|costs\\[([0-9]+|\\*)\\]\\.specialAbility|buffs\\[([0-9]+|\\*)\\]\\.time|buffs\\[([0-9]+|\\*)\\]\\.duration|sounds\\[([0-9]+|\\*)\\]\\.time|effects\\[([0-9]+|\\*)\\]\\.time|shakes\\[([0-9]+|\\*)\\]\\.time|noises\\[([0-9]+|\\*)\\]\\.time|impulses\\[([0-9]+|\\*)\\]\\.time|impulses\\[([0-9]+|\\*)\\]\\.duration|impulses\\[([0-9]+|\\*)\\]\\.upright\\.x|impulses\\[([0-9]+|\\*)\\]\\.upright\\.y|impulses\\[([0-9]+|\\*)\\]\\.upright\\.z|impulses\\[([0-9]+|\\*)\\]\\.oriented\\.x|impulses\\[([0-9]+|\\*)\\]\\.oriented\\.y|impulses\\[([0-9]+|\\*)\\]\\.oriented\\.z|releases\\[([0-9]+|\\*)\\]|hits\\[([0-9]+|\\*)\\]|costs\\[([0-9]+|\\*)\\]|buffs\\[([0-9]+|\\*)\\]|sounds\\[([0-9]+|\\*)\\]|effects\\[([0-9]+|\\*)\\]|shakes\\[([0-9]+|\\*)\\]|noises\\[([0-9]+|\\*)\\]|impulses\\[([0-9]+|\\*)\\])$"
+          "pattern": "^(releases\\[([0-9]+|\\*)\\]\\.time|releases\\[([0-9]+|\\*)\\]\\.chance|releases\\[([0-9]+|\\*)\\]\\.count\\.min|releases\\[([0-9]+|\\*)\\]\\.count\\.max|releases\\[([0-9]+|\\*)\\]\\.consume|releases\\[([0-9]+|\\*)\\]\\.skill|releases\\[([0-9]+|\\*)\\]\\.forbiddenSkill|hits\\[([0-9]+|\\*)\\]\\.time|hits\\[([0-9]+|\\*)\\]\\.duration|costs\\[([0-9]+|\\*)\\]\\.time|costs\\[([0-9]+|\\*)\\]\\.ignore|costs\\[([0-9]+|\\*)\\]\\.stamina|costs\\[([0-9]+|\\*)\\]\\.mana|costs\\[([0-9]+|\\*)\\]\\.fuel|costs\\[([0-9]+|\\*)\\]\\.fuelCharges|costs\\[([0-9]+|\\*)\\]\\.specialAbility|buffs\\[([0-9]+|\\*)\\]\\.time|buffs\\[([0-9]+|\\*)\\]\\.duration|sounds\\[([0-9]+|\\*)\\]\\.time|effects\\[([0-9]+|\\*)\\]\\.time|shakes\\[([0-9]+|\\*)\\]\\.time|noises\\[([0-9]+|\\*)\\]\\.time|impulses\\[([0-9]+|\\*)\\]\\.time|impulses\\[([0-9]+|\\*)\\]\\.duration|impulses\\[([0-9]+|\\*)\\]\\.upright\\.x|impulses\\[([0-9]+|\\*)\\]\\.upright\\.y|impulses\\[([0-9]+|\\*)\\]\\.upright\\.z|impulses\\[([0-9]+|\\*)\\]\\.oriented\\.x|impulses\\[([0-9]+|\\*)\\]\\.oriented\\.y|impulses\\[([0-9]+|\\*)\\]\\.oriented\\.z|releases\\[([0-9]+|\\*)\\]|hits\\[([0-9]+|\\*)\\]|costs\\[([0-9]+|\\*)\\]|buffs\\[([0-9]+|\\*)\\]|sounds\\[([0-9]+|\\*)\\]|effects\\[([0-9]+|\\*)\\]|shakes\\[([0-9]+|\\*)\\]|noises\\[([0-9]+|\\*)\\]|impulses\\[([0-9]+|\\*)\\])$"
         },
         "list.releases": {
           "anyOf": [
@@ -2046,6 +2068,64 @@
                         "type": "number",
                         "minimum": 0,
                         "maximum": 9223372036
+                      },
+                      "chance": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "count": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          }
+                        }
+                      },
+                      "count.min": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "count.max": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "consume": {
+                        "type": "boolean"
+                      },
+                      "skill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "forbiddenSkill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "description": "An element: its fields by name; a struct of the element as a nested object."
@@ -2062,6 +2142,64 @@
                         "type": "number",
                         "minimum": 0,
                         "maximum": 9223372036
+                      },
+                      "chance": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "count": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          }
+                        }
+                      },
+                      "count.min": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "count.max": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "consume": {
+                        "type": "boolean"
+                      },
+                      "skill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "forbiddenSkill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "description": "An element: its fields by name; a struct of the element as a nested object."
@@ -2077,6 +2215,64 @@
                         "type": "number",
                         "minimum": 0,
                         "maximum": 9223372036
+                      },
+                      "chance": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "count": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          }
+                        }
+                      },
+                      "count.min": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "count.max": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "consume": {
+                        "type": "boolean"
+                      },
+                      "skill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "forbiddenSkill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "description": "An element: its fields by name; a struct of the element as a nested object."
@@ -3043,6 +3239,64 @@
                         "type": "number",
                         "minimum": 0,
                         "maximum": 9223372036
+                      },
+                      "chance": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "count": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "min": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          },
+                          "max": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 255
+                          }
+                        }
+                      },
+                      "count.min": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "count.max": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 255,
+                        "description": "The older, dotted spelling of count: {...}'s leaf."
+                      },
+                      "consume": {
+                        "type": "boolean"
+                      },
+                      "skill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "forbiddenSkill": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": ":"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "description": "An element: its fields by name; a struct of the element as a nested object."

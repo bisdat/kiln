@@ -4834,7 +4834,8 @@
       ],
       "evidence": [
         "native/services/items/received.cpp:1",
-        "docs/re/items.md:1201"
+        "docs/re/items.md:1207",
+        "docs/re/items.md:1207"
       ],
       "confidence": "checked",
       "note": "reads each committed server-world transaction's op list inside the game's commit; nothing written, the commit runs unchanged"

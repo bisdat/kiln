@@ -83,7 +83,9 @@ pub struct Sample {
     pub entry: String,
     #[serde(default)]
     pub element: Option<u64>,
-    #[serde(default)]
+    /// what the schema read before the write: absent when the producer read nothing; a JSON null kept as one (attr-gear R4: a
+    /// reference's null is "none", a value of its own, as most of abilities' releases[].skill are)
+    #[serde(default, deserialize_with = "present")]
     pub read: Option<Value>,
     #[serde(default)]
     pub probe: Option<Value>,
@@ -289,9 +291,10 @@ pub fn constants(suites: &[&Suite]) -> BTreeMap<String, f64> {
 
 pub(crate) fn raw_kind(conv: &str) -> Raw {
     match conv {
-        "int" | "knowledgeRewards" | "float" | "impactConfig" | "bool" | "time" | "eventTime" | "enum" | "flags" | "optionalEnum" | "position" | "flag" | "configMap" | "hasComponent" => Raw::Compared,
+        "int" | "knowledgeRewards" | "float" | "impactConfig" | "bool" | "time" | "eventTime" | "enum" | "flags" | "optionalEnum" | "position" | "flag" | "configMap" | "hasComponent"
+        | "tooltipRow" => Raw::Compared,
         "formula" => Raw::Formula,
-        "toolWear" => Raw::Kiln,
+        "toolWear" | "actionSpeed" => Raw::Kiln,
         _ => Raw::SchemaOnly,
     }
 }
@@ -354,6 +357,13 @@ fn raw_mismatch(row: &Row, raw: &[Value], kiln: &Value, config_kind: Option<&str
         "int" | "knowledgeRewards" => num(first).is_some() && num(first) == num(kiln),
         // G11b: kiln.toolwear status's cost in effect; -1 is the game's own one-point debit (the Kiln value 1)
         "toolWear" => num(first).map(|v| if v < 0.0 { 1.0 } else { v }).is_some_and(|v| Some(v) == num(kiln)),
+        // attr-gear: kiln.combat's registry factor for the item in effect (1: none, the game's speed)
+        "actionSpeed" => num(first).map(|v| if v <= 0.0 { 1.0 } else { v }).zip(num(kiln)).is_some_and(|(a, b)| close(a, b)),
+        // attr-gear: a tooltip row's number (ms for Duration, percent for Percentage and Float) against the Kiln value it shows
+        "tooltipRow" => num(first).zip(num(kiln)).is_some_and(|(n, v)| {
+            let k = match row.format.as_deref() { Some("Percentage") | Some("Float") => 100.0, Some("Duration") => 1000.0, _ => 1.0 };
+            (n - (v * k).round()).abs() <= 0.5
+        }),
         "float" | "impactConfig" => num(first).zip(num(kiln)).is_some_and(|(a, b)| close(a, b)),
         "bool" => truthy(first).is_some() && truthy(first) == kiln.as_bool(),
         // dev.32 R3c: whether the template holds the component (storage.craftingStock, water), the Kiln bool
@@ -409,6 +419,11 @@ fn map_kind_counts(e: &values::Export, q: &str, outside: &std::collections::BTre
     Some(c)
 }
 
+/// A member the producer wrote, JSON null included (serde's Option alone reads a null as absent).
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
 fn show(v: &Option<Value>) -> String {
     v.as_ref().map(Value::to_string).unwrap_or_else(|| "nothing".into())
 }
@@ -432,7 +447,8 @@ pub(crate) fn sample_problems(row: &Row, x: &Sample, raw: Raw) -> Vec<String> {
         p.push(format!("{e}: the lab reported an error: {err}"));
         return p;
     }
-    let Some(read) = &x.read else {
+    // a null read is a value only of a reference (none); any other kind read as null was not read
+    let Some(read) = x.read.as_ref().filter(|v| !v.is_null() || row.conv == "ref") else {
         p.push(format!("{e}: no value was read through the schema"));
         return p;
     };
@@ -1564,6 +1580,53 @@ pub(crate) mod tests {
         assert!(r.fields["items.toolWear"].ok, "{:?}", r.fields["items.toolWear"]);
         let r2 = check(&map, "server", SHA, DIGEST, &[mk(-1)]);  // kiln.items did not take the value: a disproof
         assert!(!r2.fields["items.toolWear"].ok, "{:?}", r2.fields["items.toolWear"]);
+    }
+
+    // attr-gear: items.attackSpeed (Kiln-valued: kiln.combat's registry factor in effect, 1 for none) and items.attackSpeedShown (a
+    // tooltip row's number: ms for a Duration row, against the Kiln value in seconds)
+    #[test]
+    fn attack_speed_and_a_tooltip_row_compare_their_own_readings() {
+        let rows = r#"{"regmap": 1, "registry": "items", "entries": {"kind": "resource", "resourceType": "demo::Item"},
+            "rows": {"attackSpeed": {"conv": "actionSpeed", "read": "now", "backend": "live"},
+                     "attackSpeedShown": {"paths": ["uiValues"], "conv": "tooltipRow", "read": "now", "backend": "live", "row": "0xce1adcb5", "format": "Duration"}}}"#;
+        let mut map = RegMap::new();
+        map.insert("items".into(), crate::regproof::regmap::parse(rows, "items").unwrap());
+        assert!(map["items"].rows["attackSpeed"].has_mapping() && map["items"].rows["attackSpeed"].kiln_valued(), "a Kiln-valued row");
+        assert_eq!((raw_kind("actionSpeed"), raw_kind("tooltipRow")), (Raw::Kiln, Raw::Compared));
+        let b = "cd".repeat(32);
+        let mk = |rate: f64, row: i64| parse(&json!({"format": 1, "kind": KIND, "side": "server", "exeSha256": SHA, "generation": "live", "regmapDigest": DIGEST,
+            "samples": [{"field": "items.attackSpeed", "entry": "game:sword", "read": 1.0, "probe": 1.25, "readBack": 1.25,
+                         "rawBefore": [1.0], "rawAfter": [rate], "reverted": true, "bytesBefore": b, "bytesAfter": b},
+                        {"field": "items.attackSpeedShown", "entry": "game:sword", "read": 0.6, "probe": 0.75, "readBack": 0.75,
+                         "rawBefore": [600], "rawAfter": [row], "reverted": true, "bytesBefore": b, "bytesAfter": b}]}).to_string()).unwrap();
+        let r = check(&map, "server", SHA, DIGEST, &[mk(1.25, 750)]);
+        assert!(r.fields["items.attackSpeed"].ok, "{:?}", r.fields["items.attackSpeed"]);
+        assert!(r.fields["items.attackSpeedShown"].ok, "{:?}", r.fields["items.attackSpeedShown"]);
+        let r2 = check(&map, "server", SHA, DIGEST, &[mk(1.0, 600)]);  // kiln.combat and the row did not take the values: disproofs
+        assert!(!r2.fields["items.attackSpeed"].ok && !r2.fields["items.attackSpeedShown"].ok, "{:?}", r2.fields);
+    }
+
+    // attr-gear R4: a reference leaf of an event list read as none (null: most releases name no skill, none a forbidden one) is
+    // probed like any other value: written, read back, the game's members moved, reverted; any other kind read as null is unread
+    #[test]
+    fn a_reference_read_as_none_is_a_value_of_its_own() {
+        let rows = r#"{"regmap": 1, "registry": "abilities", "entries": {"kind": "resource", "resourceType": "demo::Ability"},
+            "rows": {"releases": {"paths": ["events"], "conv": "list", "read": "now", "backend": "live"},
+                     "releases[].skill": {"paths": ["requiredSkill"], "conv": "ref", "read": "now", "backend": "live"},
+                     "releases[].chance": {"paths": ["chance"], "conv": "float", "read": "now", "backend": "live"}}}"#;
+        let mut map = RegMap::new();
+        map.insert("abilities".into(), crate::regproof::regmap::parse(rows, "abilities").unwrap());
+        let b = "ab".repeat(32);
+        let mk = |field: &str, probe: Value, raw_after: &str| parse(&json!({"format": 1, "kind": KIND, "side": "server", "exeSha256": SHA, "generation": "live",
+            "regmapDigest": DIGEST, "samples": [{"field": field, "entry": "game:cast", "element": 0, "read": null, "probe": probe, "readBack": probe,
+                         "rawBefore": ["resource:aa"], "rawAfter": [raw_after], "reverted": true, "bytesBefore": b, "bytesAfter": b}]}).to_string()).unwrap();
+        let r = check(&map, "server", SHA, DIGEST, &[mk("abilities.releases[].skill", json!("game:skill_1"), "resource:bb")]);
+        assert!(r.fields["abilities.releases[].skill"].ok, "{:?}", r.fields["abilities.releases[].skill"]);
+        let r2 = check(&map, "server", SHA, DIGEST, &[mk("abilities.releases[].skill", json!("game:skill_1"), "resource:aa")]);
+        assert!(!r2.fields["abilities.releases[].skill"].ok, "the game's members did not move: {:?}", r2.fields);
+        let r3 = check(&map, "server", SHA, DIGEST, &[mk("abilities.releases[].chance", json!(0.5), "resource:bb")]);
+        assert!(r3.fields["abilities.releases[].chance"].problems.iter().any(|p| p.contains("no value was read through the schema")),
+                "{:?}", r3.fields["abilities.releases[].chance"]);
     }
 
     #[test]

@@ -191,7 +191,7 @@ bool load_common(const json& doc, RegistryMap* out, std::vector<std::string>* er
     }
     if (out->entries.kind == EntryKind::Single && !is_hex_guid(out->entries.resource_guid)) errs->push_back(r + ": entries.resourceGuid is the one resource's GUID");
     static const char* const rkeys[] = {"paths", "conv", "values", "formula", "config", "read", "backend", "clientNeeds", "state", "reason", "evidence", "resize",
-                                        "programs", "meaning", "meaningReason", "needs", "numRange", "live"};
+                                        "programs", "meaning", "meaningReason", "needs", "numRange", "live", "row", "format", "signed", "rowBase", "sameAs"};
     const json rows = doc.value("rows", json::object());
     for (const auto& [field, j] : rows.items()) {
         const std::string q = r + "." + field;
@@ -313,7 +313,44 @@ bool load_common(const json& doc, RegistryMap* out, std::vector<std::string>* er
             for (const LiveOverlayRow& o : kLiveOverlayRows)
                 if (r == o.registry && field == o.field) row.live = o.overlay;  // regmap.h: until the next proof names it
         }
+        // attr-gear: an item field's tooltip row (an item config field, a float member's row such as arrowSpeed's, a tooltipRow
+        // field); regmap_check.py checks the same
+        if (j.contains("row") || j.contains("format") || j.contains("signed") || j.contains("rowBase")) {
+            const std::string loca = j.contains("row") && j["row"].is_string() ? j["row"].get<std::string>() : std::string();
+            const bool hex_id = loca.size() == 10 && loca.rfind("0x", 0) == 0 &&
+                                std::all_of(loca.begin() + 2, loca.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+            const std::string fmt = j.contains("format") && j["format"].is_string() ? j["format"].get<std::string>() : std::string();
+            if (r != "items" || !(row.conv == "impactConfig" || row.conv == "float" || row.conv == "tooltipRow") || !hex_id ||
+                !row_format_of(fmt, &row.row_format))
+                errs->push_back(q + ": row (0x and the row's 8 hex digits) and format (Normal, Percentage, Duration, DurationMilliseconds or Float) "
+                                    "name an item field's tooltip row; signed and rowBase go with them"), ok = false;
+            else
+                row.row_loca = static_cast<uint32_t>(std::stoul(loca.substr(2), nullptr, 16));
+            if (j.contains("signed")) {
+                if (!j["signed"].is_boolean()) errs->push_back(q + ": signed is true or false"), ok = false;
+                else row.row_signed = j["signed"].get<bool>();
+            }
+            if (j.contains("rowBase")) {
+                if (!j["rowBase"].is_number() || !(j["rowBase"].get<double>() > 0)) errs->push_back(q + ": rowBase is a number above 0"), ok = false;
+                else row.row_base = j["rowBase"].get<double>();
+            }
+        }
+        if (row.conv == "tooltipRow" && (!row.row_loca || row.paths.size() != 1))
+            errs->push_back(q + ": a tooltipRow row names the item's list of rows (one path) and its row (\"row\", \"format\")"), ok = false;
+        if (j.contains("sameAs")) {
+            if (!j["sameAs"].is_string() || j["sameAs"].get<std::string>().empty() || j["sameAs"].get<std::string>() == field)
+                errs->push_back(q + ": sameAs names another field of the registry"), ok = false;
+            else
+                row.same_as = j["sameAs"].get<std::string>();
+        }
         if (ok) out->rows[field] = std::move(row);
+    }
+    // attr-gear: a sameAs row maps its target's place (the same paths, conversion and config), and its target is no sameAs row
+    for (const auto& [field, row] : out->rows) {
+        if (row.same_as.empty()) continue;
+        const auto t = out->rows.find(row.same_as);
+        if (t == out->rows.end() || !t->second.same_as.empty() || t->second.paths != row.paths || t->second.conv != row.conv || t->second.config != row.config)
+            errs->push_back(r + "." + field + ": sameAs names a row of the same registry with the same paths, conv and config, which has no sameAs of its own");
     }
     return true;
 }

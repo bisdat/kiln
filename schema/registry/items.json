@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "items",
   "typeName": "Item",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "stability": "experimental",
   "experimentalId": "KILNX031",
   "doc": "Every item the game or a mod defines: stack sizes, rarity, levels, the gear numbers a tooltip shows (power, speed, damage, armour), costs, perks and sockets.",
@@ -407,6 +407,94 @@
         }
       }
     },
+    "configs": {
+      "type": "map",
+      "keys": "configId",
+      "tier": "raw",
+      "addsKeys": true,
+      "applies": "now",
+      "ops": "number",
+      "doc": "Raw: every config the item carries, by the game's config id (an edit names one: configs.0x and its 8 hex digits), each valued by its own kind on that item: a whole number (sint32, uint32: a fraction is refused, never rounded), a number (float), a time in seconds, true or false, or one of an enum config's value names as the game names them. A reference config or a material id is read, never written. A key the item lacks takes an absolute number, which adds the config (built from the game's own data for that id) and, for an equipment bonus the game shows, its tooltip row after the item's own rows (a relative edit has no number to change there); this is how any of the 117 equipment bonuses reaches any item (Kiln.Blocks' ItemEntry.Bonus writes it). What a config does is the program that reads it: the equipment program turns its configs into the wearer's attributes while the item is worn (worn armour, the weapon in hand), a weapon's and an ability's programs read others; one id can mean different things in different programs, and Kiln proves on each game build that an edit is read, written and taken back, never what a key means, so mods use it at their own risk and prefer a named field where one fits. A key that is a named field's place on the item (manaCost, bonus.health, overcharge, ...) is that field: the two names are one value, the later edit wins and Conflicts shows both. Read when the item's effect starts: the next equip or use; gear already worn keeps its numbers until it is taken off and put on again. A key an edit added reads by its key; the whole map lists the configs the item carries in the game's data. A vanilla client shows its own tooltip.",
+      "joinedClient": "now"
+    },
+    "overcharge": {
+      "type": "float",
+      "unit": "share",
+      "min": 0,
+      "max": 10,
+      "applies": "now",
+      "ops": "number",
+      "doc": "A wand's Overcharge: each projectile hit deals up to this share more damage, rolled per hit (0.3: up to 30 % more; the game's wands have 0.1 to 0.3). The wand's projectile programs read it at every hit: the next shot takes an edit. Its tooltip row (Overcharge, in percent) follows, and an item without one gets it after its own rows. The melee swing program never reads it: on a sword it changes the tooltip only. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client shows the new row through the content sync; a vanilla client shows its own.",
+      "joinedClient": "now"
+    },
+    "drawTime": {
+      "type": "float",
+      "unit": "s",
+      "min": 0,
+      "max": 3600,
+      "applies": "now",
+      "ops": "number",
+      "doc": "How long a bow takes to draw an arrow fully, in seconds (the game's bows: 0.6 to 1.0), before the player's own draw time modifier (the ranged skills). The same value as chargeTime (a staff's or a spell's charge): one config, the later edit wins and Conflicts shows both. The next draw takes an edit (one already drawing keeps its time). The tooltip row follows (Draw Speed, in ms); an item without the row gets one. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client predicts the new draw through the content sync; a vanilla client predicts its own (the server decides when the arrow leaves).",
+      "joinedClient": "now"
+    },
+    "chargeTime": {
+      "type": "float",
+      "unit": "s",
+      "min": 0,
+      "max": 3600,
+      "applies": "now",
+      "ops": "number",
+      "doc": "How long a staff or a spell charges before it casts, in seconds (Fireball I: 2.5; a staff's own 0 leaves it to its spell: the cast takes the longer of the two), before the player's spell charge modifier (Quick Charge, charge time perks). The same value as drawTime (a bow's draw): one config, the later edit wins and Conflicts shows both. The next cast takes an edit. The tooltip row follows (Charge Time, in ms); an item without the row gets one. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client predicts the new charge through the content sync; a vanilla client predicts its own.",
+      "joinedClient": "now"
+    },
+    "fireTime": {
+      "type": "float",
+      "unit": "s",
+      "min": 0,
+      "max": 3600,
+      "applies": "now",
+      "ops": "number",
+      "doc": "How long the release of a shot or a cast takes after the draw or the charge, in seconds (bows 0.5, wands 0.416, spells 1 to 1.5; a staff takes the longer of its own and its spell's). The next shot or cast takes an edit. No tooltip row shows it. Items without it read null; an absolute value adds it, a relative edit is refused there.",
+      "joinedClient": "now"
+    },
+    "parryPower": {
+      "type": "float",
+      "min": 0,
+      "max": 10000,
+      "applies": "now",
+      "ops": "number",
+      "doc": "How hard the item parries: the equipment program puts it into the wearer's parry proficiency while the item is in hand (shields 1.0; two-handed weapons, greatswords and daggers 0.7; one-handed weapons have none, the shield gives it). A parry takes this times a level-scaled power off the attacker's stun bar. Read when the item's effect starts: the next time it is taken into the hand. The tooltip row follows (Parry Power, a whole number: 0.7 shows 1); an item without the row gets one. Items without it read null; an absolute value adds it, a relative edit is refused there.",
+      "joinedClient": "now"
+    },
+    "attackSpeedShown": {
+      "type": "float",
+      "unit": "s",
+      "min": 0,
+      "max": 3600,
+      "applies": "now",
+      "ops": "number",
+      "doc": "The Attack Speed row of the item's tooltip, in seconds (the game's weapons: 0.4 dual-wield, 0.6 one-handed and a shield, 0.775 two-handed and greatsword; wands 0.6). Display only: nothing in the game reads it (the row's config carries other rows on other items, so Kiln writes the row itself). The real speed is attackSpeed (or Kiln.ActionSpeed). An item without the row gets one after its own rows. Items without it read null; an absolute value adds it, a relative edit is refused there. A Kiln client shows it through the content sync; a vanilla client shows its own.",
+      "joinedClient": "now"
+    },
+    "attackSpeed": {
+      "type": "float",
+      "min": 0.5,
+      "max": 10,
+      "applies": "now",
+      "ops": "number",
+      "doc": "How fast every action that uses the item plays, as a factor (1: the game's speed; 1.25: 25 % faster; 0.8: slower): swings and combos, a bow's draw, shot and reload, a tool's use. Kiln's own value (no game member holds an item's speed), held by kiln.combat's action speed beside the mods' ActionSpeed.SetItem values (the two multiply, as do the player and weapon class factors, within 0.5 to 10 in all). The next action takes it, on the server or the host; joined Kiln clients follow through kiln.combat's own relay. Every item reads 1 until a value is set. The item's Attack Speed tooltip row, where it has one, shows its own seconds divided by the factor (unless attackSpeedShown sets the row).",
+      "joinedClient": "now"
+    },
+    "arrowSpeed": {
+      "type": "float",
+      "unit": "m/s",
+      "min": 0,
+      "max": 1000,
+      "applies": "now",
+      "ops": "number",
+      "doc": "A bow's arrow speed, in metres per second (the game's bows: 75 to 100): the same value as launch.speed (one member, the later edit wins and Conflicts shows both), named for bows. The next shot takes it. The bow's Arrow Speed row follows (the share above 75 m/s, in percent: 90 m/s shows 20 %); an item without the row gets one when the edit names arrowSpeed (an edit of launch.speed only follows a row the item has). A Kiln client shows it through the content sync; a vanilla client shows its own row and predicts its own arrows.",
+      "joinedClient": "now"
+    },
     "gem": {
       "type": "struct",
       "applies": "now",
@@ -418,7 +506,7 @@
           "min": 0,
           "max": 100000,
           "ops": "number",
-          "doc": "The damage the gem's effect deals (its cut, fire, shock or other damage, per hit or per tick), at the gem's first level. A whole number on this game build: a fraction is refused. Gems without one read null and refuse an edit.",
+          "doc": "The damage the gem's effect deals (its cut, fire, shock or other damage, per hit or per tick), at the gem's first level. A whole number on this game build: a fraction is refused. Gems without one read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "debuffDuration": {
@@ -427,7 +515,7 @@
           "min": 0,
           "max": 3600,
           "ops": "number",
-          "doc": "How long the debuff the gem applies lasts (a bleed, a burn, a slow), in seconds, at the gem's first level. Gems whose debuff has no time of their own read null and refuse an edit.",
+          "doc": "How long the debuff the gem applies lasts (a bleed, a burn, a slow), in seconds, at the gem's first level. Gems whose debuff has no time of their own read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "debuffDamageMod": {
@@ -435,7 +523,7 @@
           "min": 0,
           "max": 100,
           "ops": "number",
-          "doc": "The damage modifier the gem's debuff hits with (the bleed's, the burn's: a factor of its damage). It replaces the debuff's own amount (buffs.magnitude) whenever the gem applies it. Gems without one read null and refuse an edit.",
+          "doc": "The damage modifier the gem's debuff hits with (the bleed's, the burn's: a factor of its damage). It replaces the debuff's own amount (buffs.magnitude) whenever the gem applies it. Gems without one read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         }
       }
@@ -452,7 +540,7 @@
           "min": 0,
           "max": 86400,
           "ops": "number",
-          "doc": "How long the buff the item gives lasts, in seconds (a food's status after it is eaten; the world's food duration setting still applies on top). Read at each use: the next one takes it; a buff already running keeps its end. Items without a time of their own read null and refuse an edit.",
+          "doc": "How long the buff the item gives lasts, in seconds (a food's status after it is eaten; the world's food duration setting still applies on top). Read at each use: the next one takes it; a buff already running keeps its end. Items without a time of their own read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         }
       }
@@ -468,7 +556,7 @@
           "min": -100000,
           "max": 100000,
           "ops": "number",
-          "doc": "What the item adds to its user's maximum health, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's maximum health, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "stamina": {
@@ -476,7 +564,7 @@
           "min": -100000,
           "max": 100000,
           "ops": "number",
-          "doc": "What the item adds to its user's maximum stamina, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's maximum stamina, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "mana": {
@@ -484,7 +572,7 @@
           "min": -100000,
           "max": 100000,
           "ops": "number",
-          "doc": "What the item adds to its user's maximum mana, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's maximum mana, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "healthRegen": {
@@ -492,7 +580,7 @@
           "min": -100000,
           "max": 100000,
           "ops": "number",
-          "doc": "What the item adds to its user's health regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's health regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "staminaRegen": {
@@ -500,7 +588,7 @@
           "min": -100000,
           "max": 100000,
           "ops": "number",
-          "doc": "What the item adds to its user's stamina regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. Whole numbers on this game build (a fraction is refused there), but for one boot armour that keeps it as a fraction. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's stamina regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. Whole numbers on this game build (a fraction is refused there), but for one boot armour that keeps it as a fraction. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "manaRegen": {
@@ -508,7 +596,7 @@
           "min": -100000,
           "max": 100000,
           "ops": "number",
-          "doc": "What the item adds to its user's mana regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's mana regeneration, in points: a food's buff while it lasts, a ring or a piece of armour while it is worn. A whole number on this game build: a fraction is refused. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "meleeDamage": {
@@ -516,7 +604,7 @@
           "min": -10,
           "max": 10,
           "ops": "number",
-          "doc": "What the item adds to its user's melee damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's melee damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "rangedDamage": {
@@ -524,7 +612,7 @@
           "min": -10,
           "max": 10,
           "ops": "number",
-          "doc": "What the item adds to its user's ranged damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's ranged damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "magicDamage": {
@@ -532,7 +620,7 @@
           "min": -10,
           "max": 10,
           "ops": "number",
-          "doc": "What the item adds to its user's magic damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's magic damage, as a share (0.05 is 5%): a food's buff while it lasts, a ring or a piece of armour while it is worn. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "movement": {
@@ -540,7 +628,7 @@
           "min": -1,
           "max": 10,
           "ops": "number",
-          "doc": "What the item adds to its user's movement speed, as a share (below 0: a slow; the bad butter's -0.9, a gem's -0.3). It replaces the amount of the buff the item applies (buffs.magnitude) whenever this item applies it. Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's movement speed, as a share (below 0: a slow; the bad butter's -0.9, a gem's -0.3). It replaces the amount of the buff the item applies (buffs.magnitude) whenever this item applies it. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "attribute": {
@@ -548,7 +636,7 @@
           "min": -100000,
           "max": 100000,
           "ops": "number",
-          "doc": "What the item adds to the attribute the item names (an attribute flask's amount, some armour's share): the item's own amount, which replaces that of the buff it applies (buffs.magnitude). Its unit is the attribute's (points, a share, seconds). Whole numbers on the items that keep it whole (a fraction is refused there). Items without it read null and refuse an edit.",
+          "doc": "What the item adds to the attribute the item names (an attribute flask's amount, some armour's share): the item's own amount, which replaces that of the buff it applies (buffs.magnitude). Its unit is the attribute's (points, a share, seconds). Whole numbers on the items that keep it whole (a fraction is refused there). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "fellDamage": {
@@ -556,7 +644,7 @@
           "min": -10,
           "max": 10,
           "ops": "number",
-          "doc": "What the item adds to its user's damage against the Fell (the shroud's fogger enemies), as a share (0.1 is 10%): the Fog Elixir's buff (its 0.1 on this build) while it lasts. A food's or a ring's damage against the Fell is another config, not this field. Read when the buff starts (the next use). Items without it read null and refuse an edit.",
+          "doc": "What the item adds to its user's damage against the Fell (the shroud's fogger enemies), as a share (0.1 is 10%): the Fog Elixir's buff (its 0.1 on this build) while it lasts. A food's or a ring's damage against the Fell is another config, not this field. Read when the buff starts (the next use). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         }
       }
@@ -572,7 +660,7 @@
           "min": 0,
           "max": 100000,
           "ops": "number",
-          "doc": "The health a use of the item gives (a health potion's heal). Most potions keep it as whole points (a fraction is refused there). The game's heal-over-time potions hold it twice, a whole number and a fraction: Kiln's field is the first of the two, the fraction on four of them and the whole number on two (T1 and T4), and which of the two their heal reads is not traced. Read at each use. Items without it read null and refuse an edit.",
+          "doc": "The health a use of the item gives (a health potion's heal). Most potions keep it as whole points (a fraction is refused there). The game's unused heal-over-time potions hold it twice, a whole number and a fraction: Kiln's field is the last of the two, the one a program of the variable's type reads (the whole number on four of them, the fraction on T1 and T4). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "mana": {
@@ -580,7 +668,7 @@
           "min": 0,
           "max": 100000,
           "ops": "number",
-          "doc": "The mana a use of the item gives (a mana potion's). A whole number on this game build: a fraction is refused. Read at each use. Items without it read null and refuse an edit.",
+          "doc": "The mana a use of the item gives (a mana potion's). A whole number on this game build: a fraction is refused. Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "healthShare": {
@@ -588,7 +676,7 @@
           "min": 0,
           "max": 1,
           "ops": "number",
-          "doc": "The share of its user's maximum health a use of the item heals (a bandage's: 0.04 to 0.08). It replaces the amount of the buff the item applies (buffs.magnitude). Read at each use. Items without it read null and refuse an edit.",
+          "doc": "The share of its user's maximum health a use of the item heals (a bandage's: 0.04 to 0.08). It replaces the amount of the buff the item applies (buffs.magnitude). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
         "manaGain": {
@@ -596,7 +684,7 @@
           "min": 0,
           "max": 100000,
           "ops": "number",
-          "doc": "The mana a use gains as it goes: a mana-over-time potion's at each tick, a mana leech beam spell's at each hit. It replaces the amount of the buff the item applies (buffs.magnitude). The spells keep it as whole numbers (a fraction is refused there). Read at each use. Items without it read null and refuse an edit.",
+          "doc": "The mana a use gains as it goes: a mana-over-time potion's at each tick, a mana leech beam spell's at each hit. It replaces the amount of the buff the item applies (buffs.magnitude). The spells keep it as whole numbers (a fraction is refused there). Read at each use. Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         }
       }

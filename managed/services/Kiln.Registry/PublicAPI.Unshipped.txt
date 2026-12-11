@@ -1,1 +1,34 @@
 #nullable enable
+[KILNX031]Kiln.Registry.ItemEntry.ArrowSpeed.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.ArrowSpeed.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.AttackSpeed.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.AttackSpeed.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.AttackSpeedShown.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.AttackSpeedShown.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.ChargeTime.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.ChargeTime.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.Configs.get -> Kiln.Registry.RegistryRawMap!
+[KILNX031]Kiln.Registry.ItemEntry.DrawTime.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.DrawTime.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.FireTime.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.FireTime.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.Overcharge.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.Overcharge.set -> void
+[KILNX031]Kiln.Registry.ItemEntry.ParryPower.get -> double
+[KILNX031]Kiln.Registry.ItemEntry.ParryPower.set -> void
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.Chance.get -> double
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.Chance.set -> void
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.Consume.get -> bool
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.Consume.set -> void
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.Count.get -> Kiln.Registry.RegistryAbilityReleaseCount!
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.ForbiddenSkill.get -> Kiln.Registry.RegistryId?
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.ForbiddenSkill.set -> void
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.Skill.get -> Kiln.Registry.RegistryId?
+[KILNX031]Kiln.Registry.RegistryAbilityRelease.Skill.set -> void
+[KILNX031]Kiln.Registry.RegistryAbilityReleaseCount
+[KILNX031]Kiln.Registry.RegistryAbilityReleaseCount.Max.get -> int
+[KILNX031]Kiln.Registry.RegistryAbilityReleaseCount.Max.set -> void
+[KILNX031]Kiln.Registry.RegistryAbilityReleaseCount.Min.get -> int
+[KILNX031]Kiln.Registry.RegistryAbilityReleaseCount.Min.set -> void
+[KILNX031]Kiln.Registry.RegistryFieldSpec.AddsKeys.get -> bool
+[KILNX031]Kiln.Registry.RegistryRawMap.AddsKeys.get -> bool

@@ -16,7 +16,8 @@
 #           rows keep the routing rule (the schemas' "applies") and give reasons in Kiln words. Routing only in CI: the
 #           committed type dumps hold none of the registries' resource types, so no row resolves against them here; the
 #           full proof is regmap_check.py --exe against a copy of each game exe (regmap/README.md); views_check.py: regmap/views.json
-#           (the registry views' alias table) is well formed and pins no registry's name
+#           (the registry views' alias table) is well formed and pins no registry's name; tools/typegen/equip_bonus.py --check:
+#           EquipBonus.g.cs, gear_rows.g.h and the blocks schema's equipBonus enum are what tools/typegen/equip-bonus.json makes
 #   pytests the Python rule tests of tools/replinspect (python3 -m unittest)
 #   bundle  tools/release/test_stage_bundle.py: tools/package/stage.sh's sigdb + regmap step run on a minimal stage (no
 #           build, well under a second), judged by kilnctl bundle create's rule: every bundle path in exactly one
@@ -167,8 +168,9 @@ fi
 t=$SECONDS
 if python3 -I "$repo/tools/registrygen/registrygen.py" --check >"$work/registry.log" 2>&1 &&
    python3 -I "$repo/tools/registrygen/regmap_check.py" >>"$work/registry.log" 2>&1 &&
-   python3 -I "$repo/tools/registrygen/views_check.py" --root "$repo" >>"$work/registry.log" 2>&1; then
-  result registry OK $((SECONDS - t)) "$(grep '^registrygen: ' "$work/registry.log" | tail -1 | sed 's/^registrygen: //'); regmap routing, record digests and the view alias table checked"
+   python3 -I "$repo/tools/registrygen/views_check.py" --root "$repo" >>"$work/registry.log" 2>&1 &&
+   python3 -I "$repo/tools/typegen/equip_bonus.py" --check >>"$work/registry.log" 2>&1; then
+  result registry OK $((SECONDS - t)) "$(grep '^registrygen: ' "$work/registry.log" | tail -1 | sed 's/^registrygen: //'); regmap routing, record digests, the view alias table and the gear bonus table's outputs checked"
 else
   result registry FAILED $((SECONDS - t)) "the registry schemas or the files made from them:"
   head -40 "$work/registry.log"

@@ -412,6 +412,39 @@ public class ProducerTests
         Assert.Equal(expected, probe?.GetValue<double>());
     }
 
+    // attr-gear R4 (abilities 0.1.4): a release's chance stays in 0..1 (halved, 0.5 from 0); its counts take one more, consume
+    // the other bool, as the generic probes do
+    [Theory]
+    [InlineData("releases[].chance", "float", "1", "0.5")]
+    [InlineData("releases[].chance", "float", "0", "0.5")]
+    [InlineData("releases[].chance", "float", "0.2", "0.1")]
+    [InlineData("releases[].count.max", "int", "2", "3")]
+    [InlineData("releases[].count.min", "int", "0", "1")]
+    public void Release_member_probes_stay_in_their_ranges(string field, string conv, string read, string expected)
+    {
+        var probe = (JsonNode?)Call("GameDataProbe", field, new JsonObject { ["conv"] = conv }, JsonNode.Parse(read), null, "", null, 0);
+        Assert.Equal(expected, probe!.ToJsonString());
+        var consume = (JsonNode?)Call("GameDataProbe", "releases[].consume", new JsonObject { ["conv"] = "bool" }, JsonNode.Parse("true"), null, "", null, 0);
+        Assert.False(consume!.GetValue<bool>());
+    }
+
+    // attr-gear R4: a release's skill references probe another skills id, from none too (most releases need no skill, and no
+    // release on 27235125 names a forbidden one); the edit is the leaf's own place
+    [Fact]
+    public void A_release_skill_probe_names_a_node_also_over_none()
+    {
+        var skills = new JsonObject { ["#1"] = "game:skill_bd804792", ["#2"] = "game:skill_b66eb956" };
+        var tables = new JsonObject { ["skills"] = skills };
+        var ids = (IReadOnlyList<string>)Call("RefIds", tables, "skill")!;
+        Assert.Equal(new[] { "game:skill_bd804792", "game:skill_b66eb956" }, ids);
+        Assert.Equal(ids, (IReadOnlyList<string>)Call("RefIds", tables, "forbiddenSkill")!);
+        Assert.Equal("game:skill_bd804792", ((JsonNode?)Call("GameDataRefProbe", null, ids))!.GetValue<string>());
+        Assert.Equal("game:skill_b66eb956", ((JsonNode?)Call("GameDataRefProbe", JsonValue.Create("game:skill_bd804792"), ids))!.GetValue<string>());
+        Assert.Null(Call("GameDataRefProbe", JsonValue.Create("game:skill_bd804792"), new[] { "game:skill_bd804792" }));
+        var edits = (JsonArray)Call("GameDataProbeEdits", "abilities", "game:cast", "releases[3].skill", null, JsonValue.Create("game:skill_bd804792"))!;
+        Assert.Equal("releases[3].skill", (string?)Assert.Single(edits)!["field"]);
+    }
+
     [Fact]
     public void Gamedata_parent_list_probe_changes_one_time_without_replacing_absent_configs()
     {
@@ -717,5 +750,20 @@ public class ProducerTests
         Assert.Equal("[3]", ((JsonArray)Call("KilnRaw", (JsonNode?)JsonValue.Create(3))!).ToJsonString());
         Assert.Equal("[-1]", ((JsonArray)Call("KilnRaw", (JsonNode?)JsonValue.Create(-1))!).ToJsonString());
         Assert.Equal("[null]", ((JsonArray)Call("KilnRaw", (JsonNode?)null)!).ToJsonString());
+    }
+    // attr-gear: items.attackSpeed is Kiln-valued as items.toolWear (no game member, sampled through kiln.combat); a tooltipRow row's
+    // loca id is its "row"; their probes: the factor 1 -> 1.25, a row's seconds 0.6 -> 0.75 in whole ms (the row reads back exactly)
+    [Fact]
+    public void Attack_speed_and_a_tooltip_row_are_sampled_with_their_own_probes()
+    {
+        Assert.True((bool)Call("IsKilnValued", "actionSpeed")!);
+        Assert.True((bool)Call("IsKilnValued", "toolWear")!);
+        Assert.False((bool)Call("IsKilnValued", "float")!);
+        Assert.Equal(0xce1adcb5u, (uint)Call("RowLoca", new JsonObject { ["row"] = "0xce1adcb5" })!);
+        Assert.Equal(0u, (uint)Call("RowLoca", new JsonObject())!);
+        var probe = (JsonNode?)Call("Probe", (JsonNode?)JsonValue.Create(1.0), new JsonObject { ["conv"] = "actionSpeed" }, (IReadOnlyList<string>)new List<string>());
+        Assert.Equal(1.25, probe!.GetValue<double>());
+        probe = (JsonNode?)Call("Probe", (JsonNode?)JsonValue.Create(0.775), new JsonObject { ["conv"] = "tooltipRow" }, (IReadOnlyList<string>)new List<string>());
+        Assert.Equal(0.969, probe!.GetValue<double>());
     }
 }

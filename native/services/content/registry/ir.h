@@ -70,6 +70,9 @@ struct FieldSpec {
     // proves its read, write and revert per game build, never what a key means
     std::string keys;
     bool raw_tier = false;
+    // attr-gear R2 (items.configs, schema "addsKeys"): an absolute value of a key the entry lacks adds the config (its kind: the key's
+    // on the registry's other entries, else a number; the live back-end builds the config and refuses what its storage does not take)
+    bool adds_keys = false;
     std::string side = "both";  // effective process availability (not the mod's side)
     std::string joined_client = "unknown";  // personal localOnly values never participate in a shared join
     const FieldSpec* element_field(const std::string& leaf) const {

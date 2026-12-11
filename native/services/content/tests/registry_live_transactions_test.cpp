@@ -338,7 +338,8 @@ void unrelated_pack_binding_failure_isolated() {
     check(registry_live_commit(71, h, &reply) == KILN_OK, "independent commit call succeeds");
     check(reply.outcome == RegistryLiveOutcome::Applied && reply.accepted == 1 && at<uint32_t>(WOOD_AT) == 30,
           "an unrelated pack's unbindable edit does not refuse this live change");
-    check(reported("the item has no such configuration"), "the unrelated binding refusal remains visible in the report");
+    // attr-gear R1: the item would get the config, but no made-up game data sets ManaCost, so Kiln cannot build one: still refused
+    check(reported("Kiln cannot add this config to the item"), "the unrelated binding refusal remains visible in the report");
 }
 void unrelated_live_binding_failure_isolated() {
     fresh_live(); RegistryLiveReply reply;
@@ -362,10 +363,10 @@ void pending_binding_failure_drops_only_that_entry() {
           "the complete pre-world change waits for live binding");
     registry_live_world_begin(); apply_registry_files({});
     check(at<uint32_t>(WOOD_AT) == 75 && registry_live_status().active == 1, "the bindable entry applies");
-    check(reported("items[game:material_t1_wood_logs].manaCost: the item has no such configuration") && !reported("not applied in this world"),
+    check(reported("items[game:material_t1_wood_logs].manaCost: Kiln cannot add this config to the item") && !reported("not applied in this world"),
           "only the unbindable entry is refused, named");
     apply_registry_files({});
-    check(at<uint32_t>(WOOD_AT) == 75 && reported("the item has no such configuration"), "a later application in the world keeps both");
+    check(at<uint32_t>(WOOD_AT) == 75 && reported("Kiln cannot add this config to the item"), "a later application in the world keeps both");
     check(registry_live_revert(71, h, &reply) == KILN_OK && reply.outcome == RegistryLiveOutcome::Reverted && at<uint32_t>(WOOD_AT) == 10,
           "the handle reverts what applied");
 }

@@ -280,10 +280,11 @@ var ring = Blocks.Define("echo-ring", new ArmorBlock
 var focus = Blocks.Define("echo-focus", new StatusBlock { Name = "Focus", Seconds = 20, Modifies = { [Stat.Of(echo)] = 0.1 } });
 
 // make it do something (server, on the game's job thread: cheap, no allocation)
-Combat.OnDamageCalculated((ref DamageCalculation h) =>
-{
-    if (Random.Shared.NextDouble() < echo.Get(h.Attacker)) h.Amount *= 2;
-});
+if (Capabilities.Is("combat.damage_calc"))
+    Combat.OnDamageCalculated((ref DamageCalculation h) =>
+    {
+        if (Random.Shared.NextDouble() < echo.Get(h.Attacker)) h.Amount *= 2;
+    });
 ```
 
 | Type | What |
@@ -412,7 +413,7 @@ See [combat.md](combat.md) for each hook. A haste attribute, end to end:
 var haste = Attributes.Define("haste", new() { Format = AttributeFormat.Share, Min = -0.5, Max = 2 });
 Events.On<ModAttributeChangedEvent>(e =>
 {
-    if (e.Attribute != haste || !Players.IsPlayer(e.Entity)) return;
+    if (e.Attribute != haste || !e.Entity.IsPlayer) return;
     ActionSpeed.Set(e.Entity, ActionKind.Staff, 1 + e.Value);
     ActionSpeed.Set(e.Entity, ActionKind.Wand, 1 + e.Value);
 });

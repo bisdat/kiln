@@ -118,6 +118,66 @@
       "clientNeeds": true,
       "evidence": "docs/re/abilities.md section 14: the walker reads each event's time (+0) at every step (spans off for this kind's consumer): read at each playback, on both sides"
     },
+    "releases[].chance": {
+      "paths": [
+        "chance"
+      ],
+      "conv": "float",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md section 15 (client 27234833, server 27235125): items/ActorSpawnUpdate (client 0x22a710, server 0x46310) takes each SpawnEntityEvent (0x51e20bf3) of the step's window and calls SpawnEventPasses (client 0x227470, server 0x43070) on it: chance (+0x140) within a small epsilon of 1 passes, else one MWC roll (imul 0x9069 / 0x4650, times 2^-32) passes when chance >= the roll; one roll per event, at each release, after the skill checks"
+    },
+    "releases[].count.min": {
+      "paths": [
+        "minSpawnCount"
+      ],
+      "conv": "int",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md section 15: after SpawnEventPasses, ActorSpawnUpdate reads minSpawnCount (+0x12c) and maxSpawnCount (+0x12d) as bytes (movzx; client 0x22a9e5, 0x22aeb0, 0x22b5c3; server 0x465e5, 0x46ab0) into RollCount (client 0x3be290: max <= min gives min, else a random count in [min, max]); each entity of the count goes through spawn/ActorSpawnEntity (client 0x2275c0, server 0x431c0), at each release"
+    },
+    "releases[].count.max": {
+      "paths": [
+        "maxSpawnCount"
+      ],
+      "conv": "int",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md section 15: after SpawnEventPasses, ActorSpawnUpdate reads minSpawnCount (+0x12c) and maxSpawnCount (+0x12d) as bytes (movzx; client 0x22a9e5, 0x22aeb0, 0x22b5c3; server 0x465e5, 0x46ab0) into RollCount (client 0x3be290: max <= min gives min, else a random count in [min, max]); each entity of the count goes through spawn/ActorSpawnEntity (client 0x2275c0, server 0x431c0), at each release"
+    },
+    "releases[].consume": {
+      "paths": [
+        "consume"
+      ],
+      "conv": "bool",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md section 15: for each entity spawned (client 0x227610: cmp byte [r14+0xea],0) the used item is removed, returning at rules/AmmoConsumed (client 0x22788d, server 0x4348d), at each spawn"
+    },
+    "releases[].skill": {
+      "paths": [
+        "requiredSkill"
+      ],
+      "conv": "ref",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md section 15 (client 27234833, server 27235125): items/ActorSpawnUpdate (client 0x22a710, server 0x46310) takes each SpawnEntityEvent (0x51e20bf3) of the step's window and calls SpawnEventPasses (client 0x227470, server 0x43070) on it: requiredSkill (+0x60, a 16-byte skilltree_nodes::NodeReference) goes through the GUID-to-node-id function (client 0x2259f0, server 0x41550: an all-zero GUID gives 0, no condition; else FNV-1a-32 over its 16 bytes, no lookup) and IsSkillUnlocked (client 0xec6520) must be true; an actor without a skill tree fails it; at each release, before the chance roll"
+    },
+    "releases[].forbiddenSkill": {
+      "paths": [
+        "forbiddenSkill"
+      ],
+      "conv": "ref",
+      "read": "now",
+      "backend": "live",
+      "clientNeeds": true,
+      "evidence": "docs/re/abilities.md section 15 (client 27234833, server 27235125): items/ActorSpawnUpdate (client 0x22a710, server 0x46310) takes each SpawnEntityEvent (0x51e20bf3) of the step's window and calls SpawnEventPasses (client 0x227470, server 0x43070) on it: forbiddenSkill (+0x70) goes through the same GUID-to-node-id function (client 0x2259f0, server 0x41550) and IsSkillUnlocked (client 0xec6520) must be false; an actor without a skill tree passes; at each release, before the chance roll"
+    },
     "hits": {
       "paths": [
         "subSequences[0].events[keen::actor::SpawnImpact#*]"

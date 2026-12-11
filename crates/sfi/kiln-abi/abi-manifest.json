@@ -536,6 +536,14 @@
           },
           "size": 8
         },
+        "KilnActionItemRate": {
+          "align": 4,
+          "fields": {
+            "item": 0,
+            "rate": 4
+          },
+          "size": 8
+        },
         "KilnActionRate": {
           "align": 4,
           "fields": {
@@ -550,15 +558,17 @@
             "combo_speed": 64,
             "header": 0,
             "item_kinds": 24,
+            "registry_item_rates": 88,
             "set_class_rates": 40,
             "set_item_kinds": 32,
+            "set_item_rates": 80,
             "set_rates": 8,
             "set_rates_n": 72,
             "set_weapon_classes": 56,
             "status": 16,
             "weapon_classes": 48
           },
-          "size": 80
+          "size": 96
         },
         "KilnActionSpeedStatus": {
           "align": 8,
@@ -595,7 +605,7 @@
           "size": 44
         }
       },
-      "sha256": "85cb690b6c122ce224dfd6f7dac5d6898426f68599162637a5190a32574ec407"
+      "sha256": "e2760ea61992b2ebac949391431a830f1a3eefeb2e8b3f7b3f3d75675e7fdc3c"
     },
     "native/core/abi/services/kiln_assets.h": {
       "function_macros": [],
@@ -14980,9 +14990,9 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "1db2d6b7d311f710acf18d7be801d8691ec5cfb9ef88b639394b700619787034",
+    "src/layout.rs": "9b361bac5200bd4fc30aaa257484b3c8a750afafa27fbb60e2fdf6c440c2cc42",
     "src/services/kiln_abilities.rs": "968314dd73a768a34135dcdc14e618bfa0390a963f56e32a3690b349fea54d07",
-    "src/services/kiln_action_speed.rs": "b10ac0ea141e80e8e079b1eed349c6740cd0678d3f31545f56914ca56f432b8f",
+    "src/services/kiln_action_speed.rs": "763c6710b9833cf5263cce42a2850af11b73d46c27cd10ecd7f819218a4d45ce",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
     "src/services/kiln_assets_vfx.rs": "90ed8ce5ad512bbf4f002db3277bc3b439d648ca437a58d4477eac4ce46c3b81",
     "src/services/kiln_attributes.rs": "a38abfd19f3ac830b3114e5a32b0b3d9c48e67e154895cc1d6ed4499cbf0e3e6",

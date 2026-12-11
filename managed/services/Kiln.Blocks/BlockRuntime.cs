@@ -30,6 +30,10 @@ internal interface IReadyHost
     /// <summary>Applies a rules document under <paramref name="owner"/>; what could not be applied, one line each.</summary>
     IReadOnlyList<string> ApplyRules(ulong owner, string json, string source);
     void CheckBalancing();
+    /// <summary>An item's tooltip rows as kiln.gamedata reads them (its <c>uiValues</c>), or null when the item is not there.</summary>
+    JsonArray? ItemRows(string item) => null;
+    /// <summary>An item's 32-bit id by its game name, or null when the item is not there.</summary>
+    uint? ItemId(string item) => null;
 }
 
 internal static class BlockRuntime
@@ -60,6 +64,12 @@ internal static class BlockRuntime
         }
         public IReadOnlyList<string> ApplyRules(ulong owner, string json, string source) => BlocksBridge.ApplyAs(owner, json, source).Errors;
         public void CheckBalancing() => BlockRuntime.CheckBalancing();
+        public JsonArray? ItemRows(string item)
+        {
+            try { return Content.ItemData.Get(item)?.GetJson("uiValues")?["value"] as JsonArray; }
+            catch (KeyNotFoundException) { return null; }
+        }
+        public uint? ItemId(string item) => Content.ItemData.Get(item)?.Id;
     }
 
     private const int EquipmentSlots = 11, SlotStride = 0x48;
@@ -239,6 +249,7 @@ internal static class BlockRuntime
         foreach (var check in checks) check(Problem);
         MoveApplications.Ready(mod, Problem);
         var doc = new JsonObject { ["format"] = 1 };
+        GearRuntime.Ready(mod, doc, Problem);
         lock (Gate)
         {
             foreach (var (section, entry, rules) in mod.ReadyRules)

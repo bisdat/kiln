@@ -6,7 +6,7 @@
 //    path table). The store keeps the game's original bytes and one layer per owner, as for items.
 //  - Tooltips: a config with a loca tag that sits next to a `uiValues` list (ItemInfo, Perk, BuffType, SkillTreeNode)
 //    has a uiValue whose locaId = FNV-1a(locaTag); it follows the config, scaled by the config's valueFormat
-//    (Normal x1, Percentage x100, Duration / DurationMilliseconds x1000 (ms), Float x100), as the same owner's layer. A row is found by its
+//    (Normal x1, Percentage x100, Duration x1000 (ms), DurationMilliseconds x1 (the config holds ms), Float x100), as the same owner's layer. A row is found by its
 //    locaId, never by its place, and the content sync does not send it: the receiver's config brings it, to the row with that locaId.
 //  - Config adds: a config a Configurations array lacks is added by pointing the array's 8-byte header at a copy in
 //    Kiln's memory (each element's self-relative offset rebased) plus a new element built from an existing entry of
@@ -36,9 +36,9 @@ namespace gd {
 
 namespace {
 
-constexpr int32_t kSubAdd = 200;    // Slot.sub: a Configurations array header (config adds)
+constexpr int32_t kSubAdd = kGdSubAdd;  // Slot.sub: a Configurations array header (config adds; content.h, the registry adds too)
 constexpr int32_t kSubOrder = 201;  // Slot.sub: a sub-sequence's events header (sorted copy)
-constexpr int32_t kSubUi = 202;     // Slot.sub: the header of a list of rows (tooltip rows, a buff's VFX entries), a whole new list
+constexpr int32_t kSubUi = kGdSubUi;  // Slot.sub: the header of a list of rows (tooltip rows, a buff's VFX entries), a whole new list
 
 std::vector<std::string> g_paths;
 std::unordered_map<std::string, int32_t> g_path_index;
@@ -109,10 +109,27 @@ int64_t ui_scale(uint8_t format, double v, bool* ok) {
     switch (format) {
         case 0: return std::llround(v);              // Normal
         case 1: return std::llround(v * 100.0);      // Percentage
-        case 2: case 3: return std::llround(v * 1000.0);  // Duration, DurationMilliseconds (ms)
+        case 2: return std::llround(v * 1000.0);     // Duration: seconds in the config, ms in the row
+        case 3: return std::llround(v);              // DurationMilliseconds: ms in both (attr-gear: the game's data, e.g. a
+                                                     // fishing sword's -350 ms Stamina Regeneration Delay row holds -350)
         case 4: return std::llround(v * 100.0);      // Float
         default: *ok = false; return 0;
     }
+}
+
+// A list's data and length as the layers below the registry band give its header (packs' and the game's), memory where no layer is
+// on it (attr-gear R1): what kiln.gamedata's rules and the registry's bindings find rows and configs in, never a list a registry
+// layer put in place (the configs and tooltip rows the registry adds to an item are its own layer's, above every pack).
+bool blob_array_below(uintptr_t header, uintptr_t* data, uint32_t* n) {
+    uint8_t hb[8] = {};
+    if (!store_below_registry(header, 8, hb)) return blob_array(header, data, n);
+    int32_t rel = 0;
+    uint32_t cnt = 0;
+    std::memcpy(&rel, hb, 4), std::memcpy(&cnt, hb + 4, 4);
+    if (cnt > 1000000) return false;
+    *n = rel ? cnt : 0;
+    *data = rel && cnt ? header + static_cast<intptr_t>(rel) : 0;
+    return true;
 }
 
 void pair_tooltip(KilnOwner owner, uint64_t seq, uint32_t section, const GEntry& e, const Resolved& r, const Field& f,
@@ -141,7 +158,7 @@ void pair_tooltip(KilnOwner owner, uint64_t seq, uint32_t section, const GEntry&
     const uint32_t loca = fnv1a(tag, 16);
     uintptr_t data = 0;
     uint32_t n = 0;
-    if (!blob_array(r.uivalues_owner + uiv->offset, &data, &n)) return;
+    if (!blob_array_below(r.uivalues_owner + uiv->offset, &data, &n)) return;  // the rows below the registry's (attr-gear R1)
     for (uint32_t i = 0; i < n; ++i) {
         const uintptr_t u = data + static_cast<uintptr_t>(i) * ui_t->size;
         uint32_t id = 0;
@@ -1258,8 +1275,34 @@ namespace {
 // One value below an entry's root (a path of the section's kind: a template's starts at a component) as a store slot of the
 // section, named for the content sync and the conflict report (SlotInfo), with the tooltip row that shows it when the path
 // names a config's value, found as pair_tooltip finds it. `what`: the entry in messages ("the item").
+// attr-gear R1: whether a config node of an entry is in its configurations as the layers below the registry band give them (the
+// game's and packs' configs), the configurations being the struct `path` names but for its last part. true where the path names no
+// such struct (nothing to tell). A config the registry added to an item is its own layer's: below the registry the item has none.
+bool config_below(Root root, Node at, const std::string& path, uintptr_t config) {
+    const size_t dot = path.rfind('.');
+    if (dot == std::string::npos) return true;
+    std::vector<Resolved> cs;
+    std::string err;
+    if (!resolve(root, at, path.substr(0, dot), &cs, &err) || cs.size() != 1 || !cs[0].node.t || cs[0].node.t->name != "keen::impact::Configurations")
+        return true;
+    for (const char* arr : {"simple", "scaled"}) {
+        const TField* af = cs[0].node.t->field(arr);
+        uintptr_t data = 0;
+        uint32_t n = 0;
+        if (!af || !blob_array_below(cs[0].node.addr + af->offset, &data, &n)) continue;
+        for (uint32_t i = 0; i < n; ++i) {
+            uint32_t h = 0, sz = 0;
+            uintptr_t d = 0;
+            if (blob_variant(data + static_cast<uintptr_t>(i) * 12, &h, &d, &sz) && d == config) return true;
+        }
+    }
+    return false;
+}
+
+// below (attr-gear R1, the items registry's configs): the config and its tooltip row as the layers below the registry band give the
+// entry's lists, so a config or a row the registry's own layer added reads as none (its add path binds it again each time)
 bool value_slot(uint32_t section, uint32_t id, const std::string& name, Root root, Node at, const std::string& path, const char* what,
-                GdValueSlot* out, std::string* why) {
+                GdValueSlot* out, std::string* why, bool below = false) {
     std::vector<Resolved> rs;
     std::string err;
     bool first_missing = false;
@@ -1280,7 +1323,8 @@ bool value_slot(uint32_t section, uint32_t id, const std::string& name, Root roo
         return *why = err.empty() ? std::string(what) + " has no " + path : err, false;
     }
     Resolved r = rs[0];
-    if (!r.node.t) return out->absent = true, *why = std::string(what) + " has no such configuration (Kiln's live back-end does not add one)", false;
+    if (!r.node.t) return out->absent = true, *why = std::string(what) + " has no such configuration", false;
+    if (below && r.config && !config_below(root, at, path, r.config)) return out->absent = true, *why = std::string(what) + " has no such configuration", false;
     Field f;
     if (!leaf_of(r.node.t, &f)) {  // the config itself: its value
         std::vector<Resolved> vs;
@@ -1312,7 +1356,7 @@ bool value_slot(uint32_t section, uint32_t id, const std::string& name, Root roo
     const uint32_t loca = fnv1a(tag, 16);
     uintptr_t data = 0;
     uint32_t n = 0;
-    if (!blob_array(r.uivalues_owner + uiv->offset, &data, &n)) return true;
+    if (!(below ? blob_array_below(r.uivalues_owner + uiv->offset, &data, &n) : blob_array(r.uivalues_owner + uiv->offset, &data, &n))) return true;
     for (uint32_t i = 0; i < n; ++i) {
         const uintptr_t u = data + static_cast<uintptr_t>(i) * ui_t->size;
         uint32_t lid_v = 0;
@@ -1344,7 +1388,134 @@ bool gd_item_config_slot(const Entry& e, const std::string& path, GdValueSlot* o
     std::lock_guard lock(store_mutex());
     const GRegistry& I = greg(KILN_GD_ITEMS);
     if (!I.type) return *why = "item configurations are not available on this build", false;
-    return value_slot(KILN_GD_ITEMS, e.id, e.name, Root::Plain, Node{I.type, e.addr}, path, "the item", out, why);
+    return value_slot(KILN_GD_ITEMS, e.id, e.name, Root::Plain, Node{I.type, e.addr}, path, "the item", out, why, true);
+}
+
+namespace {
+// attr-gear R1: the configs the registry adds to items, one element per (configs list header, config id), made once in Kiln's near
+// memory and never freed (a list the game holds may point at it after the registry's layer is gone, until the list is put back)
+std::map<std::pair<uintptr_t, uint32_t>, uintptr_t> g_registry_added;
+}  // namespace
+
+bool gd_item_rows(const Entry& e, GdItemRows* out, std::string* why) {
+    std::lock_guard lock(store_mutex());
+    const GRegistry& I = greg(KILN_GD_ITEMS);
+    const TField* uiv = I.type ? I.type->field("uiValues") : nullptr;
+    const TType* ui_t = type_named("keen::ImpactUiValue");
+    ui_t = ui_t ? ui_t->resolved() : nullptr;
+    const TType* list_t = uiv && uiv->type() ? uiv->type()->resolved() : nullptr;
+    if (!uiv || !ui_t || !ui_t->size || !list_t) return *why = "the items' tooltip rows are not available on this build", false;
+    auto member = [&](const char* name, int32_t* off, uint8_t* bytes) {
+        const TField* f = ui_t->field(name);
+        Field lf;
+        if (!f || !leaf_of(f->type(), &lf)) return false;
+        *off = static_cast<int32_t>(f->offset + lf.offset);
+        if (bytes) *bytes = static_cast<uint8_t>(lf.bytes);
+        return true;
+    };
+    uint8_t lb = 0, vb = 0;
+    if (!member("locaId", &out->loca, &lb) || lb != 4 || !member("value", &out->value, &vb) || vb != 4 || !member("valueFormat", &out->format, &out->format_bytes) ||
+        out->format_bytes == 0 || out->format_bytes > 4)
+        return *why = "the items' tooltip rows are not as Kiln knows them on this build", false;
+    if (!member("isSigned", &out->is_signed, nullptr)) out->is_signed = -1;
+    out->kind = GD_KIND_BASE + KILN_GD_ITEMS, out->id = e.id;
+    out->header = e.addr + uiv->offset, out->size = ui_t->size, out->field = path_index("uiValues");
+    // named as kiln.gamedata names a list of rows a pack puts in place (the content sync sends the whole list, Conflicts names it)
+    SlotInfo& si = g_info[out->header];
+    Field hf;
+    hf.bytes = 8, hf.vt = KILN_CV_NONE, hf.type_name = list_t->name;
+    si.section = KILN_GD_ITEMS, si.id = e.id, si.name = e.name, si.path = "uiValues", si.f = hf, si.sub = kSubUi, si.follow = false;
+    return true;
+}
+
+bool gd_item_row_slot(const Entry& e, uint32_t loca, GdValueSlot* out, std::string* why) {
+    std::lock_guard lock(store_mutex());
+    GdItemRows L;
+    if (!gd_item_rows(e, &L, why)) return false;
+    uintptr_t data = 0;
+    uint32_t n = 0;
+    if (!blob_array_below(L.header, &data, &n)) return *why = "the item's tooltip rows are not readable", false;
+    for (uint32_t i = 0; i < n; ++i) {
+        const uintptr_t row = data + static_cast<uintptr_t>(i) * L.size;
+        uint32_t id = 0;
+        if (!rdv(row + static_cast<uintptr_t>(L.loca), id) || id != loca) continue;
+        Field uf;
+        uf.bytes = 4, uf.vt = KILN_CV_INT, uf.is_signed = true, uf.type_name = "keen::sint32", uf.writable = true;
+        const std::string path = "uiValues[" + std::to_string(i) + "].value";
+        out->addr = row + static_cast<uintptr_t>(L.value), out->f = uf, out->kind = L.kind, out->id = e.id, out->field = path_index(path), out->tip = 0;
+        SlotInfo& si = g_info[out->addr];
+        si.section = KILN_GD_ITEMS, si.id = e.id, si.name = e.name, si.path = path, si.f = uf, si.sub = -1, si.follow = false;
+        return true;
+    }
+    out->absent = true;
+    return *why = "the item has no such tooltip row", false;
+}
+
+bool gd_item_config_add(const Entry& e, const std::string& path, uint32_t row, GdConfigAdd* out, std::string* why) {
+    std::lock_guard lock(store_mutex());
+    const GRegistry& I = greg(KILN_GD_ITEMS);
+    if (!I.type) return *why = "item configurations are not available on this build", false;
+    const size_t dot = path.rfind('.');
+    if (dot == std::string::npos) return *why = path + " names no config", false;
+    const std::string prefix = path.substr(0, dot), token = path.substr(dot + 1);
+    std::vector<Resolved> cs;
+    std::string err;
+    if (!resolve(Root::Plain, Node{I.type, e.addr}, prefix, &cs, &err) || cs.size() != 1 || !cs[0].node.t || cs[0].node.t->name != "keen::impact::Configurations")
+        return *why = "the item has no configurations at " + prefix, false;
+    const std::vector<uint32_t> ids = config_ids(token);
+    if (ids.size() != 1) return *why = "\"" + token + "\" names no one config", false;
+    const uint32_t id = ids[0];
+    Exemplar ex;
+    if (!config_exemplar(id, &ex, why)) return false;
+    const TType* vt = type_hash(ex.hash);
+    vt = vt ? vt->resolved() : nullptr;
+    const char* array = ex.scaled ? "scaled" : "simple";
+    const TField* af = cs[0].node.t->field(array);
+    const TField* vf = vt ? vt->field("value") : nullptr;
+    const TField* ff = vt ? vt->field("valueFormat") : nullptr;
+    Field f, fmt;
+    if (!vt || !af || !vf || !leaf_of(vf->type(), &f) || ex.bytes.size() < ex.size || vf->offset + f.offset + f.bytes > ex.size)
+        return *why = "the config's type is not in the reflection", false;
+    const uint32_t value_at = static_cast<uint32_t>(vf->offset + f.offset);
+    const uintptr_t header = cs[0].node.addr + af->offset;
+    uintptr_t& el = g_registry_added[{header, id}];
+    if (!el) {
+        auto* p = static_cast<uint8_t*>(near_alloc(header, ex.size));
+        if (!p) return *why = "no memory near the item's configs", false;
+        std::memcpy(p, ex.bytes.data(), ex.size);
+        std::memset(p + value_at, 0, f.bytes);  // the item's own value: it has none (the registry's layer gives the value)
+        if (const TField* cf = vt->field("configId"); cf && cf->offset + 4 <= ex.size) std::memcpy(p + cf->offset, &id, 4);
+        el = reinterpret_cast<uintptr_t>(p);
+    }
+    g_added_data[el] = header;  // a "match the server" over it puts the list back, as for a pack's add (named again after a reset)
+    // the exemplar's loca tag stays where it names the row the registry adds (the game's pairing of a config and its row), else none
+    if (const TField* lt = vt->field("locaTag"); lt && lt->offset + 16 <= ex.size) {
+        uint8_t tag[16], now[16];
+        std::memcpy(tag, ex.bytes.data() + lt->offset, 16);
+        if (!row || fnv1a(tag, 16) != row) std::memset(tag, 0, 16);
+        if (rd(el + lt->offset, now, 16) && std::memcmp(now, tag, 16) != 0) std::memcpy(reinterpret_cast<void*>(el + lt->offset), tag, 16);
+    }
+    out->format = 0;
+    if (ff && leaf_of(ff->type(), &fmt) && fmt.bytes <= 4 && ff->offset + fmt.offset + fmt.bytes <= ex.size) {
+        uint32_t v = 0;
+        std::memcpy(&v, ex.bytes.data() + ff->offset + fmt.offset, fmt.bytes);
+        out->format = static_cast<uint8_t>(v);
+    }
+    out->kind = GD_KIND_BASE + KILN_GD_ITEMS, out->id = e.id;
+    out->header = header, out->header_field = path_index(prefix + "." + array);
+    out->element = el, out->hash = ex.hash, out->size = ex.size;
+    out->value = f, out->value_addr = el + value_at;
+    const std::string vpath = prefix + "." + config_name(id);
+    out->value_field = path_index(vpath);
+    // named as kiln.gamedata's own config adds are (the content sync sends each added config by its path, Conflicts names it)
+    SlotInfo& hi = g_info[header];
+    Field hf;
+    hf.bytes = 8, hf.vt = KILN_CV_NONE, hf.type_name = "keen::impact::ConfigurationArray";
+    hi.section = KILN_GD_ITEMS, hi.id = e.id, hi.name = e.name, hi.path = prefix + "." + array, hi.f = hf, hi.sub = kSubAdd, hi.follow = false;
+    hi.configs = cs[0].node.addr, hi.array = array;
+    SlotInfo& vi = g_info[out->value_addr];
+    vi.section = KILN_GD_ITEMS, vi.id = e.id, vi.name = e.name, vi.path = vpath, vi.f = f, vi.sub = -1, vi.follow = false;
+    return true;
 }
 
 namespace {

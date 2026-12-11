@@ -5,6 +5,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstring>
+#include <map>
 
 #include "../gamedata.h"
 #include "../resource_read.h"
@@ -183,7 +184,12 @@ nlohmann::json json_of(const gd::Node& n, int depth, const Node& root, bool type
         // dev.32 R2d (the raw map): every config by its id ("0x%08x"), never by a program's name for it (which differs per program
         // and needs the vocabulary): {"$config": <its type>, "value": ..., "$values": [an enum's names], "$scaled": true}
         nlohmann::json o = nlohmann::json::object();
-        for (const gd::ConfigAt& c : gd::configs_at(gd::Node{t, n.addr})) {
+        const std::vector<gd::ConfigAt> all = gd::configs_at(gd::Node{t, n.addr});
+        std::map<uint32_t, size_t> last;  // attr-gear review: an id held twice (27235125: wands' 0x63d242a0, gliders' 0x9c371827) is its
+        for (size_t i = 0; i < all.size(); ++i) last[all[i].id] = i;  // last copy, simple before scaled: the one a program reads (the
+        for (size_t i = 0; i < all.size(); ++i) {                       // game's binder writes them in order) and kiln.gamedata's path names
+            const gd::ConfigAt& c = all[i];
+            if (last[c.id] != i) continue;
             char key[16];
             std::snprintf(key, sizeof key, "0x%08x", static_cast<unsigned>(c.id));
             const gd::TField* vf = c.node.t->field("value");

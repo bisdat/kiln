@@ -1,0 +1,2356 @@
+[
+ {
+  "config": "0x26a98c21",
+  "name": "MagicalArmor",
+  "key": "magical-armor",
+  "what": "Magical armour points",
+  "attributes": [
+   "ArmorPoints_Magical_Adder"
+  ],
+  "sub": false,
+  "type": "uint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x750cab3d",
+  "rowText": "Magical Armor Points",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xe3b0c9ec",
+  "name": "PhysicalArmor",
+  "key": "physical-armor",
+  "what": "Physical armour points",
+  "attributes": [
+   "ArmorPoints_Physical_Adder"
+  ],
+  "sub": false,
+  "type": "uint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0xe7dc1705",
+  "rowText": "Physical Armor Points",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x0c7b1679",
+  "name": "MagicalBlowthrough",
+  "key": "magical-blowthrough",
+  "what": "The share of a magical hit that goes through armour",
+  "attributes": [
+   "Armor_Magical_Blowthrough"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x41aeb679",
+  "name": "MagicalArmorMod",
+  "key": "magical-armor-mod",
+  "what": "Magical armour, as a share of the armour the wearer has",
+  "attributes": [
+   "Armor_Magical_Mod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x3a7fc1f1",
+  "name": "PhysicalBlowthrough",
+  "key": "physical-blowthrough",
+  "what": "The share of a physical hit that goes through armour",
+  "attributes": [
+   "Armor_Physical_Blowthrough"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xf3ff4c70",
+  "name": "PhysicalArmorMod",
+  "key": "physical-armor-mod",
+  "what": "Physical armour, as a share of the armour the wearer has",
+  "attributes": [
+   "Armor_Physical_Mod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xeb9596e9",
+  "name": "Block",
+  "key": "block",
+  "what": "Block",
+  "attributes": [
+   "Block"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0xc5da2855",
+  "rowText": "Block",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 15,
+  "range": "2 .. 7",
+  "signed": true
+ },
+ {
+  "config": "0x0a45cc65",
+  "name": "Constitution",
+  "key": "constitution",
+  "what": "Constitution",
+  "attributes": [
+   "Constitution_Base"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x8aa10b03",
+  "rowText": "Constitution",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x7c9920e6",
+  "name": "CritChanceMagic",
+  "key": "crit-chance-magic",
+  "what": "Magical critical hit chance",
+  "attributes": [
+   "CritChance_Adder_Magic"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x1a537e1c",
+  "rowText": "Magical Critical Strike Chance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 22,
+  "range": "0.05 .. 0.14",
+  "signed": true
+ },
+ {
+  "config": "0x7a1297c6",
+  "name": "CritChanceMelee",
+  "key": "crit-chance-melee",
+  "what": "Melee critical hit chance",
+  "attributes": [
+   "CritChance_Adder_Melee"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x380ba786",
+  "rowText": "Melee Critical Strike Chance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 27,
+  "range": "0.08 .. 0.14",
+  "signed": true
+ },
+ {
+  "config": "0xaa7e7632",
+  "name": "CritChanceRanged",
+  "key": "crit-chance-ranged",
+  "what": "Ranged critical hit chance",
+  "attributes": [
+   "CritChance_Adder_Ranged"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x341d34c9",
+  "rowText": "Ranged Critical Strike Chance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 23,
+  "range": "0.05 .. 0.14",
+  "signed": true
+ },
+ {
+  "config": "0x2449e993",
+  "name": "CritChanceVsSoaked",
+  "key": "crit-chance-vs-soaked",
+  "what": "Critical hit chance against soaked enemies",
+  "attributes": [
+   "CritChance_Adder_Vs_Soaked"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xa9817183",
+  "rowText": "Critical Strike Chance Vs Soaked Enemies",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.21 .. 0.21",
+  "signed": true
+ },
+ {
+  "config": "0xd98a69f9",
+  "name": "CritChance",
+  "key": "crit-chance",
+  "what": "Critical hit chance",
+  "attributes": [
+   "CritChance_Base"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x990abdba",
+  "rowText": "Critical Strike Chance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 5,
+  "range": "0.06 .. 0.1",
+  "signed": true
+ },
+ {
+  "config": "0xfbf8f864",
+  "name": "CritDamage",
+  "key": "crit-damage",
+  "what": "Critical hit damage",
+  "attributes": [
+   "CritDamageMod_Base"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xdfca9aa8",
+  "rowText": "Critical Strike Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 42,
+  "range": "0.11 .. 0.28",
+  "signed": true
+ },
+ {
+  "config": "0xed8fb868",
+  "name": "CritDamageVsSoaked",
+  "key": "crit-damage-vs-soaked",
+  "what": "Critical hit damage against soaked enemies",
+  "attributes": [
+   "CritDamageMod_Vs_Soaked"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x7e65e95d",
+  "rowText": "Critical Strike Damage Vs Soaked Enemies",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.25 .. 0.25",
+  "signed": true
+ },
+ {
+  "config": "0x89b23603",
+  "name": "DamageVsAncients",
+  "key": "damage-vs-ancients",
+  "what": "Damage against the Ancients",
+  "attributes": [
+   "DamageModAgainst_Faction_Ancients"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xa83b19d2",
+  "rowText": "Damage against Ancient Constructs",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xd7d954a7",
+  "name": "DamageVsDrak",
+  "key": "damage-vs-drak",
+  "what": "Damage against Drak",
+  "attributes": [
+   "DamageModAgainst_Faction_Drak"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xd7c3de83",
+  "rowText": "Damage against Drak",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x71c6311b",
+  "name": "DamageVsFell",
+  "key": "damage-vs-fell",
+  "what": "Damage against the Fell",
+  "attributes": [
+   "DamageModAgainst_Faction_Fogger"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x90ce08a2",
+  "rowText": "Damage against Fell",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0xefeb803a",
+  "name": "DamageVsScavenger",
+  "key": "damage-vs-scavenger",
+  "what": "Damage against Scavengers",
+  "attributes": [
+   "DamageModAgainst_Faction_Scavenger"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x4e45ae43",
+  "rowText": "Damage against Scavenger",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xf1d0d1fb",
+  "name": "DamageVsVukah",
+  "key": "damage-vs-vukah",
+  "what": "Damage against Vukah",
+  "attributes": [
+   "DamageModAgainst_Faction_Vukah"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x6825debc",
+  "rowText": "Damage against Vukah",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x8a9684ff",
+  "name": "DamageVsWildlife",
+  "key": "damage-vs-wildlife",
+  "what": "Damage against wildlife and wild beasts",
+  "attributes": [
+   "DamageModAgainst_Faction_Wildlife_Wildbeast"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x48d435ff",
+  "rowText": "Damage against Wildlife and Wildbeasts",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x79b1c78d",
+  "name": "DamageVsFlying",
+  "key": "damage-vs-flying",
+  "what": "Damage against flying enemies",
+  "attributes": [
+   "DamageModAgainst_Flying"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xd497e67a",
+  "rowText": "Damage against Flying enemies",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.18 .. 0.18",
+  "signed": true
+ },
+ {
+  "config": "0xcc1b3fde",
+  "name": "DamageVsMagical",
+  "key": "damage-vs-magical",
+  "what": "Damage against magical enemies",
+  "attributes": [
+   "DamageModAgainst_Mage"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x4b04948e",
+  "rowText": "Damage against Magical enemies",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 16,
+  "range": "0.07 .. 0.16",
+  "signed": true
+ },
+ {
+  "config": "0x4d34a4d1",
+  "name": "DamageVsMelee",
+  "key": "damage-vs-melee",
+  "what": "Damage against melee enemies",
+  "attributes": [
+   "DamageModAgainst_Melee"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xd8309c0e",
+  "rowText": "Damage against Melee enemies",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 18,
+  "range": "0.02 .. 0.06",
+  "signed": true
+ },
+ {
+  "config": "0x19d84127",
+  "name": "DamageVsRanged",
+  "key": "damage-vs-ranged",
+  "what": "Damage against ranged enemies",
+  "attributes": [
+   "DamageModAgainst_Ranged"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x7fd43168",
+  "rowText": "Damage against Ranged enemies",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 11,
+  "range": "0.05 .. 0.11",
+  "signed": true
+ },
+ {
+  "config": "0xce5c4457",
+  "name": "BackstabDamage",
+  "key": "backstab-damage",
+  "what": "Backstab damage",
+  "attributes": [
+   "DamageModBackstab_Adder"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x060f31d8",
+  "rowText": "Backstab Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 33,
+  "range": "0.07 .. 0.28",
+  "signed": true
+ },
+ {
+  "config": "0x109a7610",
+  "name": "MercilessDamage",
+  "key": "merciless-damage",
+  "what": "Merciless attack damage",
+  "attributes": [
+   "DamageModMerciless_Base"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x4efe8e7f",
+  "rowText": "Merciless Attack Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 18,
+  "range": "0.2 .. 0.81",
+  "signed": true
+ },
+ {
+  "config": "0xb9885b24",
+  "name": "SkillshotDamage",
+  "key": "skillshot-damage",
+  "what": "Skillshot (weak spot) damage",
+  "attributes": [
+   "DamageModSkillShot_Base"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xe41bba22",
+  "rowText": "Skillshot Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 24,
+  "range": "0.06 .. 0.25",
+  "signed": true
+ },
+ {
+  "config": "0x774a1f25",
+  "name": "SneakDamage",
+  "key": "sneak-damage",
+  "what": "Sneak attack damage",
+  "attributes": [
+   "DamageModSneak_Base"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x047f9a26",
+  "rowText": "Sneak Attack Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x3b81eac7",
+  "name": "ResistBlunt",
+  "key": "resist-blunt",
+  "what": "Blunt resistance",
+  "attributes": [
+   "DamageSusceptibility_Blunt"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xcda06562",
+  "rowText": "Blunt Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x56345f65",
+  "name": "ResistCut",
+  "key": "resist-cut",
+  "what": "Cutting resistance",
+  "attributes": [
+   "DamageSusceptibility_Cut"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x65940c8b",
+  "rowText": "Cutting Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 3,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x36ad2b3f",
+  "name": "ResistFire",
+  "key": "resist-fire",
+  "what": "Fire resistance",
+  "attributes": [
+   "DamageSusceptibility_Fire"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xfd1298ec",
+  "rowText": "Fire Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 6,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x65cb1473",
+  "name": "ResistShroud",
+  "key": "resist-shroud",
+  "what": "Shroud resistance",
+  "attributes": [
+   "DamageSusceptibility_Fog"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x7ac0faa2",
+  "rowText": "Shroud Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 19,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0xe4c0dcc6",
+  "name": "ResistIce",
+  "key": "resist-ice",
+  "what": "Ice resistance",
+  "attributes": [
+   "DamageSusceptibility_Ice"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xe78a8f59",
+  "rowText": "Ice Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 8,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0xccd66550",
+  "name": "ResistLightning",
+  "key": "resist-lightning",
+  "what": "Lightning (shock) resistance",
+  "attributes": [
+   "DamageSusceptibility_Lightning"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xc6810cef",
+  "rowText": "Shock Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 5,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x380afcfb",
+  "name": "ResistMagical",
+  "key": "resist-magical",
+  "what": "Resistance to all magical damage",
+  "attributes": [
+   "DamageSusceptibility_Magical_Base"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xcbf6e0f8",
+  "name": "ResistPhysical",
+  "key": "resist-physical",
+  "what": "Resistance to all physical damage",
+  "attributes": [
+   "DamageSusceptibility_Physical"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xab37e63c",
+  "name": "ResistPierce",
+  "key": "resist-pierce",
+  "what": "Piercing resistance",
+  "attributes": [
+   "DamageSusceptibility_Pierce"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xcd57cea9",
+  "rowText": "Piercing Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x952443da",
+  "name": "ResistPoison",
+  "key": "resist-poison",
+  "what": "Poison resistance",
+  "attributes": [
+   "DamageSusceptibility_Poison"
+  ],
+  "sub": true,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x4b140014",
+  "rowText": "Poison Resistance",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 11,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x99da0000",
+  "name": "Dexterity",
+  "key": "dexterity",
+  "what": "Dexterity",
+  "attributes": [
+   "Dexterity_Base"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x3a756884",
+  "rowText": "Dexterity",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x632632f4",
+  "name": "Endurance",
+  "key": "endurance",
+  "what": "Endurance",
+  "attributes": [
+   "Endurance_Base"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x5e94ceaa",
+  "rowText": "Endurance",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xbc3567e0",
+  "name": "ShroudTime",
+  "key": "shroud-time",
+  "what": "Time in the Shroud",
+  "attributes": [
+   "FogResistance_MaxAdder"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Duration",
+  "row": "0x33f9a06c",
+  "rowText": "Time in the Shroud",
+  "scale": 1.0,
+  "unit": "seconds",
+  "gameItems": 22,
+  "range": "-240 .. 60",
+  "signed": true
+ },
+ {
+  "config": "0x424ee99c",
+  "name": "FrostResist",
+  "key": "frost-resist",
+  "what": "Frost resistance",
+  "attributes": [
+   "FreezingResistance_Base"
+  ],
+  "sub": false,
+  "type": "uint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x49f4ff5b",
+  "rowText": "Frost Resistance",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 186,
+  "range": "1 .. 5",
+  "signed": true
+ },
+ {
+  "config": "0x453cdd47",
+  "name": "Healing",
+  "key": "healing",
+  "what": "Healing done",
+  "attributes": [
+   "HealingMod_Adder"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xd183316a",
+  "rowText": "Healing",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 34,
+  "range": "0.12 .. 1.68",
+  "signed": true
+ },
+ {
+  "config": "0x9d74c0c0",
+  "name": "Health",
+  "key": "health",
+  "what": "Health",
+  "attributes": [
+   "Health_Max_Adder"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0xf38b388c",
+  "rowText": "Health",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 118,
+  "range": "-25 .. 420",
+  "signed": true
+ },
+ {
+  "config": "0xc24ecbbb",
+  "name": "HealthRegen",
+  "key": "health-regen",
+  "what": "Health regeneration",
+  "attributes": [
+   "Health_Recharge"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0xbb67c94d",
+  "rowText": "Health Regeneration",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 74,
+  "range": "2 .. 21",
+  "signed": true
+ },
+ {
+  "config": "0xb434cf2f",
+  "name": "HealthRegenDelay",
+  "key": "health-regen-delay",
+  "what": "Health regeneration delay (negative: sooner)",
+  "attributes": [
+   "Health_RechargeTimeout"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "DurationMilliseconds",
+  "row": "0x0c6742cd",
+  "rowText": "Health Regeneration Delay",
+  "scale": 1.0,
+  "unit": "milliseconds",
+  "gameItems": 23,
+  "range": "-500 .. -200",
+  "signed": true
+ },
+ {
+  "config": "0x119ae9db",
+  "name": "Intelligence",
+  "key": "intelligence",
+  "what": "Intelligence",
+  "attributes": [
+   "Intelligence_Base"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x418939bd",
+  "rowText": "Intelligence",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x4bf0438d",
+  "name": "MagicDamage",
+  "key": "magic-damage",
+  "what": "Magic damage",
+  "attributes": [
+   "MagicDamageMod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x81ec5961",
+  "rowText": "Magic Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 5,
+  "range": "0.02 .. 0.03",
+  "signed": true
+ },
+ {
+  "config": "0x963f9b0b",
+  "name": "MagicFireDamage",
+  "key": "magic-fire-damage",
+  "what": "Fire damage dealt with magic",
+  "attributes": [
+   "MagicDamageMod_Magical_Fire"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x515d2b39",
+  "name": "MagicShroudDamage",
+  "key": "magic-shroud-damage",
+  "what": "Shroud damage dealt with magic",
+  "attributes": [
+   "MagicDamageMod_Magical_Fog"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x519f172a",
+  "name": "MagicIceDamage",
+  "key": "magic-ice-damage",
+  "what": "Ice damage dealt with magic",
+  "attributes": [
+   "MagicDamageMod_Magical_Ice"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x111dfd04",
+  "name": "MagicLightningDamage",
+  "key": "magic-lightning-damage",
+  "what": "Lightning (shock) damage dealt with magic",
+  "attributes": [
+   "MagicDamageMod_Magical_Lightning"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x20af1101",
+  "name": "MagicBluntDamage",
+  "key": "magic-blunt-damage",
+  "what": "Blunt damage dealt with magic",
+  "attributes": [
+   "MagicDamageMod_Physical_Blunt"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x8b0a1510",
+  "name": "MagicCutDamage",
+  "key": "magic-cut-damage",
+  "what": "Cutting damage dealt with magic",
+  "attributes": [
+   "MagicDamageMod_Physical_Cut"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x8fa2f504",
+  "name": "MagicPierceDamage",
+  "key": "magic-pierce-damage",
+  "what": "Piercing damage dealt with magic",
+  "attributes": [
+   "MagicDamageMod_Physical_Pierce"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xcdfaf8a5",
+  "name": "Mana",
+  "key": "mana",
+  "what": "Mana",
+  "attributes": [
+   "Mana_Max_Adder"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0xda23cb46",
+  "rowText": "Mana",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 92,
+  "range": "-20 .. 168",
+  "signed": true
+ },
+ {
+  "config": "0x4e133b42",
+  "name": "ManaRegen",
+  "key": "mana-regen",
+  "what": "Mana regeneration",
+  "attributes": [
+   "Mana_Recharge"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x6835c34a",
+  "rowText": "Mana Regeneration",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 166,
+  "range": "2 .. 28",
+  "signed": true
+ },
+ {
+  "config": "0x7f13ef3f",
+  "name": "ManaRegenDelay",
+  "key": "mana-regen-delay",
+  "what": "Mana regeneration delay (negative: sooner)",
+  "attributes": [
+   "Mana_RechargeTimeout"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "DurationMilliseconds",
+  "row": "0xa2914d53",
+  "rowText": "Mana Regeneration Delay",
+  "scale": 1.0,
+  "unit": "milliseconds",
+  "gameItems": 14,
+  "range": "-500 .. -200",
+  "signed": true
+ },
+ {
+  "config": "0x0f614860",
+  "name": "MeleeDamage",
+  "key": "melee-damage",
+  "what": "Melee damage",
+  "attributes": [
+   "MeleeDamageMod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xf4f5c558",
+  "rowText": "Melee Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 15,
+  "range": "0.02 .. 0.06",
+  "signed": true
+ },
+ {
+  "config": "0x2489b49b",
+  "name": "MeleeFireDamage",
+  "key": "melee-fire-damage",
+  "what": "Fire damage dealt in melee",
+  "attributes": [
+   "MeleeDamageMod_Magical_Fire"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xe609ad5f",
+  "name": "FireDamage",
+  "key": "fire-damage",
+  "what": "Fire damage, in melee, ranged and magic alike",
+  "attributes": [
+   "MeleeDamageMod_Magical_Fire",
+   "MagicDamageMod_Magical_Fire",
+   "RangedDamageMod_Magical_Fire"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xe22fafb9",
+  "rowText": "All Magic Fire Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 3,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x3ebfe2f4",
+  "name": "MeleeShroudDamage",
+  "key": "melee-shroud-damage",
+  "what": "Shroud damage dealt in melee",
+  "attributes": [
+   "MeleeDamageMod_Magical_Fog"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x0fc00cf7",
+  "name": "ShroudDamage",
+  "key": "shroud-damage",
+  "what": "Shroud damage, in melee, ranged and magic alike",
+  "attributes": [
+   "MeleeDamageMod_Magical_Fog",
+   "MagicDamageMod_Magical_Fog",
+   "RangedDamageMod_Magical_Fog"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x23a5ce74",
+  "rowText": "All Magic Shroud Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0xeebeb083",
+  "name": "MeleeIceDamage",
+  "key": "melee-ice-damage",
+  "what": "Ice damage dealt in melee",
+  "attributes": [
+   "MeleeDamageMod_Magical_Ice"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x23a293ea",
+  "name": "IceDamage",
+  "key": "ice-damage",
+  "what": "Ice damage, in melee, ranged and magic alike",
+  "attributes": [
+   "MeleeDamageMod_Magical_Ice",
+   "MagicDamageMod_Magical_Ice",
+   "RangedDamageMod_Magical_Ice"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xd4a8de33",
+  "rowText": "All Magic Ice Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x960fdcb4",
+  "name": "MeleeLightningDamage",
+  "key": "melee-lightning-damage",
+  "what": "Lightning (shock) damage dealt in melee",
+  "attributes": [
+   "MeleeDamageMod_Magical_Lightning"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xac8c19b0",
+  "name": "LightningDamage",
+  "key": "lightning-damage",
+  "what": "Lightning (shock) damage, in melee, ranged and magic alike",
+  "attributes": [
+   "MeleeDamageMod_Magical_Lightning",
+   "MagicDamageMod_Magical_Lightning",
+   "RangedDamageMod_Magical_Lightning"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xe3d5b9af",
+  "rowText": "All Magic Shock Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x166a1f53",
+  "name": "MeleeBluntDamage",
+  "key": "melee-blunt-damage",
+  "what": "Blunt damage dealt in melee",
+  "attributes": [
+   "MeleeDamageMod_Physical_Blunt"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x27128c79",
+  "name": "BluntDamage",
+  "key": "blunt-damage",
+  "what": "Blunt damage, in melee, ranged and magic alike",
+  "attributes": [
+   "MeleeDamageMod_Physical_Blunt",
+   "MagicDamageMod_Physical_Blunt",
+   "RangedDamageMod_Physical_Blunt"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x40274755",
+  "rowText": "All Blunt Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "0.1 .. 0.15",
+  "signed": true
+ },
+ {
+  "config": "0x9232a9b3",
+  "name": "MeleeCutDamage",
+  "key": "melee-cut-damage",
+  "what": "Cutting damage dealt in melee",
+  "attributes": [
+   "MeleeDamageMod_Physical_Cut"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xb318264a",
+  "name": "CutDamage",
+  "key": "cut-damage",
+  "what": "Cutting damage, in melee, ranged and magic alike",
+  "attributes": [
+   "MeleeDamageMod_Physical_Cut",
+   "MagicDamageMod_Physical_Cut",
+   "RangedDamageMod_Physical_Cut"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x23749570",
+  "rowText": "All Cutting Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xf84a1961",
+  "name": "MeleePierceDamage",
+  "key": "melee-pierce-damage",
+  "what": "Piercing damage dealt in melee",
+  "attributes": [
+   "MeleeDamageMod_Physical_Pierce"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x3fe8cd82",
+  "name": "PierceDamage",
+  "key": "pierce-damage",
+  "what": "Piercing damage, in melee, ranged and magic alike",
+  "attributes": [
+   "MeleeDamageMod_Physical_Pierce",
+   "MagicDamageMod_Physical_Pierce",
+   "RangedDamageMod_Physical_Pierce"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x5da07d38",
+  "rowText": "Increases Piercing Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xb203df4a",
+  "name": "SneakSpeed",
+  "key": "sneak-speed",
+  "what": "Sneaking speed",
+  "attributes": [
+   "Movement_Sneak"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xd797cede",
+  "rowText": "Sneak Speed",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 12,
+  "range": "0.3 .. 0.3",
+  "signed": true
+ },
+ {
+  "config": "0x1492386b",
+  "name": "SprintSpeed",
+  "key": "sprint-speed",
+  "what": "Sprint speed",
+  "attributes": [
+   "Movement_Sprint"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xbd98219d",
+  "rowText": "Sprint Speed",
+  "scale": 8.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 16,
+  "range": "0.5 .. 1",
+  "signed": true
+ },
+ {
+  "config": "0x7d0c6890",
+  "name": "SwimSprintSpeed",
+  "key": "swim-sprint-speed",
+  "what": "Swimming and diving sprint speed",
+  "attributes": [
+   "Movement_SwimDive_Sprint_Mod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x3ea9ff4d",
+  "rowText": "Swim Sprint Speed",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.3 .. 0.3",
+  "signed": true
+ },
+ {
+  "config": "0xd71ceb33",
+  "name": "MaxOxygen",
+  "key": "max-oxygen",
+  "what": "Maximum oxygen",
+  "attributes": [
+   "Oxygen_MaxAdder"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Duration",
+  "row": "0x3ec16e84",
+  "rowText": "Maximum Oxygen",
+  "scale": 1.0,
+  "unit": "seconds",
+  "gameItems": 1,
+  "range": "60 .. 60",
+  "signed": true
+ },
+ {
+  "config": "0x735fbce8",
+  "name": "ParryBase",
+  "key": "parry-base",
+  "what": "Parry power, the base the parry multiplier scales",
+  "attributes": [
+   "ParryProficiency_Base"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Normal",
+  "row": "0xcb17623b",
+  "rowText": "Parry Power",
+  "scale": 1.0,
+  "unit": "a number (the game's weapons: 0.12 to 1.2)",
+  "gameItems": 254,
+  "range": "0.12 .. 1.2",
+  "signed": false
+ },
+ {
+  "config": "0x6ece68e0",
+  "name": "DrawTime",
+  "key": "draw-time",
+  "what": "Bow draw time (negative: faster)",
+  "attributes": [
+   "RangedCombat_Arrow_ChargeDurationMod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xaa358015",
+  "name": "ArrowFireTime",
+  "key": "arrow-fire-time",
+  "what": "Bow shot time after the draw (negative: faster)",
+  "attributes": [
+   "RangedCombat_Arrow_FireDurationMod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xc0d6755c",
+  "name": "RangedDamage",
+  "key": "ranged-damage",
+  "what": "Ranged damage",
+  "attributes": [
+   "RangedDamageMod"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xbfdc0793",
+  "rowText": "Ranged Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 18,
+  "range": "0.02 .. 0.12",
+  "signed": true
+ },
+ {
+  "config": "0x7fbc6a4a",
+  "name": "RangedFireDamage",
+  "key": "ranged-fire-damage",
+  "what": "Fire damage dealt at range",
+  "attributes": [
+   "RangedDamageMod_Magical_Fire"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x4c9aaf4e",
+  "name": "RangedShroudDamage",
+  "key": "ranged-shroud-damage",
+  "what": "Shroud damage dealt at range",
+  "attributes": [
+   "RangedDamageMod_Magical_Fog"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x89cc39e4",
+  "name": "RangedIceDamage",
+  "key": "ranged-ice-damage",
+  "what": "Ice damage dealt at range",
+  "attributes": [
+   "RangedDamageMod_Magical_Ice"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x880e24a2",
+  "name": "RangedLightningDamage",
+  "key": "ranged-lightning-damage",
+  "what": "Lightning (shock) damage dealt at range",
+  "attributes": [
+   "RangedDamageMod_Magical_Lightning"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x74241680",
+  "name": "RangedBluntDamage",
+  "key": "ranged-blunt-damage",
+  "what": "Blunt damage dealt at range",
+  "attributes": [
+   "RangedDamageMod_Physical_Blunt"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x2efc334a",
+  "name": "RangedCutDamage",
+  "key": "ranged-cut-damage",
+  "what": "Cutting damage dealt at range",
+  "attributes": [
+   "RangedDamageMod_Physical_Cut"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x95203b41",
+  "name": "RangedPierceDamage",
+  "key": "ranged-pierce-damage",
+  "what": "Piercing damage dealt at range",
+  "attributes": [
+   "RangedDamageMod_Physical_Pierce"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x09498b8a",
+  "name": "RestedMinDuration",
+  "key": "rested-min-duration",
+  "what": "The shortest Rested time",
+  "attributes": [
+   "Rested_MinDuration"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "seconds",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x0168b2a4",
+  "name": "ReviveTime",
+  "key": "revive-time",
+  "what": "Time to revive another player (negative: faster)",
+  "attributes": [
+   "Revive_Delay_Base"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Duration",
+  "row": "0x89cd8e2b",
+  "rowText": "Revive Duration",
+  "scale": 1.0,
+  "unit": "seconds",
+  "gameItems": 22,
+  "range": "-2 .. -0.5",
+  "signed": true
+ },
+ {
+  "config": "0x44e356cd",
+  "name": "ReviveHealing",
+  "key": "revive-healing",
+  "what": "Health a revived player gets back",
+  "attributes": [
+   "Revive_Healing_Percentage"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xf699969b",
+  "rowText": "Revive Heal Percentage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 12,
+  "range": "0.07 .. 0.25",
+  "signed": true
+ },
+ {
+  "config": "0x70d3dbd8",
+  "name": "Spirit",
+  "key": "spirit",
+  "what": "Spirit",
+  "attributes": [
+   "Spirit_Base"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0xb2e5f85a",
+  "rowText": "Spirit",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x45956b2e",
+  "name": "StaggerMagic",
+  "key": "stagger-magic",
+  "what": "Stamina (stun) damage of magic hits",
+  "attributes": [
+   "StaminaDamageMod_Magic"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x4eaf813a",
+  "name": "StaggerMelee",
+  "key": "stagger-melee",
+  "what": "Stamina (stun) damage of melee hits",
+  "attributes": [
+   "StaminaDamageMod_Melee"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0xa15f443a",
+  "name": "StaggerRanged",
+  "key": "stagger-ranged",
+  "what": "Stamina (stun) damage of ranged hits",
+  "attributes": [
+   "StaminaDamageMod_Range"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x145deed5",
+  "name": "StaminaUseClimb",
+  "key": "stamina-use-climb",
+  "what": "Stamina use while climbing (negative: less)",
+  "attributes": [
+   "StaminaDepletionMod_Climb"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xefffd4ba",
+  "rowText": "Stamina Depletion Climbing",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "-0.2 .. -0.2",
+  "signed": true
+ },
+ {
+  "config": "0x90047da6",
+  "name": "StaminaUseGlide",
+  "key": "stamina-use-glide",
+  "what": "Stamina use while gliding (negative: less)",
+  "attributes": [
+   "StaminaDepletionMod_Glider"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x41f607cf",
+  "rowText": "Stamina Depletion Gliding",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "-0.299 .. -0.299",
+  "signed": true
+ },
+ {
+  "config": "0xe20db1ed",
+  "name": "StaminaUseSprint",
+  "key": "stamina-use-sprint",
+  "what": "Stamina use while sprinting (negative: less)",
+  "attributes": [
+   "StaminaDepletionMod_Sprint"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xf15dbcc2",
+  "rowText": "Stamina Depletion Sprinting",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "-0.2 .. -0.2",
+  "signed": true
+ },
+ {
+  "config": "0xf1b836e7",
+  "name": "StaminaUseSwimSprint",
+  "key": "stamina-use-swim-sprint",
+  "what": "Stamina use while sprint-swimming (negative: less)",
+  "attributes": [
+   "StaminaDepletionMod_SwimDive_Sprint"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xc62dd7ad",
+  "rowText": "Stamina Depletion Swim Sprinting",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x6fcbc14e",
+  "name": "Stamina",
+  "key": "stamina",
+  "what": "Stamina",
+  "attributes": [
+   "Stamina_Max_Adder"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x61cea4c1",
+  "rowText": "Stamina",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 115,
+  "range": "4 .. 84",
+  "signed": true
+ },
+ {
+  "config": "0xa22ca171",
+  "name": "StaminaRegen",
+  "key": "stamina-regen",
+  "what": "Stamina regeneration",
+  "attributes": [
+   "Stamina_Recharge"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x63049452",
+  "rowText": "Stamina Regeneration",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 100,
+  "range": "3 .. 21",
+  "signed": true
+ },
+ {
+  "config": "0xca0e9bcc",
+  "name": "StaminaRegenDelay",
+  "key": "stamina-regen-delay",
+  "what": "Stamina regeneration delay (negative: sooner)",
+  "attributes": [
+   "Stamina_RechargeTimeout"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "DurationMilliseconds",
+  "row": "0x607815b6",
+  "rowText": "Stamina Regeneration Delay",
+  "scale": 1.0,
+  "unit": "milliseconds",
+  "gameItems": 25,
+  "range": "-500 .. -200",
+  "signed": true
+ },
+ {
+  "config": "0x284fe87e",
+  "name": "Strength",
+  "key": "strength",
+  "what": "Strength",
+  "attributes": [
+   "Strength_Base"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Normal",
+  "row": "0x663b2ae5",
+  "rowText": "Strength",
+  "scale": 1.0,
+  "unit": "points",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x4f131323",
+  "name": "MetalMining",
+  "key": "metal-mining",
+  "what": "Metal mining strength",
+  "attributes": [
+   "ToolDamageMod_Metal"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x12c905ea",
+  "rowText": "Metal Mining Strength",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0x792c9656",
+  "name": "StoneMining",
+  "key": "stone-mining",
+  "what": "Stone mining strength",
+  "attributes": [
+   "ToolDamageMod_Stone"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x3910270a",
+  "rowText": "Stone Mining Strength",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 1,
+  "range": "0.05 .. 0.05",
+  "signed": true
+ },
+ {
+  "config": "0xcf6f6645",
+  "name": "WoodChopping",
+  "key": "wood-chopping",
+  "what": "Wood chopping strength",
+  "attributes": [
+   "ToolDamageMod_Wood"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": null,
+  "rowText": null,
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x9efc67e4",
+  "name": "BowDamage",
+  "key": "bow-damage",
+  "what": "Bow damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_Bow"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x36a26dbc",
+  "rowText": "Bow Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 8,
+  "range": "0.05 .. 0.1",
+  "signed": true
+ },
+ {
+  "config": "0x2c5a3379",
+  "name": "DaggerDamage",
+  "key": "dagger-damage",
+  "what": "Dagger damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_Dagger"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x0c3c7f02",
+  "rowText": "Dagger Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 14,
+  "range": "0.06 .. 0.32",
+  "signed": true
+ },
+ {
+  "config": "0x872b0f6e",
+  "name": "GreatswordDamage",
+  "key": "greatsword-damage",
+  "what": "Greatsword damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_GreatSword"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x49d1d9bb",
+  "rowText": "Greatsword Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "0.1 .. 0.21",
+  "signed": true
+ },
+ {
+  "config": "0xac06eca7",
+  "name": "OneHandedDamage",
+  "key": "one-handed-damage",
+  "what": "One-handed melee damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_Single"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xab4145f7",
+  "rowText": "One-Handed Melee Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 8,
+  "range": "0.06 .. 0.15",
+  "signed": true
+ },
+ {
+  "config": "0x7bd16a55",
+  "name": "StaffDamage",
+  "key": "staff-damage",
+  "what": "Staff damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_Staff"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xf9ebfb40",
+  "rowText": "Staff Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 12,
+  "range": "0.09 .. 0.21",
+  "signed": true
+ },
+ {
+  "config": "0xa26ab77d",
+  "name": "ThrowingDamage",
+  "key": "throwing-damage",
+  "what": "Throwing damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_Throwable"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0x4dcdd89b",
+  "rowText": "Throwing Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 0,
+  "range": null,
+  "signed": true
+ },
+ {
+  "config": "0x7ba1af15",
+  "name": "TwoHandedDamage",
+  "key": "two-handed-damage",
+  "what": "Two-handed melee damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_TwoHand"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xde853c75",
+  "rowText": "Two-Handed Melee Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 11,
+  "range": "0.09 .. 0.21",
+  "signed": true
+ },
+ {
+  "config": "0x1067b2fc",
+  "name": "UnarmedDamage",
+  "key": "unarmed-damage",
+  "what": "Unarmed melee damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_Unarmed"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xbe455458",
+  "rowText": "Unarmed Melee Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 2,
+  "range": "0.3 .. 0.3",
+  "signed": true
+ },
+ {
+  "config": "0xb761b5f4",
+  "name": "WandDamage",
+  "key": "wand-damage",
+  "what": "Wand damage",
+  "attributes": [
+   "WeaponCategoryDamageMod_Wand"
+  ],
+  "sub": false,
+  "type": "float32",
+  "whole": false,
+  "format": "Percentage",
+  "row": "0xfd1102ac",
+  "rowText": "Wand Damage",
+  "scale": 1.0,
+  "unit": "a share: 0.05 is 5%",
+  "gameItems": 15,
+  "range": "0.03 .. 0.15",
+  "signed": true
+ },
+ {
+  "config": "0xdd78acc9",
+  "name": "WetTimeReduction",
+  "key": "wet-time-reduction",
+  "what": "How much sooner the wearer dries",
+  "attributes": [
+   "WetDurationReduction"
+  ],
+  "sub": false,
+  "type": "sint32",
+  "whole": true,
+  "format": "Duration",
+  "row": "0x5399a991",
+  "rowText": "Wet Duration Reduction",
+  "scale": 1.0,
+  "unit": "seconds",
+  "gameItems": 168,
+  "range": "60 .. 180",
+  "signed": false
+ }
+]

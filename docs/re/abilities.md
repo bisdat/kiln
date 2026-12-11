@@ -1178,7 +1178,39 @@ an ignore mask (the buff pouch's use: fuel); the rest pay their item's costs (`i
 instance as its program starts (section 1): their meaning is each program's (38 ids over the hits, AttackMod-like floats on 689),
 so they are raw configs, which the registry's raw tier holds only as a top-level map today (section 12).
 
-## 15. Explosions (0.2.0-dev.32.37, Explosions.Explode and Terrain.Damage; server 27235125, client 27234833) **[dis] [data]**
+## 15. A release's chance, count, ammunition and skills (dev.32 attr-gear R4; client 27234833, server 27235125) **[dis] [data]**
+
+From the attr-gear research (ranged weapons, section 1, run against these two builds; nothing was run against a game or server)
+and a census of the server build's data (`tools/kfc` over `enshrouded_server.exe` and its archive, read as data).
+
+**The members [refl].** `keen::actor::SpawnEntityEvent` (hash `0x51e20bf3`, 336 bytes): `requiredSkill` +0x60 and `forbiddenSkill`
++0x70 are `keen::skilltree_nodes::NodeReference` (a typedef of `ObjectReference<keen::skilltree_nodes::Node>`, 16 bytes),
+`consume` +0xea `bool`, `minSpawnCount` +0x12c and `maxSpawnCount` +0x12d `uint8`, `chance` +0x140 `float32`.
+
+**When the game reads them [dis].** `items/ActorSpawnUpdate` (C `0x22a710`, S `0x46310`) takes each spawn event of the step's window
+and calls `SpawnEventPasses` (C `0x227470`, S `0x43070`) on it:
+- `requiredSkill` goes through the GUID-to-node-id function (C `0x2259f0`, S `0x41550`): an all-zero GUID gives 0 (no
+  condition), any other the FNV-1a-32 of its 16 bytes (no lookup, so any 16 bytes with that hash name the node). A non-zero id
+  needs `IsSkillUnlocked` (C `0xec6520`) true; an actor without a skill tree fails it.
+- `forbiddenSkill` the same way; `IsSkillUnlocked` must be false; an actor without a skill tree passes.
+- `chance`: within a small epsilon of 1 passes; else one MWC roll (`imul 0x9069` / `0x4650`, times 2^-32) passes when
+  `chance >= u`. One roll per event, after the skill checks.
+- Then `minSpawnCount` / `maxSpawnCount` are read as bytes (C `0x22a9e5`, `0x22aeb0`, `0x22b5c3`; S `0x465e5`, `0x46ab0`) into
+  `RollCount` (C `0x3be290`): max at or below min gives min, else a random count in [min, max]. Each entity of the count goes
+  through `spawn/ActorSpawnEntity` (C `0x2275c0`, S `0x431c0`).
+- `consume` is read per spawned entity (C `0x227610`, `cmp byte [r14+0xea],0`): the used item is removed, returning at
+  `rules/AmmoConsumed` (C `0x22788d`, S `0x4348d`).
+All at each release: **now**. The runtime skill tree (`keen::SkillTreeNode`) holds only the node's 32-bit id, never its GUID, so a
+node's GUID exists only where the game data references it.
+
+**Census [data]** (server 27235125): 2170 sequences, 432 with spawn events in their first part, 1030 events. `chance` 1.0 on 948,
+the rest 0.05 to 0.75; counts (1, 1) on 876, the largest (7, 7), (0, 1) on 16 and (0, 0) on 1, never a max below its min;
+`consume` on 79; `requiredSkill` on 47, naming four nodes (the wands' `0x2c059ea4` on 35, Multi Shot `0xbd804792` on 6, Multi Shot
+Spread `0xb66eb956` on 3, Multi Shot Trigger `0xb5331fa3` on 3), all in the tree; `forbiddenSkill` on none. The bow shot
+(`Attack_Player_Ranged_Bow_Shoot`, the arrow's sequence) releases 0-2 at 0.400 s for the three arrow kinds, 3-8 at 0.433 s and
+0.483 s (Multi Shot, or Trigger for special arrows; chance 0.2), 9-11 at 0.550 s (Spread or Trigger; chance 0.25, no consume).
+
+## 16. Explosions (0.2.0-dev.32.37, Explosions.Explode and Terrain.Damage; server 27235125, client 27234833) **[dis] [data]**
 
 From the research report of 12-11 (REA on both exes and `tools/kfc` / `tools/impact` over the game data; kept in the lane's
 notes, `dev32/out/rea-explosions/REPORT.md`) and this lane's own disassembly of program `80a2448f` (`tools/impact dis`).

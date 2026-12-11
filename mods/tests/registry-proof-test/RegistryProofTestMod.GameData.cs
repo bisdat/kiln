@@ -105,13 +105,25 @@ public sealed unsafe partial class RegistryProofTestMod
                 }
             return null;
         }
+        // attr-gear R4: a release's chance (0..1) halves, or becomes 0.5 from 0 (the float probe's x1.25 of the usual 1 leaves its range)
+        if (field.EndsWith("[].chance", StringComparison.Ordinal) && read is JsonValue cv && cv.TryGetValue<double>(out var c))
+            return JsonValue.Create(c == 0 ? 0.5 : Math.Round(c * 0.5, 6));
         var kind = KindOfMode(mode);
         return mode.Length > 0 && (IsWholeKind(kind) || mode == "enum") ? ConfigKindProbe(mode, read, row)
             : ProbeOf(read, raw, row, Array.Empty<string>());
     }
 
+    /// <summary>attr-gear R4: the probe of a reference leaf of an event list (abilities' releases[].skill, .forbiddenSkill): another id of
+    /// the referenced table, also over none (most releases name no skill, none names a forbidden one on 27235125, so a null leaf is
+    /// probed too: the write gives it a node, the revert takes it back). Null when the table gives no other id.</summary>
+    internal static JsonNode? GameDataRefProbe(JsonNode? read, IReadOnlyList<string> ids)
+    {
+        var current = read is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        return ids.FirstOrDefault(i => i != current) is { } other ? JsonValue.Create(other) : null;
+    }
+
     /// <summary>Parent event lists are probed through time leaves: a whole replacement would also touch absent configs.</summary>
-    internal static JsonArray GameDataProbeEdits(string registry, string id, string field, JsonNode read, JsonNode probe)
+    internal static JsonArray GameDataProbeEdits(string registry, string id, string field, JsonNode? read, JsonNode probe)
     {
         if (read is JsonArray before && probe is JsonArray after && before.Count == after.Count)
         {
@@ -128,6 +140,7 @@ public sealed unsafe partial class RegistryProofTestMod
     {
         if (registry == "abilities") return new AssetKey(e.Guid, "keen::actor::ActorSequenceResource");
         if (registry is "impacts" or "spawns") return new AssetKey(e.Guid, "keen::ecs::TemplateResource");  // a template's own resource (impacts: round 2; spawns: round 3)
+        if (registry == "items") return new AssetKey(e.Guid, "keen::ItemInfo");  // attr-gear R2: items.configs over the items' item data
         var keys = Assets.ListResources(Assets.TypeHash("keen::BuffTypeCollectionResource"));
         return keys.Length > 0 ? keys[0] : null;
     }
@@ -248,10 +261,18 @@ public sealed unsafe partial class RegistryProofTestMod
             foreach (var (key, cell) in map)
             {
                 var kind = (string?)cell?["kind"] ?? "";
-                string? raw;
-                try { raw = RawKindOf(e.Get(configs + "." + key)); } catch (Exception) { raw = null; }
+                string? raw, why = null;
+                try { raw = RawKindOf(e.Get(configs + "." + key)); }
+                catch (Exception x) { raw = null; why = x.Message; }
                 if (Array.IndexOf(kinds, kind) >= 0 && KindsAgree(kind, raw)) counts[kind]++;
-                else counts["unknown"]++;
+                else
+                {
+                    counts["unknown"]++;
+                    // attr-gear: each key the lab cannot agree is named (the first 40), with what kiln.gamedata reads there
+                    if (counts["unknown"] <= 40)
+                        Log.Info($"registry-proof-test: {registry}.{field}: {id} key {key}: the registry's kind {kind}, kiln.gamedata's " +
+                                 $"{raw ?? "none"}{(why is null ? "" : " (" + why + ")")}");
+                }
             }
         }
         _notInWorld[$"{registry}.{field}"] = outside;
@@ -263,14 +284,15 @@ public sealed unsafe partial class RegistryProofTestMod
 
     /// <summary>One sample of a raw map's writable kind: a key of that kind on an entry the world holds, written through the key's
     /// place ("configs.0x..."), read back through it and raw by kiln.gamedata's path, reverted, the resource's bytes equal after.</summary>
-    private JsonObject? SampleMapKey(string registry, string field, string configs, List<(GameDataEntry E, string Id)> entries, string mode)
+    private JsonObject? SampleMapKey(string registry, string field, string configs, List<(GameDataEntry E, string Id)> entries, string mode,
+                                     int scan = 600)
     {
         var q = $"{registry}.{field}";
         var kind = mode.Replace("-refusal", "", StringComparison.Ordinal);
         var why = new SortedDictionary<string, int>(StringComparer.Ordinal);
         void Skip(string reason) => why[reason] = why.GetValueOrDefault(reason) + 1;
         var tries = 0;
-        foreach (var (e, id) in entries.Take(600))
+        foreach (var (e, id) in entries.Take(scan))
         {
             if (Read(registry, id, field) is not { } text || JsonNode.Parse(text) is not JsonObject map) continue;
             foreach (var (key, cell) in map)
@@ -411,6 +433,8 @@ public sealed unsafe partial class RegistryProofTestMod
                 : new(rawPaths.Select(p => FlagsRaw(conv, GameDataRaw(registry, e, p))).ToArray());
         var kindOf = KindOfMode(mode);
         var tries = 0;
+        // attr-gear R4: a reference leaf's probe takes another id of its table (RefIds: skills for a release's skill references)
+        var refIds = conv == "ref" ? RefIds(_ids, field[(field.LastIndexOf('.') + 1)..]) : Array.Empty<string>();
         var candidates = backend != "live" && conv == "bool" ? entries.OrderByDescending(x => Read(registry, x.Id, field) == "true").ToList() : entries;
         // An event's own cost is rare and may occur beyond the first 600 abilities; search every entry and element for it.
         foreach (var (e, id) in candidates.Take(field.Contains("[].", StringComparison.Ordinal) ? int.MaxValue : 600))
@@ -422,15 +446,18 @@ public sealed unsafe partial class RegistryProofTestMod
             if (places is null) { Skip("list or parent mapping unreadable"); continue; }
             foreach (var place in places)
             {
-                if (place.Read is not { } read) { Skip("null or empty"); continue; }
+                // a reference's null is none, a value of its own (most releases need no skill): probed like any other
+                var read = place.Read;
+                if (read is null && conv != "ref") { Skip("null or empty"); continue; }
                 if (mode.Length > 0 && GameDataConfigOf(registry, e, row, place.Paths)?.Kind != kindOf) continue;
-                var s = new JsonObject { ["field"] = q, ["entry"] = id, ["element"] = place.Element, ["read"] = read.DeepClone() };
+                var s = new JsonObject { ["field"] = q, ["entry"] = id, ["element"] = place.Element, ["read"] = read?.DeepClone() };
                 var key = GameDataResourceOf(registry, e);
                 s["rawBefore"] = RawOf(e, place.Paths);
                 if (s["rawBefore"] is JsonArray rb && rb.Any(x => x is null)) { Skip("raw member unreadable"); continue; }
                 s["bytesBefore"] = BytesSha(key);
                 if (backend != "live") return s;  // read-only: read only
-                var probe = GameDataProbe(field, row, read, s["rawBefore"] as JsonArray, mode, snapshot as JsonArray, place.Element);
+                var probe = conv == "ref" ? GameDataRefProbe(read, refIds)
+                    : GameDataProbe(field, row, read!, s["rawBefore"] as JsonArray, mode, snapshot as JsonArray, place.Element);
                 if (probe is null || JsonNode.DeepEquals(probe, read)) { Skip("no probe"); continue; }
                 if (mode.Length > 0) s["configKind"] = kindOf;
                 var (ok, refusal, exact) = Change(GameDataProbeEdits(registry, id, place.Place, read, probe), out var handle);

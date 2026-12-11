@@ -53,6 +53,64 @@ internal sealed partial class EffectEmitter
         Caster = b.V("caster", ImpactType.Entity);
     }
 
+    // ---- what every hit deals beyond its numbers (a wand attack's multishot share and overcharge): set around one delivery's lowering ----
+    // Only a delivery's own programs take it (PointProgram, ProjectileProgram, DeliveryProgram): a status or another delivery lowered on the way has its own.
+    [ThreadStatic] private static HitScale? _ambientHits;
+    private HitScale _hits = HitScale.None;
+    private static HitScale DeliveryHits => _ambientHits ?? HitScale.None;
+    /// <summary>The scale of the delivery being lowered now (DeliveryPrograms' placed delivery takes it too).</summary>
+    internal static HitScale DeliveryScale => DeliveryHits;
+    /// <summary>What every hit of this program deals beyond its numbers.</summary>
+    internal HitScale Scale { get => _hits; init => _hits = value; }
+    private sealed class HitsScope(HitScale? was) : IDisposable { public void Dispose() => _ambientHits = was; }
+    /// <summary>The delivery programs made until the scope ends scale every hit so (Compiler.LowerDelivery).</summary>
+    internal static IDisposable Hits(HitScale hits)
+    {
+        var was = _ambientHits;
+        _ambientHits = hits;
+        return new HitsScope(was);
+    }
+    /// <summary>The used item's overcharge (a share), read from its configs as the game's wand projectile programs read it.</summary>
+    internal const uint CfgOvercharge = 0xbc34a504;
+    private const byte OpAdd = 0;   // ValuesMathOperator Add (OpMul and OpSub: DeliveryPrograms.cs)
+
+    // The hit's attack modifier with the share and the overcharge roll: share x (1 + random[0,1) x overcharge) x the Run native's, if any.
+    private int HitAttackMod(int id, int one)
+    {
+        if (!_hits.Any) return one;
+        var am = one;
+        if (_hits.Share != 1f)
+        {
+            var share = _b.VFloat("hitShare", _hits.Share);
+            if (_attackMods.ContainsKey(id))
+            {
+                var t = _b.V($"hitMod{id}", ImpactType.Float);
+                _b.Call("mul", null, t, _b.VByte("opMul", ImpactType.MathOp, OpMul), am, share);
+                _b.Pop();
+                am = t;
+            }
+            else am = share;
+        }
+        if (_hits.Overcharge)
+        {
+            var overcharge = _b.VFloat("overcharge", 0, CfgOvercharge);
+            var roll = _b.V($"overchargeRoll{id}", ImpactType.Float);
+            var bonus = _b.V($"overchargeBonus{id}", ImpactType.Float);
+            var factor = _b.V($"overchargeFactor{id}", ImpactType.Float);
+            var hit = _b.V($"overchargeHit{id}", ImpactType.Float);
+            _b.Call("randomValueNode", null, roll);
+            _b.Pop();
+            _b.Call("mul", null, bonus, _b.VByte("opMul", ImpactType.MathOp, OpMul), roll, overcharge);
+            _b.Pop();
+            _b.Call("add", null, factor, _b.VByte("opAdd", ImpactType.MathOp, OpAdd), bonus, _b.VFloat("constOne", 1));
+            _b.Pop();
+            _b.Call("mul", null, hit, _b.VByte("opMul", ImpactType.MathOp, OpMul), factor, am);
+            _b.Pop();
+            am = hit;
+        }
+        return am;
+    }
+
     /// <summary>Runs effects at a place, with no target: an area, a spawn, a sound can happen there, and what is said to be for the caster.</summary>
     public void AtPoint(IReadOnlyList<EffectRef> effects, int origin, int position, string path)
     {
@@ -246,7 +304,7 @@ internal sealed partial class EffectEmitter
     {
         var (damage, category, physical, primary) = DamagePart(e, id);
         var pos = PositionOf(target, id);
-        var one = _attackMods.TryGetValue(id, out var am) ? am : _b.VFloat("one", 1);  // a Run native's attackMod, or 1
+        var one = HitAttackMod(id, _attackMods.TryGetValue(id, out var am) ? am : _b.VFloat("one", 1));  // a Run native's attackMod, or 1; a share and overcharge
         var zero = _b.VFloat("zero", 0);
         var yes = _b.VBool("yes", true);
         var no = _b.VBool("no", false);
@@ -358,7 +416,7 @@ internal sealed partial class EffectEmitter
     public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) PointProgram(BlockContext ctx, string key, IReadOnlyList<EffectRef> effects, string path, bool primary)
     {
         var b = new ProgramBuilder(key);
-        var e = new EffectEmitter(b, ctx) { Primary = primary };
+        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = DeliveryHits };
         var self = b.V("self", ImpactType.Entity);
         var origin = b.V("origin", ImpactType.Transform);
         var pos = b.V("position", ImpactType.Float3);
@@ -480,7 +538,7 @@ internal sealed partial class EffectEmitter
         const uint CfgAmmunition = 0x4baa194c, CfgUsedItem = 0x220e6b10, CfgMaterial = 0xbf09083f, CfgSpawn = 0xf6a785cd, CfgSpawn2 = 0x29aa2976, CfgNoise = 0xa19409b2;
         const uint MaterialWater = 0x69ff9049;
         var b = new ProgramBuilder(key) { Streams = 1 << 0 };
-        var e = new EffectEmitter(b, ctx) { Primary = primary };
+        var e = new EffectEmitter(b, ctx) { Primary = primary, Scale = DeliveryHits };
         var all = b.V("collisions", ImpactType.EventStream);
         var notFriends = b.V("notFriends", ImpactType.EventStream);
         var notOurs = b.V("notOurs", ImpactType.EventStream);

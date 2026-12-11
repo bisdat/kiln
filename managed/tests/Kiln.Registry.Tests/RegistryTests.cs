@@ -173,7 +173,9 @@ public class RegistryTests
         Assert.Null(RegistrySchema.Find("buffs.magnitude.0xfe2ff8bc"));
         Assert.Null(RegistrySchema.Find("buffs.tick.interval.0x765574f2"));
         Assert.Null(RegistrySchema.Find("buffs.duration.0x12345678"));
-        Assert.Equal(new[] { "buffs.configs" }, RegistrySchema.Fields.Where(f => f.Raw).Select(f => f.Field).ToArray());
+        // attr-gear R2: items.configs is the other raw map, the one that adds keys
+        Assert.Equal(new[] { "buffs.configs", "items.configs" }, RegistrySchema.Fields.Where(f => f.Raw).Select(f => f.Field).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(new[] { "items.configs" }, RegistrySchema.Fields.Where(f => f.AddsKeys).Select(f => f.Field).ToArray());
         var prop = typeof(BuffEntry).GetProperty("Configs")!;
         Assert.Equal(typeof(RegistryRawMap), prop.PropertyType);
         var attr = (RegistryFieldAttribute)Attribute.GetCustomAttribute(prop, typeof(RegistryFieldAttribute))!;
@@ -190,7 +192,7 @@ public class RegistryTests
     {
         // dev.32 J1c: an item's impact configs as items fields (a gem's damage and debuff duration, the buff a food gives, the bonus
         // of food and gear, a potion's restore), items 0.1.3; an impact's sphere radius and gravity factor, impacts 0.1.1
-        Assert.Equal("0.1.9", RegistrySchema.Versions["items"]);  // 0.1.4: the amounts of the buffs items apply; 0.1.5: bonus.fellDamage (TM2); 0.1.6: G11's read-only fields; 0.1.7: toolWear (G11b); 0.1.8: EMBER Q1a (glider, altarSlot, placed materials); 0.1.9: EMBER #10 (ammunition)
+        Assert.Equal("0.1.10", RegistrySchema.Versions["items"]);  // 0.1.4: the amounts of the buffs items apply; 0.1.5: bonus.fellDamage (TM2); 0.1.6: G11's read-only fields; 0.1.7: toolWear (G11b); 0.1.8: EMBER Q1a (glider, altarSlot, placed materials); 0.1.9: EMBER #10 (ammunition); 0.1.10: attr-gear's weapon fields and configs
         foreach (var f in new[] { "items.gem.damage", "items.gem.debuffDuration", "items.buff.duration", "items.bonus.health", "items.bonus.stamina",
                                   "items.bonus.mana", "items.bonus.healthRegen", "items.bonus.staminaRegen", "items.bonus.manaRegen",
                                   "items.bonus.meleeDamage", "items.bonus.rangedDamage", "items.bonus.magicDamage", "items.restore.health",
@@ -209,6 +211,19 @@ public class RegistryTests
         Assert.Equal(typeof(ItemGem), typeof(ItemEntry).GetProperty("Gem")!.PropertyType);
         Assert.Equal(typeof(double), typeof(ImpactEntry).GetProperty("Radius")!.PropertyType);
         Assert.Equal(typeof(double), typeof(ImpactEntry).GetProperty("Gravity")!.PropertyType);
+        // attr-gear (items 0.1.10): the weapon fields, one line each, and the raw map that adds an item's missing configs
+        foreach (var f in new[] { "items.overcharge", "items.drawTime", "items.chargeTime", "items.fireTime", "items.parryPower", "items.attackSpeedShown",
+                                  "items.attackSpeed", "items.arrowSpeed" })
+        {
+            var field = RegistrySchema.Find(f)!;
+            Assert.Equal(RegistryApplies.Now, field.Applies);
+            Assert.False(field.ReadOnly);
+            Assert.Equal(RegistryFieldType.Float, field.Type);
+        }
+        Assert.Equal((0.5, 10.0), (RegistrySchema.Find("items.attackSpeed")!.Min!.Value, RegistrySchema.Find("items.attackSpeed")!.Max!.Value));
+        Assert.Equal(typeof(double), typeof(ItemEntry).GetProperty("Overcharge")!.PropertyType);
+        Assert.Equal(typeof(RegistryRawMap), typeof(ItemEntry).GetProperty("Configs")!.PropertyType);
+        Assert.True(RegistrySchema.Find("items.configs.0x7a1297c6")!.AddsKeys);
     }
 
     // 0.2.0-dev.32.2 (client-looks): every field of a registry a player's own game owns is restart, client-side and localOnly (never
