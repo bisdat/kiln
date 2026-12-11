@@ -292,18 +292,31 @@ internal static class EffectActions
         WorldPosition? chest = null;
         if (!caster.IsNone && World.Position(caster) is { } stands) chest = stands with { Y = stands.Y + 1.5 };
         var mod = Kiln.Mods.Get(spec.Mod)?.Info is { } info ? ModContext.FindLive(info) : null;
-        if (mod is null) return;  // its mod is gone
+        if (mod is null)
+        {
+            Note(spec, "dig: the mod is not loaded now");
+            return;
+        }
         var options = new TerrainDamageOptions { Owner = caster, Keep = d.Keep };
         var strength = StrengthOf(d.Strength);
-        var outer = ModContext.CurrentMod;
+        // as the block's mod (its budget of blasts) and on its scheduler: the blast's awaits come back to the tick thread
+        ModInvoke.Run(mod, () =>
+        {
+            foreach (var at in Centres(d, chest, place)) _ = Report(spec, at, Explosions.Damage(at, d.Radius, strength, options));
+        }, $"blocks dig of {spec.Mod}");
+    }
+
+    // A dig that did not run says why once per mod and reason (kiln.log), as a mod's own Terrain.Damage result would.
+    private static async Task Report(Spec spec, WorldPosition at, Task<TerrainDamageResult> blast)
+    {
         try
         {
-            ModContext.CurrentMod = mod;  // the blast counts against the block's mod's budget, as its own Terrain.Damage would
-            foreach (var at in Centres(d, chest, place)) _ = Explosions.Damage(at, d.Radius, strength, options);
+            var r = await blast;
+            if (!r.Ran) Note(spec, $"dig at {at}: {r.Refusal} {r.Reason}");
         }
-        finally
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException)
         {
-            ModContext.CurrentMod = outer;
+            Note(spec, $"dig at {at}: {e.Message}");
         }
     }
 

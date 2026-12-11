@@ -279,6 +279,8 @@ if (r.Dropped > 0) Log.Info($"{r.Dropped} fell at {player}'s feet");
   anyway. A dry run drops nothing.
 - A dropped piece of gear keeps its level only (the pickup has no rarity).
 - `count` is 1 to 65535. Tick thread, server.
+- Lab (`mods/tests/aim-effects-test`): 60,000 logs to a lab bot gave 9,997 (`Partial`) and dropped 50,003 as one
+  pickup at its feet.
 - Blocks give items from an effect with `gives: { item, count }` ([blocks.md](../modding/blocks.md)).
 
 ## Water in containers (`Items.Fuel`)

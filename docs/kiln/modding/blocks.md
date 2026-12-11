@@ -96,6 +96,15 @@ The parts run in that order. Where there is no target, such as the place a proje
 
 A hit an effect deals is skipped by these triggers, so an effect cannot trigger itself.
 
+**Lab** (`mods/tests/aim-effects-test`, server 27235125, a lab bot, 22 PASS):
+- a zone at the aim stood at the aim point;
+- a blink to the aim and an effect at the aim teleporting to its place each moved the bot 15 m, to within 0.21 m of
+  the aim;
+- a dig at the aim (2.5 m, TNT) took the sphere's matter from 34,702 to 0;
+- a perk with `leech { health: 0.5, mana: 0.5 }` gave back +15 health and +15 mana for a 30-damage hit;
+- `gives` put 3 logs in the bag;
+- a recall landed on the bot's save point.
+
 **Leech from code.** The C# recipe leeches from any hit, a spell's own included (0.2.0-dev.32.37 docs). It uses the
 damage event's actual amount, matched to the spell's item, then heals the caster:
 ```csharp

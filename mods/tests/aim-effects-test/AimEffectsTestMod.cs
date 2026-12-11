@@ -289,8 +289,11 @@ public sealed class AimEffectsTestMod : Mod
         var h0 = Abilities.Attributes.Get(bot.Entity, AbilityResource.Health) ?? -1;
         var m0 = Abilities.Attributes.Get(bot.Entity, AbilityResource.Mana) ?? -1;
         lock (_damaged) _damaged.Clear();
-        var boom = await Abilities.RunImpact("Explosion_Player_Spell_Fireball_1", World.Position(vukah)!.Value, new ImpactOptions { Root = bot.Entity });
+        var boom = await Abilities.RunImpact("Explosion_Player_Spell_Fireball_1", World.Position(vukah)!.Value with { Y = World.Position(vukah)!.Value.Y + 1 }, new ImpactOptions { Root = bot.Entity });
         _spawned.Add(boom);
+        await Steps(10);
+        var kilnHit = await Combat.Damage(vukah, 30, bot.Entity);   // a Kiln hit of the bot's as well
+        Info($"the perk's instance {perk} is there: {World.Exists(perk)}; the Kiln hit: {kilnHit}");
         await Steps(10);
         var h1 = Abilities.Attributes.Get(bot.Entity, AbilityResource.Health) ?? -1;
         var m1 = Abilities.Attributes.Get(bot.Entity, AbilityResource.Mana) ?? -1;

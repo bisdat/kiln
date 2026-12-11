@@ -1274,6 +1274,9 @@ inside a world program). It is Kiln's own synchronous native, registered by the 
     passes (the last four ranges asked for are kept);
   - the cache casts at most 12 rays a step, out of the step's shared 64.
 - **The first call.** A call for a range nobody asked for before answers 0 until the next step casts it.
+- **Lab** (`mods/tests/aim-effects-test`, server 27235125): `Kiln's native kiln.AimPoint (0x2c49225a, argc 4)
+  registered`, `Live`. A zone at the aim stood at the bot's aim point, exactly. An effect at the aim with a teleport
+  to its place moved the bot 14.9 m, to 0.17 m from the aim.
 - Its slot is one of the game's free native keys, taken once per process (`kiln.log`: `Kiln's native kiln.AimPoint
   (0x2c49225a, argc 4) registered`). With an older kiln-abilities.dll it is not registered, and a program that calls
   it stops with Error 0x1F.

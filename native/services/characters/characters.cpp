@@ -35,7 +35,7 @@ struct Slot {
 };
 // The record copies the world's KnownCharacter {characterId +0, baseId +0x10, lastRespawnPoint +0x20} to the CharacterId's
 // place (0x7aded0, docs/re/characters.md), and PlayerSpawnInfoChangeEvent's handler (0x7aedc0) updates it there.
-constexpr int64_t kRespawnAfterId = 0x20;  // kiln-game-value: kept: KnownCharacter.lastRespawnPoint is +0x20 from characterId, read beside the sigdb capture characters/rec.character (docs/re/characters.md); lab: a new character reads 0 (aim-effects-test), a set respawn point not yet checked; reviewed by lane spells-aim-effects, no sigdb capture yet
+constexpr int64_t kRespawnAfterId = 0x20;  // kiln-game-value: kept: KnownCharacter.lastRespawnPoint is +0x20 from characterId, read beside the sigdb capture characters/rec.character (docs/re/characters.md); lab: a new character reads 0 and a save point the game set reads back (aim-effects-test); reviewed by lane spells-aim-effects, no sigdb capture yet
 std::mutex g_mutex;
 std::array<Slot, KILN_PLAYERS_MAX_SLOTS> g_slots;
 

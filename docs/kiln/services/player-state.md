@@ -91,7 +91,10 @@ if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Ca
   was refused (`NotLoaded`, or the step's ray budget is spent). Ask again next step.
 - **Limits.** Voxel rays see no creatures, props or players: a player who aims at a wolf gets the ground behind it.
   The rays are the overworld's (realm 0): in a place apart from it, such as the Cinder Vault a new character starts in,
-  they answer `NotLoaded` and the point is null (lab, 0.2.0-dev.32.37). The
+  they answer `NotLoaded` and the point is null (lab, 0.2.0-dev.32.37).
+- **Lab** (`mods/tests/aim-effects-test`, server 27235125, a lab bot's camera written as a client's): the point is the
+  first surface on the camera's own ray (an independent ray from the camera meets the same point), 12.1 m from the
+  chest. With a 5 m reach, the ray met nothing and the point is the ground below its end. The
   call casts one ray, and a second when the first meets nothing. Both come from the step's shared budget of 64
   ([queries.md](queries.md#the-budget)).
 - Server, tick thread. Capabilities `players.aim`, `players.positions`, `queries.voxel_ray` and `queries.ground`;
@@ -118,11 +121,13 @@ Blocks have `teleport: { to: "respawn" }` ([blocks.md](../modding/blocks.md)).
 - **Cost.** One pass over the world's spawn points every 5 s at most. Spawn points seen once are remembered by scene
   id, so a far altar whose entity went away is still found.
 - Server, tick thread.
-- **Lab** (`mods/tests/aim-effects-test`, server 27235125, a new lab bot): the record's respawn point is 0, so the
-  answer is the start location (the world's one `StartLocation` among 417 spawn points: 415 save points, 1 no-respawn).
-  A recall (`teleport: { to: "respawn" }`) from 40 m away landed on it. A record with a Flame Altar or a save point
-  (a played character) is not lab-checked yet; the game's `PlayerSpawnInfoChangeEvent` that sets one could not be
-  posted from C# (its `CharacterId` field is a GUID, which `GameEvents.Post` does not write).
+- **Lab** (`mods/tests/aim-effects-test`, server 27235125, a new lab bot, 22 PASS):
+  - a new character's record reads 0, so the answer is the start location: the world's one `StartLocation` among 417
+    spawn points (415 save points, 1 no-respawn);
+  - the bot was moved next to a save point, and the game set it as its respawn point (scene 0xf471947c). The record
+    read it back, and `RespawnPointOf` named that save point;
+  - a recall (`teleport: { to: "respawn" }`) from 40 m away landed on it.
+  - A Flame Altar (a base's) is not lab-checked.
 
 ## Changing the jump type
 
