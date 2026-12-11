@@ -6537,6 +6537,12 @@
           "gamePending": true
         },
         {
+          "title": "No more 21-native limit",
+          "text": "Kiln and every mod together can register up to 3,936 Impact natives (was 21 in all): programs reach them through Kiln's routers.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Explosions and terrain damage for mods",
           "text": "Mods set off explosions at a position and dig, paint or flatten terrain, within Kiln's zones and base permissions.",
           "area": "api",
