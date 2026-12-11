@@ -91,6 +91,9 @@ hosts, on that world's thread, before any mod's `Pre` of that step. This covers 
 - A link the game refuses when it goes in is logged with the API's name, and an attachment's or native's refusal goes to
   the mod's log.
 - A joined game runs no server world, so its links wait there, harmlessly, until the player hosts one.
+- Not deferred: `Abilities.Programs.Register` (advanced mods). It answers with the verifier's result and the program's id
+  at once, so it still needs the server world's thread. On a client, register programs from `ServerStartingEvent` (a
+  hosted world), or ship them as assets, which need no thread.
 - kiln.log: `subscriptions: N link(s) made off the server world's thread went in at its step (...)`.
 
 Before 0.2.0-dev.32.37 these calls threw "... must be called on the tick thread" or "not on the tick thread" in a client's

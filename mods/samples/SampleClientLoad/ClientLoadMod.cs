@@ -13,6 +13,8 @@ public sealed class ClientLoadMod : Mod
         Try("SpellEvents.OnCastStart", () => SpellEvents.OnCastStart((ref SpellCastStartEvent e) => { }));
         Try("SpellEvents.OnCastReady", () => SpellEvents.OnCastReady((ref SpellCastReadyEvent e) => { }));
         Try("SpellEvents.OnCast", () => SpellEvents.OnCast((ref SpellCastEvent e) => { }));
+        Try("SpellEvents.OnImpact", () => SpellEvents.OnImpact((ref SpellImpactEvent e) => { }));
+        Try("Abilities.OnDamage", () => Abilities.OnDamage((ref DamageCall c) => { }));
         Try("Combat.OnRelease", () => Combat.OnRelease((ref ReleaseEvent e) => { }));
         Try("Combat.OnCost", () => Combat.OnCost((ref CostEvent e) => { }));
         Try("Combat.OnRegen", () => Combat.OnRegen((ref RegenEvent e) => { }));

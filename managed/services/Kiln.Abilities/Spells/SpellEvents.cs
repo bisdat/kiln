@@ -184,6 +184,10 @@ public static unsafe class SpellEvents
         {
             if (!JoinedClient && SpellsNative.Read() is not { PhasesAvailable: 1 })
                 throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: " + SpellsNative.Why());
+            // the staff's weapon type by name, refused at once as on a server (the game's reflection is read at boot, so a
+            // client has it in the menu too; without kiln.types the link's own check decides at the world's step)
+            if (!JoinedClient && GameTypes.Available && StaffMaskOf() is null)
+                throw new KilnUnavailableException(SpellsNative.RowPhases, "SpellEvents: keen::ranged_weapon::WeaponType has no Staff in this build's reflection");
             _phasesWaiting = true;
             ServerWorldLinks.Wait("SpellEvents.OnCastStart/OnCastReady", InstallPhasesWaiting);
             return;

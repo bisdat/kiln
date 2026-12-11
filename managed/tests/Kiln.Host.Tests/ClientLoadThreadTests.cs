@@ -129,6 +129,23 @@ public sealed unsafe class ClientLoadThreadTests : ModsFixture
         return 0;
     }
 
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Attach(ulong owner, uint hash, AbilitiesNative.NativeFilter* filter, int stage, int priority,
+        delegate* unmanaged[Cdecl]<AbilitiesNative.NativeCall*, void*, void> fn, void* user, ulong* handle, uint* refusal)
+    {
+        *refusal = 0;
+        *handle = 0;
+        if (!OnServer) return WrongThread;
+        Note($"attach 0x{hash:x8}");
+        *handle = (ulong)Interlocked.Increment(ref _attachIds);
+        return 0;
+    }
+
+    private static long _attachIds;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int Detach(ulong handle) => 0;
+
     private readonly List<(FieldInfo Field, object? Was)> _restore = [];
     private readonly bool _autoStart = ServiceTick.AutoStartEnabled;
 
@@ -211,68 +228,94 @@ public sealed unsafe class ClientLoadThreadTests : ModsFixture
         a->V1.Header = new ServiceHeader { Size = (uint)sizeof(AbilitiesNative.TableV2), Version = AbilitiesNative.Version };
         a->V1.NativeRegister = &Register;
         a->NativeRegisterSync = &RegisterSync;
+        a->NativeAttach = &Attach;
+        a->NativeDetach = &Detach;
         host.Services[AbilitiesNative.Name] = (nint)a;
         foreach (var w in new[] { typeof(SpellsNative), typeof(ReleaseNative), typeof(ResourcesNative), typeof(DamageNative), typeof(AbilitiesNative) })
             Forget(w);
+    }
+
+    private static readonly string[] Apis =
+    [
+        "SpellEvents.OnCastStart", "SpellEvents.OnCastReady", "SpellEvents.OnCast", "SpellEvents.OnImpact", "Abilities.OnDamage",
+        "Combat.OnRelease", "Combat.OnCost", "Combat.OnRegen", "Combat.OnDamageCalculated",
+    ];
+
+    /// <summary>Loads the sample mod and runs one server-world step. <paramref name="client"/>: a game client, which loads
+    /// the mods in its main menu on the UI thread (two UI frames of Kiln's service tick there), then hosts a world whose
+    /// first step runs on its own thread; else a dedicated server, whose first step loads the mods on the server world's
+    /// thread. Returns the links and natives that reached the core, sorted.</summary>
+    private List<string> LoadAndStep(bool client)
+    {
+        lock (Links) Links.Clear();
+        Volatile.Write(ref _serverThread, -1);
+        var host = new FakeHost();
+        var driver = -1;  // Kiln.Host's driver: the UI thread in a client's menu, the server world's thread when it steps
+        host.TickThread = () => Environment.CurrentManagedThreadId == Volatile.Read(ref driver);
+        host.ServerWorldThread = () => OnServer;
+        Serve(host);
+        ResetDispatchers();
+        // the game's reflection names the staff's weapon type (a test process has no kiln.types)
+        Swap(typeof(SpellEvents), nameof(SpellEvents.StaffMaskOf), (Func<uint?>)(() => 1u << 1));
+        ServiceTick.Reset();
+        ServiceTick.AutoStartEnabled = false;
+        using var mods = NewManager(host, new ModManagerOptions
+        {
+            Side = client ? ManifestSide.Client : ManifestSide.Server, HostedServerMods = client, KilnVersion = host.Version,
+            HasFeature = host.HasFeature, StateFile = Path.Combine(LogsDir, "mods.txt"), TestResultsDirectory = Path.Combine(LogsDir, "tests"),
+        });
+        if (client)
+        {
+            OnThread(() =>
+            {
+                Volatile.Write(ref driver, Environment.CurrentManagedThreadId);
+                mods.LoadAll();
+                ServiceTick.Run(Tick(1));
+                ServiceTick.Run(Tick(2));
+            });
+            lock (Links) Assert.Empty(Links);  // nothing reached the core off the server world's thread
+            Assert.True(ServerWorldLinks.Waiting >= 8, $"{ServerWorldLinks.Waiting} link(s) waiting");
+        }
+        AbilitiesCaps.Ensure();
+        Capabilities.Report(AbilitiesCaps.NativesSync, CapabilityState.Available, CapabilityReason.None, "test");
+        // the server world's step on its own thread (a dedicated server loads the mods in it)
+        OnThread(() =>
+        {
+            Volatile.Write(ref driver, Environment.CurrentManagedThreadId);
+            Volatile.Write(ref _serverThread, Environment.CurrentManagedThreadId);
+            if (!client) mods.LoadAll();
+            ServiceTick.Run(Tick(3));
+            GeneratedNatives.Drain();  // the service tick's [ImpactNative] entry, in case an earlier reset dropped it
+        });
+        Assert.Equal(ModState.Loaded, Kiln.Mods.Get("sample-client-load")?.State);
+        Assert.True(host.Has("sample-client-load: OnLoad done"), host.Dump());
+        foreach (var api in Apis) Assert.True(host.Has($"sample-client-load: {api} subscribed"), host.Dump());
+        Assert.False(host.Has(" threw "), host.Dump());
+        Assert.False(host.Has("must be called on the tick thread"), host.Dump());
+        Assert.False(host.Has("not on the tick thread"), host.Dump());
+        Assert.Equal(0, ServerWorldLinks.Waiting);
+        Volatile.Write(ref _serverThread, -1);
+        lock (Links) return [.. Links.Order(StringComparer.Ordinal)];
     }
 
     [Fact]
     public void A_both_mod_that_subscribes_in_OnLoad_on_the_clients_UI_thread_loads_and_its_links_go_in_at_the_hosted_worlds_first_step()
     {
         Install("SampleClientLoad", "sample-client-load");
-        lock (Links) Links.Clear();
-        var host = new FakeHost();
-        var driver = -1;  // Kiln.Host's driver: the UI thread in the menu, the server world's thread while it hosts
-        host.TickThread = () => Environment.CurrentManagedThreadId == Volatile.Read(ref driver);
-        host.ServerWorldThread = () => OnServer;
-        Serve(host);
-        ResetDispatchers();
-        Swap(typeof(SpellEvents), nameof(SpellEvents.StaffMaskOf), (Func<uint?>)(() => 1u << 1));
-        ServiceTick.Reset();
-        ServiceTick.AutoStartEnabled = false;
-        using var mods = NewManager(host, new ModManagerOptions
-        {
-            Side = ManifestSide.Client, HostedServerMods = true, KilnVersion = host.Version, HasFeature = host.HasFeature,
-            StateFile = Path.Combine(LogsDir, "mods.txt"), TestResultsDirectory = Path.Combine(LogsDir, "tests"),
-        });
+        var links = LoadAndStep(client: true);
+        foreach (var link in new[] { "phase", "impact release", "release", "cost", "regen", "damage", $"attach 0x{Abilities.DamageHash:x8}",
+                                     "native sample-client-load.Ping", "sync native sample-client-load.Zap" })
+            Assert.True(links.Contains(link), $"{link} not in: {string.Join(", ", links)}");
+        Assert.Single(links, "release");  // Combat.OnRelease and SpellEvents' bridge: one dispatcher
+    }
 
-        // the main menu: the UI thread loads the mods and runs Kiln's service tick (its UI frames)
-        OnThread(() =>
-        {
-            Volatile.Write(ref driver, Environment.CurrentManagedThreadId);
-            mods.LoadAll();
-            ServiceTick.Run(Tick(1));
-            ServiceTick.Run(Tick(2));
-        });
-        Assert.Equal(ModState.Loaded, Kiln.Mods.Get("sample-client-load")?.State);
-        Assert.True(host.Has("sample-client-load: OnLoad done"), host.Dump());
-        foreach (var api in new[] { "SpellEvents.OnCastStart", "SpellEvents.OnCastReady", "SpellEvents.OnCast", "Combat.OnRelease", "Combat.OnCost",
-                                    "Combat.OnRegen", "Combat.OnDamageCalculated" })
-            Assert.True(host.Has($"sample-client-load: {api} subscribed"), host.Dump());
-        Assert.False(host.Has(" threw "), host.Dump());
-        lock (Links) Assert.Empty(Links);  // nothing reached the core off the server world's thread
-        Assert.True(ServerWorldLinks.Waiting >= 6, $"{ServerWorldLinks.Waiting} link(s) waiting");
-
-        // the hosted world's first step, on its own thread: the driver and the core's tick thread
-        AbilitiesCaps.Ensure();
-        Capabilities.Report(AbilitiesCaps.NativesSync, CapabilityState.Available, CapabilityReason.None, "test");
-        OnThread(() =>
-        {
-            Volatile.Write(ref driver, Environment.CurrentManagedThreadId);
-            Volatile.Write(ref _serverThread, Environment.CurrentManagedThreadId);
-            ServiceTick.Run(Tick(3));
-            GeneratedNatives.Drain();  // the service tick's [ImpactNative] entry, in case an earlier test's reset dropped it
-        });
-        lock (Links)
-        {
-            foreach (var link in new[] { "phase", "impact release", "release", "cost", "regen", "damage", "native sample-client-load.Ping",
-                                         "sync native sample-client-load.Zap" })
-                Assert.True(Links.Contains(link), $"{link} not in: {string.Join(", ", Links)}\n{host.Dump()}");
-            Assert.Single(Links, "release");
-        }
-        Assert.Equal(0, ServerWorldLinks.Waiting);
-        Assert.False(host.Has("must be called on the tick thread"), host.Dump());
-        Assert.False(host.Has("not on the tick thread"), host.Dump());
-        Volatile.Write(ref _serverThread, -1);
+    [Fact]
+    public void A_hosted_client_ends_with_the_same_links_and_natives_as_a_dedicated_server()
+    {
+        Install("SampleClientLoad", "sample-client-load");
+        var server = LoadAndStep(client: false);
+        var client = LoadAndStep(client: true);
+        Assert.NotEmpty(server);
+        Assert.Equal(server, client);
     }
 }
