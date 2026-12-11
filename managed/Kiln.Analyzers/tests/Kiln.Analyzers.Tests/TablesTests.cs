@@ -176,6 +176,8 @@ public sealed class TablesTests
         // 0.2.0-dev.32.37's (rel3237: pad-rumble-251): service and library checks; the APIs they answer carry no capability row
         ["P:Kiln.PadRumble.Available"] = "a client check, kiln.ui.input's rumble slots and a loaded XInput library, no row lookup",
         ["P:Kiln.Audio.GamepadVibrationAvailable"] = "a client check, kiln.audio's vibration report and the game's call found (its own status), no row lookup",
+        // impact-pool-116: the members carry impact.pool / impact.end; Available asks the pool itself (a server world running)
+        ["P:Kiln.Abilities.Impacts.Available"] = "a native status read (kiln.abilities' impact_pool answers on the tick thread), no row lookup",
     };
 
     [Fact]
