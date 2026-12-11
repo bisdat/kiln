@@ -3,6 +3,7 @@
 #![allow(non_camel_case_types, non_snake_case, non_upper_case_globals, unused_imports)]
 use crate::*;
 pub type KilnSound = u32;
+pub type KilnAudioVibrationFn = Option<unsafe extern "C" fn(*const KilnAudioVibration, *mut core::ffi::c_void)>;
 pub const KILN_AUDIO_AT: i32 = 1;
 pub const KILN_AUDIO_END_ENTITY_GONE: i32 = 3;
 pub const KILN_AUDIO_END_FINISHED: i32 = 1;
@@ -43,6 +44,10 @@ pub const KILN_AUDIO_SERVICE: &[u8] = b"kiln.audio\0";
 pub const KILN_AUDIO_SYSTEM: i32 = 8;
 pub const KILN_AUDIO_VERIFY: i32 = 4;
 pub const KILN_AUDIO_VERSION: u32 = 1;
+pub const KILN_AUDIO_VIBRATION_DURATION: i32 = 4;
+pub const KILN_AUDIO_VIBRATION_EXTRA_RUMBLE: i32 = 2;
+pub const KILN_AUDIO_VIBRATION_LISTENER: i32 = 8;
+pub const KILN_AUDIO_VIBRATION_POSITIONAL: i32 = 1;
 pub const KILN_SOUND_FAILED: i32 = 4;
 pub const KILN_SOUND_NONE: i32 = 0;
 pub const KILN_SOUND_PENDING: i32 = 1;
@@ -107,6 +112,22 @@ pub struct KilnAudioStatus {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnAudioVibration {
+    pub size: u32,
+    pub flags: u32,
+    pub sound: [u8; 16],
+    pub intensity: f32,
+    pub min_distance: f32,
+    pub max_distance: f32,
+    pub reserved0: u32,
+    pub duration_ns: i64,
+    pub position: KilnVec3,
+    pub name: [core::ffi::c_char; 64],
+    pub listener: KilnVec3,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnAudioApi {
     pub header: KilnServiceHeader,
     pub status: Option<unsafe extern "C" fn(*mut KilnAudioStatus) -> KilnResult>,
@@ -121,4 +142,6 @@ pub struct KilnAudioApi {
     pub voiceover_stop: Option<unsafe extern "C" fn(i64) -> KilnResult>,
     pub narrate: Option<unsafe extern "C" fn(KilnOwner, *const u8, u32, u32) -> KilnSound>,
     pub status_json: Option<unsafe extern "C" fn(*mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
+    pub subscribe_vibration: Option<unsafe extern "C" fn(KilnOwner, KilnAudioVibrationFn, *mut core::ffi::c_void, *mut KilnHandle) -> KilnResult>,
+    pub unsubscribe_vibration: Option<unsafe extern "C" fn(KilnHandle) -> KilnResult>,
 }

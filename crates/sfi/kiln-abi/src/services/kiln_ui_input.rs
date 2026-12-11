@@ -20,6 +20,8 @@ pub const KILN_UI_OWN_PAD: i32 = 8;
 pub const KILN_UI_OWN_PASS: i32 = 0;
 pub const KILN_UI_OWN_POINTER: i32 = 4;
 pub const KILN_UI_OWN_TAKE: i32 = 1;
+pub const KILN_UI_PAD_ACTIVE: u32 = 4294967295;
+pub const KILN_UI_RUMBLE_FADE: i32 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -74,6 +76,29 @@ pub struct KilnUiPadState {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnUiRumble {
+    pub size: u32,
+    pub controller: u32,
+    pub low: f32,
+    pub high: f32,
+    pub duration_ms: u32,
+    pub flags: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KilnUiRumbleState {
+    pub size: u32,
+    pub controller: u32,
+    pub low: f32,
+    pub high: f32,
+    pub effects: u32,
+    pub last_result: u32,
+    pub sets: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnUiInputApi {
     pub header: KilnServiceHeader,
     pub subscribe_owned: Option<unsafe extern "C" fn(KilnOwner, u32, KilnUiOwnedFn, *mut core::ffi::c_void, *mut KilnHandle) -> KilnResult>,
@@ -81,4 +106,10 @@ pub struct KilnUiInputApi {
     pub disown: Option<unsafe extern "C" fn(KilnHandle, u32, u32) -> u32>,
     pub owns: Option<unsafe extern "C" fn(KilnHandle, u32, u32) -> bool>,
     pub pad_state: Option<unsafe extern "C" fn(u32, *mut KilnUiPadState) -> KilnResult>,
+    pub rumble_play: Option<unsafe extern "C" fn(KilnOwner, *const KilnUiRumble, *mut KilnHandle) -> KilnResult>,
+    pub rumble_stop: Option<unsafe extern "C" fn(KilnHandle) -> KilnResult>,
+    pub rumble_stop_owner: Option<unsafe extern "C" fn(KilnOwner) -> u32>,
+    pub rumble_state: Option<unsafe extern "C" fn(u32, *mut KilnUiRumbleState) -> KilnResult>,
+    pub set_game_rumble: Option<unsafe extern "C" fn(u32, f32) -> KilnResult>,
+    pub game_rumble: Option<unsafe extern "C" fn(*mut f32) -> u32>,
 }
