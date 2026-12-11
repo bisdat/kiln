@@ -7,12 +7,12 @@
 - `Distance { get; init; } -> double` — Metres from the player's chest (1.5 m above where the player stands) to `Position`.
 - `From { get; init; } -> WorldPosition` — The player's chest: where the ray was measured from.
 - `Kind { get; init; } -> AimTargetKind` — What it is: on a surface the view ray met, the ground below the ray's end, or the ray's end in the air.
-- `OnGround { get; } -> bool` — True when the point is on something: a surface the ray met or the ground below its end (`AimTargetKind.Air` is not).
+- `OnGround { get; } -> bool` — True when the point is on something: a surface the ray met, the ground below its end or the ground ring...
 - `Position { get; init; } -> WorldPosition` — The point, in world metres.
 - `YawDegrees { get; } -> float` — The heading from the player to the point, in degrees about +Y (0 = +Z, 90 = +X, 0..360), counted as...
 
 ## AimTargetKind `upcoming` — What `Players.AimPoint` found along a player's view.
-enum: Surface, Ground, Air
+enum: Surface, Ground, Air, Reticle
 
 ## AttributeRow `upcoming` — One row of the game's Attributes screen (`PlayerAttributeSheet`).
 - `AttributeRow()`

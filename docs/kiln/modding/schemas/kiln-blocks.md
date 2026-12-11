@@ -545,6 +545,9 @@ How a spell or an ability is cast: animation, timing, costs.
 
 | Key | Type | Required | Notes |
 |---|---|---|---|
+| `aim` | `"view"` \| `"ground"` |  | How the player aims it (a spell only). ground: the spell's item shows the game's ground ring while the staff aims (Pillar of Flames'), and its aim (at: aim, a teleport to the aim) is the ring's point. Default view: no ring, the view ray. Since 0.2.0-dev.32.37. |
+| `aimRadius` | number |  | With aim ground: the ring's radius in metres. Default: the radius of what the spell puts at the aim (a zone, an area, a dig), else the ring's own size. max 50 |
+| `aimRange` | number |  | With aim ground: how far the ring reaches, in metres (the game's cursor reaches 31 m at most). Default: the longest aimRange of what the spell puts at the aim, else 50 (a like spell: its own). max 200 |
 | `animation` | `"fast-bolt"` \| `"lob"` \| `"channel"` or object |  | The motion. A spell's default is fast-bolt; an ability's, none. On a spell an object changes it: like (a premade; default fast-bolt), animation, hitAt (the release, as releaseAt). |
 | `channel` | object |  | Hold to cast (a spell only): the game's channel motion, the beam lasts while it is held, and the game takes mana while it is held. The delivery is a beam. Since 0.2.0-dev.32.37. |
 | `chargeSeconds` | number |  | A spell's charge time in seconds (the tooltip's Charge Time). Default: the animation's, or a like spell's own (with no animation). An ability's or a wand attack's cast does not take it. min 0 |

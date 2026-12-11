@@ -199,6 +199,9 @@ enum: PendingContent, Applied, Refused, Removed
 ## BuiltInBlockProductKind `0.2.3` — The built-in blocks a kind may make.
 enum: Item, Weapon, Spell, Status, Effect
 
+## CastAim `upcoming` — How a spell is aimed (`CastBlock.Aim`).
+enum: View, Ground
+
 ## CastAnimation — A cast animation with its timing.
 - `CastAnimation(string Key, string Sequence, double ChargeSeconds)`
 - `Animation { get; init; } -> MoveAnimation?` — The state the cast plays, as `MoveBlock.Animation` takes it: the full-body cast state when the motion has one, else...
@@ -211,6 +214,9 @@ enum: Item, Weapon, Spell, Status, Effect
 - `Sequence { get; init; } -> string` — The game's own cast sequence it plays, by name.
 
 ## CastBlock — How a spell is cast.
+- `Aim { get; init; } -> CastAim?` `upcoming` — How the player aims it (a spell only).
+- `AimRadius { get; init; } -> float?` `upcoming` — With `CastBlock.Aim` = ground: the ring's radius in metres (more than 0, at most 50).
+- `AimRange { get; init; } -> float?` `upcoming` — With `CastBlock.Aim` = ground: how far the ring reaches, in metres (more than 0, at most 200; the game's cursor...
 - `Animation { get; init; } -> CastAnimation?` — The motion.
 - `Channel { get; init; } -> ChannelBlock?` `upcoming` — Hold to cast: the spell plays the game's channel motion (`CastAnimation.Channel`), its delivery lasts for as long as...
 - `Charges { get; init; } -> int?` — How many a cast takes of the spell's stack, or of an ability's item.
@@ -394,8 +400,3 @@ enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming
 
 ## Knockback — How far a hit pushes its target: the game's push-back strength, by its number.
 enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
-
-## LeechBlock `upcoming` — Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back (`EffectBlock.Leech`): 0.25 is a quarter.
-- `Health { get; init; } -> float` — Share given back as health.
-- `Mana { get; init; } -> float` — Share given back as mana.
-- `Stamina { get; init; } -> float` — Share given back as stamina.
