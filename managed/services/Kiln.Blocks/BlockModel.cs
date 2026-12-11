@@ -375,8 +375,10 @@ public sealed record SpellBlock : IBlock, ITweakable
     /// <summary>Its enhancements, as <see cref="WeaponBlock.Perks"/>: a game perk by name or GUID, a <see cref="PerkBlock"/> of this mod, <c>none</c>. The game
     /// spawns the unlocked ones while the spell is the equipped one (its stat perks act then; a perk block's OnHit runs on that player's hits).</summary>
     public IReadOnlyList<PerkRef>? Perks { get; init; }
-    /// <summary>What having it equipped adds, as <see cref="WeaponStats.Bonus"/>: <c>{ [EquipBonus.MagicDamage] = 0.05 }</c>, with the game's tooltip row. Not proven
-    /// in a game yet for a spell (it runs the game's equipment program, which a spell item does not run of its own).</summary>
+    /// <summary>What having it selected adds, as <see cref="WeaponStats.Bonus"/>: <c>{ [EquipBonus.MagicDamage] = 0.05 }</c>, with the game's tooltip row. A game spell
+    /// item names no equipment impact, so the game runs nothing of its configs on the player; a spell with a bonus names the one staffs and worn gear run
+    /// (the game's equipment program), which the game starts for the spell slot while a staff is the weapon in use with this spell selected, and stops when
+    /// either goes. Not yet seen in a real game (a lab bot never draws a staff).</summary>
     public IDictionary<EquipBonus, double>? Bonus { get; init; }
     /// <summary>Its eternal twin: <c>&lt;name&gt;-eternal</c>, a spell that is never used up, has one item of its own (its rolled attributes, upgrades and perks
     /// stay with it), and the numbers given here. Null: none.</summary>
@@ -420,7 +422,7 @@ public sealed record EternalSpell
     public int? ManaCost { get; init; }
     /// <summary>The kinds and amount of its main damage, at its own level. Null: the spell's damage.</summary>
     public DamageBlock? Damage { get; init; }
-    /// <summary>What having it equipped adds, as <see cref="SpellBlock.Bonus"/>. Null: the spell's.</summary>
+    /// <summary>What having it selected adds, as <see cref="SpellBlock.Bonus"/>. Null: the spell's.</summary>
     public IDictionary<EquipBonus, double>? Bonus { get; init; }
     /// <summary>How it is crafted. Null: the game's rule for its eternals, 20 of the spell at the spell's recipe's station (none when the spell has no recipe).</summary>
     public RecipeBlock? Recipe { get; init; }

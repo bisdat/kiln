@@ -161,6 +161,7 @@ internal static partial class Compiler
             if (block is AbilityBlock { Was: { } was } && was.StartsWith("ui-apply.", StringComparison.OrdinalIgnoreCase)) throw new BlockError(label, "was", "ui-apply.* names are reserved for UI actions' hidden abilities");
         }
         AffixNameFree(mod, name, block, label);
+        TwinNameFree(mod, name, block, label);
         var ctx = new BlockContext(mod, label);
         // a new item or template is drawn by the player's game; an effect alone is nothing a client sees; a VFX or material asks for more, and says so itself
         if (block is not EffectBlock and not VfxBlock and not MaterialBlock and not AbilityBlock and not TriggerBlock and not MaterialTweakBlock and not StrengthBlock and not SurfaceBlock and not BuildingMaterialBlock and not BuildingMaterialPoolBlock and not TerrainMaterialBlock and not ScreenEffectBlock and not LootTableBlock and not INpcBlock and not IQuestBlock and not IUiBlock and not AffixBlock and not AffixPoolBlock and not RarityRollBlock and not RarityUpgradeBlock and not PetBlock and not TamingBlock) ctx.Need(ClientsLevel.Kiln, null, "vanilla clients cannot show new items, spells or statuses: Kiln clients then get the definitions from the server");
@@ -263,6 +264,21 @@ internal static partial class Compiler
 
     // ---- spells -------------------------------------------------------------------------------------------------
 
+    /// <summary>The equipment impact a spell with a <see cref="SpellBlock.Bonus"/> names: the staff's (Base_Impact_Equipment, which every staff, wand and
+    /// worn item runs). The game's <c>equipment_impacts</c> spawns an item's own impact for each of the player's 11 impact slots, the spell's (slot 10)
+    /// while a staff is the weapon in use; a game spell item names none, so its configs reach no attribute (docs/re/combat.md "Equipment impact slots").</summary>
+    private const string SpellEquipmentImpact = "item:Weapon_T1_2H_Staff_01";
+
+    /// <summary>A spell's eternal twin is the item <c>&lt;name&gt;-eternal</c> (its GUID from that name): no other block of the mod may have that name, or the two
+    /// would be one item. Checked both ways: a block named like a defined spell's twin, and (in <see cref="DefineEternal"/>) a twin named like a defined block.</summary>
+    private static void TwinNameFree(ModBlocks mod, string name, IBlock block, string label)
+    {
+        foreach (var (other, held) in mod.Handles)
+            if (held is SpellHandle { Eternal: { } twin } && !string.Equals(other, name, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(twin.GameName, $"{mod.Id}.{name}", StringComparison.OrdinalIgnoreCase))
+                throw new BlockError(label, "name", $"\"{name}\" is the eternal twin of this mod's spell \"{other}\" (its item {twin.RegistryId}): give this block another name");
+    }
+
     private static BlockHandle DefineSpell(BlockContext ctx, Lowered low, string name, SpellBlock s)
     {
         if (string.IsNullOrWhiteSpace(s.Name)) throw new BlockError(ctx.Block, "name", "a spell needs a name players can read");
@@ -276,7 +292,7 @@ internal static partial class Compiler
         if (cast.ManaCost < 0) throw new BlockError(ctx.Block, "cast.manaCost", $"{cast.ManaCost} is less than 0");
         if (cast.StaminaCost < 0) throw new BlockError(ctx.Block, "cast.staminaCost", $"{cast.StaminaCost} is less than 0");
         if (cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{cast.Charges} is less than 0");
-        if (cast.ChargeSeconds is { } cs && (!double.IsFinite(cs) || cs < 0)) throw new BlockError(ctx.Block, "cast.chargeSeconds", $"{cs} is less than 0");
+        if (cast.ChargeSeconds is { } cs && (!double.IsFinite(cs) || cs < 0)) throw new BlockError(ctx.Block, "cast.chargeSeconds", $"{cs} is no number of seconds (0 or more)");
         if (s.Level is < 1 or > 55) throw new BlockError(ctx.Block, "level", $"{s.Level} is outside the game's item levels 1..55");
         if (s.MaxCharges is < 1 or > 65535) throw new BlockError(ctx.Block, "maxCharges", $"{s.MaxCharges} is outside 1..65535");
         var key = s.Was ?? name;
@@ -311,6 +327,8 @@ internal static partial class Compiler
             // a game spell it is like keeps its own look in the hand; else the look's
             if (s.Like == null) refs["equipment.visualEntity"] = "item:" + delivery.HandItem;
         }
+        // a bonus is read by the game's equipment program, which the spell slot runs only for an item that names it (a spell item names none)
+        if (s.Bonus != null) refs["equipment.impactEntity"] = SpellEquipmentImpact;
         var perks = SpellPerks(ctx, s.Perks, s.Rarity ?? Rarity.Common, 0, "perks", "rarity", out var perkRules);
         low.Item(new ItemDefinition
         {
@@ -363,7 +381,7 @@ internal static partial class Compiler
         if (s.Like == null) rules["uiValues"] = TooltipRows(cast, em!, rows);
         low.ItemRules(game, rules);
         if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
-        if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules);
+        if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules, "itemDataRules");
         if (s.Recipe != null) DefineRecipe(ctx, low, key, game, s.Recipe);
         var eternal = s.Eternal == null ? null : DefineEternal(ctx, low, key, name, s, cast, delivery, main, sequence, charge);
         return new SpellHandle(mod, name, itemGuid, game, s, eternal);
@@ -373,17 +391,19 @@ internal static partial class Compiler
     private static string?[]? SpellPerks(BlockContext ctx, IReadOnlyList<PerkRef>? perks, Rarity rarity, int starterSlots, string path, string rarityPath, out JsonObject dataRules)
     {
         dataRules = new JsonObject();
-        if (perks == null) return null;
+        // no perks named: the starter's slots, which hold its rarity's (a game spell has none and is common; a game eternal has five);
+        // a higher rarity than they hold is refused as a named list short of it is (it would come out a rank lower)
+        if (perks == null && (rarity == Rarity.Common || (int)rarity < starterSlots)) return null;
         var d = new Draft(ctx, new Lowered(ctx.Mod), "perks", "perks", "");
         PerkSlots(d, perks, rarity, starterSlots, null, path, rarityPath);
         foreach (var (k, v) in d.DataRules) dataRules[k] = v?.DeepClone();
         return d.Perks;
     }
 
-    private static void ItemDataRules(BlockContext ctx, Lowered low, string game, JsonObject rules)
+    private static void ItemDataRules(BlockContext ctx, Lowered low, string game, JsonObject rules, string key)
     {
         low.AfterCommit(() => BlockRuntime.AddRules(ctx.Mod, "itemdata", game, rules));
-        low.Json[low.Json.ContainsKey("itemDataRules") ? "eternalItemDataRules" : "itemDataRules"] = rules.DeepClone();
+        low.Json[key] = rules.DeepClone();
     }
 
     /// <summary>A spell's bonuses (<see cref="SpellBlock.Bonus"/>): each config, added where the starter lacks it, with its tooltip row.</summary>
@@ -413,6 +433,8 @@ internal static partial class Compiler
         var mod = ctx.Mod.Id;
         var eKey = key + "-eternal";
         var eName = name + "-eternal";
+        if (ctx.Mod.TryHandle(eName, out _))
+            throw new BlockError(ctx.Block, "eternal", $"the twin is the item \"{eName}\", and this mod has a block of that name: rename one (the twin's id and item come from the spell's name)");
         var game = $"{mod}.{eName}";
         var guid = BlockIds.Derive(mod, "item", eKey);
         var fields = new Dictionary<string, object>
@@ -433,6 +455,7 @@ internal static partial class Compiler
             refs["equipment.placedEntity"] = delivery.PlacedEntity.ToString();
             if (s.Like == null) refs["equipment.visualEntity"] = "item:" + delivery.HandItem;
         }
+        if ((e.Bonus ?? s.Bonus) != null) refs["equipment.impactEntity"] = SpellEquipmentImpact;
         // a game eternal starts with five enhancements (its legendary's); the twin's own replace them
         var perks = SpellPerks(ctx, e.Perks, e.Rarity, 5, "eternal.perks", "eternal.rarity", out var perkRules);
         var rules = new JsonObject();
@@ -454,10 +477,10 @@ internal static partial class Compiler
         low.Json["eternalItemRules"] = rules.DeepClone();
         if (plainRules != null) low.Json["itemRules"] = plainRules;
         if (s.Like != null && rows.Count > 0) low.AfterCommit(() => GearRuntime.AddRowMerge(ctx.Mod, game, RowArray(rows)));
-        if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules);
+        if (perkRules.Count > 0) ItemDataRules(ctx, low, game, perkRules, "eternalItemDataRules");
         var recipe = e.Recipe ?? (s.Recipe is { } plain ? new RecipeBlock { Station = plain.Station, Needs = new Dictionary<ItemRef, int> { [new ItemRef($"{mod}.{name}")] = EternalSpell.RecipeCount } } : null);
         if (recipe != null) DefineRecipe(ctx, low, eKey, game, recipe);
-        return new SpellItem(guid, game, $"{mod}:{eName}".ToLowerInvariant());
+        return new SpellItem(guid, game, $"{mod}:{eName}".ToLowerInvariant(), e.Name ?? "Eternal " + s.Name);
     }
 
     // The rows a spell's tooltip shows, each only if the spell has it. Loca ids are the game's: Mana Cost, Charge Time, Debuff Duration, Radius.
