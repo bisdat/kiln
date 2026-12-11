@@ -1,4 +1,4 @@
-# Kiln mod API index (mod API 0.2.55)
+# Kiln mod API index (mod API 0.2.56)
 
 Every public type and member of the mod API, one line each, to grep: a name (`BlockAt`), a word of what it does (`refusal`), a mod API (`0.2.15` finds what that release added). Then open that assembly's file: its name is the `KilnServices` entry (`Items.md` needs `<KilnServices>Items</KilnServices>`; `Api.md` needs none). A file that was too large is a map (`Blocks.md`) of its parts (`Blocks-items.md`).
 
@@ -10,7 +10,7 @@ Every public type and member of the mod API, one line each, to grep: a name (`Bl
 | Assembly | `KilnServices` | Purpose | Skill guide | `docs/kiln/` page | Types | Members | File |
 |---|---|---|---|---|---:|---:|---|
 | Kiln.Abilities | `Abilities` | Scripted abilities, per-cast spell tweaks, Impact natives, gems | [api-content.md](../api-content.md) | `services/abilities.md`, `services/gems.md`, `modding/impact.md` | 127 | 964 | [Abilities.md](Abilities.md) (map of 2 parts) |
-| Kiln.Api | (always) | The mod base class and context, events, config, mods, capabilities, ids and refs, tasks. Always referenced | [api-contract.md](../api-contract.md), [api-events.md](../api-events.md) | `modding/contract.md`, `modding/lifecycle.md`, `modding/tasks.md` | 182 | 1092 | [Api.md](Api.md) (map of 2 parts) |
+| Kiln.Api | (always) | The mod base class and context, events, config, mods, capabilities, ids and refs, tasks. Always referenced | [api-contract.md](../api-contract.md), [api-events.md](../api-events.md) | `modding/contract.md`, `modding/lifecycle.md`, `modding/tasks.md` | 183 | 1095 | [Api.md](Api.md) (map of 2 parts) |
 | Kiln.Assets | `Assets` | Mod resources, overrides, icons and retextures | [api-content.md](../api-content.md) | `services/assets.md` | 16 | 98 | [Assets.md](Assets.md) (10 KB) |
 | Kiln.Audio | `Audio` | Sounds, music, voice-over and narration | [quests-talents-sounds.md](../quests-talents-sounds.md) | `services/audio.md`, `modding/sounds.md` | 13 | 135 | [Audio.md](Audio.md) (15 KB) |
 | Kiln.Blocks | `Blocks` | Data blocks (items, recipes, props, NPCs, spells, gear rules, pets, tamings), NPC speech and talk pages, stations, bases, crafting, affixes, AI rule helpers | [blocks.md](../blocks.md), [api-gear.md](../api-gear.md), [gameplay.md](../gameplay.md) | `modding/blocks.md`, `modding/item-blocks.md`, `modding/world-blocks.md`, `services/stations.md` | 562 | 3528 | [Blocks.md](Blocks.md) (map of 15 parts) |
@@ -33,7 +33,7 @@ Every public type and member of the mod API, one line each, to grep: a name (`Bl
 | Kiln.Map | `Map` | The world map on a client: its view, clicks, Kiln's right-click menu, the game's own map menu (cancel, rebind); map actions, an entry's server half with the mod's permission check | - | `services/map.md` | 52 | 408 | [Map.md](Map.md) (44 KB) |
 | Kiln.Markers | `Markers` | Map markers, the compass strip and world labels by key; markers a server mod sends to Kiln clients | - | `services/markers.md` | 30 | 204 | [Markers.md](Markers.md) (20 KB) |
 | Kiln.ModValues | `ModValues` | Mods' own per-character values: counters, currencies, experience with levels | - | `services/mod-values.md`, `modding/schemas/kiln-mod-values.md` | 21 | 144 | [ModValues.md](ModValues.md) (18 KB) |
-| Kiln.Network | `Network` | Network channels, Steam messages, config sync | [api-network.md](../api-network.md) | `services/net-steam-messages.md` | 47 | 355 | [Network.md](Network.md) (37 KB) |
+| Kiln.Network | `Network` | Network channels, Steam messages, config sync | [api-network.md](../api-network.md) | `services/net-steam-messages.md` | 47 | 356 | [Network.md](Network.md) (37 KB) |
 | Kiln.Permissions | `Permissions` | Permission nodes and groups | [api-events.md](../api-events.md) | `services/players.md` | 7 | 58 | [Permissions.md](Permissions.md) (7 KB) |
 | Kiln.Pets | `Pets` | Pets: durable owned records, summon, follow and stay, attack orders, downed and revive with costs, the owner's view; PetBlock | [api-pets.md](../api-pets.md) | `services/pets.md`, `modding/pets.md` | 62 | 334 | [Pets.md](Pets.md) (31 KB) |
 | Kiln.PlayerAnim | `PlayerAnim` | A mod's states in the player's animation graph | [api-content.md](../api-content.md) | `services/playeranim.md`, `modding/player-states.md` | 8 | 49 | [PlayerAnim.md](PlayerAnim.md) (5 KB) |

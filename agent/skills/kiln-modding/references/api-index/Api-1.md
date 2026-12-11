@@ -191,6 +191,7 @@ enum: File, Api, Server, World
 - `Options { get; init; } -> IReadOnlyList<string>` — The names an enum entry (or a list of enums) accepts; empty for any other entry.
 - `Path { get; init; } -> string` — The dotted key path ("pvp.enabled").
 - `PendingRestart { get; } -> bool` — True when the file's value differs from the running one, so the change waits for a reload or restart.
+- `Personal { get; init; } -> string?` `upcoming` — The author's `PersonalAttribute` hint on the entry, a section around it or the config class: null when there is...
 - `RequiresRestart { get; init; } -> bool` — The entry has `RequiresRestartAttribute`.
 - `SoftMax { get; init; } -> bool` `0.2.26` — The high end of the entry's `RangeAttribute` is soft (`RangeAttribute.SoftMax`): `ConfigEntry.Max` is where a slider...
 - `SoftMin { get; init; } -> bool` `0.2.26` — The low end of the entry's `RangeAttribute` is soft (`RangeAttribute.SoftMin`): `ConfigEntry.Min` is where a slider...
@@ -549,3 +550,5 @@ enum: None, Bool, U8, S8, U16, S16, U32, S32, U64, S64, F32, F64, Enum, Bitmask8
 
 ## `IGameAttribute<TSelf, TValue>` `0.2.2` — A generated ECS component that is a game attribute (its base chain runs through `keen::ecs::AttributeComponent`: `Health`, `Stamina`, `Fuel`, ...).
 - `ValuesOf(ref TSelf self) -> Span<TValue>` — The value slots of `self`, over its own memory.
+
+## `IGameComponent<TSelf>` `0.2.2` — A generated struct that is an ECS component of the game (the dump's component list).

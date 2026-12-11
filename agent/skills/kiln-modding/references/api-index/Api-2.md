@@ -1,7 +1,5 @@
 # Api (Kiln.Api): part 2 of 2
 
-## `IGameComponent<TSelf>` `0.2.2` — A generated struct that is an ECS component of the game (the dump's component list).
-
 ## `IGameEvent<TSelf>` `0.2.2` — A generated struct that is an ECS event of the game (the dump's event list).
 
 ## `IGameStruct<TSelf>` `0.2.2` — A struct generated from the game's reflection table (every nested type of `Kiln.Ecs` that is a struct).
@@ -296,7 +294,7 @@ enum: Handles, Messages
 
 ## Mods — The mod list, per-mod state and inter-mod messages.
 - `static All { get; } -> IReadOnlyList<ModEntry>` — Every mod Kiln found, in load order (loaded first), then the ones that did not load.
-- `const ApiVersion = "0.2.55" -> string` — The Kiln mod API version this Kiln implements; a manifest's `apiVersion` is checked against it.
+- `const ApiVersion = "0.2.56" -> string` — The Kiln mod API version this Kiln implements; a manifest's `apiVersion` is checked against it.
 - `static BootState(string modId) -> BootModReport` `0.2.3` — A mod's part in this process's boot generation (Mod.OnBoot, chapter 08): its state, its committed definitions...
 - `static Current { get; } -> ModEntry?` — The mod whose code is running on this thread (null outside mod code).
 - `static Get(string id) -> ModEntry?` — The mod with `id`, loaded or not; null when Kiln never saw it.
@@ -379,6 +377,10 @@ enum: Applied, Conflict, NotFound, Unavailable
 
 ## PacingSites — Which of the game's waits this build lets mods pace.
 enum: None, LoopWait, MessageWait, ServerWait, TaskWorkers
+
+## PersonalAttribute `upcoming` — The author's hint that an entry (or a whole section or config class) is the player's own choice, such as something that only changes what that player sees.
+- `PersonalAttribute(string? why = null)`
+- `Why { get; } -> string` — The reason as given, trimmed; "" when there is none.
 
 ## PickupReevaluationResult `0.2.4` — What `Decisions.ReevaluatePickup` did.
 - `PickupReevaluationResult(bool Ok, string? Reason, int ExposuresReset)`
