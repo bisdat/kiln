@@ -329,6 +329,8 @@ internal static partial class Compiler
         if (a.Range <= 0) throw new BlockError(ctx.Block, "range", $"{a.Range} must be more than 0");
         if (cast.ReleaseAt is <= 0) throw new BlockError(ctx.Block, "cast.releaseAt", $"{cast.ReleaseAt} must be more than 0");
         if (cast.Channel != null) throw new BlockError(ctx.Block, "cast.channel", "a held cast is a staff spell's (SpellBlock): the staff holds it while the player does");
+        if (cast.Aim != null || cast.AimRadius != null || cast.AimRange != null)
+            throw new BlockError(ctx.Block, cast.Aim != null ? "cast.aim" : cast.AimRadius != null ? "cast.aimRadius" : "cast.aimRange", "the ground ring is a staff spell's (SpellBlock): an ability's places at the aim follow the view");
         if (cast.Animation?.Sequence == CastAnimation.Channel.Sequence) throw new BlockError(ctx.Block, "cast.animation", "the channel motion is a held staff spell's (SpellBlock with cast.channel)");
         if (cast.Charges is < 0) throw new BlockError(ctx.Block, "cast.charges", $"{cast.Charges} is less than 0");
         if (cast.ChargeSeconds != null) throw new BlockError(ctx.Block, "cast.chargeSeconds", "an ability's cast has no charge time: it is a staff spell's");

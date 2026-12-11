@@ -11,7 +11,9 @@
 //  - every other player in game: two a step, in turn (cold), so a first call finds an answer a few steps old;
 //  - an answer of a player who has since moved more than MaxDriftMetres (a teleport, a respawn) is dropped, not served;
 //  - one view ray per player at the longest range asked for, and a ground ray below the end of each shorter range the view
-//    ray passes (or every range when it met nothing); at most RaysPerStep rays a step for all of it.
+//    ray passes (or every range when it met nothing); at most RaysPerStep rays a step for all of it;
+//  - with the ground ring of a ground-aimed spell in hand (GroundCursor, Kiln.Players), its point too: an answer within the
+//    range is the ring's, not the ray's (since 0.2.0-dev.32.37, ground-reticle).
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Numerics;
@@ -19,9 +21,10 @@ using System.Numerics;
 namespace Kiln;
 
 /// <summary>One player's aim as the cache last saw it: the view ray's first surface (if within the longest range asked for)
-/// and the ground below the end of each range asked for that the ray did not reach a surface within.</summary>
+/// and the ground below the end of each range asked for that the ray did not reach a surface within; and the ground ring's
+/// point, when a ground-aimed spell in hand shows one (<see cref="Ring"/>).</summary>
 internal sealed record AimEntry(long Ticks, ulong Step, WorldPosition Chest, float CameraYaw, double MaxRange,
-    WorldPosition? Surface, double SurfaceDistance, IReadOnlyDictionary<float, WorldPosition?> GroundAt);
+    WorldPosition? Surface, double SurfaceDistance, IReadOnlyDictionary<float, WorldPosition?> GroundAt, WorldPosition? Ring = null);
 
 internal static class AimCache
 {
@@ -73,6 +76,10 @@ internal static class AimCache
         Start();
     }
 
+    /// <summary>A spell item that shows the game's ground ring (Kiln.Blocks' <c>cast.aim</c> ground): while a player holds it,
+    /// their aim is the ring's point (<see cref="GroundCursor"/>; Players.AimPoint follows it too). Any thread.</summary>
+    internal static void FollowRing(uint item) => GroundCursor.Add(item);
+
     /// <summary>A program asked for <paramref name="player"/>'s aim within <paramref name="range"/>: hot from now on for
     /// <see cref="HotMs"/>. Any thread (the job thread of the native).</summary>
     internal static void Touch(uint player, float range)
@@ -97,14 +104,16 @@ internal static class AimCache
         }
     }
 
-    /// <summary>The answer for a call: the point and whether it is on something (a surface or the ground), or null (not
-    /// known: no entry, too old, the range not cast yet, or in the air). Pure: <paramref name="now"/> is the clock.</summary>
+    /// <summary>The answer for a call: the point and whether it is on something (the ground ring within the range, a
+    /// surface or the ground), or null (not known: no entry, too old, the range not cast yet, or in the air). Pure:
+    /// <paramref name="now"/> is the clock.</summary>
     internal static (WorldPosition Point, float Yaw)? Answer(AimEntry? e, float range, long now)
     {
         if (e is null || now - e.Ticks > MaxAgeMs) return null;
         var key = Key(range);
         WorldPosition? at = null;
-        if (e.Surface is { } s && e.SurfaceDistance <= key) at = s;
+        if (e.Ring is { } ring && GroundCursor.Within(e.Chest, ring, key)) at = ring;
+        else if (e.Surface is { } s && e.SurfaceDistance <= key) at = s;
         else if (e.GroundAt.TryGetValue(key, out var g)) at = g;
         if (at is not { } p) return null;
         double dx = p.X - e.Chest.X, dz = p.Z - e.Chest.Z;
@@ -289,11 +298,17 @@ internal static class AimCache
     {
         if (PlayerStates.AimOf(who) is not { } aim || Players.PositionOf(who) is not { } at) return 0;
         var chest = at with { Y = at.Y + Players.ChestHeight };
+        var ring = GroundCursor.PointOf(who);
         var start = AimMath.RayStart(aim, chest);
         var max = ranges[^1];
         var view = Queries.RaycastVoxels(start, AimMath.Along(start, aim.Direction, max));
         var rays = 1;
-        if (!view.Ok) return rays;
+        if (!view.Ok)
+        {
+            // the rays are refused (not loaded, the budget): the ring's point still answers
+            if (ring != null) into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, null, double.PositiveInfinity, new Dictionary<float, WorldPosition?>(), ring);
+            return rays;
+        }
         var ground = new Dictionary<float, WorldPosition?>();
         foreach (var r in ranges)
         {
@@ -302,7 +317,7 @@ internal static class AimCache
             rays++;
             if (below.Ok) ground[r] = below.Hit?.Position;
         }
-        into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, view.Hit?.Position, view.Hit?.Distance ?? double.PositiveInfinity, ground);
+        into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, view.Hit?.Position, view.Hit?.Distance ?? double.PositiveInfinity, ground, ring);
         return rays;
     }
 

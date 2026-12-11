@@ -165,6 +165,7 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
 
 ## Spell deliveries (0.2.0-dev.32.37)
 
+- **Ground ring** (0.2.0-dev.32.37): `Cast.Aim = CastAim.Ground` (JSON `"cast": { "aim": "ground" }`, optional `aimRadius`, `aimRange`) shows the game's Pillar of Flames ring while the staff aims; `at: "aim"`, teleport `to: "aim"` and `Players.AimPoint` (`AimTargetKind.Reticle`) then answer the ring's point. Spells only. docs/kiln/modding/spells.md "Aiming at the ground".
 - **Held spell**: `SpellBlock.Cast.Channel = new ChannelBlock { ManaPerSecond = 16 }` + a `BeamBlock`. The game's channel
   motion and Shroud Beam item; the beam is the game's follow-beam (camera aim, stops at the first wall, VFX to its end, lives
   while held), hitting what it touches once every `TickEvery`. Mana is paid twice a second (half each). Only spells, only

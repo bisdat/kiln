@@ -483,6 +483,8 @@ internal static partial class Compiler
         if (a.Cast.ReleaseAt is <= 0) throw new BlockError(ctx.Block, $"{slot}.cast.releaseAt", $"{a.Cast.ReleaseAt} must be more than 0");
         if (a.Cast.Charges != null) throw new BlockError(ctx.Block, $"{slot}.cast.charges", "a wand has no charges: its attacks are its own");
         if (a.Cast.Channel != null) throw new BlockError(ctx.Block, $"{slot}.cast.channel", "a held cast is a staff spell's (SpellBlock): a wand's attack is not held");
+        if (a.Cast.Aim != null || a.Cast.AimRadius != null || a.Cast.AimRange != null)
+            throw new BlockError(ctx.Block, $"{slot}.cast.{(a.Cast.Aim != null ? "aim" : a.Cast.AimRadius != null ? "aimRadius" : "aimRange")}", "the ground ring is a staff spell's (SpellBlock): a wand's attack is aimed along the view");
         if (a.Cast.ChargeSeconds != null) throw new BlockError(ctx.Block, $"{slot}.cast.chargeSeconds", "a wand's charge time is its stats.chargeTime");
         if (a.Cast.StaminaCost < 0) throw new BlockError(ctx.Block, $"{slot}.cast.staminaCost", $"{a.Cast.StaminaCost} is less than 0");
         if (a.Cast.Animation is { } animation && animation != CastAnimation.FastBolt) throw new BlockError(ctx.Block, $"{slot}.cast.animation", "that is a staff's: a wand's motion is its attack's moves");

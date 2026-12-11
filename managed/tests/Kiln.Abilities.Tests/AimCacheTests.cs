@@ -219,4 +219,35 @@ public sealed class AimCacheTests : IDisposable
         AimCache.Put(10, At(new WorldPosition(1, 0, 1), 2));               // known, but the point variable is no WorldTransform
         Assert.Equal(0, AimCache.Fill(10, 30, new byte[12], Span<byte>.Empty));
     }
+
+    // ground-reticle (0.2.0-dev.32.37): a ground-aimed spell's ring is the answer while it is within the range
+    [Fact]
+    public void The_ground_ring_within_the_range_is_the_answer_before_the_ray()
+    {
+        var ring = new WorldPosition(0, 10, 18);
+        var e = Entry(new WorldPosition(0, 10, 30), 30, (20f, new WorldPosition(0, 9, 20))) with { Ring = ring };
+        Assert.Equal(ring, AimCache.Answer(e, 20, _now)!.Value.Point);   // the ring, not the ground below the 20 m end
+        Assert.Equal(ring, AimCache.Answer(e, 50, _now)!.Value.Point);   // nor the surface the ray met at 30 m
+        Assert.Equal(0f, AimCache.Answer(e, 50, _now)!.Value.Yaw, 4);   // faces from the chest toward the ring (+Z)
+        // further than the range (plus the 2 m slack): the ray's answer, as before
+        var far = Entry(new WorldPosition(0, 10, 8), 8) with { Ring = new WorldPosition(0, 11.5, 25) };
+        Assert.Equal(new WorldPosition(0, 10, 8), AimCache.Answer(far, 20, _now)!.Value.Point);
+        Assert.Equal(new WorldPosition(0, 11.5, 21.5), AimCache.Answer(far with { Ring = new WorldPosition(0, 11.5, 21.5) }, 20, _now)!.Value.Point);
+        // a ring with no ray answer (rays refused): still the answer; too old: none
+        var only = new AimEntry(_now, 7, Chest, 30f, 50, null, double.PositiveInfinity, new Dictionary<float, WorldPosition?>(), ring);
+        Assert.Equal(ring, AimCache.Answer(only, 50, _now)!.Value.Point);
+        Assert.Null(AimCache.Answer(only, 50, _now + AimCache.MaxAgeMs + 1));
+    }
+
+    [Fact]
+    public void The_native_writes_the_ring_point()
+    {
+        var ring = new WorldPosition(4, 10, 3);
+        AimCache.Put(11, new AimEntry(_now, 7, Chest, 30f, 50, null, double.PositiveInfinity, new Dictionary<float, WorldPosition?>(), ring));
+        var point = new byte[56];
+        var position = new byte[12];
+        Assert.Equal(1, AimCache.Fill(11, 30, point, position));
+        Assert.Equal((long)(4 * 4294967296.0), BinaryPrimitives.ReadInt64LittleEndian(point));
+        Assert.Equal(3f, BinaryPrimitives.ReadSingleLittleEndian(position.AsSpan(8)));
+    }
 }

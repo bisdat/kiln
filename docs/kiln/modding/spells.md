@@ -92,7 +92,7 @@ The same in `blocks/*.json`:
 | Field | What it does |
 |---|---|
 | `Name`, `Description` | what players read on the item |
-| `Cast` | `ManaCost`, `StaminaCost`, `Charges` (0: never used up), `Animation` (the cast: `fast-bolt`, `lob`, or a moved one), `ReleaseAt`, `ChargeSeconds` (the Charge Time), `Vfx` on the hand |
+| `Cast` | `ManaCost`, `StaminaCost`, `Charges` (0: never used up), `Animation` (the cast: `fast-bolt`, `lob`, or a moved one), `ReleaseAt`, `ChargeSeconds` (the Charge Time), `Vfx` on the hand, `Aim` (`ground`: the game's ground ring, [below](#aiming-at-the-ground)) |
 | `Delivery` | how it gets there and what it does: a projectile, a zone, a beam, a summon... ([blocks.md](blocks.md)); `game` keeps a game spell's own (below) |
 | `OnCast` | effects on the caster as it leaves the staff |
 | `Level`, `MaxCharges`, `Recipe` | its item level (its power follows from the main damage), its stack, how it is crafted |
@@ -226,6 +226,37 @@ Spells.Define("storm", new SpellBlock
   (`eternal.onHit[0].applies`). A spell that keeps its game spell's delivery (`{ "type": "game" }`) takes `damage` (a factor
   needs its `damage` kinds) and `cast`, not `delivery` or extra effects: Kiln does not build that delivery. A held cast has no
   twin yet ([known limits](#known-limits)).
+
+## Aiming at the ground
+
+Since 0.2.0-dev.32.37. `cast.aim: "ground"` (C# `Cast = new CastBlock { Aim = CastAim.Ground }`) shows the game's ground ring
+while the staff aims, as Pillar of Flames, Shroud Meteor and Root do, and puts the spell where the ring is.
+
+```json
+"moonbeam": {
+  "name": "Moonbeam", "cast": { "manaCost": 95, "animation": "lob", "aim": "ground" },
+  "delivery": { "type": "zone", "at": "aim", "aimRange": 40, "radius": 2.5, "seconds": 10, "effects": [ { "damage": { "fire": 10 } } ] }
+}
+```
+
+- **The ring is item data.** The game draws it from the spell item: its crosshair kind (`Staff_Area`), the ring VFX (the
+  Pillar's `equipment.cursorVfx`), its reach (`equipment.maxDistance`) and its size (the item config `0x5258131e`). Kiln writes
+  these on the spell's item and on its eternal twin.
+- `cast.aimRadius`: the ring's radius in metres. Default: the radius of what the spell puts at the aim (a zone's, an area's,
+  a dig's), else the ring's own size.
+- `cast.aimRange`: how far the ring reaches. Default: the longest `aimRange` of what the spell puts at the aim, else 50 (a
+  spell `like` a game spell keeps that spell's). The game's cursor reaches 31 m at most.
+- **The point.** The ring is the player's cursor, which their game sends with its input every step; the server checks it
+  (reach, zones) as it does for the game's own ground spells. While a spell with `aim: ground` is in the player's spell slot
+  (and the staff or the spell is in hand), `at: "aim"`, `teleport { to: "aim" }` and `Players.AimPoint` answer the ring's point
+  when the server passed it and it is within the range (2 m of slack). Otherwise, as before, the view ray's point.
+- A spell whose own code picks the spot (a `run` with `Players.AimPoint`) gets the ring's point too; give it `aimRadius` and
+  `aimRange` so the ring matches.
+- **Without code:** a spell `like` a game ground spell (`Ammo_T2_Spell_Fire_Pillar_lvl12`) keeps the ring (it is that item's
+  data), and without `cast.animation` it keeps that spell's cast, which spawns the spell's delivery at the ring. Add
+  `cast.aim: "ground"` so Kiln's `at: "aim"` follows the ring too.
+- Refused: on a held cast (`cast.channel`), on an ability or a wand attack, and `aimRadius`/`aimRange` without `aim: ground`.
+- Not yet seen in a game client: the ring's look and size for a Kiln spell (lab runs have no client).
 
 ## Bonuses
 

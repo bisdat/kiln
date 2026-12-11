@@ -228,6 +228,7 @@ Kiln.AimTarget.Position.init -> void
 Kiln.AimTarget.YawDegrees.get -> float
 Kiln.AimTargetKind
 Kiln.AimTargetKind.Air = 2 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Reticle = 3 -> Kiln.AimTargetKind
 Kiln.AimTargetKind.Ground = 1 -> Kiln.AimTargetKind
 Kiln.AimTargetKind.Surface = 0 -> Kiln.AimTargetKind
 const Kiln.Players.DefaultAimRange = 50 -> double

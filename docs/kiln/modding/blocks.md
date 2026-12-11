@@ -218,6 +218,13 @@ no damage a stun that hurts nothing.
 
 A spell's own hits can't `Leech` (its programs read no hit: [KL341](lint.md#kl341-leech-place)): give the spell a perk with the leech, or leech from code with the C# recipe under [Effects](#effects) (**Leech from code**: `EntityDamagedEvent`, `Abilities.CauseOf`, `Combat.Heal`).
 
+### Ground-aimed spells (`cast.aim`)
+Since 0.2.0-dev.32.37 `Cast.Aim = CastAim.Ground` (JSON `"cast": { "aim": "ground" }`) gives a spell the game's ground ring, the
+one Pillar of Flames shows while the staff aims, and makes the spell's aim the ring's point: `at: "aim"` places, a teleport
+`to: "aim"` and `Players.AimPoint` (`AimTargetKind.Reticle`). `aimRadius` sets the ring's size, `aimRange` its reach (the game's
+cursor reaches 31 m at most); without them they come from what the spell puts at the aim. Spells only. Details:
+[spells.md](spells.md#aiming-at-the-ground).
+
 ### Held spells (channel)
 Since 0.2.0-dev.32.37 a spell can be held, as the game's Shroud Beam is: `Cast.Channel = new ChannelBlock { ManaPerSecond = 16 }`
 (JSON `"cast": { "channel": { "manaPerSecond": 16 } }`), with a `BeamBlock` delivery.
