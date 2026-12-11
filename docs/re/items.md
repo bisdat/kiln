@@ -1334,13 +1334,25 @@ was not observed. The fix below does not depend on it: it acts only when the wor
 **The fix.** The server sends the owner's game the cells its equipment slots 12, 14, 15 and 16 select in its own
 storages, with the item there (`kiln:storage` message 4; a hosting game's own player in-process). kiln.items.client
 (`storage_ammo.cpp`) places an after-hook on `items/EquippedInstance` (feature `items.storage.ammo_lookup`, sigdb
-`server.d/storage-ammo-lookup.json`, the prologue and the +0x74 lookup call on all nine pinned builds) and fills an
-answer only when: the game's own answer has item 0, the slot is 12, 14, 15 or 16, and the calling world's
-`SlotSelection` names exactly the announced cell of that slot (page and index). It writes the cell and the item, pide 0
-and state 0 (the item entity is not on the player's game). The cast builder then reads the item's own charge and fire
-time, and the attribute modifiers as for a backpack stack. A world that holds the page (the server world) answers
-itself and is never touched.
+`server.d/storage-ammo-lookup.json`, the prologue and the +0x74 lookup call on all nine pinned builds, each matching
+once) and fills an answer only when: the game's own answer has cell, item and pide 0 (the calling world holds no such
+page), the slot is 12, 14, 15 or 16, and the calling world's `SlotSelection` names exactly the announced cell of that
+slot (page and index). It writes the cell (the selection's 8 bytes, as the game copies them) and the item; pide stays 0
+and the state stays the game's. A world that holds the page answers itself and is never touched: the lookup
+(`0x389e90`) writes the cell whenever it finds the page's `Inventory`, also for an empty cell (item 0 from the
+default at `0x155c408`), so a hosting game's server world whose stack was just used up is not given the announced
+item back (same shape of `0x389e90` on all nine builds).
+
+**What the filled answer feeds (review, static).** The cast builder `0x47cab0` reads only the two item ids (+0x5c,
++0x70) and the player's own attribute components (`0x47a340`), never the ammunition's pide: an eternal spell's perks
+reach the charge only as the player's attributes, which the server replicates. The trigger start passes the 20 bytes to
+`0x47a380` (it reads the weapon's pide, not the ammunition's) and copies them into `RangedWeapon`; every read of an
+item entity seen on these paths goes through the world's entity map (`0x9b9880` → `0x9b9920`), which answers null for an
+entity it does not hold, 0 included, and its callers test that (the lookup itself does at `0x389f5d`). pide 0 is also
+what every plain stack of these slots has. State: after the lookup, `EquippedInstance` sets or clears bit 0 of the state
+for slots 12 and 13 from `SlotSelection +0xc4` (bits 0x20000 / 0x10000) when `[context]+0xa1 == 1`; the fill keeps it.
 
 **Not shown:** a run in a real client (no lab client); the HUD's own use of the same lookup for a storage-selected
-item (it now sees the item too: 64 call sites read `EquippedInstance`); eternal spells' perks on the player's game
-(pide 0 there; the server holds the instance and its perks, and their attribute changes replicate as before).
+item (it now sees the item too: 64 call sites read `EquippedInstance`, of which only the ranged trigger path above was
+read); an eternal spell's instance on the player's game (pide 0 there: the game reads it as a plain stack of the same
+item; the server holds the instance and its perks).

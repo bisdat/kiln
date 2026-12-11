@@ -4678,7 +4678,7 @@
         "after"
       ],
       "capability": "items.storage.ammo_lookup",
-      "doc": "Fills the ItemInstanceInfo an equipment slot selects (cell, item, pide, state) by reading the selected cell's page by entity; all zero when the world does not hold that page. kiln.items' client half fills a storage-selected arrow or spell from the server's announcement (native/services/items/ammo_lookup.cpp, GitHub #186).",
+      "doc": "Fills the ItemInstanceInfo an equipment slot selects (cell, item, pide, state) by reading the selected cell's page by entity; all zero when the world does not hold that page. kiln.items' client half fills a storage-selected arrow or spell from the server's announcement (native/services/items/storage_ammo.cpp, GitHub #186).",
       "stackArgs": 2,
       "params": [
         {

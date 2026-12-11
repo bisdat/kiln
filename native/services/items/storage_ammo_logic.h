@@ -20,12 +20,46 @@ struct InstanceInfo {
     uint16_t state;
     uint8_t pad[2];
 };
-// The game's buffer is 20 bytes (fill() writes the four fields one by one, never the C++ struct's tail padding).
+// The game's buffer is 20 bytes: fill() writes only the cell and the item (bytes 0..11), never the C++ struct's tail
+// padding.
 static_assert(offsetof(InstanceInfo, item) == 8 && offsetof(InstanceInfo, pide) == 12 && offsetof(InstanceInfo, state) == 16,
               "keen::ItemInstanceInfo layout");
 
 // The equipment slots whose item the game selects where it lies (EquipLocationKind 4): ranged weapon, arrow, spell, bait.
+// kiln-game-value: keen::EquipmentSlot values, checked against kiln.types before the hook is placed (layout_ok below)
 inline bool in_place_slot(uint8_t game_slot) { return game_slot == 12 || game_slot == 14 || game_slot == 15 || game_slot == 16; }
+
+// What the build's reflection (kiln.types) says of the layouts the hook relies on, gathered by storage_ammo.cpp; 0 or
+// false where a name is missing.
+struct LayoutFacts {
+    uint32_t info_size;                      // keen::ItemInstanceInfo
+    uint64_t slot_at, item_at, pide_at;      // its slotId, itemId, pide
+    uint32_t slot_size, item_size, pide_size;
+    bool equipment_found;                    // keen::ecs::SlotSelection.equipment
+    uint64_t equipment_at;
+    int64_t value[4];                        // keen::EquipmentSlot RangedWeapon, Arrow, Spell, FishingBait (-1: missing)
+    bool cell_found[4];                      // keen::ecs::EquipmentSlotData rangedWeapon, arrow, spell, fishingBait
+    uint64_t cell_at[4];
+};
+inline constexpr const char* kSlotNames[4] = {"RangedWeapon", "Arrow", "Spell", "FishingBait"};
+inline constexpr const char* kCellNames[4] = {"rangedWeapon", "arrow", "spell", "fishingBait"};
+inline constexpr uint8_t kInPlaceSlots[4] = {12, 14, 15, 16};
+
+// The layouts Kiln compiles in, against the build's: InstanceInfo above, a slot's selected cell at SlotSelection
+// + 8 * slot (the hook reads it there), and the four slot values. false names the first difference in *why.
+inline bool layout_ok(const LayoutFacts& f, const char** why) {
+    if (f.info_size != 20) return *why = "keen::ItemInstanceInfo is not 20 bytes", false;
+    if (f.slot_at != offsetof(InstanceInfo, slot) || f.slot_size != 8 || f.item_at != offsetof(InstanceInfo, item) ||
+        f.item_size != 4 || f.pide_at != offsetof(InstanceInfo, pide) || f.pide_size != 4)
+        return *why = "keen::ItemInstanceInfo's slotId, itemId or pide moved", false;
+    if (!f.equipment_found || f.equipment_at != 0) return *why = "keen::ecs::SlotSelection.equipment moved", false;
+    for (int i = 0; i < 4; ++i) {
+        if (f.value[i] != kInPlaceSlots[i]) return *why = "a keen::EquipmentSlot value of the in-place slots changed", false;
+        if (!f.cell_found[i] || f.cell_at[i] != 8u * kInPlaceSlots[i])
+            return *why = "keen::ecs::EquipmentSlotData's cell of an in-place slot moved", false;
+    }
+    return true;
+}
 
 // The page entity and index of an InventorySlotId: the game compares only these (0xebe990 on client 27234833 reads the
 // low u32 and byte 4), so padding bytes 5..7 never decide a match.
@@ -50,38 +84,46 @@ inline bool cells_ok(const KilnItemsClientStorageCell* cells, uint32_t count, co
 }
 
 // After the game's lookup: `out` is what it wrote for `game_slot`; `selected` the cell the calling world's
-// SlotSelection names for that slot. Fills `out` from the announced cell and returns true only when the game found
-// nothing (item 0: the world does not hold the page), the slot is selected in place, and the selection names exactly
-// the announced cell of that slot. The item entity (pide) and its state are not on the player's game: 0.
+// SlotSelection names for that slot. Fills `out` from the announced cell and returns true only when the game found no
+// page at all (cell, item and pide 0: the calling world does not hold the selected page; a world that holds it, such as
+// the server world of a hosting game, writes the cell even when it is empty, and is never touched), the slot is
+// selected in place, and the selection names exactly the announced cell of that slot (page and index).
+// Written: the cell as the game writes it (the selection's 8 bytes, as 0x389e90 on client 27234833 copies them) and the
+// item. pide stays 0: the item entity is not on the player's game, and 0 is what a plain stack of the same slots has
+// (every read of an item entity on these paths goes through the world's entity map, which answers null for it). The
+// state stays as the game left it: for slot 12 the game sets its bit 0 from SlotSelection +0xc4 after the lookup, and
+// an item without an entity has no other state bits.
 inline bool fill(uint8_t game_slot, uint64_t selected, InstanceInfo* out, const KilnItemsClientStorageCell* cells,
                  uint32_t count) {
-    if (!out || out->item != 0 || !in_place_slot(game_slot) || !page_of(selected)) return false;
+    if (!out || out->slot != 0 || out->item != 0 || out->pide != 0 || !in_place_slot(game_slot) || !page_of(selected))
+        return false;
     for (uint32_t i = 0; i < count; ++i) {
         const auto& c = cells[i];
         if (c.equipment_slot != game_slot || !c.item || !same_cell(c.slot, selected)) continue;
-        out->slot = (selected & 0xFFFFFFFFull) | (static_cast<uint64_t>(index_of(selected)) << 32);
+        out->slot = selected;
         out->item = c.item;
-        out->pide = 0;
-        out->state = 0;
         return true;
     }
     return false;
 }
 
-// A fixed table the client's main thread writes and the game's job workers read without a lock (a sequence lock:
-// odd while a write is under way; a reader that sees the sequence change copies again).
+// A fixed table the client's main thread writes and the game's job workers read without a lock: a sequence lock (odd
+// while a write is under way; a reader that sees the sequence change copies again) over relaxed atomic words, so a
+// reader racing a writer reads no torn word and the copy is race-free in the C++ model (the host test runs it under TSan).
 struct CellTable {
+    static constexpr uint32_t kWords = KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS * sizeof(KilnItemsClientStorageCell) / 8;
+    static_assert(sizeof(KilnItemsClientStorageCell) % 8 == 0, "a cell is whole words");
     std::atomic<uint32_t> seq{0};
     std::atomic<uint32_t> count{0};
-    KilnItemsClientStorageCell cells[KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS]{};
+    std::atomic<uint64_t> words[kWords]{};
 
     void write(const KilnItemsClientStorageCell* in, uint32_t n) {  // one writer at a time (the caller holds a mutex)
-        seq.fetch_add(1, std::memory_order_acq_rel);
-        for (uint32_t i = 0; i < KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS; ++i) {
-            KilnItemsClientStorageCell c{};
-            if (i < n) c = in[i];
-            std::memcpy(&cells[i], &c, sizeof c);
-        }
+        if (n > KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS) n = KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS;
+        uint64_t w[kWords] = {};
+        if (n) std::memcpy(w, in, n * sizeof(KilnItemsClientStorageCell));
+        seq.fetch_add(1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);  // the odd sequence is seen before any new word
+        for (uint32_t i = 0; i < kWords; ++i) words[i].store(w[i], std::memory_order_relaxed);
         count.store(n, std::memory_order_relaxed);
         seq.fetch_add(1, std::memory_order_release);
     }
@@ -90,10 +132,12 @@ struct CellTable {
         for (int tries = 0; tries < 8; ++tries) {
             const uint32_t a = seq.load(std::memory_order_acquire);
             if (a & 1) continue;
+            uint64_t w[kWords];
+            for (uint32_t i = 0; i < kWords; ++i) w[i] = words[i].load(std::memory_order_relaxed);
             const uint32_t k = count.load(std::memory_order_relaxed);
-            std::memcpy(out, cells, sizeof cells);
-            std::atomic_thread_fence(std::memory_order_acquire);
+            std::atomic_thread_fence(std::memory_order_acquire);  // the copy is done before the sequence is read again
             if (seq.load(std::memory_order_relaxed) == a) {
+                std::memcpy(out, w, sizeof w);
                 *n = k > KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS ? KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS : k;
                 return true;
             }

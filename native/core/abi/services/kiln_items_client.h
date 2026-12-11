@@ -201,8 +201,9 @@ typedef struct KilnItemsClientStatus2 {
  * player storages (Items.Equip with EquipOptions.InPlace), as the server announces them over kiln:storage. A storage
  * page is a server entity the player's game never holds, so the game's own lookup of the selected item
  * (items.equippedInstance: the arrow or spell a bow or staff charges and fires with) finds nothing on the player's game
- * and the cast builder takes no charge or draw time. kiln.items fills that lookup's empty result from these cells,
- * only when the slot's selection in the calling world names exactly the announced cell. */
+ * and the cast builder takes no charge or draw time. kiln.items fills that lookup's result from these cells only where
+ * the calling world holds no such page (the game's answer is all zero) and the slot's selection there names exactly the
+ * announced cell. */
 typedef struct KilnItemsClientStorageCell {
     uint64_t slot;          /* KILN_SLOT_ID(page entity, index) the equipment slot selects; never 0 */
     uint32_t item;          /* the item in that cell; never 0 */
@@ -243,8 +244,10 @@ typedef struct KilnItemsClientApi {
     /* Replaces the announced storage cells (count 0 clears them). Any thread; the game's lookup reads them on its job
      * workers without a lock. The first non-empty call places the after-hook on items.equippedInstance.
      * INVALID_ARGUMENT: count above KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS, cells NULL with a count, a slot or item 0, an
-     * equipment slot other than 12, 14, 15 or 16, reserved bytes not 0, or one equipment slot twice. UNAVAILABLE: not a
-     * game client, or items.storage.ammo_lookup is off on this build (the cells are not kept). */
+     * equipment slot other than 12, 14, 15 or 16, reserved bytes not 0, or one equipment slot twice. UNAVAILABLE (the
+     * cells are not kept): not a game client, items.storage.ammo_lookup is off on this build, kiln.types is not loaded
+     * yet (a later call tries again), or the build's reflection differs from the layouts the fill reads and writes
+     * (keen::ItemInstanceInfo, SlotSelection.equipment, the four keen::EquipmentSlot values). */
     KilnResult(KILN_CALL* storage_cells)(const KilnItemsClientStorageCell* cells, uint32_t count);
 } KilnItemsClientApi;
 

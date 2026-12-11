@@ -986,6 +986,27 @@ public sealed class PlayerStorageMirrorTests
     }
 
     [Fact]
+    public void TheRowsReadsAlsoGiveTheCellsEveryStorageSlot()
+    {
+        // one read of the storages per pass serves the rows and the cells (Build's slotsRead = Items.PlayerStorageSlots)
+        using var r = new Run();
+        var q = r.Register("quiver", 16);
+        r.Kiln.Step();
+        r.Kiln.PlayerStorage.JoinAndRestore(r.Ada);
+        r.Kiln.Step();
+        r.Give(q, r.Ada, r.Arrow, 30);
+        var (rows, read, direct) = r.Kiln.Run(() =>
+        {
+            var l = new List<InventorySlot>();
+            return (PlayerStorageMirror.Build(r.Ada.Entity, l), l, Items.PlayerStorageSlots(r.Ada.Entity));
+        });
+        Assert.Single(rows);
+        Assert.Equal(16, read.Count);
+        Assert.Equal(direct.Select(x => (x.Slot, x.Item, x.Count)), read.Select(x => (x.Slot, x.Item, x.Count)));
+        Assert.True(Assert.Single(r.Kiln.Run(() => PlayerStorageMirror.Build(r.Ada.Entity))).SameAs(rows[0]));  // the rows are the same either way
+    }
+
+    [Fact]
     public void ThePlayersGameIsSentItsCellsOnAChangeAndAgainWhileThereAreAny()
     {
         using var r = new Run();
@@ -1013,13 +1034,19 @@ public sealed class PlayerStorageMirrorTests
         now[r.Ada.Entity.Value] = [];
         r.Pass();
         Assert.Equal(3, sent.Count);
-        Assert.Empty(sent[2].Cells);  // the selection left the storage: the game is told once
-        r.Pass(60_000);
+        Assert.Empty(sent[2].Cells);  // the selection left the storage: the game is told
+        r.Pass(4000);
         Assert.Equal(3, sent.Count);
+        r.Pass(1000);
+        Assert.Equal(4, sent.Count);  // and once more 5 s later (kiln.net may have lost the empty set)
+        Assert.Empty(sent[3].Cells);
+        Assert.True(sent[3].Seq > sent[2].Seq);
+        r.Pass(60_000);
+        Assert.Equal(4, sent.Count);  // then no more
         r.Link.NoChannel.Add(r.Ada.Entity.Value);
         now[r.Ada.Entity.Value] = [arrows];
         r.Pass();
-        Assert.Equal(3, sent.Count);  // a game without the channel gets nothing
+        Assert.Equal(4, sent.Count);  // a game without the channel gets nothing
     }
 
     [Fact]
@@ -1046,6 +1073,63 @@ public sealed class PlayerStorageMirrorTests
         Assert.Empty(pushed[2]);
         PlayerStorageMirror.ClearClientCells();
         Assert.Equal(3, pushed.Count);  // already empty: nothing to hand on
+    }
+
+    [Fact]
+    public void CellsTheLookupCouldNotTakeYetAreHandedOnAgain()
+    {
+        // kiln.items answers UNAVAILABLE while kiln.types is not loaded: the next set (the server's 5 s resend) tries again,
+        // also when it is the same; any other answer is final
+        using var r = new Run();
+        var answer = ClientItemsNative.Unavailable;
+        var pushed = new List<StorageMirrorCell[]>();
+        PlayerStorageMirror.PushCellsHook = c =>
+        {
+            pushed.Add(c);
+            return answer;
+        };
+        var arrows = new StorageMirrorCell(14, Cell(4100, 2), 0xc6b1b6e3);
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 1, [arrows])));
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 2, [arrows])));
+        Assert.Equal(2, pushed.Count);
+        answer = ClientItemsNative.Ok;
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 3, [arrows])));
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 4, [arrows])));
+        Assert.Equal(3, pushed.Count);  // taken: the same set again is not handed on
+        answer = ClientItemsNative.InvalidArgument;
+        var spell = new StorageMirrorCell(15, Cell(4101, 0), 0x55aa55aa);
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 5, [spell])));
+        Assert.True(PlayerStorageMirror.ApplyCells(new StorageMirrorCells(9, 6, [spell])));
+        Assert.Equal(4, pushed.Count);  // a refusal is not tried again
+    }
+
+    [Fact]
+    public void AHostingGameTriesItsOwnCellsAgainEveryFiveSecondsWhileTheLookupCannotTakeThem()
+    {
+        using var r = new Run();
+        r.Register("quiver", 8);
+        r.Kiln.Step();
+        r.Kiln.PlayerStorage.JoinAndRestore(r.Ada);
+        r.Kiln.Step();
+        r.Link.See(r.Ada, local: true);
+        var answer = ClientItemsNative.Unavailable;
+        var pushed = new List<StorageMirrorCell[]>();
+        PlayerStorageMirror.PushCellsHook = c =>
+        {
+            pushed.Add(c);
+            return answer;
+        };
+        var arrows = new StorageMirrorCell(14, Cell(4100, 2), r.Arrow.Value);
+        PlayerStorageMirror.CellsHook = _ => [arrows];
+        r.Pass();
+        Assert.Single(pushed);
+        r.Pass(4000);
+        Assert.Single(pushed);
+        answer = ClientItemsNative.Ok;
+        r.Pass(1000);
+        Assert.Equal(2, pushed.Count);  // 5 s later: again, and taken
+        r.Pass(6000);
+        Assert.Equal(2, pushed.Count);
     }
 
     [Fact]

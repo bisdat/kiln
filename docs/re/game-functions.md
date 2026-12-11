@@ -1968,7 +1968,7 @@ Pure leaf returning inventory link category for an ItemInfo's EquipmentSlotType 
 
 ### `items.equippedInstance`
 
-Fills the ItemInstanceInfo an equipment slot selects (cell, item, pide, state) by reading the selected cell's page by entity; all zero when the world does not hold that page. kiln.items' client half fills a storage-selected arrow or spell from the server's announcement (native/services/items/ammo_lookup.cpp, GitHub #186).
+Fills the ItemInstanceInfo an equipment slot selects (cell, item, pide, state) by reading the selected cell's page by entity; all zero when the world does not hold that page. kiln.items' client half fills a storage-selected arrow or spell from the server's announcement (native/services/items/storage_ammo.cpp, GitHub #186).
 
 - Stable id: `0x00360242`
 - Symbol: `items/EquippedInstance` (both, jobWorker, win64)

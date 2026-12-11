@@ -255,12 +255,14 @@ before and is sent nothing):
   update of its view whose seq is not newer than the one it applied, and starts over when the view changes.
 - **Cells (charge and draw time in place, GitHub #186).** In the same pass the server reads which of the player's
   equipment slots 12, 14, 15 and 16 select a non-empty slot of the player's own storages (`Items.Equip` with
-  `EquipOptions.InPlace`) and sends that set on a change, and again every 5 s while it is not empty (no ack; the
-  newest of a view wins, an older one is dropped). A storage page is a server entity the player's game does not hold,
+  `EquipOptions.InPlace`) and sends that set on a change, again every 5 s while it is not empty, and once more 5 s
+  after it emptied (no ack; the newest of a view wins, an older one is dropped). The cells come from the same reads of
+  the storages as the rows. A storage page is a server entity the player's game does not hold,
   so the game's own lookup of the selected arrow or spell finds nothing there and its cast builder takes no charge or
   draw time (the server fires and debits normally). kiln.items on the player's game fills that lookup's empty answer from
-  these cells: only for that equipment slot, only while the game's own selection names exactly that cell, and never
-  where the game found the item itself (docs/re/items.md section 27; sigdb feature `items.storage.ammo_lookup`,
+  these cells: only for that equipment slot, only while the game's own selection names exactly that cell, and only
+  where the game found no page at all (a world that holds the page, such as a hosting game's server world, answers
+  itself, an emptied cell included) (docs/re/items.md section 27; sigdb feature `items.storage.ammo_lookup`,
   kiln.items.client v3 `storage_cells`). A hosting game's own player's cells go straight into its own lookup. Both the
   server and the player need Kiln 0.2.0-dev.32.37 or later; with an older game the server's cells are ignored, and
   with an older server a newer game gets none.
@@ -311,8 +313,9 @@ proof of the engine's transaction or restart behavior.
 The client copy's tests (`PlayerStorageMirrorTests`) put a loopback in place of kiln.net: the real encoder, decoder,
 copy, server passes and pick checks, the Cells message (wire limits, which storage slots are named, resends, the game's
 view order, a hosting game's own cells), and the HUD half on the kit's fake `kiln.ui.ammo`. The kit itself has no
-network. The native fill (which game answers are filled, the 20 bytes written, the lock-free table) is
-`native/services/items/tests/storage_ammo_test.sh` (host, ASan/UBSan).
+network. The native fill (which game answers are filled, the bytes written, the check of its layouts against the
+build's reflection, the lock-free table) is `native/services/items/tests/storage_ammo_test.sh` (host, ASan/UBSan;
+`KILN_TSAN=1` adds ThreadSanitizer).
 
 Real-game unverified: holder exclusion from world snapshots/restarts; exact capture/rebuild and travel pairing; live
 parked-return metadata tracking/cleanup; death transfers; external-cell ammunition debit, cycling, and client HUD slot

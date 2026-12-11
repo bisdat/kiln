@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // kiln.items.client v3 storage_cells, the pure part (storage_ammo_logic.h, GitHub #186) on the host, no game: the ABI
 // layout the managed side mirrors, the argument check, which game answers are filled (only an empty answer for a slot
-// selected in place whose selection names exactly the announced cell), the 20 bytes written, and the sequence-locked
-// table under a writer and readers on other threads.
-//   tests/storage_ammo_test.sh
+// selected in place whose selection names exactly the announced cell, never one where the world holds the page), the
+// bytes written, and the sequence-locked table under a writer and readers on other threads.
+//   tests/storage_ammo_test.sh                   ASan and UBSan
+//   KILN_TSAN=1 tests/storage_ammo_test.sh       and ThreadSanitizer (needs ASLR off on new kernels: setarch -R)
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -84,15 +85,32 @@ static void filling() {
     std::memset(buf, 0, 20);
     CHECK(fill(15, cell(4101, 0), out, cells, 2) && out->item == 0x55aa55aa);
 
-    // padding bytes 5..7 of the selection never decide (the game compares page and index only)
+    // padding bytes 5..7 of the selection never decide (the game compares page and index only); the cell is written as
+    // the game writes it, the selection's 8 bytes
     std::memset(buf, 0, 20);
-    CHECK(fill(14, cell(4100, 2) | (0xABull << 48), out, cells, 2) && out->slot == cell(4100, 2));
+    CHECK(fill(14, cell(4100, 2) | (0xABull << 48), out, cells, 2) && out->slot == (cell(4100, 2) | (0xABull << 48)));
+
+    // the state is the game's: for slot 12 it sets bit 0 from the selection after an empty lookup, and fill keeps it
+    const KilnItemsClientStorageCell bow[1] = {C(cell(4102, 3), 0x0b0b0b0b, 12)};
+    std::memset(buf, 0, 20);
+    out->state = 1;
+    CHECK(fill(12, cell(4102, 3), out, bow, 1) && out->item == 0x0b0b0b0b && out->state == 1 && out->pide == 0);
 
     // the game found an item (a backpack stack, or a world that holds the page): never touched
     std::memset(buf, 0, 20);
     out->item = 0x1234;
     out->slot = cell(2023, 5);
     CHECK(!fill(14, cell(4100, 2), out, cells, 2) && out->item == 0x1234 && out->slot == cell(2023, 5));
+
+    // a world that holds the page found the cell empty (the stack was used up; the server world of a hosting game):
+    // the game wrote the cell with item 0, and the announcement, older than the debit, is never put back there
+    std::memset(buf, 0, 20);
+    out->slot = cell(4100, 2);
+    CHECK(!fill(14, cell(4100, 2), out, cells, 2) && out->item == 0);
+    // an item entity without an item (never written by the game, but not an empty answer either)
+    std::memset(buf, 0, 20);
+    out->pide = 5003;
+    CHECK(!fill(15, cell(4101, 0), out, cells, 2) && out->item == 0);
 
     // another cell selected now (the player picked another stack the announcement has not caught up with)
     std::memset(buf, 0, 20);
@@ -108,6 +126,42 @@ static void filling() {
     CHECK(!fill(14, cell(4100, 2), nullptr, cells, 2));
 }
 
+static void layouts() {
+    // the reflection of every pinned build (sigdb/types): ItemInstanceInfo {slotId 0, itemId 8, pide 12} of 20 bytes,
+    // SlotSelection.equipment at 0, EquipmentSlotData's cells at 8 * slot
+    LayoutFacts good{};
+    good.info_size = 20;
+    good.slot_at = 0, good.item_at = 8, good.pide_at = 12;
+    good.slot_size = 8, good.item_size = 4, good.pide_size = 4;
+    good.equipment_found = true;
+    for (int i = 0; i < 4; ++i) {
+        good.value[i] = kInPlaceSlots[i];
+        good.cell_found[i] = true;
+        good.cell_at[i] = 8u * kInPlaceSlots[i];
+    }
+    const char* why = nullptr;
+    CHECK(layout_ok(good, &why));
+    LayoutFacts f = good;
+    f.info_size = 0;  // kiln.types has no such type
+    CHECK(!layout_ok(f, &why) && std::strstr(why, "20 bytes"));
+    f = good;
+    f.pide_at = 16;
+    CHECK(!layout_ok(f, &why) && std::strstr(why, "moved"));
+    f = good;
+    f.equipment_found = false;
+    CHECK(!layout_ok(f, &why) && std::strstr(why, "SlotSelection"));
+    f = good;
+    f.value[2] = -1;  // Spell renamed
+    CHECK(!layout_ok(f, &why) && std::strstr(why, "value"));
+    f = good;
+    f.value[1] = 13;
+    CHECK(!layout_ok(f, &why));
+    f = good;
+    f.cell_at[3] = 136;
+    CHECK(!layout_ok(f, &why) && std::strstr(why, "EquipmentSlotData"));
+    for (int i = 0; i < 4; ++i) CHECK(in_place_slot(kInPlaceSlots[i]));
+}
+
 static void table_threads() {
     CellTable t;
     KilnItemsClientStorageCell got[KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS];
@@ -119,6 +173,8 @@ static void table_threads() {
     CHECK(t.read(got, &n) && n == 2 && got[0].item == 111 && got[1].equipment_slot == 15);
     t.write(b, 1);
     CHECK(t.read(got, &n) && n == 1 && got[0].item == 222 && got[1].item == 0);  // the tail is cleared
+    t.write(nullptr, 0);
+    CHECK(t.read(got, &n) && n == 0 && got[0].item == 0);
     // a writer and three readers: every consistent read is one whole write (all 111 with 2 cells, or all 222 with 1)
     std::atomic<bool> stop{false};
     std::atomic<int> torn{0}, reads{0};
@@ -146,6 +202,7 @@ int main() {
     layout();
     argument_check();
     filling();
+    layouts();
     table_threads();
     std::printf("storage_ammo_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

@@ -1113,8 +1113,8 @@ How it runs:
 - **Charge and draw time in place (since 0.2.0-dev.32.37, GitHub #186)**: the game's lookup of what an equipment slot
   selects (`items/EquippedInstance`) reads the cell's page by entity; the player's game holds no storage page, so a
   storage-selected spell or arrow had no charge or draw time there. The server announces the selected storage cells
-  (kiln:storage message 4, [player-storage.md](player-storage.md)) and kiln.items.client fills that lookup's empty answer
-  for exactly that slot and cell (feature `items.storage.ammo_lookup`; docs/re/items.md section 27).
+  (kiln:storage message 4, [player-storage.md](player-storage.md)) and kiln.items.client fills that lookup's answer
+  where it found no page at all, for exactly that slot and cell (feature `items.storage.ammo_lookup`; docs/re/items.md section 27).
 - A refusal rolls the whole transaction back: the inventory is as it was.
 - The change reaches players through the game's own replication; equipment is not predicted by a client
   (`equipment_actions` is host only), so a player's game shows the server's equipment. `EquipChangedEvent` reports each

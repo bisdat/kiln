@@ -48,7 +48,7 @@
     "managed/services/Kiln.Players/PlayerStateEvents.cs:658": "public string? WhyNotSelective",
     "native/core/abi/services/kiln_gemcraft.h:60": "#define KILN_GEMCRAFT_SERVICE",
     "native/core/abi/services/kiln_items.h:36": "#define KILN_ITEMS_SERVICE",
-    "native/core/abi/services/kiln_items_client.h:213": "typedef struct KilnItemsClientApi",
+    "native/core/abi/services/kiln_items_client.h:214": "typedef struct KilnItemsClientApi",
     "native/core/abi/services/kiln_items_inventory_kinds.h:35": "#define KILN_ITEMS_INVENTORY_KINDS_SERVICE",
     "native/core/abi/services/kiln_items_received.h:50": "#define KILN_ITEMS_RECEIVED_SERVICE",
     "native/core/abi/services/kiln_items_storage.h:88": "#define KILN_ITEMS_STORAGE_SERVICE",

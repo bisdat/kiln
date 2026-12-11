@@ -212,13 +212,14 @@ public static unsafe partial class Items
     }
 
     /// <summary>The inventory slot an equipment slot of <paramref name="player"/> selects now: the page and index of what
-    /// the game uses for it, also a plain stack (arrows, a spell, bait) and a slot of one of the player's own storages
-    /// that <see cref="Equip"/> selected in place with <see cref="EquipOptions.InPlace"/>. A slot that
-    /// <see cref="SlotId.IsNone"/> when the equipment slot is empty or the entity is not a player. Since 0.2.0-dev.32.37 (GitHub #186).</summary>
+    /// the game uses for it, for a plain stack (arrows, a spell, bait) too, and for a slot of one of the player's own
+    /// storages that <see cref="Equip"/> selected in place with <see cref="EquipOptions.InPlace"/>. Since 0.2.0-dev.32.37
+    /// (GitHub #186).</summary>
     /// <param name="player">The player's entity.</param>
     /// <param name="slot">The equipment slot to read.</param>
     /// <returns>The selected inventory slot; compare it with <see cref="PlayerStorage.Slot"/> to tell which storage slot
-    /// it is, or read the stack with <see cref="Read"/> (the player) or <see cref="PlayerStorage.Read"/> (a storage).</returns>
+    /// it is, or read the stack with <see cref="Read"/> (the player) or <see cref="PlayerStorage.Read"/> (a storage).
+    /// <see cref="SlotId.IsNone"/> when the equipment slot is empty or the entity is not a player.</returns>
     /// <remarks>Reads only. What lies there now can be an empty stack: a spent arrow stack stays selected until the game
     /// or a mod selects another.</remarks>
     /// <exception cref="ArgumentException"><paramref name="player"/> is none, or <paramref name="slot"/> is not an
