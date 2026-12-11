@@ -913,6 +913,7 @@ size_t registry_entries_adopt(RegistryLive* target, const std::vector<FrontEndEn
     };
     std::map<std::pair<std::string, std::string>, Group> groups;
     size_t count = 0;
+    in.adopt_unresolved = 0;
     for (const FrontEndEntry& def : defs) {
         std::vector<std::string> registries;
         if (!def.gamedata) registries = {def.section == KILN_CONTENT_ITEMS ? "items" : "recipes"};
@@ -924,6 +925,17 @@ size_t registry_entries_adopt(RegistryLive* target, const std::vector<FrontEndEn
         if (def.mod.empty() || !registry::mod_id_ok(def.mod, &invalid)) continue;
         uint8_t g[16]{};
         if (!guid_parse(def.guid, g)) continue;
+        // a partial base (a data-only start) may name none of a registry's entries: its base is unknown here, not missing
+        bool named_by_one = false, unknown_here = false;
+        for (const std::string& reg : registries)
+            if (in.schema->registry(reg)) {
+                named_by_one = named_by_one || !like_of(reg, def.base).empty();
+                unknown_here = unknown_here || names[reg].ids.empty() || !in.base.registries.count(reg);
+            }
+        if (in.partial_base && !named_by_one && unknown_here) {
+            ++in.adopt_unresolved;
+            continue;
+        }
         for (const std::string& reg : registries) {
             if (!in.schema->registry(reg)) continue;
             const std::string like = like_of(reg, def.base);

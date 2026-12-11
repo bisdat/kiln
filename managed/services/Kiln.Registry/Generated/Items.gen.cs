@@ -429,6 +429,10 @@ public sealed partial class ItemBonus
     [RegistryField("items.bonus.attribute", RegistryApplies.Now, JoinedClient = "now")]
     public double Attribute { get => RegistryCells.Double(_c, ItemFields.BonusAttribute, _i); set => RegistryCells.Set(_c, ItemFields.BonusAttribute, _i, value); }
 
+    /// <summary>The Time in the Shroud the item gives or takes from its user, in seconds (a fog armour piece +30, a ring +60; the Shroud Beam and Shroud Meteor spells -240: what casting them costs in the Shroud). 0 removes it: a fire or ice copy of a Shroud spell takes no Shroud time. Since items 0.1.11. Items without it read null; an absolute value adds it to such an item with its tooltip row, a relative edit is refused there.</summary>
+    [RegistryField("items.bonus.shroudTime", RegistryApplies.Now, JoinedClient = "now")]
+    public int ShroudTime { get => RegistryCells.Int(_c, ItemFields.BonusShroudTime, _i); set => RegistryCells.Set(_c, ItemFields.BonusShroudTime, _i, value); }
+
     /// <summary>What the item adds to its user's damage against the Fell (the shroud's fogger enemies), as a share (0.1 is 10%): the Fog Elixir's buff (its 0.1 on this build) while it lasts. A food's or a ring's damage against the Fell is another config, not this field. Read when the buff starts (the next use). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).</summary>
     [RegistryField("items.bonus.fellDamage", RegistryApplies.Now, JoinedClient = "now")]
     public double FellDamage { get => RegistryCells.Double(_c, ItemFields.BonusFellDamage, _i); set => RegistryCells.Set(_c, ItemFields.BonusFellDamage, _i, value); }
@@ -737,6 +741,7 @@ internal static class ItemFields
     internal const int BonusMagicDamage = 0x00010034;
     internal const int BonusMovement = 0x00010038;
     internal const int BonusAttribute = 0x00010039;
+    internal const int BonusShroudTime = 0x00010059;
     internal const int BonusFellDamage = 0x0001003c;
     internal const int RestoreHealth = 0x00010035;
     internal const int RestoreMana = 0x00010036;

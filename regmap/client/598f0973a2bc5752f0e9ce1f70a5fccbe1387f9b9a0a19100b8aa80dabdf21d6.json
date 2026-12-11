@@ -48,7 +48,7 @@
     "buffs.configs": "unproven: what a config does is the buff's program's, and one config id means different things in different programs; Kiln proves an edit's read, write and revert on this game build, never what a key means",
     "items.configs": "unproven: what a config does is the program that reads it (the equipment program, a weapon's or an ability's), and one config id means different things in different programs; Kiln proves an edit's read, write, add and revert on this game build, never what a key means"
   },
-  "proof": "kilnctl regproof --mirror (2026-12-11 06:59:04Z): mirrors the server proof of 41bef0566eef (owner ruling: no client is run for a proof); layout 495 rows the same as the server build's, 1 differ; rows ok 529/550 (21 unproven); client offline 50/54 client-local rows (provenance client-offline); spells-registry-builder (hand-stamped 2026-12-11, no lab): items.placedTemplate, items.ability, items.debuff, items.debuffDuration set unproven (no lab round trip of its write on this build yet), digest rebound to regmap/common d6d95cd998e6 (items 0.1.11: placedTemplate writable, ability, debuff)",
+  "proof": "kilnctl regproof --mirror (2026-12-11 06:59:04Z): mirrors the server proof of 41bef0566eef (owner ruling: no client is run for a proof); layout 495 rows the same as the server build's, 1 differ; rows ok 529/550 (21 unproven); client offline 50/54 client-local rows (provenance client-offline); spells-registry-builder (hand-stamped 2026-12-11, no lab): items.bonus.shroudTime, items.placedTemplate, items.ability, items.debuff, items.debuffDuration set unproven (no lab round trip of its write on this build yet), digest rebound to regmap/common 68e67f493a48 (items 0.1.11: placedTemplate writable, ability, debuff, bonus.shroudTime)",
   "provenBy": "mirror",
   "provenance": {
     "difficultyUi.bodyHeat": "client-offline",
@@ -113,6 +113,7 @@
     "fog.height.density": "the game replaces the height fog's density and extinction with values of its own every frame on this build, so an edit of them would change nothing",
     "fog.height.extinction": "the game replaces the height fog's density and extinction with values of its own every frame on this build, so an edit of them would change nothing",
     "items.ability": "no lab round trip of its write on this build yet",
+    "items.bonus.shroudTime": "no lab round trip of its write on this build yet",
     "items.debuff": "no lab round trip of its write on this build yet",
     "items.debuffDuration": "no lab round trip of its write on this build yet",
     "items.fuel.burnTime": "no game code reads an item's burn time on this build, only whether the item is a fuel, so an edit of it would change nothing",
@@ -130,7 +131,7 @@
     "perks.damage.wood": "the game adds only eight kinds of a perk's damage to a hit and never reads this one from a perk, so an edit of it would change nothing"
   },
   "regmap": 1,
-  "regmapDigest": "d6d95cd998e6df61861ca816057a373536dce087b4d33d541b8cc715a2daba82",
+  "regmapDigest": "68e67f493a485e3f6c43dd269a8e530fdb9593cb8e4da65198e7e2980d5d9905",
   "rows": {
     "abilities.buffs": "ok",
     "abilities.buffs[].duration": "ok",
@@ -490,6 +491,7 @@
     "items.bonus.meleeDamage": "ok",
     "items.bonus.movement": "ok",
     "items.bonus.rangedDamage": "ok",
+    "items.bonus.shroudTime": "unproven",
     "items.bonus.stamina": "ok",
     "items.bonus.staminaRegen": "ok",
     "items.buff.duration": "ok",

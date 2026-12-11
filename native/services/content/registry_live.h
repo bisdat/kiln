@@ -51,6 +51,9 @@ struct RegistryLive {
     // start speed (dev.32 round 3): a data-only start's base holds what its edits change (decoded says which fields); prepare
     // gives the whole one at a first use. Its own sections compose over it; sections naming more prepare the whole base first.
     bool partial_base = false;
+    // spells-registry-builder (32.37): the last adoption met a front-end definition whose base this partial base cannot name
+    // (its ids hold only the registries the start's edits touched): the whole base is prepared and the adoption runs again
+    size_t adopt_unresolved = 0;
     std::set<std::string> decoded;  // "<registry>.<field>" the base holds values for
     // Kept across a hot reload's recomposition (review finding 6): the refusals the stage made outside compose (its mapping
     // check, skipped mods, unusable sections, faulted callbacks, failed boot writes) and the restart fields' outcomes as the

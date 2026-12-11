@@ -201,6 +201,7 @@
             "bonus.magicDamage",
             "bonus.movement",
             "bonus.attribute",
+            "bonus.shroudTime",
             "bonus.fellDamage",
             "restore.health",
             "restore.mana",

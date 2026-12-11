@@ -986,6 +986,17 @@
           "joinedClient": "now",
           "min": 0,
           "max": 86400
+        },
+        "bonus.shroudTime": {
+          "id": 89,
+          "since": "0.1.11",
+          "kind": "int",
+          "applies": "now",
+          "ops": "number",
+          "readOnly": false,
+          "joinedClient": "now",
+          "min": -86400,
+          "max": 86400
         }
       },
       "retired": {}

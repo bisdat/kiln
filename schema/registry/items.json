@@ -639,7 +639,16 @@
           "doc": "What the item adds to the attribute the item names (an attribute flask's amount, some armour's share): the item's own amount, which replaces that of the buff it applies (buffs.magnitude). Its unit is the attribute's (points, a share, seconds). Whole numbers on the items that keep it whole (a fraction is refused there). Items without it read null; an absolute value adds it to such an item (since items 0.1.10; its tooltip row comes with it where the game has one), and a relative edit is refused there (it has no number to change).",
           "joinedClient": "now"
         },
-        "fellDamage": {
+        "shroudTime": {
+        "type": "int",
+        "unit": "s",
+        "min": -86400,
+        "max": 86400,
+        "ops": "number",
+        "doc": "The Time in the Shroud the item gives or takes from its user, in seconds (a fog armour piece +30, a ring +60; the Shroud Beam and Shroud Meteor spells -240: what casting them costs in the Shroud). 0 removes it: a fire or ice copy of a Shroud spell takes no Shroud time. Since items 0.1.11. Items without it read null; an absolute value adds it to such an item with its tooltip row, a relative edit is refused there.",
+        "joinedClient": "now"
+      },
+      "fellDamage": {
           "type": "float",
           "min": -10,
           "max": 10,
