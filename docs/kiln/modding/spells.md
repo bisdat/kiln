@@ -147,7 +147,7 @@ numbers. `Eternal` makes the twin `<name>-eternal` from one definition:
 `Bonus` (and `Eternal.Bonus`) is a worn item's bonus on a spell: `{ [EquipBonus.MagicDamage] = 0.05 }`, `"bonus": { "health": 40 }`.
 The game applies an item's bonuses through its equipment program, which it starts for each of the player's impact slots whose
 item names it: the held weapon, the shield, armour, rings, the arrow and the spell the staff in use has selected. A game spell
-item names none (lab, server 27235125: every spell's `equipment.impactEntity` is none), so the game runs nothing of a spell's
+item names none (lab, server 27235125: the Shroud Beam, Shroud Meteor, Ice Bolt and eternal Fireball read `equipment.impactEntity` none), so the game runs nothing of a spell's
 configs on the player. A spell with a `Bonus` names the one staffs, wands and worn gear run, so the bonus applies while a staff
 is the weapon in use with that spell selected, and stops when either changes (lab: a spell's Health 40 took a player's max health
 from 100 to 140 with a staff in hand, and back to 100 when the staff was put away). Its tooltip row comes with it. A mod's own
