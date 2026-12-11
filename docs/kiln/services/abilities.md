@@ -1357,8 +1357,10 @@ id, `Routers`, `Routes`, `RegistryKeys` / `RegistryKeyLimit` / `GameKeys` / `Reg
 `RouteMisses`, `RouteArgcRefused`; null before 0.2.0-dev.32.37), the native counters' new fields
 (`KilnNativeCounters.registry_keys` .. `route_argc_refused`), and one kiln.log line per world when its programs are in:
 `kiln.abilities: natives (the world's programs are in): 53 Kiln native(s) [native-pool-helper 50, kiln 3] of 3936 slots,
-no limit per mod: they take no key of the game's registry; 6 router(s) carry their calls (argument counts 1, 2, 3, 4, 5,
-6) through ... route(s); the game's native registry holds 113 of the 128 keys it takes (107 the game's own)`. Each
+no limit per mod: they take no key of the game's registry; 0 router(s) carry their calls (argument counts none yet)
+through 0 route(s); the game's native registry holds 107 of the 128 keys it takes (107 the game's own)` (lab, server
+27235125: the 50 natives of `mods/tests/native-pool-helper` and Kiln's own, before any program called one; the routers
+come with the first program that calls them). Each
 program's line says how many of its calls were routed (`... max stack depth 6, 102 call(s) of Kiln natives routed`), and
 each router once when it goes into a registry.
 
