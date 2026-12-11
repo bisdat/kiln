@@ -1869,7 +1869,7 @@ A buff or debuff, shown in the game's buff bar. It lasts its seconds, or while a
 | `name` | string | yes | min length 1 |
 | `onApply` | [effects](#effects) |  |  |
 | `onExpire` | [effects](#effects) |  |  |
-| `onHitDealt` | object |  | Runs on what whoever has it hits (since 0.2.0-dev.32.37): the next hits hits they deal (every hit without it), of the kinds attacks names; with consume the status ends with the last. The effects' caster is whoever has the status. |
+| `onHitDealt` | object |  | Runs on what whoever has it hits (since 0.2.0-dev.32.37): the next hits hits they deal (every hit without it; a hit on a weak spot is one hit on its creature, an area hit one on each creature), of the kinds attacks names; with consume the status ends with the last. The effects' caster is whoever has the status. |
 | `onTick` | [effects](#effects) |  |  |
 | `refreshes` | boolean |  | Applied again while it runs: the timer starts over (true, the default), or the new one replaces the old. |
 | `screen` | [screenRef](#screenref) |  | A full-screen effect on the screen of the player who has it, while they have it. |

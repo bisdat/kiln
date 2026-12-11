@@ -250,6 +250,7 @@ enum: None, Kiln, Mod
 - `Area { get; init; } -> AreaBlock?` — Everything around the place the effect happens gets `AreaBlock.Effects`.
 - `Casts { get; init; } -> AbilityRef?` — An ability the target casts, as if from code: its costs and cooldown apply, and a cast that is refused does nothing.
 - `Chance { get; init; } -> double?` — 0..1: the whole effect happens this often.
+- `Cleanses { get; init; } -> IReadOnlyList<BuffTag>?` `upcoming` — Every debuff of these kinds taken off the target (`BuffTag`: `"poison"`, `"fire"`, `"frost"`, `"slow"`, `"bleed"`...
 - `Damage { get; init; } -> DamageBlock?` — Damage to the target.
 - `Flinch { get; init; } -> Flinch` — How the target flinches.
 - `Heal { get; init; } -> int?` — Health given to the target.
@@ -276,6 +277,13 @@ enum: Target, Caster
 
 ## Flinch — How hard a hit makes its target flinch: the game's hit reaction, by its number.
 enum: None, VeryLight, Light, Medium, Heavy
+
+## HitsDealtBlock `upcoming` — A status's trigger on the hits its holder deals (`StatusBlock.OnHitDealt`): "the next 3 melee hits set the target on fire".
+- `Attacks { get; init; } -> AttackCategories` — Only hits of these kinds count: `AttackCategories.Melee`, `Melee | Magic`; in JSON `"melee"` or `"melee, magic"`.
+- `Consume { get; init; } -> bool` — True: the status ends with its last hit (the game's buffs have no stacks: it goes whole).
+- `CountKilnHits { get; init; } -> bool` — True: Kiln's own hits count too (`Combat.Damage` hits, and the hits of building-block effects, these included)...
+- `Effects { get; init; } -> IReadOnlyList<EffectRef>` — What happens to what was hit.
+- `Hits { get; init; } -> int?` — How many hits each application gives (at least 1).
 
 ## IBlock — Something `Blocks.Define` takes: a spell, a weapon, a status, an effect.
 

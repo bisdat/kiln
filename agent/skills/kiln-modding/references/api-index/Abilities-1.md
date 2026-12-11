@@ -235,7 +235,7 @@ enum: Expired, Removed, TakenOff, OwnerUnloaded, TargetGone, WorldEnded
 - `Hit { get; } -> EntityDamagedEvent` — The hit itself: its amount, its kinds (`EntityDamagedEvent.Attacks`), where it landed.
 - `Holder { get; } -> EntityId` — Who has the buff and dealt the hit (the hit's root attacker: the player, the creature).
 - `Last { get; } -> bool` — The application's last hit: `HitDealtOptions.Hits` are used (with `HitDealtOptions.Consume` the buff is taken off...
-- `Target { get; } -> EntityId` — What was hit.
+- `Target { get; } -> EntityId` — What was hit: the creature (for a hit on its weak spot, the creature: `EntityDamagedEvent.RootTarget`).
 
 ## BuffImmunity `upcoming` — An immunity to one buff or debuff (`Abilities.GrantImmunity`, `Abilities.GrantImmunityForAll`): while it holds, the game's applyBuff does not apply the buff to the...
 - `Active { get; } -> bool` — True while it holds.
