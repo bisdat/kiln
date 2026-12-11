@@ -53,14 +53,17 @@ typedef struct KilnAttributesApi {
     KilnServiceHeader header;
     /* Any thread. */
     KilnResult(KILN_CALL* status)(KilnAttributesStatus* out);
-    /* One attribute of `entity`. KILN_ERR_INVALID_ARGUMENT: a bad `out`, or an id the game's registry does not know.
+    /* One attribute of `entity`. The id's group and slot come from an index built once from the resource and checked
+     * against the game's registry (an id it lacks asks AttrFind); the entity's component is looked up now, by id, so a
+     * despawned entity is KILN_ERR_NOT_FOUND and an id the game reused reads its new entity. No allocation.
+     * KILN_ERR_INVALID_ARGUMENT: a bad `out`, or an id the game's registry does not know.
      * KILN_ERR_NOT_FOUND: the entity does not carry the attribute's group (a creature without mana, players and the four
      * groups the player template lacks: ThreatBonus, Durability, Fuel, ManaRechargeMod), or no such entity.
      * KILN_ERR_UNAVAILABLE: no server world (a joined client), or attributes are off on this build (status). */
     KilnResult(KILN_CALL* read)(KilnEntity entity, uint32_t id, KilnAttributeRead* out);
     /* Several attributes of one entity in one call: out[i] for ids[i] (each out[i].size set by the caller). An attribute
      * that could not be read keeps root 0. `found` (optional): how many were read. The results of read() otherwise; one bad
-     * id does not stop the others. */
+     * id does not stop the others. Each group's component is looked up once per call. */
     KilnResult(KILN_CALL* read_many)(KilnEntity entity, const uint32_t* ids, uint32_t count, KilnAttributeRead* out, uint32_t* found);
 } KilnAttributesApi;
 

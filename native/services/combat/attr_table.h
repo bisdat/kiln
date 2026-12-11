@@ -13,6 +13,7 @@
 // A BlobArray is {s32 offset from the field's own address, u32 count}; a BlobString {s32 offset, u32 length}.
 // The offsets and sizes below are the defaults of svn 1287369; the service replaces them with what kiln.types reflects.
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -160,6 +161,29 @@ inline uint32_t fnv1a(std::string_view s) {
     uint32_t h = 0x811c9dc5u;
     for (const char c : s) h = (h ^ static_cast<uint8_t>(c)) * 0x01000193u;
     return h;
+}
+
+// Every attribute's place, by id: its group (an index into the groups it was built from) and slot, sorted by id so a read
+// finds it by a binary search instead of the game's AttrFind and a scan of the groups. kiln.combat builds it once from the
+// resource and keeps only the entries the game's registry agrees with (combat.cpp resolve_attributes). Since 0.2.0-dev.32.37.
+struct IndexEntry {
+    uint32_t id = 0;
+    uint16_t group = 0;
+    uint16_t slot = 0;
+};
+inline std::vector<IndexEntry> build_index(const std::vector<Group>& groups) {
+    std::vector<IndexEntry> out;
+    for (size_t g = 0; g < groups.size() && g <= 0xFFFF; ++g)
+        for (size_t i = 0; i < groups[g].attrs.size(); ++i)
+            out.push_back(IndexEntry{groups[g].attrs[i].id, static_cast<uint16_t>(g), static_cast<uint16_t>(i)});
+    // stable: an id listed twice (never in the game's data) keeps its first place
+    std::stable_sort(out.begin(), out.end(), [](const IndexEntry& a, const IndexEntry& b) { return a.id < b.id; });
+    out.erase(std::unique(out.begin(), out.end(), [](const IndexEntry& a, const IndexEntry& b) { return a.id == b.id; }), out.end());
+    return out;
+}
+inline const IndexEntry* find_in_index(const std::vector<IndexEntry>& index, uint32_t id) {
+    const auto it = std::lower_bound(index.begin(), index.end(), id, [](const IndexEntry& e, uint32_t v) { return e.id < v; });
+    return it != index.end() && it->id == id ? &*it : nullptr;
 }
 
 // What kiln.combat exposes: one pair per kind. The names are the attribute resource's debug names.

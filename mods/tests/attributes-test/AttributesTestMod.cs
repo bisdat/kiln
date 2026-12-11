@@ -94,6 +94,14 @@ public sealed class AttributesTestMod : Mod
         }
         var many = AttributeValues.ReadMany(p.Entity, [GameAttributes.Strength, GameAttributes.ManaRechargeMod, GameAttributes.Movement_Run]);
         Check(c, many.Length == 3 && many[0] is not null && many[1] is null && many[2] is not null, "ReadMany: one null among three");
+        // every attribute at once, into a span (the native side keeps each group's component for the call), against Read
+        var all = GameAttributes.All.Select(a => a.Id).ToArray();
+        var into = new AttributeValue?[all.Length];
+        var n = AttributeValues.ReadMany(p.Entity, all, into);
+        var agree = 0;
+        for (var i = 0; i < all.Length; i++)
+            if (into[i] is { } v ? p.Attribute(all[i]) is { } r && r.Bits == v.Bits : p.Attribute(all[i]) is null) agree++;
+        Check(c, n >= 290 && agree == all.Length, $"ReadMany into a span: {n} of {all.Length} read, {agree} agree with Read");
 
         var s = p.Attributes();
         Check(c, s is not null, "Player.Attributes read the screen's data");
@@ -107,6 +115,15 @@ public sealed class AttributesTestMod : Mod
         Check(c, Near(s.CritChance.Value, p.Attribute(GameAttributes.CritChance)?.Value ?? -1), $"screen crit {s.CritChance.DisplayValue}");
         Check(c, Near(s.MeleeDamage.Value, p.Attribute(GameAttributes.MeleeDamageMod)?.Value ?? -1, 0.006), $"screen melee {s.MeleeDamage.DisplayValue} (hundredths)");
         Check(c, s.Block.IsKnown, $"Block known on the server: {s.Block.DisplayValue}");
+        // the rows the screen computes outside its data (formulas from the client's code)
+        var flame = WorldProgress.FlameLevel;
+        Check(c, s.PassageLevel.IsKnown && flame is { } fl && Near(s.PassageLevel.Value, fl), $"Passage Level {s.PassageLevel.DisplayValue} = the world's Flame level {flame}");
+        var heat = s.BodyHeat.Value;
+        var heatMax = s.BodyHeatMax.Value;
+        Check(c, Near(s.FrostBuildUp.Value, heatMax > 0 ? 1 - heat / heatMax : 1), $"Frost Build-Up {s.FrostBuildUp.DisplayValue} = 1 - {heat}/{heatMax}");
+        var want = Math.Truncate(((s.FrostResistance.Value + 1) * 95 - 75) * (heatMax > 0 ? heat / heatMax : 1));
+        Check(c, s.FrostResistanceDuration.IsKnown, $"Frost Resistance Duration known: {s.FrostResistanceDuration.DisplayValue} (at frost resistance {s.FrostResistance.Value}; the game's table and presets give {want} s)");
+        Info(c, $"Stat texts: {Stat.CritChanceMelee.DisplayChange(0.05)} {Stat.CritChanceMelee.DisplayName}; {Stat.Of(GameAttributes.Movement_SwimRun).DisplayChange(1)} {Stat.Of(GameAttributes.Movement_SwimRun).DisplayName}");
         foreach (var r in s.Rows) Log.Info($"attributes-test: ROW {r.Tab} {r.Key} = {r.Value} ({r.DisplayValue}) [{r.Label}]");
     }
 

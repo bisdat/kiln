@@ -75,7 +75,7 @@ static_assert(offsetof(KilnAttributeValue, size) == 0 && offsetof(KilnAttributeV
               sizeof(KilnAttributeValue) == 40);
 static_assert(KILN_ATTR_HEALTH == 1 && KILN_ATTR_STAMINA == 2 && KILN_ATTR_MANA == 3 && KILN_ATTR_BODY_HEAT == 4 &&
               KILN_ATTR_OXYGEN == 5);
-// kiln.attributes v1 (since 0.2.0-dev.32.37; managed mirror: Kiln.Players/AttributeReads.cs)
+// kiln.attributes v1 (since 0.2.0-dev.32.37; managed mirror: Kiln.Players/PlayerAttributes.cs, AttributeValues.Native)
 static_assert(KILN_ATTRIBUTES_VERSION == 1);
 static_assert(offsetof(KilnAttributesApi, header) == 0 && offsetof(KilnAttributesApi, status) == 8 &&
               offsetof(KilnAttributesApi, read) == 16 && offsetof(KilnAttributesApi, read_many) == 24 && sizeof(KilnAttributesApi) == 32);
@@ -201,6 +201,25 @@ void synthetic() {
     CHECK(kc::attr::value_of(0x41000000u, KILN_ATTRIBUTE_FLOAT32) == 8.0, "float32 8 (the player's sprint speed)");
     CHECK(kc::attr::value_of(5u, KILN_ATTRIBUTE_UNKNOWN_TYPE) == 5.0, "unknown: signed");
 
+    // kiln.attributes' index: every id once, at its group and slot, found by a binary search
+    {
+        const auto index = kc::attr::build_index(parsed);
+        size_t n = 0;
+        for (const auto& g : parsed) n += g.attrs.size();
+        CHECK(index.size() == n, "index %zu of %zu", index.size(), n);
+        for (size_t i = 1; i < index.size(); ++i) CHECK(index[i - 1].id < index[i].id, "sorted");
+        for (size_t g = 0; g < parsed.size(); ++g)
+            for (size_t i = 0; i < parsed[g].attrs.size(); ++i) {
+                const auto* e = kc::attr::find_in_index(index, parsed[g].attrs[i].id);
+                CHECK(e && e->group == g && e->slot == i, "%s at %zu/%zu", parsed[g].attrs[i].name.c_str(), g, i);
+            }
+        CHECK(!kc::attr::find_in_index(index, 999) && !kc::attr::find_in_index(index, 0) && !kc::attr::find_in_index({}, 11), "absent ids");
+        std::vector<kc::attr::Group> twice = parsed;
+        twice.push_back(parsed[0]);  // an id in two groups (never in the game's data): the first place wins
+        const auto t = kc::attr::build_index(twice);
+        CHECK(t.size() == index.size() && kc::attr::find_in_index(t, 11)->group == 0, "a duplicate id keeps its first place");
+    }
+
     // another layout (a build that moved the fields): the parser follows it
     Layout M = L;
     M.elem_size = 36, M.off_ids = 8, M.off_structure = 0x10, M.off_names = 0x18, M.off_type = 4, M.container_attrs = 8;
@@ -254,6 +273,8 @@ void real(const std::vector<uint8_t>& bytes) {
         if (g.root_name() == "Health") CHECK(g.type == kc::attr::kTypeSint32, "Health is sint32");
     }
     std::printf("  %zu groups, %zu attributes\n", groups.size(), total);
+    const auto index = kc::attr::build_index(groups);
+    CHECK(index.size() == total, "the game's ids are unique: %zu of %zu", index.size(), total);
     struct Want {
         uint32_t kind;
         uint32_t cur, max;

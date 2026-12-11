@@ -4,6 +4,7 @@
 //    (kiln.attributes, kiln-combat.dll). Server world only: the attribute components never leave the server.
 //  - Player.Attributes: the game's Attributes screen, decoded from keen::ecs::NetworkPlayerAttributes (kiln.playerstate's
 //    attributes_field / attributes_bytes): the only attribute data a joined client has.
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Runtime.InteropServices;
 
@@ -138,32 +139,68 @@ public static unsafe class AttributeValues
     }
 
     /// <summary>Several attributes of one entity in one call: one entry per id, null where <see cref="Read"/> would give
-    /// null or the registry does not know the id.</summary>
+    /// null or the registry does not know the id. The native side looks each group's component up once per call. Allocates
+    /// the answer; <see cref="ReadMany(EntityId, ReadOnlySpan{AttributeId}, Span{AttributeValue?})"/> fills a span of yours
+    /// instead (every tick, without allocating).</summary>
     /// <exception cref="InvalidOperationException">Not on the server world's thread.</exception>
     [TickThreadOnly]
     public static AttributeValue?[] ReadMany(EntityId entity, ReadOnlySpan<AttributeId> attributes)
     {
-        Game.AssertTickThread();
         var result = new AttributeValue?[attributes.Length];
-        var t = T;
-        if (t == null || attributes.Length == 0 || entity.IsNone) return result;
-        var ids = new uint[attributes.Length];
-        var outs = new Native.Read[attributes.Length];
-        for (var i = 0; i < ids.Length; i++)
-        {
-            ids[i] = attributes[i].Value;
-            outs[i].Size = (uint)sizeof(Native.Read);
-        }
-        uint found = 0;
-        int rc;
-        fixed (uint* p = ids)
-        fixed (Native.Read* o = outs)
-            rc = t->ReadMany(entity.Value, p, (uint)ids.Length, o, &found);
-        if (rc == Native.WrongThread) throw new InvalidOperationException("AttributeValues.ReadMany must run on the server world's thread (the tick thread)");
-        if (rc != Native.Ok) return result;
-        for (var i = 0; i < outs.Length; i++)
-            if (outs[i].Root != 0) result[i] = From(in outs[i]);
+        ReadMany(entity, attributes, result);
         return result;
+    }
+
+    /// <summary><see cref="ReadMany(EntityId, ReadOnlySpan{AttributeId})"/> into <paramref name="into"/>: entry i for
+    /// attribute i, null where it could not be read. Allocates nothing (up to 64 attributes a call; more take pooled
+    /// buffers). Since 0.2.0-dev.32.37.</summary>
+    /// <returns>How many were read.</returns>
+    /// <exception cref="ArgumentException"><paramref name="into"/> is shorter than <paramref name="attributes"/>.</exception>
+    /// <exception cref="InvalidOperationException">Not on the server world's thread.</exception>
+    [TickThreadOnly]
+    public static int ReadMany(EntityId entity, ReadOnlySpan<AttributeId> attributes, Span<AttributeValue?> into)
+    {
+        Game.AssertTickThread();
+        if (into.Length < attributes.Length) throw new ArgumentException("one entry per attribute", nameof(into));
+        into[..attributes.Length].Clear();
+        var t = T;
+        if (t == null || attributes.Length == 0 || entity.IsNone) return 0;
+        const int OnStack = 64;
+        uint[]? idsRented = null;
+        Native.Read[]? outsRented = null;
+        Span<uint> ids = attributes.Length <= OnStack ? stackalloc uint[attributes.Length] : (idsRented = ArrayPool<uint>.Shared.Rent(attributes.Length));
+        Span<Native.Read> outs = attributes.Length <= OnStack
+            ? stackalloc Native.Read[attributes.Length]
+            : (outsRented = ArrayPool<Native.Read>.Shared.Rent(attributes.Length));
+        try
+        {
+            for (var i = 0; i < attributes.Length; i++)
+            {
+                ids[i] = attributes[i].Value;
+                outs[i] = default;
+                outs[i].Size = (uint)sizeof(Native.Read);
+            }
+            uint found = 0;
+            int rc;
+            fixed (uint* p = ids)
+            fixed (Native.Read* o = outs)
+                rc = t->ReadMany(entity.Value, p, (uint)attributes.Length, o, &found);
+            if (rc == Native.WrongThread) throw new InvalidOperationException("AttributeValues.ReadMany must run on the server world's thread (the tick thread)");
+            if (rc != Native.Ok) return 0;
+            var n = 0;
+            for (var i = 0; i < attributes.Length; i++)
+                if (outs[i].Root != 0)
+                {
+                    into[i] = From(in outs[i]);
+                    n++;
+                }
+            return n;
+        }
+        finally
+        {
+            if (idsRented is not null) ArrayPool<uint>.Shared.Return(idsRented);
+            if (outsRented is not null) ArrayPool<Native.Read>.Shared.Return(outsRented);
+        }
     }
 
     private static AttributeValue From(in Native.Read r) =>
@@ -223,17 +260,18 @@ public readonly record struct AttributeRow(string Key, string Label, double Valu
 /// <para>Encodings the game uses, undone here: percentages are sent as hundredths (1.25 as 125, capped at 655), the vitals
 /// and armour as whole numbers clamped to 0..65535, the primary attributes as bytes; regeneration is the attribute times its
 /// rate modifier (<c>Health_Recharge × HealthRechargeMod</c>), armour the points times their multiplier.</para>
-/// <para>Rows not in the screen's data: <see cref="Block"/> (read from the Block attribute on the server and a host; unknown on
-/// a joined client: the game works it out from the shield there) and <see cref="FrostBuildUp"/> (Kiln's 1 - body heat / its
-/// maximum, which is what the label says; the screen's own computation was not traced). Two rows are not here at all:
-/// <b>Passage Level</b> (the Shroud level you can enter: the world's Flame level, read it from the world's progress) and
-/// <b>Frost Resistance Duration</b> (the client derives it from frost resistance and body heat in code Kiln has not traced).
-/// The screen's per-source breakdown (Intrinsic, Equipment, Food, Flame...) is not sent either; on the server, the primaries'
-/// Flame-blessed part is <c>GameAttributes.Strength_Flame_Base</c> and the rest through <see cref="Player.Attribute"/>.</para>
+/// <para>Rows the screen computes itself, outside this data (their formulas read in the game client's code, 27234833):
+/// <see cref="FrostBuildUp"/> (<c>1 - bodyHeat / bodyHeatMax</c>) and <see cref="FrostResistanceDuration"/> (the game's frost
+/// rule from frost resistance and the share of body heat left) on any side; <see cref="PassageLevel"/> (the world's Flame
+/// level) on the server and a host; <see cref="Block"/>, which Kiln reads from the Block attribute on the server and a host
+/// (the screen works its number out from the equipped shield's level and block quality, so the two can differ) and does not
+/// know on a joined client. The screen's per-source breakdown (Intrinsic, Equipment, Food, Flame...) is not sent either; on the
+/// server, the primaries' Flame-blessed part is <c>GameAttributes.Strength_Flame_Base</c> and the rest through
+/// <see cref="Player.Attribute"/>.</para>
 /// </remarks>
 public sealed class PlayerAttributeSheet
 {
-    internal enum Enc : byte { Number, Hundredths, Derived, Server }
+    internal enum Enc : byte { Number, Hundredths, Derived, Server, Flame, FrostDuration }
 
     internal readonly record struct Def(string Key, AttributeTab Tab, string Field, Enc Enc, AttributeFormat Format, string? Attribute, string Label);
 
@@ -255,6 +293,7 @@ public sealed class PlayerAttributeSheet
         new("Oxygen", AttributeTab.Overview, "oxygen", Enc.Number, AttributeFormat.Seconds, "Oxygen", "Oxygen"),
         new("OxygenMax", AttributeTab.Overview, "oxygenMax", Enc.Number, AttributeFormat.Seconds, "Oxygen_Max", "Maximum Oxygen"),
         new("OxygenMaxReduction", AttributeTab.Overview, "oxygenMaxSubtract", Enc.Number, AttributeFormat.Seconds, "Oxygen_MaxSubstract", "Maximum Oxygen Reduction"),
+        new("PassageLevel", AttributeTab.Overview, "", Enc.Flame, AttributeFormat.Points, null, "Passage Level"),
         new("ShroudTime", AttributeTab.Overview, "fogResistance", Enc.Number, AttributeFormat.Seconds, "FogResistance", "Time in the Shroud"),
         new("ShroudTimeMax", AttributeTab.Overview, "fogResistanceMax", Enc.Number, AttributeFormat.Seconds, "FogResistance_Max", "Maximum Time in the Shroud"),
         new("ShroudTimeReduction", AttributeTab.Overview, "fogResistanceMaxSubtract", Enc.Number, AttributeFormat.Seconds, "FogResistance_MaxSubstract", "Time in the Shroud Reduction"),
@@ -282,6 +321,7 @@ public sealed class PlayerAttributeSheet
         new("ReviveHealing", AttributeTab.Basics, "reviveHealth", Enc.Number, AttributeFormat.Percent, "Revive_Healing_Percentage", "Revive Healing"),
         new("FrostBuildUp", AttributeTab.Basics, "", Enc.Derived, AttributeFormat.Percent, null, "Frost Build-Up"),
         new("FrostResistance", AttributeTab.Basics, "freezingResistance", Enc.Number, AttributeFormat.Points, "FreezingResistance", "Frost Resistance"),
+        new("FrostResistanceDuration", AttributeTab.Basics, "", Enc.FrostDuration, AttributeFormat.Seconds, null, "Frost Resistance Duration"),
         new("WetDurationReduction", AttributeTab.Basics, "wetDurationReduction", Enc.Number, AttributeFormat.Seconds, "WetDurationReduction", "Wet Duration Reduction"),
         new("NormalSpeed", AttributeTab.Basics, "movementNormal", Enc.Number, AttributeFormat.MetersPerSecond, "Movement_Run", "Normal Speed"),
         new("SprintSpeed", AttributeTab.Basics, "movementSprint", Enc.Number, AttributeFormat.MetersPerSecond, "Movement_Sprint", "Sprint Speed"),
@@ -295,7 +335,7 @@ public sealed class PlayerAttributeSheet
         new("CritChanceMelee", AttributeTab.Damage, "critChanceMelee", Enc.Number, AttributeFormat.Percent, "CritChance_Adder_Melee", "Melee Critical Strike Chance"),
         new("CritChanceMagic", AttributeTab.Damage, "critChanceMagic", Enc.Number, AttributeFormat.Percent, "CritChance_Adder_Magic", "Magical Critical Strike Chance"),
         new("CritChanceRanged", AttributeTab.Damage, "critChanceRanged", Enc.Number, AttributeFormat.Percent, "CritChance_Adder_Ranged", "Ranged Critical Strike Chance"),
-        new("SneakAttackDamage", AttributeTab.Damage, "damageModSneak", Enc.Hundredths, AttributeFormat.Multiplier, "DamageModSneak", "Sneak Attack Damage"),
+        new("SneakDamage", AttributeTab.Damage, "damageModSneak", Enc.Hundredths, AttributeFormat.Multiplier, "DamageModSneak", "Sneak Attack Damage"),
         new("MercilessDamage", AttributeTab.Damage, "damageModMerciless", Enc.Hundredths, AttributeFormat.Multiplier, "DamageModMerciless", "Merciless Attack Damage"),
         new("BackstabDamage", AttributeTab.Damage, "damageModBackstab", Enc.Hundredths, AttributeFormat.Multiplier, "DamageModBackstab", "Backstab Damage"),
         new("SkillshotDamage", AttributeTab.Damage, "damageModSkillshot", Enc.Hundredths, AttributeFormat.Multiplier, "DamageModSkillShot", "Skillshot Damage"),
@@ -365,6 +405,10 @@ public sealed class PlayerAttributeSheet
 
     private static readonly FrozenDictionary<string, int> DefIndex = Defs.Select((d, i) => (d.Key, i)).ToFrozenDictionary(x => x.Key, x => x.i);
 
+    /// <summary>Each row's attribute (<see cref="Defs"/>' names resolved once).</summary>
+    private static readonly AttributeId[] DefAttributes =
+        [.. Defs.Select(d => d.Attribute is null ? AttributeId.None : GameAttributes.Find(d.Attribute)?.Id ?? AttributeId.None)];
+
     private readonly AttributeRow[] _rows;
     private readonly byte[] _bytes;
     private readonly IReadOnlyDictionary<string, Slot> _layout;
@@ -378,22 +422,36 @@ public sealed class PlayerAttributeSheet
         _layout = layout;
     }
 
+    /// <summary>The game's frost rule (client 27234833 0xeb16f0): a frost resistance of <c>r</c> lasts
+    /// <c>((r + 1) × Factor - Offset) × BodyHeatFactor</c> seconds of cold from full body heat. Factor and Offset are the balancing
+    /// table's freezeDurationFactor and freezeDurationOffset (95 and 75 on 27234833), BodyHeatFactor the world setting
+    /// playerBodyHeatFactor (1 on the game's presets).</summary>
+    internal readonly record struct FreezeRule(double Factor, double Offset, double BodyHeatFactor)
+    {
+        /// <summary>Seconds of cold a frost resistance lasts from full body heat.</summary>
+        public double Seconds(double frostResistance) => ((frostResistance + 1) * Factor - Offset) * BodyHeatFactor;
+    }
+
     /// <summary>Decodes the component's bytes by the build's field layout (field name to offset, width and kind). Pure: the
-    /// tests feed it a captured layout. <paramref name="block"/>: the Block attribute where it could be read (the server).</summary>
+    /// tests feed it a captured layout and what lies outside the component: <paramref name="block"/> (the Block attribute where
+    /// it could be read: the server), <paramref name="flameLevel"/> (the world's Flame level, the Passage Level row) and
+    /// <paramref name="freeze"/> (the frost rule behind Frost Resistance Duration).</summary>
     internal static PlayerAttributeSheet Decode(EntityId player, PlayerStateOrigin origin, IReadOnlyDictionary<string, Slot> layout, byte[] bytes,
-        double? block = null)
+        double? block = null, int? flameLevel = null, FreezeRule? freeze = null)
     {
         var rows = new AttributeRow[Defs.Length];
         for (var i = 0; i < Defs.Length; i++)
         {
             var d = Defs[i];
-            var attribute = d.Attribute is null ? AttributeId.None : GameAttributes.Find(d.Attribute)?.Id ?? AttributeId.None;
+            var attribute = DefAttributes[i];
             var label = attribute.IsNone ? d.Label : attribute.DisplayName;
             double? v = d.Enc switch
             {
                 Enc.Number => Read(layout, bytes, d.Field),
                 Enc.Hundredths => Read(layout, bytes, d.Field) / 100.0,
                 Enc.Server => block,
+                Enc.Flame => flameLevel,
+                Enc.FrostDuration => FrostDurationOf(layout, bytes, freeze),
                 _ => FrostBuildUpOf(layout, bytes),
             };
             rows[i] = new AttributeRow(d.Key, label, v ?? double.NaN, d.Format, attribute, d.Field, d.Tab, v is not null);
@@ -401,11 +459,26 @@ public sealed class PlayerAttributeSheet
         return new PlayerAttributeSheet(player, origin, rows, bytes, layout);
     }
 
+    // Frost Build-Up, as the screen computes it (client 27234833 0xd36da8..0xd36e1d): 1 - bodyHeat / bodyHeatMax, 1 (100%) when
+    // the maximum is 0.
     private static double? FrostBuildUpOf(IReadOnlyDictionary<string, Slot> layout, byte[] bytes)
     {
         var heat = Read(layout, bytes, "bodyHeat");
         var max = Read(layout, bytes, "bodyHeatMax");
-        return heat is { } h && max is > 0 ? Math.Clamp(1 - h / max.Value, 0, 1) : null;
+        if (heat is not { } h || max is not { } m) return null;
+        return m > 0 ? Math.Clamp(1 - h / m, 0, 1) : 1;
+    }
+
+    // Frost Resistance Duration, as the screen computes it (client 27234833: the HUD's freezing widget 0xdb6020 caches it for the
+    // row 0xd36f1b): the frost rule's seconds for freezingResistance, times bodyHeat / bodyHeatMax (1 when the maximum is 0),
+    // truncated to whole seconds.
+    private static double? FrostDurationOf(IReadOnlyDictionary<string, Slot> layout, byte[] bytes, FreezeRule? freeze)
+    {
+        var resistance = Read(layout, bytes, "freezingResistance");
+        var heat = Read(layout, bytes, "bodyHeat");
+        var max = Read(layout, bytes, "bodyHeatMax");
+        if (freeze is not { } rule || resistance is not { } r || heat is not { } h || max is not { } m) return null;
+        return Math.Max(0, Math.Truncate(rule.Seconds(r) * (m > 0 ? h / m : 1)));
     }
 
     /// <summary>One field as a number by its reflected kind; null when the build has no such field or it is outside the bytes.</summary>
@@ -511,6 +584,11 @@ public sealed class PlayerAttributeSheet
     public AttributeRow OxygenMaxReduction => R(nameof(OxygenMaxReduction));
     /// <summary>Time left in the Shroud, in seconds (the game's FogResistance).</summary>
     public AttributeRow ShroudTime => R(nameof(ShroudTime));
+    /// <summary>Passage Level, the level of the Shroud the player can enter: the world's Flame level (the screen shows the
+    /// Mother Flame's level here; the game client reads it from its copy of the world's progress, not from this component). Known
+    /// on the server and a host (the world's keen::ecs::NetworkServerProgress); not known on a joined client, where Kiln has no
+    /// lookup of the world's progress entity yet. Since 0.2.0-dev.32.37.</summary>
+    public AttributeRow PassageLevel => R(nameof(PassageLevel));
     /// <summary>The longest time in the Shroud, in seconds.</summary>
     public AttributeRow ShroudTimeMax => R(nameof(ShroudTimeMax));
     /// <summary>What lowers the longest time in the Shroud, in seconds.</summary>
@@ -559,10 +637,20 @@ public sealed class PlayerAttributeSheet
     public AttributeRow ReviveDuration => R(nameof(ReviveDuration));
     /// <summary>The share of health a revived ally gets.</summary>
     public AttributeRow ReviveHealing => R(nameof(ReviveHealing));
-    /// <summary>Frost build-up, how close hypothermia is: Kiln's 1 - body heat / maximum body heat (not in the screen's data).</summary>
+    /// <summary>Frost build-up, how close hypothermia is (0 to 1; 1 is hypothermia): <c>1 - bodyHeat / bodyHeatMax</c>, computed
+    /// the way the game's screen computes it (the formula was read in the game client's code: it is not in the screen's data),
+    /// 1 when the maximum is 0. Any side.</summary>
     public AttributeRow FrostBuildUp => R(nameof(FrostBuildUp));
     /// <summary>Frost resistance.</summary>
     public AttributeRow FrostResistance => R(nameof(FrostResistance));
+    /// <summary>Frost Resistance Duration: the seconds of cold left before hypothermia, computed as the game's screen computes it
+    /// (it is not in the screen's data): <c>((FrostResistance + 1) × freezeDurationFactor - freezeDurationOffset) ×
+    /// playerBodyHeatFactor × bodyHeat / bodyHeatMax</c>, whole seconds. The factors are the game's balancing table's (95 and 75 on
+    /// 27234833: resistance 0 lasts 20 s, 1 lasts 115 s); playerBodyHeatFactor is the world's setting where Kiln reads it (the
+    /// server and a host), else 1 (the game's presets; a joined client of a world with another setting shows its own number).
+    /// Like the screen it scales by the share of body heat left, which is the real time left only at the base maximum of 10000.
+    /// Not known when the balancing table could not be read. Since 0.2.0-dev.32.37.</summary>
+    public AttributeRow FrostResistanceDuration => R(nameof(FrostResistanceDuration));
     /// <summary>Wet duration reduction, in seconds.</summary>
     public AttributeRow WetDurationReduction => R(nameof(WetDurationReduction));
     /// <summary>Normal (running) speed, metres per second.</summary>
@@ -590,7 +678,7 @@ public sealed class PlayerAttributeSheet
     /// <summary>Extra critical strike chance with bows.</summary>
     public AttributeRow CritChanceRanged => R(nameof(CritChanceRanged));
     /// <summary>Sneak attack damage, a factor.</summary>
-    public AttributeRow SneakAttackDamage => R(nameof(SneakAttackDamage));
+    public AttributeRow SneakDamage => R(nameof(SneakDamage));
     /// <summary>Merciless attack damage, a factor.</summary>
     public AttributeRow MercilessDamage => R(nameof(MercilessDamage));
     /// <summary>Backstab damage, a factor.</summary>
@@ -655,7 +743,9 @@ public sealed class PlayerAttributeSheet
     public AttributeRow ShroudDamage => R(nameof(ShroudDamage));
 
     // ---- Protection
-    /// <summary>Block: the Block attribute on the server and a host; not known on a joined client (not in the screen's data).</summary>
+    /// <summary>Block: the Block attribute (what gear and perks add) on the server and a host; not known on a joined client. Not in
+    /// the screen's data: the screen works its own Block number out from the equipped shield's item level and block quality
+    /// (and the balancing table), so it can differ from the attribute.</summary>
     public AttributeRow Block => R(nameof(Block));
     /// <summary>Parry power.</summary>
     public AttributeRow ParryPower => R(nameof(ParryPower));
@@ -749,10 +839,11 @@ public sealed class PlayerAttributeSheet
         var layout = GameLayout();
         if (layout is null || player.IsNone) return null;
         var t = PlayerStates.T;
-        var bytes = new byte[512];
+        Span<byte> scratch = stackalloc byte[512];  // the component is 256 bytes on 27234833: one copy, then one array of its size
+        byte[]? bytes = null;
         uint size = 0, world = 0;
         int rc;
-        fixed (byte* b = bytes) rc = t->AttributesBytes(player.Value, b, (uint)bytes.Length, &size, &world);
+        fixed (byte* b = scratch) rc = t->AttributesBytes(player.Value, b, (uint)scratch.Length, &size, &world);
         if (rc == PlayerStates.Native.BufferTooSmall && size is > 0 and <= 65536)
         {
             bytes = new byte[size];
@@ -761,21 +852,121 @@ public sealed class PlayerAttributeSheet
         if (rc == PlayerStates.Native.WrongThread)
             throw new InvalidOperationException("Player.Attributes must run on the world's thread (the tick thread on a server or host, the main thread on a joined client)");
         if (rc != PlayerStates.Native.Ok) return null;
+        bytes ??= scratch[..(int)Math.Min(size, (uint)scratch.Length)].ToArray();
         if (size < bytes.Length) Array.Resize(ref bytes, (int)size);
         double? block = null;
-        if (world == 0 && AttributeValues.T != null)
+        int? flame = null;
+        double heatFactor = 1;
+        if (world == 0)
         {
-            try
-            {
-                block = AttributeValues.Read(player, GameAttributes.Block)?.Value;
-            }
-            catch (Exception e) when (e is InvalidOperationException or ArgumentException)
-            {
-                // Block stays unknown
-            }
+            if (AttributeValues.T != null)
+                try
+                {
+                    block = AttributeValues.Read(player, GameAttributes.Block)?.Value;
+                }
+                catch (Exception e) when (e is InvalidOperationException or ArgumentException)
+                {
+                    // Block stays unknown
+                }
+            flame = WorldFacts.FlameLevel();
+            heatFactor = WorldFacts.BodyHeatFactor() ?? 1;
         }
-        return Decode(player, world == 0 ? PlayerStateOrigin.Server : PlayerStateOrigin.Replicated, layout, bytes, block);
+        var freeze = WorldFacts.Freeze() is { } f ? new FreezeRule(f.Factor, f.Offset, heatFactor) : (FreezeRule?)null;
+        return Decode(player, world == 0 ? PlayerStateOrigin.Server : PlayerStateOrigin.Replicated, layout, bytes, block, flame, freeze);
     }
+}
+
+/// <summary>What the Attributes screen shows that is not a player's: the world's Flame level, the world's body heat setting and
+/// the balancing table's frost factors (docs/kiln/services/attributes.md). The server world's lookups go through kiln.world
+/// (find once, then the entity's component), on the server world's thread only.</summary>
+internal static unsafe class WorldFacts
+{
+    private static readonly uint ProgressHash = Hash("keen::ecs::NetworkServerProgress"), SettingsHash = Hash("keen::ecs::GameSettings");
+    private static EntityId _progress, _settings;       // the server world's thread only
+    private static Tuple<double, double>? _freeze;        // any world's thread (a host has two): set once, read whole
+    private static int _freezeTries;
+
+    private static uint Hash(string name) => AttributeGuids.Fnv(System.Text.Encoding.ASCII.GetBytes(name));
+
+    /// <summary>The world's Flame level: NetworkServerProgress.level of the world's progress entity; null where it cannot be read
+    /// (a joined client, before the world runs, a build without the field).</summary>
+    internal static int? FlameLevel()
+    {
+        var p = One(ProgressHash, ref _progress, out var size);
+        return p == null ? null : Field(p, size, "keen::ecs::NetworkServerProgress", "level") is { } v ? (int)v : null;
+    }
+
+    /// <summary>The world setting playerBodyHeatFactor (keen::ecs::GameSettings); null where it cannot be read.</summary>
+    internal static double? BodyHeatFactor()
+    {
+        var p = One(SettingsHash, ref _settings, out var size);
+        return p == null ? null : Field(p, size, "keen::ecs::GameSettings", "playerBodyHeatFactor") is { } v && v > 0 ? v : null;
+    }
+
+    /// <summary>The balancing table's freezeDurationFactor and freezeDurationOffset, read once (they change only with a
+    /// restart); null when the table cannot be read here.</summary>
+    internal static (double Factor, double Offset)? Freeze()
+    {
+        if (Volatile.Read(ref _freeze) is { } known) return (known.Item1, known.Item2);
+        if (Interlocked.Increment(ref _freezeTries) > 3) return null;
+        try
+        {
+            if (!ReflectedResources.Available) return null;
+            var table = ReflectedResources.All("keen::BalancingTable").FirstOrDefault();
+            if (table is null) return null;
+            var factor = table.Get<double>("freezeDurationFactor");
+            var offset = table.Get<double>("freezeDurationOffset");
+            if (double.IsFinite(factor) && double.IsFinite(offset) && factor > 0) Volatile.Write(ref _freeze, Tuple.Create(factor, offset));
+        }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or KeyNotFoundException or FormatException or InvalidCastException or KilnUnavailableException)
+        {
+            // stays unknown; tried again on the next sheets, three times at most
+        }
+        return Volatile.Read(ref _freeze) is { } read ? (read.Item1, read.Item2) : null;
+    }
+
+    // the component of the one entity that carries it in the server world: the cached entity's, else found once
+    private static byte* One(uint hash, ref EntityId cached, out uint size)
+    {
+        size = 0;
+        var w = GameTypes.World;
+        if (w == null || w->Header.Size < (uint)sizeof(WorldPrefix) || w->Find == null || w->Component == null) return null;
+        uint sz = 0;
+        if (!cached.IsNone && w->Component(cached.Value, hash, &sz) is var known && known != null)
+        {
+            size = sz;
+            return (byte*)known;
+        }
+        cached = EntityId.None;
+        var found = stackalloc uint[4];
+        uint count = 0;
+        if (w->Find(hash, found, 4, &count) != 0 || count == 0) return null;
+        var p = w->Component(found[0], hash, &sz);
+        if (p == null) return null;
+        cached = new EntityId(found[0]);
+        size = sz;
+        return (byte*)p;
+    }
+
+    // a number field of a component by the game's reflection (its offset and width on this build)
+    private static double? Field(byte* p, uint size, string type, string field)
+    {
+        if (!GameTypes.Available || GameTypes.Find(type)?.Field(field) is not { } f || f.Offset < 0) return null;
+        var t = f.Type.Resolved;  // keen::uint16 and keen::float32 are typedefs
+        if ((uint)f.Offset + (uint)t.Size > size) return null;
+        var at = p + f.Offset;
+        return t.Kind switch
+        {
+            GameTypeKind.F32 => *(float*)at,
+            GameTypeKind.U8 => *at,
+            GameTypeKind.U16 => *(ushort*)at,
+            GameTypeKind.S16 => *(short*)at,
+            GameTypeKind.U32 => *(uint*)at,
+            GameTypeKind.S32 => *(int*)at,
+            _ => null,
+        };
+    }
+}
 }
 
 public sealed partial record Player

@@ -79,7 +79,7 @@ public sealed class PlayerAttributeSheetTests
         Assert.Equal("150%", s.CritDamage.DisplayValue);
         Assert.Equal("5%", s.CritChance.DisplayValue);
         Assert.Equal("6%", s.CritChanceMelee.DisplayValue);
-        Assert.Equal("+900%", s.SneakAttackDamage.DisplayValue);
+        Assert.Equal("+900%", s.SneakDamage.DisplayValue);
         Assert.Equal("+8%", s.DamageVsHollow.DisplayValue);
         Assert.Equal("+20%", s.BowDamage.DisplayValue);
         Assert.Equal("+10%", s.FireDamage.DisplayValue);
@@ -95,6 +95,38 @@ public sealed class PlayerAttributeSheetTests
         Assert.Equal("", s.FrostBuildUp.Field);
         // fields the game never fills read 0
         Assert.Equal(0, s.LifeLeech.Value);
+        // the rows the screen computes from outside this data are not known without their inputs
+        Assert.False(s.PassageLevel.IsKnown);
+        Assert.False(s.FrostResistanceDuration.IsKnown);
+        Assert.Equal("Passage Level", s.PassageLevel.Label);
+        Assert.Equal(AttributeTab.Overview, s.PassageLevel.Tab);
+        Assert.Equal("Physical Armor", s.PhysicalArmor.Label);
+        Assert.Equal("Blunt Armor", s.BluntArmor.Label);
+        Assert.Equal("Cutting Resistance", s.CuttingResistance.Label);
+    }
+
+    [Fact]
+    public void The_rows_the_screen_computes_follow_the_games_formulas()
+    {
+        // client 27234833: Passage Level is the world's Flame level; Frost Resistance Duration is
+        // ((freezingResistance + 1) * 95 - 75) * playerBodyHeatFactor * bodyHeat / bodyHeatMax, whole seconds; Frost Build-Up is
+        // 1 - bodyHeat / bodyHeatMax, 1 when the maximum is 0
+        var rule = new PlayerAttributeSheet.FreezeRule(95, 75, 1);
+        var bytes = AWarrior(Layout).U16("freezingResistance", 2).U16("bodyHeat", 30).U16("bodyHeatMax", 120).Bytes;
+        var s = PlayerAttributeSheet.Decode(EntityId.None, PlayerStateOrigin.Server, Layout, bytes, flameLevel: 6, freeze: rule);
+        Assert.True(s.PassageLevel.IsKnown);
+        Assert.Equal("6", s.PassageLevel.DisplayValue);
+        Assert.Equal(Math.Truncate((3 * 95 - 75) * 30.0 / 120), s.FrostResistanceDuration.Value);  // 210 s at a quarter of the heat
+        Assert.Equal("52 s", s.FrostResistanceDuration.DisplayValue);
+        Assert.Equal(AttributeTab.Basics, s.FrostResistanceDuration.Tab);
+        var full = PlayerAttributeSheet.Decode(EntityId.None, PlayerStateOrigin.Server, Layout,
+            AWarrior(Layout).U16("freezingResistance", 0).U16("bodyHeat", 10000).U16("bodyHeatMax", 10000).Bytes, freeze: rule with { BodyHeatFactor = 2 });
+        Assert.Equal(40, full.FrostResistanceDuration.Value);                                          // 20 s, times the world's 2
+        Assert.Equal(0, full.FrostBuildUp.Value);
+        var none = PlayerAttributeSheet.Decode(EntityId.None, PlayerStateOrigin.Server, Layout,
+            AWarrior(Layout).U16("bodyHeat", 0).U16("bodyHeatMax", 0).U16("freezingResistance", 1).Bytes, freeze: rule);
+        Assert.Equal(1, none.FrostBuildUp.Value);                                                      // no maximum: 100%
+        Assert.Equal(115, none.FrostResistanceDuration.Value);                                         // and the whole duration
     }
 
     [Fact]

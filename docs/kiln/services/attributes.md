@@ -27,6 +27,12 @@ reads any of them on the server, and reads every row of the game's Attributes sc
   bytes with the right hash name the attribute, and Kiln ships a **stand-in GUID** for the other 142. Lab-checked on a
   27235125 server (`mods/tests/attributes-test`): a status naming `Movement_Walk` and `Movement_SwimRun` by stand-ins
   moves each by exactly its amount and takes it back when it ends, as one naming attributes by the game's own GUIDs does.
+- **Stand-ins are stable and never a game GUID.** A stand-in is made from the id alone (twelve fixed bytes, then the four
+  that give the hash; `AttributeInfo.GuidIsStandIn` says which), so every build and every machine makes the same one. Its
+  version nibble is 0 and its variant bits are cleared, and every GUID in the game's data is a version-4 GUID, so a
+  stand-in can never be one of the game's. When a later build's data names one of these attributes by a GUID of its own,
+  `extract --scan-guids` takes the game's GUID into the catalog; the stand-in keeps working all the same (it hashes to
+  the same id), so mods built against it and blocks that saved it need no change.
 - **The effective value is a slot.** A modifier changes one slot (`_Base`, `_Adder`, `_Multiplier`), the game re-runs
   the group's formulas, and the slot a formula writes is the effective value:
   `CritChance = Clamp(CritChance_Base × CritChance_Multiplier + CritChance_Adder, 0, CritChance_Max)` (the player's
@@ -94,12 +100,15 @@ var swift = Blocks.Define("swift", new StatusBlock
   subtracts, so 0.25 is a quarter less damage), `StatKind.Points` for an integer one (whole numbers), else
   `StatKind.Share` (a number added: 0.1 is 10% for a multiplier, 0.1 m/s for a speed). `Stat.Of(id, kind)` picks
   another. Where a premade names the same attribute and kind, `Of` answers the premade.
-- **JSON**: a premade's key (`"mana-cost"`), an attribute's debug name (`"Movement_SwimRun"`, any case;
-  `"Movement_SwimRun:points"` picks the kind), its id (`"0xa4a22d69"`) or a GUID (a share, as before).
+- **JSON**: a premade's key (`"mana-cost"`), an attribute's debug name as `GameAttributes` spells it
+  (`"Movement_SwimRun"`; `"Movement_SwimRun:points"` picks the kind; Kiln reads any case, `kiln lint` wants the
+  catalog's spelling), its id (`"0xa4a22d69"`) or a GUID (a share, as before).
   `"modifies": { "Movement_SwimRun": 1.0, "damage-vs-hollow": 0.15 }`.
 - Which slot to change: an `_Adder` or a root without a formula adds to what the game shows; a `_Base` changes the
-  base the multiplier scales; a `_Multiplier` scales it. Slots a game program rewrites every step (`Health_Max_Base`,
-  the `*_Flame_Base` primaries, `ArmorPoints_*_Base`) are overwritten: change their `_Adder` instead.
+  base the multiplier scales; a `_Multiplier` scales it. A slot with a formula (`AttributeInfo.Formula`: `Strength`,
+  `CritChance`, `Health_Max`) is recomputed from its inputs after every change, so a modifier of it is lost: change an
+  input. Slots a game program rewrites every step (`Health_Max_Base`, the `*_Flame_Base` primaries,
+  `ArmorPoints_*_Base`) are overwritten too: change their `_Adder` instead. Kiln refuses neither (mechanism, not policy).
 
 The premades added in 0.2.0-dev.32.37 (all `Share` unless marked):
 
@@ -109,11 +118,11 @@ The premades added in 0.2.0-dev.32.37 (all `Share` unless marked):
 | `ManaRegenDelay`, `HealthRegenDelay`, `StaminaRegenDelay` (`*-regen-delay`) | `*_RechargeTimeout` | whole milliseconds (Points); the player's are 500 |
 | `SpellChargeTime` (`spell-charge-time`) | RangedCombat_Spell_ChargeDurationMod | -0.2 charges 20% faster |
 | `DrawTime` (`draw-time`) | RangedCombat_Arrow_ChargeDurationMod | -0.2 draws a bow 20% faster (no game source changes it) |
-| `MeleeCritChance`, `RangedCritChance`, `MagicCritChance` | CritChance_Adder_Melee / _Ranged / _Magic | 0.05 is 5 points, added after the 75% cap for hits of that kind |
+| `CritChanceMelee`, `CritChanceRanged`, `CritChanceMagic` | CritChance_Adder_Melee / _Ranged / _Magic | 0.05 is 5 points, added after the 75% cap for hits of that kind |
 | `CritDamageBonus` (`crit-damage-bonus`) | CritDamageMod_Adder | 0.1 is 10 points on the base 150% (`CritDamage` is the base) |
-| `Stagger`, `MeleeStagger`, `RangedStagger`, `MagicStagger` | StaminaDamageMod (+ `_Melee`, `_Range`, `_Magic`) | 0.1 is 10% more damage to the enemy's stamina (its poise) |
+| `Stagger`, `StaggerMelee`, `StaggerRanged`, `StaggerMagic` | StaminaDamageMod (+ `_Melee`, `_Range`, `_Magic`) | 0.1 is 10% more damage to the enemy's stamina (its poise) |
 | `StaffDamage`, `WandDamage`, `BowDamage`, `DaggerDamage`, `OneHandedDamage`, `TwoHandedDamage`, `GreatswordDamage`, `UnarmedDamage`, `ThrowingDamage` | WeaponCategoryDamageMod_* | 0.1 is 10% more with that weapon class |
-| `SkillshotDamage`, `BackstabDamage`, `SneakAttackDamage`, `MercilessDamage` | DamageModSkillShot / Backstab / Sneak / Merciless `_Adder` | added to the game's base factor (sneak 1000%, merciless 600%) |
+| `SkillshotDamage`, `BackstabDamage`, `SneakDamage`, `MercilessDamage` | DamageModSkillShot / Backstab / Sneak / Merciless `_Adder` | added to the game's base factor (sneak 1000%, merciless 600%) |
 | `DamageVsMagical`, `DamageVsMelee`, `DamageVsRanged`, `DamageVsFlying`, `DamageVsHollow`, `DamageVsDrak`, `DamageVsFell`, `DamageVsVukah`, `DamageVsScavenger`, `DamageVsWildlife`, `DamageVsAncients` | DamageModAgainst_* | 0.1 is 10% more against that enemy family |
 | `SprintSpeedMetersPerSecond` (`sprint-speed-mps`) | Movement_Sprint | metres per second: 0.8 is about 10% of the player's 8 m/s |
 | `ParryPower` (`parry-power`) | ParryProficiency_Multiplier | 0.1 is 10% more parry power |
@@ -139,8 +148,13 @@ var poise = AttributeValues.Read(creature, GameAttributes.Stamina)?.Value;   // 
 var many = AttributeValues.ReadMany(player.Entity, [GameAttributes.Strength, GameAttributes.Strength_Flame_Base]);
 ```
 
-- `kiln.attributes` asks the game's registry (its AttrFind) for the id's group and slot and reads the slot of the
-  entity's component. Every attribute works, on players and creatures alike.
+- `kiln.attributes` finds the id's group and slot in an index it builds once from the game's attribute resource and
+  checks against the game's registry (its AttrFind; an id the index lacks asks AttrFind), then reads the slot of the
+  entity's component. Every attribute works, on players and creatures alike. A read costs a binary search and one
+  component lookup, with no allocation; `ReadMany` looks each group's component up once per call, and its
+  `ReadMany(entity, ids, into)` form fills a span of yours without allocating.
+- The entity is looked up at the call: a despawned entity reads null; an id the game has given to a new entity reads that
+  one (as every entity-id read does), so keep a `Player`, not an id, across ticks.
 - Null when the entity does not carry the attribute's group (a creature without mana; on players the four groups
   above), and **always null on a joined client**: the game keeps attribute components on the server and sends a client
   only the Attributes screen's copy. Read `player.Attributes()` there.
@@ -169,20 +183,21 @@ Each row is an `AttributeRow`: `Key` (the property's name), `Label` (never null:
 
 | Tab | Rows |
 |---|---|
-| Overview (the left panel) | `Level`, `Experience`, `ExperienceRequired`, `Health`/`HealthMax`, `Mana`/`ManaMax`, `Stamina`/`StaminaMax`, `MeleeDamage`, `RangedDamage`, `MagicDamage`, `Oxygen`/`OxygenMax`/`OxygenMaxReduction`, `ShroudTime`/`ShroudTimeMax`/`ShroudTimeReduction`, `BodyHeat`/`BodyHeatMax`, `SpecialAbility`/`SpecialAbilityMax` |
-| Basics | `Constitution`, `Spirit`, `Endurance`, `Strength`, `Dexterity`, `Intelligence`, `HealthRegen`/`Delay`, `ManaRegen`/`Delay`, `StaminaRegen`/`Delay`, `BodyHeatRegen`/`Delay`, `Healing`, `ReviveDuration`, `ReviveHealing`, `FrostBuildUp`, `FrostResistance`, `WetDurationReduction`, `NormalSpeed`, `SprintSpeed`, `SneakSpeed`, `SwimSpeed`, `Comfort`, `ManaCost` |
-| Damage | `CritDamage`, `CritChance`, `CritChanceMelee`/`Magic`/`Ranged`, `SneakAttackDamage`, `MercilessDamage`, `BackstabDamage`, `SkillshotDamage`, `Damage`, `DamageVsMagical`/`Melee`/`Ranged`/`Flying`/`Hollow`/`Drak`/`Fell`/`Scavenger`/`Vukah`/`Wildlife`/`Ancients`, `OneHandedDamage`, `TwoHandedDamage`, `GreatswordDamage`, `StaffDamage`, `WandDamage`, `BowDamage`, `DaggerDamage`, `ThrowingDamage`, `UnarmedDamage`, `BluntDamage`, `CuttingDamage`, `PiercingDamage`, `FireDamage`, `IceDamage`, `ShockDamage`, `ShroudDamage` |
+| Overview (the left panel) | `Level`, `Experience`, `ExperienceRequired`, `Health`/`HealthMax`, `Mana`/`ManaMax`, `Stamina`/`StaminaMax`, `MeleeDamage`, `RangedDamage`, `MagicDamage`, `Oxygen`/`OxygenMax`/`OxygenMaxReduction`, `PassageLevel`, `ShroudTime`/`ShroudTimeMax`/`ShroudTimeReduction`, `BodyHeat`/`BodyHeatMax`, `SpecialAbility`/`SpecialAbilityMax` |
+| Basics | `Constitution`, `Spirit`, `Endurance`, `Strength`, `Dexterity`, `Intelligence`, `HealthRegen`/`Delay`, `ManaRegen`/`Delay`, `StaminaRegen`/`Delay`, `BodyHeatRegen`/`Delay`, `Healing`, `ReviveDuration`, `ReviveHealing`, `FrostBuildUp`, `FrostResistance`, `FrostResistanceDuration`, `WetDurationReduction`, `NormalSpeed`, `SprintSpeed`, `SneakSpeed`, `SwimSpeed`, `Comfort`, `ManaCost` |
+| Damage | `CritDamage`, `CritChance`, `CritChanceMelee`/`Magic`/`Ranged`, `SneakDamage`, `MercilessDamage`, `BackstabDamage`, `SkillshotDamage`, `Damage`, `DamageVsMagical`/`Melee`/`Ranged`/`Flying`/`Hollow`/`Drak`/`Fell`/`Scavenger`/`Vukah`/`Wildlife`/`Ancients`, `OneHandedDamage`, `TwoHandedDamage`, `GreatswordDamage`, `StaffDamage`, `WandDamage`, `BowDamage`, `DaggerDamage`, `ThrowingDamage`, `UnarmedDamage`, `BluntDamage`, `CuttingDamage`, `PiercingDamage`, `FireDamage`, `IceDamage`, `ShockDamage`, `ShroudDamage` |
 | Protection | `Block`, `ParryPower`, `PhysicalArmor`, `PhysicalResistance`, `CuttingArmor`/`PiercingArmor`/`BluntArmor` and their `*Resistance`, `MagicalArmor`, `MagicalResistance`, `FireArmor`/`IceArmor`/`ShockArmor`/`ShroudArmor` and their `*Resistance`, `PoisonResistance`, `PhysicalBlowthrough`, `MagicalBlowthrough` |
 | Other (no row on the screen) | `LifeLeech`, `ManaLeech`, `StaminaLeech` (the game never fills them: always 0), `ReviveState`, `ReviveTime`, `ReviveTimeLeft` |
 
-Rows that are not in the screen's data, and what Kiln does about them:
+Rows the screen computes itself, outside `NetworkPlayerAttributes`. Their formulas were read in the game client's code
+(27234833; `dev32/out/attr-core/evidence/screen-rows-re.md` has the addresses), and Kiln computes them the same way:
 
-| Row | Source | Status |
+| Row | The game's formula | Kiln |
 |---|---|---|
-| Block | the `Block` attribute on the server and a host | **unknown on a joined client** (`IsKnown` false): the client computes its row from the shield |
-| Frost Build-Up | Kiln's `1 - BodyHeat / BodyHeat_Max`, which is what the label says | inferred; the screen's own code was not traced |
-| Frost Resistance Duration | the client computes it from frost resistance and body heat | **not provided**: that code was not traced |
-| Passage Level (Shroud level you can enter) | the world's Flame level | **not provided here**: read the world's progress |
+| Frost Build-Up | `1 - bodyHeat / bodyHeatMax`; 1 (100%) when the maximum is 0 | every side |
+| Frost Resistance Duration | `((freezingResistance + 1) × freezeDurationFactor - freezeDurationOffset) × playerBodyHeatFactor × bodyHeat / bodyHeatMax`, whole seconds (the balancing table's 95 and 75: resistance 0 lasts 20 s, 1 lasts 115 s, 2 lasts 210 s) | every side; `playerBodyHeatFactor` is the world's setting on the server and a host, 1 (the game's presets) on a joined client. Like the screen it scales by the share of body heat left, which is the real time to hypothermia only at the base maximum (10000) |
+| Passage Level (the Shroud level you can enter) | the world's Flame level (`NetworkServerProgress.level`) | the server and a host; **unknown on a joined client** (Kiln has no lookup of the client's copy yet: `WorldProgress` is server-side too) |
+| Block | the equipped shield's item level and block quality through the balancing table | Kiln reads the `Block` attribute (what gear and perks add) on the server and a host, so the number can differ from the screen's; **unknown on a joined client** |
 | The per-source breakdown (Intrinsic, Equipment, Food, Flame, ...) | rebuilt by the client from items, buffs and skills | **not provided**; on the server the primaries' Flame part is `GameAttributes.Strength_Flame_Base` etc. through `Player.Attribute` |
 
 `player.Attributes()` runs on the world's thread (the tick thread on a server or host, the main thread on a joined
@@ -212,8 +227,10 @@ lists the component's leaf fields from the game's reflection (dotted names, offs
 
 `mods/tests/attributes-test/run.sh <lab> <out>` (from the worktree root, `KILN_OUT` holding a build with the mods
 `labbot-test` and `attributes-test`) starts a lab server with one bot player and checks, on the real game: kiln.attributes
-reads all 307 attributes, `Player.Attribute` and `Player.Attributes` agree row by row, the four groups players lack read
-null, and a status's `Modifies` by stand-in and by game GUIDs apply and revert exactly, with the screen's copy following.
+reads all 307 attributes (one by one and in one `ReadMany` call, which agree), `Player.Attribute` and `Player.Attributes`
+agree row by row, the four groups players lack read null, Passage Level is the world's Flame level, Frost Build-Up and
+Frost Resistance Duration follow the game's formulas, and a status's `Modifies` by stand-in and by game GUIDs apply and
+revert exactly, with the screen's copy following.
 
 ## A new game build
 

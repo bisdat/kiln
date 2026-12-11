@@ -106,6 +106,7 @@ Kiln.PlayerAttributeSheet.FireDamage.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.FireResistance.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.FrostBuildUp.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.FrostResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.FrostResistanceDuration.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.GreatswordDamage.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.Healing.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.Health.get -> Kiln.AttributeRow
@@ -137,6 +138,7 @@ Kiln.PlayerAttributeSheet.Oxygen.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.OxygenMax.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.OxygenMaxReduction.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.ParryPower.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PassageLevel.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.PhysicalArmor.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.PhysicalBlowthrough.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.PhysicalResistance.get -> Kiln.AttributeRow
@@ -165,7 +167,7 @@ Kiln.PlayerAttributeSheet.ShroudTime.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.ShroudTimeMax.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.ShroudTimeReduction.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.SkillshotDamage.get -> Kiln.AttributeRow
-Kiln.PlayerAttributeSheet.SneakAttackDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SneakDamage.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.SneakSpeed.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.SpecialAbility.get -> Kiln.AttributeRow
 Kiln.PlayerAttributeSheet.SpecialAbilityMax.get -> Kiln.AttributeRow
@@ -199,6 +201,7 @@ static Kiln.AttributeValue.operator ==(Kiln.AttributeValue left, Kiln.AttributeV
 static Kiln.AttributeValues.Available.get -> bool
 static Kiln.AttributeValues.Read(Kiln.EntityId entity, Kiln.AttributeId attribute) -> Kiln.AttributeValue?
 static Kiln.AttributeValues.ReadMany(Kiln.EntityId entity, System.ReadOnlySpan<Kiln.AttributeId> attributes) -> Kiln.AttributeValue?[]!
+static Kiln.AttributeValues.ReadMany(Kiln.EntityId entity, System.ReadOnlySpan<Kiln.AttributeId> attributes, System.Span<Kiln.AttributeValue?> into) -> int
 static Kiln.AttributeValues.Status.get -> Kiln.AttributeValuesStatus!
 static Kiln.AttributeValuesStatus.operator !=(Kiln.AttributeValuesStatus? left, Kiln.AttributeValuesStatus? right) -> bool
 static Kiln.AttributeValuesStatus.operator ==(Kiln.AttributeValuesStatus? left, Kiln.AttributeValuesStatus? right) -> bool
