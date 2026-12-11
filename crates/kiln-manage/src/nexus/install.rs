@@ -364,10 +364,12 @@ pub fn install(catalog: &Catalog, dirs: &DataDirs, game: &GameInstall, req: &Ins
     // Import and profile edits are a read/modify/write transaction; different Nexus installs must serialize it.
     let mutation = super::handler::lock_state(catalog.root(), "install.lock")?;
     let mut quiet = |_: Option<f32>, _: &str| {};
-    let add = match running {
-        Some(r) => crate::quick::add_with(dirs, game, std::slice::from_ref(&path), r, &mut quiet)?,
-        None => crate::quick::add(dirs, game, std::slice::from_ref(&path), &mut quiet)?,
-    };
+    // an add-on (crate::addons) names no title or version of its own: the page's and the file's
+    let hints = crate::library::ImportHints { title: Some(name.clone()), version: Some(version.version.clone()), ..Default::default() };
+    let add = crate::library::with_import_hints(hints, || match running {
+        Some(r) => crate::quick::add_with(dirs, game, std::slice::from_ref(&path), r, &mut quiet),
+        None => crate::quick::add(dirs, game, std::slice::from_ref(&path), &mut quiet),
+    })?;
     let refs: Vec<_> = add.import.imported.iter().chain(add.import.existing.iter()).cloned().collect();
     if !refs.is_empty() {
         let record = InstallRecord {

@@ -314,6 +314,60 @@ detect it and explain. M later.
 - **ReShade presets:** detect and leave alone.
 - **Cheat Engine tables:** out of scope. Detect `.ct` / `.cetrainer` in an import and say so.
 
+### 2.13 Add-ons for another mod
+
+Since 0.2.0-dev.32.37 (`kiln_manage::addons`). Some downloads are no mod of their own but files for another mod's
+folder: "HD Map and Mini Map - The Worst Addon" (Nexus 515) holds only `greeneye/unlock-map-markers/hdworld.pak` and
+`hdzones.bin`, which its page says to copy next to The Worst Map Mod (Nexus 220). Where an engine keys its mods by
+folder and Kiln always runs them from its copy there (Greeneye `greeneye/<id>/`, Flame `mods/<id>/`, Enshrouded
+ModLoader `Mods/EnshroudedModLoader/<id>/`: `engine_mods::run_folder`), the Library takes such files as an **add-on**:
+
+- **Detection** (`DetectKind::Addon`): a folder whose parent is one of those engine folders (in an archive, a dropped
+  folder, or the dropped folder itself), with files and no manifest, code, Lua or archive anywhere in it, and not only
+  documents and logs. `kiln/mods/`, `emf/mods/`, `shrouded_engine_tweaks/mods/`, `ember/mods/` and
+  `kiln/kept-mod-files/` are no such folder, and neither is Enshrouded ModLoader's own `worlds/`. A folder that holds
+  only what a mod of that folder writes itself (the kind's settings, saves, caches and logs: `engine_mods::is_settings_file`,
+  such as a backup of The Worst Map Mod's `minimap_config.ini` and `looted_chests.ini`) is no add-on either: it goes on
+  as before add-ons.
+- **Import:** the mod it is for must be in the Library: an entry of one of those kinds whose Library id or manifest id is
+  the folder's name. The add-on becomes a Library entry of that mod's kind, id `<mod id>-addon-<6 hex>` (a hash of its
+  file names, so a new version of the same add-on is the same entry and replaces the old one in a profile), and its
+  import record says what it is for (`addonFor`: the mod's Library id, name, and the game folder its files go to). The
+  launcher's row says "Add-on for <mod>" ("Needs <mod>" while that mod is not on). It is switched on and off and removed
+  like any mod.
+- **Name and version** (never empty): a Nexus Mods install's page title and file version; a pack's or modpack's recorded
+  name and version for the entry (so a friend's Library entry is the one the pack's profile names); the version in a
+  name Nexus gives a browser download (`<title>-<mod id>-1-0-<upload time>.zip` -> 1.0.0); the download's name without
+  version and download decorations when that is words; else "<mod> add-on" and 0.0.0 (a download named `mcSQfCNa8.zip`).
+- **Without the mod:** for a mod Kiln knows add-ons are made for, the import leaves it out with "This is an add-on for
+  The Worst Map Mod (unlock-map-markers); install that first: <Nexus page>. Then add this add-on again". For any other
+  folder name the files may as well be something else (a mod whose code sits elsewhere in its download, a stray folder):
+  the import says what it said before add-ons and asks for the mod first, "no supported mod manifest or identifiable mod
+  entry point. If these files are an add-on for the Greeneye Loader mod in greeneye/<id>, add that mod to the Library
+  first, then add these files again". When the folder's mod is in the Library as a kind Kiln runs from its Library entry
+  (an EML mod in `mods/<id>`), it says that Kiln adds such files only to mods for the kinds above.
+- **Activation** (`engine_mods::place`): the profile's enabled add-ons of a mod are copied over the mod's files in
+  Kiln's copy in Library id order, before its receipt is taken: the receipt (`kiln/state/library-placements.json`) lists
+  their files as Kiln's and names the add-ons. Two add-ons with the same file: the one later by Library id wins, every
+  time, and the activation warns with both names. A copy whose add-ons changed is placed again, so switching an add-on
+  off or removing it leaves exactly the mod's own files plus what the mod wrote (its settings, saves, caches and logs,
+  which are carried as always) and the files the player added. A file the player put there by hand under an add-on's
+  file name waits in `kiln/kept-mod-files/<kind>/<id>/` while the add-on is on (the activation says so) and comes back,
+  byte for byte, when the add-on is off or removed. An add-on's file that the mod rewrites as its settings is the
+  player's from then on (as for the mod's own settings files). `profile.json` never lists an add-on: the engine plugin
+  sees one mod with the add-on's files in its folder. An add-on whose mod is off, or that Kiln could not place (the
+  player's own folder of that name), is a warning of the activation.
+- **Copy mode with an older core:** a Kiln runtime that cannot run a Greeneye, Flame or Enshrouded ModLoader mod from
+  its folder in the game runs a copy under `kiln/profiles/<profile>/`, which has the mod's own files only: the
+  activation warns, per add-on, to update the runtime.
+- **Servers:** a profile activated for a local dedicated server places add-ons as above. The server's Mods page sync
+  (`server::control::sync`) leaves an add-on out and says so (as its own folder the engine would find no mod in it).
+- **Not covered:** kinds Kiln runs from their Library entry (EML, EMF, Kiln, native) and ShroudForge and SET copies:
+  such a download is left out with the reason. Before 32.37 the workaround for Greeneye, Flame and Enshrouded ModLoader
+  mods is to copy the files into Kiln's copy in the game folder by hand: files a mod's copy holds beyond the mod's own
+  are the player's and stay across updates, and wait in `kiln/kept-mod-files/` while the mod is off
+  ([engines/greeneye.md](engines/greeneye.md)).
+
 ## 3. What has to be true across all engines
 
 ### 3.1 The installer never displaces a loader without chaining it

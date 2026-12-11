@@ -266,3 +266,27 @@ test("an EML mod whose package carried a modified EML loader says it only partly
   const off = buildRows(inputs({ library: [holster], profile: profile({ eml: [pm("holster-toggle", false)] }) }));
   expect(off[0].note).toBeNull();
 });
+
+test("an add-on says which mod it is for, and that it does nothing while that mod is off", () => {
+  const wmm = lib("greeneye", "unlock-map-markers", "The Worst Map Mod");
+  const hd = lib("greeneye", "unlock-map-markers-addon-1a2b3c", "HD Map and Mini Map - The Worst Addon", ["0.0.0"]);
+  hd.versions[0].addonFor = { id: "unlock-map-markers", name: "The Worst Map Mod", folder: "greeneye/unlock-map-markers" };
+  const both = buildRows(inputs({ library: [wmm, hd], profile: profile({ greeneye: [pm("unlock-map-markers"), pm(hd.id, true, "0.0.0")] }) }));
+  const row = both.find((r) => r.id === hd.id)!;
+  expect(row).toMatchObject({ on: true, wontRun: null, note: { text: "Add-on for The Worst Map Mod", tone: "info" } });
+  expect(row.note!.title).toContain("greeneye/unlock-map-markers");
+  expect(both.find((r) => r.id === "unlock-map-markers")!.note).toBeNull();
+  expect(countLine(both).text).toBe("2 mods on.");
+  // the mod switched off: the add-on would go nowhere
+  const alone = buildRows(inputs({ library: [wmm, hd], profile: profile({ greeneye: [pm("unlock-map-markers", false), pm(hd.id, true, "0.0.0")] }) }));
+  expect(alone.find((r) => r.id === hd.id)).toMatchObject({ note: { text: "Needs The Worst Map Mod", tone: "warn" },
+    wontRun: "it is an add-on for The Worst Map Mod, which is not on in this profile" });
+  // off itself: still says what it is
+  const off = buildRows(inputs({ library: [wmm, hd], profile: profile({ greeneye: [pm("unlock-map-markers")] }) }));
+  expect(off.find((r) => r.id === hd.id)).toMatchObject({ on: false, note: { text: "Add-on for The Worst Map Mod" } });
+  // under another note it still does not count as running while its mod is off
+  hd.versions[0].loaderPart = "only its data";
+  const noted = buildRows(inputs({ library: [wmm, hd], profile: profile({ greeneye: [pm("unlock-map-markers", false), pm(hd.id, true, "0.0.0")] }) }));
+  expect(noted.find((r) => r.id === hd.id)).toMatchObject({ note: { text: "Only partly runs" },
+    wontRun: "it is an add-on for The Worst Map Mod, which is not on in this profile" });
+});

@@ -430,6 +430,13 @@ fn sync_impl(dirs: &DataDirs, instance: &ServerInstance, mods: &[LibraryRef], ex
         }
         progress.report(Some(i as f32 / mods.len().max(1) as f32), &format!("{} {}", r.id, r.version));
         let rec = crate::library::record(dirs, r)?;
+        // an add-on (crate::addons) is no mod of its own: as its own folder the engine would find no mod in it
+        if let Some(a) = &rec.addon_for {
+            conflicts.push(format!("{}: an add-on for {} ({}), left out: Kiln puts an add-on's files into its mod's copy when it \
+                activates a profile, and this sync does not. To use it here, copy its files into {} on the server by hand",
+                r.id, a.name, a.id, a.folder));
+            continue;
+        }
         if let Some(name) = crate::mod_package::payload(&rec) {
             let (mut target, mut enabled) = package_target(&server, name)?;
             if off_now(r) && !target.exists() {

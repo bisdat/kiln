@@ -1525,7 +1525,8 @@
       "save": "Sauvegarde",
       "reshade": "Préréglage ReShade",
       "cheatTable": "Table de triche",
-      "asi": "Plugin ASI"
+      "asi": "Plugin ASI",
+      "addon": "Extension"
     },
     "dialogs": {
       "loaded": "{name} est chargé",
@@ -4868,6 +4869,10 @@
       "failedLast": "Échec au dernier lancement",
       "leftInFolder": "Laissé dans le dossier du jeu",
       "partly": "Ne tourne qu'en partie",
+      "addonFor": "Extension pour {name}",
+      "addonForTip": "Une extension : des fichiers pour {name}, sans mod à elle. Tant que les deux sont activés, Kiln les place avec ce mod dans le dossier {folder} du jeu. Désactiver ou retirer l'extension enlève à nouveau ses fichiers ; les fichiers du mod, ses réglages et les fichiers que vous avez ajoutés restent.",
+      "addonNeedsWhy": "c'est une extension pour {name}, qui n'est pas activé dans ce profil",
+      "addonNeedsTip": "Une extension pour {name} : ses fichiers vont dans le dossier de ce mod, elle ne fait donc rien tant que {name} n'est pas aussi activé dans ce profil.",
       "changed": "Modifié sur le disque",
       "changedTip": "Ses fichiers ont été modifiés dans son dossier depuis leur import par Kiln. Utilisez les fichiers modifiés pour les charger, avec le nom et les infos qu'ils donnent maintenant.",
       "olderGame": "Créé avant la mise à jour du jeu",

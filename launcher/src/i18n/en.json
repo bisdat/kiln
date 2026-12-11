@@ -2196,7 +2196,8 @@
       "save": "Save file",
       "reshade": "ReShade preset",
       "cheatTable": "Cheat table",
-      "asi": "ASI plugin"
+      "asi": "ASI plugin",
+      "addon": "Add-on"
     },
     "dialogs": {
       "loaded": "{name} is loaded",
@@ -6133,6 +6134,10 @@
       "failedLast": "Failed at the last start",
       "leftInFolder": "Left in the game folder",
       "partly": "Only partly runs",
+      "addonFor": "Add-on for {name}",
+      "addonForTip": "An add-on: files for {name}, with no mod of their own. While both are on, Kiln puts them into the game's {folder} folder with that mod. Switching the add-on off or removing it takes its files out again; the mod's own files, its settings and files you added stay.",
+      "addonNeedsWhy": "it is an add-on for {name}, which is not on in this profile",
+      "addonNeedsTip": "An add-on for {name}: its files go into that mod's folder, so it does nothing until {name} is on in this profile too.",
       "changed": "Changed on disk",
       "changedTip": "Its files were changed in its folder since Kiln imported them. Use the changed files to load them, with the name and info they give now.",
       "olderGame": "Built before the game update",

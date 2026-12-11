@@ -178,6 +178,12 @@ impl PackMod {
     }
 }
 
+/// The version and name the pack recorded for each of `mods`: an entry whose files name neither (an add-on,
+/// crate::addons) gets them, so it is the entry the pack's profile names.
+fn entry_hints<'a>(mods: impl Iterator<Item = &'a PackMod>) -> crate::library::ImportHints {
+    crate::library::ImportHints { entries: mods.map(|m| (m.library_ref(), m.name.clone())).collect(), ..Default::default() }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackLayer {
@@ -1872,7 +1878,9 @@ fn import_parts(dirs: &DataDirs, zip_file: &Path, sha256: Option<&str>, use_mod:
             want.push(LibraryRef { kind: ModKind::Kiln, id: l.id.clone(), version: l.version.clone(), hash: l.hash.clone() });
         }
         progress.report(Some(0.6), "importing into the library");
-        let report = crate::library::import_exact(dirs, &paths, &mut Scaled { inner: progress, from: 0.6, to: 0.8 })?;
+        let hints = entry_hints(r.index.mods.iter().filter(|m| use_mod(m)));
+        let report = crate::library::with_import_hints(hints,
+            || crate::library::import_exact(dirs, &paths, &mut Scaled { inner: progress, from: 0.6, to: 0.8 }))?;
         let refs: Vec<&LibraryRef> = report.imported.iter().chain(&report.existing).collect();
         for w in &want {
             if !refs.iter().any(|r| r.kind == w.kind && r.id == w.id && r.hash == w.hash) {
@@ -1966,7 +1974,9 @@ fn stage_import(dirs: &DataDirs, st: &Staged, progress: &mut dyn Progress) -> Re
         want.push(LibraryRef { kind: ModKind::Kiln, id: l.id.clone(), version: l.version.clone(), hash: l.hash.clone() });
     }
     progress.report(Some(0.6), &format!("importing {} new part(s) into the library", paths.len()));
-    let report = crate::library::import_exact(dirs, &paths, &mut Scaled { inner: progress, from: 0.6, to: 0.8 })?;
+    let hints = entry_hints(ix.mods.iter().filter(|m| st.unpacked.contains(&(m.kind, m.id.clone()))));
+    let report = crate::library::with_import_hints(hints,
+        || crate::library::import_exact(dirs, &paths, &mut Scaled { inner: progress, from: 0.6, to: 0.8 }))?;
     let refs: Vec<&LibraryRef> = report.imported.iter().chain(&report.existing).collect();
     for w in &want {
         if !refs.iter().any(|r| r.kind == w.kind && r.id == w.id && r.hash == w.hash) {

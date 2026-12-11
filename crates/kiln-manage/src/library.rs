@@ -66,6 +66,9 @@ pub struct LibraryVersion {
     /// EML mods: the part of the mod Kiln does not run, in a modified EML loader of its package ([`ImportRecord::loader_part`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader_part: Option<String>,
+    /// An add-on: the mod it adds to and the folder its files go into ([`ImportRecord::addon_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_for: Option<crate::addons::AddonFor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,19 +128,23 @@ pub enum DetectKind {
     CheatTable,
     /// An `.asi` plugin (Ultimate ASI Loader).
     Asi,
+    /// Files for another mod's own folder in the game and no mod of their own (`greeneye/<id>/hdworld.pak`): an add-on
+    /// for the mod in that folder (crate::addons). `id` is the folder name.
+    Addon,
 }
 
 impl DetectKind {
     /// A kind made for another engine or tool (detected by engines.rs).
     pub fn is_engine(self) -> bool {
         !matches!(self, DetectKind::Kiln | DetectKind::Native | DetectKind::Plugin | DetectKind::Emf | DetectKind::Modpack
-            | DetectKind::Runtime | DetectKind::BareDll | DetectKind::Unknown)
+            | DetectKind::Runtime | DetectKind::BareDll | DetectKind::Unknown | DetectKind::Addon)
     }
 
     /// Can the library import it now: Kiln's own kinds, and engine kinds with a registered loader.
     pub fn importable(self) -> bool {
         match self {
-            DetectKind::Kiln | DetectKind::Native | DetectKind::Plugin | DetectKind::Emf | DetectKind::Modpack | DetectKind::BareDll => true,
+            DetectKind::Kiln | DetectKind::Native | DetectKind::Plugin | DetectKind::Emf | DetectKind::Modpack | DetectKind::BareDll
+                | DetectKind::Addon => true,
             DetectKind::Runtime | DetectKind::Unknown => false,
             k => crate::engines::loader_for(k).is_some(),
         }
@@ -259,6 +266,10 @@ pub struct ImportRecord {
     /// launcher shows it on the mod's row, and the game's profile hands it to kiln-eml (`emlPartial`) for kiln.log.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loader_part: Option<String>,
+    /// An add-on (crate::addons): files for another mod's folder in the game, with no mod of their own. Activation puts
+    /// them into Kiln's copy of that mod; no engine plugin is handed the entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addon_for: Option<crate::addons::AddonFor>,
 }
 
 const EMF_MANIFEST: &str = "mod.json";
@@ -616,7 +627,7 @@ fn is_junk_folder(name: &str) -> bool {
 
 /// A file that documents or installs a package (readmes, licences, scripts, a mod manager's instructions): not data
 /// the mod reads.
-fn is_docs_file(name: &str) -> bool {
+pub(crate) fn is_docs_file(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
     let ext = low.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     if matches!(ext, "txt" | "md" | "rtf" | "pdf" | "nfo" | "url" | "lnk" | "html" | "htm" | "bat" | "cmd" | "ps1" | "sh") {
@@ -917,6 +928,10 @@ fn detect_folder_at(dir: &Path, depth: usize, top_name: Option<&str>) -> Detecte
         return mk(DetectKind::Unknown, None, None, None, format!("mods/{name} {SETTINGS_WORDS}: a DLL of this package reads them in the \
             game's mods folder, and Kiln does not copy them there. To use them, copy the folder {name} into the mods folder of the \
             Enshrouded folder yourself; without them the mod starts with its own defaults or makes the file itself"));
+    }
+    // files for another mod's folder (greeneye/<id>/, Flame's mods/<id>/) and nothing of a mod's own: an add-on for it
+    if let Some(d) = crate::addons::detect(dir) {
+        return d;
     }
     if !crate::engines::is_container(dir) {
         let dlls = survey_dlls(dir);
@@ -2262,7 +2277,7 @@ fn import_native_folder(dirs: &DataDirs, d: &Detected, src: &Path, dlls: Vec<Str
     let hash = crate::hash::dirhash(&work)?;
     let rec = ImportRecord { content_hash: None, format: 1, kind: ModKind::Native, id, version, hash, imported: now, source: Some(from.clone()), size,
         name: Some(name), side: Some(Side::Both), clients: Some(Clients::default_for(Side::Both)), file: None, manifest_id: None,
-        game_folder: None, loader_part: None };
+        game_folder: None, loader_part: None, addon_for: None };
     commit(dirs, &work, rec, report)
 }
 
@@ -2313,7 +2328,7 @@ fn import_item(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSource, r
                 _ => (None, None),
             };
             let version = if semverish(&version) { version.trim().to_string() } else { fallback_version(&version) };
-            let rec = ImportRecord { content_hash: None, format: 1, kind, id, version, hash, imported: now, source: Some(from.clone()), size, name: d.name.clone(), side, clients, file: None, manifest_id: None, game_folder: None, loader_part: None };
+            let rec = ImportRecord { content_hash: None, format: 1, kind, id, version, hash, imported: now, source: Some(from.clone()), size, name: d.name.clone(), side, clients, file: None, manifest_id: None, game_folder: None, loader_part: None, addon_for: None };
             commit(dirs, &work, rec, report)
         }
         DetectKind::Plugin => {
@@ -2326,7 +2341,7 @@ fn import_item(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSource, r
             let id = d.id.clone().unwrap_or_else(|| id_from_name(&file));
             let rec = ImportRecord { content_hash: None, format: 1, kind: ModKind::Plugin, id, version: d.version.clone().unwrap_or("0.0.0".into()), hash, imported: now,
                 source: Some(from.clone()), size, name: Some(file.clone()), side: None, clients: None, file: Some(file), manifest_id: None,
-                game_folder: None, loader_part: None };
+                game_folder: None, loader_part: None, addon_for: None };
             commit(dirs, &work, rec, report)
         }
         DetectKind::BareDll if src.is_dir() => {
@@ -2368,7 +2383,7 @@ fn import_item(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSource, r
             std::fs::write(work.join(crate::manifest::NATIVE_MANIFEST), body).map_err(io(&work, "writing"))?;
             let hash = crate::hash::dirhash(&work)?;
             let rec = ImportRecord { content_hash: None, format: 1, kind: ModKind::Native, id, version, hash, imported: now, source: Some(from.clone()), size,
-                name: Some(name), side: Some(Side::Client), clients: Some(Clients::Mod), file: None, manifest_id: None, game_folder: None, loader_part: None };
+                name: Some(name), side: Some(Side::Client), clients: Some(Clients::Mod), file: None, manifest_id: None, game_folder: None, loader_part: None, addon_for: None };
             commit(dirs, &work, rec, report)
         }
         DetectKind::BareDll | DetectKind::Emf => {
@@ -2446,9 +2461,10 @@ fn import_item(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSource, r
             let hash = crate::hash::dirhash(&work)?;
             let rec = ImportRecord { content_hash: None, format: 1, kind, id, version, hash, imported: now, source: Some(from.clone()), size,
                 name: Some(if kind == ModKind::Native { shown } else { file }), side: Some(Side::Client), clients: Some(Clients::Mod), file: None,
-                manifest_id: None, game_folder: None, loader_part: None };
+                manifest_id: None, game_folder: None, loader_part: None, addon_for: None };
             commit(dirs, &work, rec, report)
         }
+        DetectKind::Addon if src.is_dir() => crate::addons::import(dirs, d, src, from, report),
         DetectKind::Runtime => {
             skip(report, "this is a Kiln runtime, not a mod: add it on the Runtime page".into());
             Ok(())
@@ -2530,6 +2546,38 @@ fn import_scoped(dirs: &DataDirs, paths: &[PathBuf], progress: &mut dyn Progress
 /// Inside [`import_exact`].
 pub(crate) fn importing_exact() -> bool {
     EXACT.with(std::cell::Cell::get)
+}
+
+/// What the caller of an import knows that the imported files do not say ([`with_import_hints`]). An add-on's folder
+/// (crate::addons) names no title or version of its own.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ImportHints {
+    /// A Nexus Mods install: the mod page's title.
+    pub title: Option<String>,
+    /// A Nexus Mods install: the file's version.
+    pub version: Option<String>,
+    /// A pack or modpack ([`import_exact`]): the version (in the ref) and name it recorded for each entry, by kind, id
+    /// and hash, so the entry is the one its profile names.
+    pub entries: Vec<(LibraryRef, Option<String>)>,
+}
+
+thread_local! {
+    static HINTS: std::cell::RefCell<ImportHints> = std::cell::RefCell::new(ImportHints::default());
+}
+
+/// Runs `f` (an import) with `hints`; the ones before are back afterwards.
+pub(crate) fn with_import_hints<T>(hints: ImportHints, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<ImportHints>);
+    impl Drop for Reset {
+        fn drop(&mut self) { if let Some(h) = self.0.take() { HINTS.with(|x| *x.borrow_mut() = h); } }
+    }
+    let _reset = Reset(Some(HINTS.with(|x| std::mem::replace(&mut *x.borrow_mut(), hints))));
+    f()
+}
+
+/// The hints of the import running on this thread ([`with_import_hints`]).
+pub(crate) fn import_hints() -> ImportHints {
+    HINTS.with(|x| x.borrow().clone())
 }
 
 pub fn import(dirs: &DataDirs, paths: &[PathBuf], progress: &mut dyn Progress) -> Result<ImportReport> {
@@ -2657,6 +2705,7 @@ pub fn list(dirs: &DataDirs, kind: Option<ModKind>) -> Result<Vec<LibraryEntry>>
                     size: r.size,
                     source: r.source,
                     loader_part: r.loader_part,
+                    addon_for: r.addon_for,
                 })
                 .collect();
             out.push(LibraryEntry { kind: k, id, name, versions });

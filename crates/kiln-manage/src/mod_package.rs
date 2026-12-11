@@ -433,7 +433,7 @@ pub(crate) fn import(dirs: &crate::paths::DataDirs, path: &Path, source: &crate:
         format: 1, kind: crate::manifest::ModKind::Kiln, id: m.id, name: Some(m.name), version: m.version,
         hash: crate::hash::mod_identity(tmp.path())?, imported: crate::util::now_rfc3339(), source: Some(source.clone()),
         size: std::fs::metadata(&pkg)?.len(), side: Some(m.side), clients: Some(m.clients),
-        file: Some(file), manifest_id: None, game_folder: None, loader_part: None,
+        file: Some(file), manifest_id: None, game_folder: None, loader_part: None, addon_for: None,
     };
     let before = report.order.len();
     crate::library::commit_folder(dirs, tmp.path(), rec, report)?;
