@@ -265,9 +265,91 @@ static void test_changes_clear_sweep() {
     // the recycled row starts clean
     CHECK(change(*t, *st, 77, 0, kRoot, kAdd, 1.0f, &after));
     CHECK(near(read_value(*t, st->find(77), 0, kRoot), 2.0f) && near(read_value(*t, st->find(77), 0, kBase), 1.0f));
-    // a redefinition with another default moves Base with it
+    // a redefinition with another default moves Base with it, and (resettle) the effective value it caches
     t->defs[0].def = 5.0f;
     CHECK(near(read_value(*t, st->find(77), 0, kBase), 5.0f));
+    collect(*t, *st, 16, [](uint32_t, uint32_t, float) {});
+    resettle(*t, *st, 0);
+    CHECK(near(read_value(*t, st->find(77), 0, kRoot), 6.0f) && pending(*st) >= 1);
+    t->defs[0].max = 4.0f;  // a new Max clamps at once
+    resettle(*t, *st, 0);
+    CHECK(near(read_value(*t, st->find(77), 0, kRoot), 4.0f));
+}
+
+// Equip, unequip, equip... with other grants coming and going: every revert leaves exactly what was there (fixed point).
+static void test_no_drift() {
+    auto t = std::make_unique<Table>(make_table(0.0f));
+    auto st = std::make_unique<Store>();
+    Counters k;
+    uint32_t seed = 12345;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return 0.01f + static_cast<float>(seed >> 8) / 16777216.0f * 50.0f; };
+    int exact = 0, cases = 0;
+    for (int trial = 0; trial < 200; ++trial) {
+        const uint32_t ent = 500 + static_cast<uint32_t>(trial);
+        ApplySite other(kRootG, ent, kAdd, kTypeF32, rnd());  // another grant that stays
+        handle(kApply, other.p.call(), *t, *st, k);
+        ApplySite mult(kMultG, ent, kMul, kTypeF32, 1.0f + rnd() / 50.0f);  // a multiplier grant too
+        handle(kApply, mult.p.call(), *t, *st, k);
+        const float v0 = read_value(*t, st->find(ent), 0, kRoot), a0 = read_value(*t, st->find(ent), 0, kAdder);
+        ApplySite gear(kRootG, ent, kAdd, kTypeF32, rnd());
+        ApplySite gearm(kMultG, ent, kMul, kTypeF32, 1.0f + rnd() / 50.0f);
+        for (int c = 0; c < 1000; ++c) {
+            handle(kApply, gear.p.call(), *t, *st, k);
+            handle(kApply, gearm.p.call(), *t, *st, k);
+            handle(kRevert, gear.p.call(), *t, *st, k);
+            handle(kRevert, gearm.p.call(), *t, *st, k);
+        }
+        ++cases;
+        const float v1 = read_value(*t, st->find(ent), 0, kRoot), a1 = read_value(*t, st->find(ent), 0, kAdder);
+        exact += std::memcmp(&v0, &v1, 4) == 0 && std::memcmp(&a0, &a1, 4) == 0;
+        handle(kRevert, other.p.call(), *t, *st, k);
+        handle(kRevert, mult.p.call(), *t, *st, k);
+        const float z = read_value(*t, st->find(ent), 0, kRoot);
+        exact += z == 0.0f;
+        ++cases;
+    }
+    CHECK(exact == cases);
+    // a whole-number site keeps a whole delta: x1.5 of 5 moves the Base by 2 (kept) and its revert takes 2 back
+    auto tw = std::make_unique<Table>(make_table(5.0f));
+    ApplySite wi(kBaseG, 9, kAdd, kTypeS32, 3);
+    handle(kApply, wi.p.call(), *tw, *st, k);
+    CHECK(wi.p.get<int32_t>(wi.storage) == 3 && near(read_value(*tw, st->find(9), 0, kBase), 8.0f));
+    ApplySite wm(kBaseG, 9, kMul, kTypeS32, 0);
+    wm.p.set<int32_t>(wm.value, 2);  // x2 of 8: +8
+    handle(kApply, wm.p.call(), *tw, *st, k);
+    CHECK(wm.p.get<int32_t>(wm.storage) == 8 && near(read_value(*tw, st->find(9), 0, kBase), 16.0f));
+    handle(kRevert, wi.p.call(), *tw, *st, k);
+    handle(kRevert, wm.p.call(), *tw, *st, k);
+    CHECK(read_value(*tw, st->find(9), 0, kBase) == 5.0f);
+}
+
+// A stored delta is only taken back from the values it was added to (a player who left, a world that closed).
+static void test_stale_storage() {
+    auto t = std::make_unique<Table>(make_table(0.0f));
+    auto st = std::make_unique<Store>();
+    Counters k;
+    ApplySite g(kRootG, 3, kAdd, kTypeF32, 5.0f);
+    handle(kApply, g.p.call(), *t, *st, k);
+    CHECK(near(read_value(*t, st->find(3), 0, kRoot), 5.0f));
+    st->clear(3);  // the player left
+    Answer a = handle(kRevert, g.p.call(), *t, *st, k);  // a late unequip: nothing to take back
+    CHECK(a.answered && a.value == 1 && read_value(*t, st->find(3), 0, kRoot) == 0.0f && g.p.get<float>(g.storage) == 0.0f);
+    // a revert for an entity that holds nothing makes no row
+    ApplySite h(kRootG, 4, kAdd, kTypeF32, 2.0f);
+    h.p.set<float>(h.storage, 2.0f);
+    h.p.set<uint8_t>(h.sign, 1);
+    a = handle(kRevert, h.p.call(), *t, *st, k);
+    CHECK(a.answered && !st->find(4) && h.p.get<float>(h.storage) == 0.0f);
+    // an apply whose site still holds a delta from an earlier world: the delta is not taken from the new values
+    st->reset();
+    ApplySite old(kRootG, 3, kAdd, kTypeF32, 5.0f);
+    old.p.set<float>(old.storage, 5.0f);
+    old.p.set<uint8_t>(old.sign, 1);
+    handle(kApply, old.p.call(), *t, *st, k);
+    CHECK(near(read_value(*t, st->find(3), 0, kRoot), 5.0f) && near(old.p.get<float>(old.storage), 5.0f));
+    // ... while a second apply at a live site still reverts its own delta first (no double)
+    handle(kApply, old.p.call(), *t, *st, k);
+    CHECK(near(read_value(*t, st->find(3), 0, kRoot), 5.0f));
 }
 
 static void test_formula() {
@@ -282,6 +364,10 @@ static void test_formula() {
     change(*t, *st, 2, 0, kRoot, kAdd, 1.0f, &after);  // slots move, the formula's value stays until it is set again
     CHECK(near(read_value(*t, st->find(2), 0, kRoot), 12.0f) && near(st->find(2)->cells[0].inner.load(), 4.0f));
     CHECK(set_formula(*t, *st, 2, 0, 90.0f) && near(read_value(*t, st->find(2), 0, kRoot), 50.0f));  // clamped
+    // the formula goes (its mod unloaded, or a definition without one): the slots' value at once
+    t->defs[0].flags &= ~kFormula;
+    resettle(*t, *st, 0);
+    CHECK(near(read_value(*t, st->find(2), 0, kRoot), 4.0f));
 }
 
 static void test_capacity() {
@@ -347,6 +433,8 @@ int main() {
     test_apply_revert();
     test_change_set_fetch();
     test_changes_clear_sweep();
+    test_no_drift();
+    test_stale_storage();
     test_formula();
     test_capacity();
 #ifdef MODATTR_TSAN

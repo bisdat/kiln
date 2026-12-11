@@ -44,7 +44,8 @@ VarLayout g_vl{};          // keen::ImpactVariable as kiln.types reflects it (on
 bool g_vl_ok = false;      // on_ready: reflected and sane; without it the natives are not attached
 
 // the definitions: an immutable Table, replaced whole on the tick thread; the old ones stay alive (a job thread may be
-// reading one) until the process ends: at most KILN_MODATTR_MAX of 25 KB
+// reading one) until the process ends: 25 KB per definition that added or changed something (one defined again
+// unchanged, as a hot reload does, publishes nothing)
 std::atomic<const Table*> g_table{nullptr};
 std::vector<std::unique_ptr<Table>> g_tables;  // tick: every table ever published
 std::unique_ptr<Store> g_store;                // made at boot, lives for the process
@@ -216,6 +217,16 @@ KilnResult KILN_CALL t_define(KilnOwner, const KilnModAttrDef* d, uint32_t* out_
         }
     }
     if (index >= kMax) return KILN_ERR_BUFFER_TOO_SMALL;
+    const bool again = old && index < old->count;
+    if (again) {
+        const Def& e = old->defs[index];
+        if (std::memcmp(&e.def, &d->default_value, sizeof(float)) == 0 && std::memcmp(&e.min, &d->min, sizeof(float)) == 0 &&
+            std::memcmp(&e.max, &d->max, sizeof(float)) == 0 && e.flags == d->flags) {
+            if (out_index) *out_index = index;  // the same definition again (a hot reload): nothing to publish
+            sync_attach();
+            return KILN_OK;
+        }
+    }
     auto t = std::make_unique<Table>();
     if (old) std::memcpy(static_cast<void*>(t.get()), old, sizeof(Table));
     Def& nd = t->defs[index];
@@ -227,7 +238,10 @@ KilnResult KILN_CALL t_define(KilnOwner, const KilnModAttrDef* d, uint32_t* out_
         ++t->count;
     }
     g_table.store(t.get(), std::memory_order_release);
+    const Table* now = t.get();
     g_tables.push_back(std::move(t));
+    // a redefinition: the values every entity holds follow the new default, Min, Max and formula at once
+    if (again) resettle(*now, *g_store, index);
     if (out_index) *out_index = index;
     sync_attach();
     return KILN_OK;
