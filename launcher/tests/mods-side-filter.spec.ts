@@ -175,9 +175,11 @@ test("the server page's Library pane: Server + Both keeps what a dedicated serve
   // with the search: the chips count what it leaves
   await libChip(page, "Server + Both").click();
   await libPane(page).getByLabel("Search the Library").fill("chest");
-  await expect(libItems(page)).toHaveCount(2);
-  await expect(libChip(page, "Server")).toHaveText(/^Server 1$/);
+  // chestsort.dll and private-chests for the server, Better Chests for both
+  await expect(libItems(page)).toHaveCount(3);
+  await expect(libChip(page, "Server")).toHaveText(/^Server 2$/);
   await expect(libChip(page, "Both")).toHaveText(/^Both 1$/);
+  await expect(libChip(page, "Server + Both")).toHaveText(/^Server \+ Both 3$/);
   await libGroup(page).getByRole("radio", { name: /^All \d+$/ }).click();
   await libPane(page).getByLabel("Search the Library").fill("");
   await expect(libItems(page)).toHaveCount(total);
