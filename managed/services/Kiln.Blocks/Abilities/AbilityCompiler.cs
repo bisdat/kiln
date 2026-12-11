@@ -130,10 +130,11 @@ internal static partial class Compiler
 
     // ---- perks --------------------------------------------------------------------------------------------------
 
-    private static string StatName(Stat s) => string.Join(' ', s.Key.Split('-').Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+    private static string StatName(Stat s) => s.DisplayName;
 
-    /// <summary>What a stat's change says in a tooltip: its sign, its number, its name.</summary>
-    private static string StatText(Stat s, double value) => s.Whole ? $"{value:+0;-0} {StatName(s)}" : $"{value * 100:+0.##;-0.##}% {StatName(s)}";
+    /// <summary>What a stat's change says in a tooltip: its sign, its number in its attribute's unit (<see cref="Stat.DisplayChange"/>:
+    /// "+5", "+10%", "+0.8 m/s", "-0.2 s"), its name.</summary>
+    private static string StatText(Stat s, double value) => $"{s.DisplayChange(value)} {StatName(s)}";
 
     private static string StatsText(IDictionary<Stat, double> modifies) => string.Join(", ", modifies.Select(m => StatText(m.Key, m.Value)));
 

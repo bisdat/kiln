@@ -420,30 +420,62 @@ enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes: `Tweak = { { GameFields.Items.MaxStackSize, 5 } }`.
 - `Was { get; init; } -> string?` — The name this block had before a rename.
 
-## Stat — A stat of a character.
+## Stat — A stat of a character: one of the game's attributes, and how a modifier of it applies.
 - `Stat(string Key, Guid Attribute, bool Whole = false, bool Subtract = false)`
-- `Attribute { get; init; } -> Guid` — The GUID of the game's attribute it changes.
+- `Attribute { get; init; } -> Guid` — The GUID of the game's attribute it changes (for an attribute no game data names, a stand-in with the same FNV-1a...
+- `static readonly BackstabDamage -> Stat` `upcoming` — Backstab damage (DamageModBackstab_Adder), as a share: 0.1 is 10 points more.
 - `static readonly Block -> Stat` — Block, in whole points.
+- `static readonly BowDamage -> Stat` `upcoming` — Bow damage (WeaponCategoryDamageMod_Bow), as a share: 0.1 is 10% more.
 - `static readonly Constitution -> Stat` — The constitution attribute, in whole points.
 - `static readonly CritChance -> Stat` — Critical hit chance, as a share: 0.1 is 10% more.
+- `static readonly CritChanceMagic -> Stat` `upcoming` — Magical critical strike chance (CritChance_Adder_Magic), as a share: 0.05 is 5 points more on wand and staff hits.
+- `static readonly CritChanceMelee -> Stat` `upcoming` — Melee critical strike chance (CritChance_Adder_Melee), as a share: 0.05 is 5 points more on melee hits.
+- `static readonly CritChanceRanged -> Stat` `upcoming` — Ranged critical strike chance (CritChance_Adder_Ranged), as a share: 0.05 is 5 points more on bow hits.
 - `static readonly CritDamage -> Stat` — Critical hit damage, as a share: 0.1 is 10% more.
+- `static readonly CritDamageBonus -> Stat` `upcoming` — Critical strike damage bonus (CritDamageMod_Adder, where the game's crit damage perks add), as a share: 0.1 is 10...
+- `static readonly DaggerDamage -> Stat` `upcoming` — Dagger damage (WeaponCategoryDamageMod_Dagger), as a share: 0.1 is 10% more.
+- `static readonly DamageVsAncients -> Stat` `upcoming` — Damage against the Ancients (DamageModAgainst_Faction_Ancients; the Attributes screen has no row for it), as a...
+- `static readonly DamageVsDrak -> Stat` `upcoming` — Damage against the Drak (DamageModAgainst_Faction_Drak), as a share: 0.1 is 10% more.
+- `static readonly DamageVsFell -> Stat` `upcoming` — Damage against the Fell (DamageModAgainst_Faction_Fogger), as a share: 0.1 is 10% more.
+- `static readonly DamageVsFlying -> Stat` `upcoming` — Damage against flying enemies (DamageModAgainst_Flying), as a share: 0.1 is 10% more.
+- `static readonly DamageVsHollow -> Stat` `upcoming` — Damage against the Hollow (DamageModAgainst_Faction_Skeleton), as a share: 0.1 is 10% more.
+- `static readonly DamageVsMagical -> Stat` `upcoming` — Damage against magical enemies (DamageModAgainst_Mage), as a share: 0.1 is 10% more.
+- `static readonly DamageVsMelee -> Stat` `upcoming` — Damage against melee enemies (DamageModAgainst_Melee), as a share: 0.1 is 10% more.
+- `static readonly DamageVsRanged -> Stat` `upcoming` — Damage against ranged enemies (DamageModAgainst_Ranged), as a share: 0.1 is 10% more.
+- `static readonly DamageVsScavenger -> Stat` `upcoming` — Damage against Scavengers (DamageModAgainst_Faction_Scavenger), as a share: 0.1 is 10% more.
+- `static readonly DamageVsVukah -> Stat` `upcoming` — Damage against the Vukah (DamageModAgainst_Faction_Vukah), as a share: 0.1 is 10% more.
+- `static readonly DamageVsWildlife -> Stat` `upcoming` — Damage against wildlife (DamageModAgainst_Faction_Wildlife_Wildbeast), as a share: 0.1 is 10% more.
 - `static readonly Dexterity -> Stat` — The dexterity attribute, in whole points.
+- `DisplayChange(double value) -> string` `upcoming` — A change of this stat as a tooltip writes it, by its attribute's `AttributeFormat` and the stat's kind: "+5"...
+- `DisplayName { get; } -> string` `upcoming` — The stat's name in a tooltip, never null or empty: its attribute's `AttributeId.DisplayName` ("Melee Critical Strike...
+- `static readonly DrawTime -> Stat` `upcoming` — Bow draw time (RangedCombat_Arrow_ChargeDurationMod), as a share: -0.2 draws 20% faster.
 - `static readonly Endurance -> Stat` — The endurance attribute, in whole points.
+- `static readonly GreatswordDamage -> Stat` `upcoming` — Greatsword damage (WeaponCategoryDamageMod_GreatSword), as a share: 0.1 is 10% more.
 - `static readonly Healing -> Stat` — Healing, as a share: 0.1 is 10% more.
 - `static readonly HealthRegen -> Stat` — Health regeneration, in whole points.
+- `static readonly HealthRegenDelay -> Stat` `upcoming` — The delay before health regenerates (Health_RechargeTimeout), in whole milliseconds (the player's is 500).
+- `Id { get; } -> AttributeId` `upcoming` — The game's attribute this stat changes (FNV-1a of `Stat.Attribute`): its catalog record, display name and format are...
 - `static readonly Intelligence -> Stat` — The intelligence attribute, in whole points.
 - `Key { get; init; } -> string` — The name JSON gives this stat (`"max-health"`).
+- `Kind { get; } -> StatKind` `upcoming` — How a modifier applies: `StatKind.Points` when `Stat.Whole`, `StatKind.Resist` when `Stat.Subtract`, else...
 - `static readonly MagicalArmor -> Stat` — Magical armour, in whole points.
 - `static readonly MagicDamage -> Stat` — Magic damage, as a share: 0.1 is 10% more.
+- `static readonly ManaCost -> Stat` `upcoming` — Mana cost (ManaCostMod), as a share: -0.1 makes spells 10% cheaper.
 - `static readonly ManaRegen -> Stat` — Mana regeneration, in whole points.
+- `static readonly ManaRegenDelay -> Stat` `upcoming` — The delay before mana regenerates (Mana_RechargeTimeout), in whole milliseconds: -200 starts it 0.2 s sooner (the...
 - `static readonly MaxHealth -> Stat` — Maximum health, in whole points.
 - `static readonly MaxMana -> Stat` — Maximum mana, in whole points.
-- `static readonly MaxOxygen -> Stat` — Maximum oxygen, in whole points.
+- `static readonly MaxOxygen -> Stat` — Maximum oxygen (Oxygen_MaxAdder), in whole seconds.
 - `static readonly MaxStamina -> Stat` — Maximum stamina, in whole points.
 - `static readonly MeleeDamage -> Stat` — Melee damage, as a share: 0.1 is 10% more.
+- `static readonly MercilessDamage -> Stat` `upcoming` — Merciless attack damage (DamageModMerciless_Adder), as a share: 1 is 100 points more on top of the base 600%.
 - `static readonly MoveSpeed -> Stat` — Movement speed, as a share: 0.1 is 10% more, -0.5 is half.
-- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> Stat` `upcoming` — A mod's own attribute as a stat (`Attributes.Define`): a perk, a status, a talent, an affix or a skill node that...
-- `static readonly Parry -> Stat` — Parry, as a share: 0.1 is 10% more.
+- `static Of(AttributeId attribute) -> Stat` `upcoming` — Any of the game's attributes as a stat, with the kind its value type asks for: `StatKind.Resist` for a...
+- `static Of(AttributeId attribute, StatKind kind) -> Stat` `upcoming` — Any of the game's attributes as a stat of the given kind (a premade of the same attribute and kind when there is one).
+- `static readonly OneHandedDamage -> Stat` `upcoming` — One-handed melee damage: axes, clubs and swords (WeaponCategoryDamageMod_Single), as a share: 0.1 is 10% more.
+- `static readonly Parry -> Stat` — Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7...
+- `static readonly ParryBase -> Stat` `upcoming` — Parry power's base (ParryProficiency_Base, where a weapon's or shield's own parry power goes: 0.7 on two-handed...
+- `static readonly ParryPower -> Stat` `upcoming` — Parry power as a share (ParryProficiency_Multiplier, the Power Parry skill's): 0.1 is 10% more of the weapon's or...
 - `static readonly PhysicalArmor -> Stat` — Physical armour, in whole points.
 - `static readonly RangedDamage -> Stat` — Ranged damage, as a share: 0.1 is 10% more.
 - `static readonly ResistBlunt -> Stat` — Resistance to blunt damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).
@@ -456,16 +488,33 @@ enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 - `static readonly ResistPierce -> Stat` — Resistance to pierce damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).
 - `static readonly ResistPoison -> Stat` — Resistance to poison damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).
 - `static readonly ResistShroud -> Stat` — Resistance to shroud damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).
-- `static readonly ShroudTime -> Stat` — Shroud time, in whole points.
+- `static readonly ShroudTime -> Stat` — Time in the Shroud (FogResistance_MaxAdder), in whole seconds.
+- `static readonly SkillshotDamage -> Stat` `upcoming` — Skillshot damage, hits on weak points (DamageModSkillShot_Adder), as a share: 0.1 is 10 points more.
+- `static readonly SneakDamage -> Stat` `upcoming` — Sneak attack damage (DamageModSneak_Adder), as a share: 1 is 100 points more on top of the base 1000%.
+- `static readonly SpellChargeTime -> Stat` `upcoming` — Spell charge time (RangedCombat_Spell_ChargeDurationMod), as a share: -0.2 charges 20% faster.
 - `static readonly Spirit -> Stat` — The spirit attribute, in whole points.
-- `static readonly SprintSpeed -> Stat` — Sprint speed, as a share: 0.1 is 10% more.
+- `static readonly SprintSpeed -> Stat` — Sprint speed (Movement_Sprint), in metres per second, added: 0.1 is 0.1 m/s, about 1% of the player's 8 m/s.
+- `static readonly SprintSpeedMetersPerSecond -> Stat` `upcoming` — Sprint speed in metres per second (Movement_Sprint), added: 0.8 is 0.8 m/s faster, about 10% of the player's 8 m/s.
+- `static readonly StaffDamage -> Stat` `upcoming` — Staff damage (WeaponCategoryDamageMod_Staff), as a share: 0.1 is 10% more.
+- `static readonly Stagger -> Stat` `upcoming` — Stagger with every attack (StaminaDamageMod), as a share: 0.1 is 10% more damage to the enemy's stamina.
+- `static readonly StaggerMagic -> Stat` `upcoming` — Stagger with magic attacks (StaminaDamageMod_Magic), as a share: 0.1 is 10% more.
+- `static readonly StaggerMelee -> Stat` `upcoming` — Stagger with melee attacks (StaminaDamageMod_Melee, the Heavy Handed skill's), as a share: 0.1 is 10% more.
+- `static readonly StaggerRanged -> Stat` `upcoming` — Stagger with ranged attacks (StaminaDamageMod_Range), as a share: 0.1 is 10% more.
 - `static readonly StaminaRegen -> Stat` — Stamina regeneration, in whole points.
+- `static readonly StaminaRegenDelay -> Stat` `upcoming` — The delay before stamina regenerates (Stamina_RechargeTimeout), in whole milliseconds (the player's is 500).
 - `static readonly StaminaUseClimb -> Stat` — Stamina used for climbing, as a share: -0.1 is 10% less.
 - `static readonly StaminaUseGlide -> Stat` — Stamina used for gliding, as a share: -0.1 is 10% less.
 - `static readonly StaminaUseSprint -> Stat` — Stamina used for sprinting, as a share: -0.1 is 10% less.
 - `static readonly Strength -> Stat` — The strength attribute, in whole points.
 - `Subtract { get; init; } -> bool` — True: the game applies a modifier as a subtraction, as the resistances do (0.25 takes a quarter of that damage away).
+- `static readonly ThrowingDamage -> Stat` `upcoming` — Damage with thrown explosives (WeaponCategoryDamageMod_Throwable), as a share: 0.1 is 10% more.
+- `static readonly TwoHandedDamage -> Stat` `upcoming` — Two-handed melee damage: axes, clubs and hammers (WeaponCategoryDamageMod_TwoHand), as a share: 0.1 is 10% more.
+- `static readonly UnarmedDamage -> Stat` `upcoming` — Unarmed damage (WeaponCategoryDamageMod_Unarmed), as a share: 0.1 is 10% more.
+- `static readonly WandDamage -> Stat` `upcoming` — Wand damage (WeaponCategoryDamageMod_Wand), as a share: 0.1 is 10% more.
 - `Whole { get; init; } -> bool` — True: whole points (strength, maximum health, armour), so a modifier takes whole numbers.
+
+## StatKind `upcoming` — How a modifier of a `Stat` is applied (`Stat.Of`).
+enum: Points, Share, Resist
 
 ## StatusApply — A status to apply: the status, and optionally for how long.
 - `static implicit operator StatusApply(BlockHandle<StatusBlock> status) -> StatusApply` — The status that `Blocks.Define` returned, for its own `StatusBlock.Seconds`.

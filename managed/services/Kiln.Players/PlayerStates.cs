@@ -363,6 +363,17 @@ public static unsafe partial class PlayerStates
             public delegate* unmanaged[Cdecl]<uint, AimData*, int> Aim;
             // since 0.2.0-dev.29: check Has() (a selective hold: kiln.decisions' typed equipment verdict)
             public delegate* unmanaged[Cdecl]<ulong, uint*, uint, uint*, uint, int> ClientActionInterest;
+            // since 0.2.0-dev.32.37: check Has() (the Attributes screen: Player.Attributes)
+            public delegate* unmanaged[Cdecl]<uint, AttrField*, int> AttributesField;
+            public delegate* unmanaged[Cdecl]<uint, void*, uint, uint*, uint*, int> AttributesBytes;
+        }
+
+        /// <summary>KilnPlayerAttributeField: one leaf field of keen::ecs::NetworkPlayerAttributes.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct AttrField
+        {
+            public uint Size, Offset, Width, Kind;
+            public fixed byte Name[64];
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -404,7 +415,7 @@ public static unsafe partial class PlayerStates
             _looked = true;
             if (sizeof(Native.Snapshot) != 544 || sizeof(Native.ClientAction) != 64 || sizeof(Native.ItemInfo) != 288 || sizeof(Native.Equipment) != 408 ||
                 sizeof(Native.Buff) != 40 || sizeof(Native.Status) != 200 || sizeof(Native.SourceInfo) != 216 || sizeof(Native.HeldAction) != 184 ||
-                sizeof(Native.AimData) != 64)
+                sizeof(Native.AimData) != 64 || sizeof(Native.AttrField) != 80)
                 return null;  // layout drift between this assembly and the header: refuse rather than misread
             _table = Services.Get<Native.Table>("kiln.playerstate", 1);
             return _table;

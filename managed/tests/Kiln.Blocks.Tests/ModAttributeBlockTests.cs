@@ -45,6 +45,12 @@ public sealed class ModAttributeBlockTests : IDisposable
         Assert.True(b.Whole);
         Assert.False(Stat.Of(_rage, ModAttributeSlot.Multiplier).Whole);  // a multiplier is a share
         Assert.Throws<ArgumentNullException>(() => Stat.Of((ModAttribute)null!));
+        // attr-core's Stat names and units: the attribute's own name and format
+        Assert.Equal("Spell Echo", s.DisplayName);
+        Assert.Equal("+15%", s.DisplayChange(0.15));
+        Assert.Equal("Rage (Base)", b.DisplayName);
+        Assert.Equal("+3", b.DisplayChange(3));
+        Assert.Equal("+10%", Stat.Of(_rage, ModAttributeSlot.Multiplier).DisplayChange(0.1));
     }
 
     [Fact]

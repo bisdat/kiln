@@ -23,6 +23,12 @@
   unlocked when a linked node is unlocked (or a root is next to it) and the points suffice.
 - Characters live on the player's machine: the server sends the changed character back to the client, which saves it.
 
+**The primary attributes** (Constitution, Strength, ...) are attributes of their own: `<Primary>_Base` holds the points a
+player put in (the skill tree's Attribute nodes add +1 there), `<Primary>_Flame_Base` the Flame blessing, and the primary
+itself their sum. Read them with `player.Attribute(GameAttributes.Strength_Base)` on the server, or all of the Attributes
+screen with `player.Attributes()` on any side; change them for a time with `Stat.Strength` (the `_Base`) in a status, perk or
+talent: [attributes.md](attributes.md).
+
 **On a joined client** (no server world: kiln.progression answers nothing there) the local player's tree, levels and skill
 points as the client holds them are `ClientSkills` (Kiln.Skills, since 0.2.0-dev.31.13, read-only):
 [skills.md](skills.md#on-a-joined-client-the-local-players-tree).
