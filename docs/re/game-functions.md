@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.9, experimental (KILNX035)
+- Version: 0.1.10, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -519,7 +519,7 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `items.createPide` | Items: Create Pide | both | jobWorker | internal | taps only | `-` | `items/CreatePide` | pideSpawn, pideRarity |
 | `items.armorSlot` | Items: Armor Slot | both | jobWorker | internal | taps only | `items.gear.armor` | `items/ArmorSlot` | armorSlotBase, armorSlotEnd |
 | `gameplay.inventorySort` | Gameplay: Inventory Sort | both | jobWorker | internal | taps only | `-` | `gameplay/InventorySort` | sortTxReady, sortTake, sortPut |
-| `items.actorSpawnUpdate` | Items: Actor Spawn Update | both | jobWorker | internal | taps only | `items.tool_wear_debit` | `items/ActorSpawnUpdate` | spawnWearCall |
+| `items.actorSpawnUpdate` | Items: Actor Spawn Update | both | jobWorker | internal | taps only | `items.tool_wear_debit` | `items/ActorSpawnUpdate` | spawnWearCall, releaseCount, releaseSpawn |
 | `items.areaDeposit` | Items: Area Deposit | both | jobWorker | internal | taps only | `-` | `items/AreaDeposit` | areaDepositStockRet |
 | `stations.clientCraftingMenuOption` | Stations: Client Crafting Menu Option | client | clientMain | internal | taps only | `stations.stock_ui` | `stations/client.AvailableOptionRet` | availableOptionRet |
 | `locks.evalLock` | Locks: Eval Lock | both | any | internal | taps only | `items.lock_sources` | `locks/LockCountRet` | lockCountRet |
@@ -5959,6 +5959,8 @@ Scope anchor for mid-function tap(s) in items/ActorSpawnUpdate (ecsProgramUpdate
 | Tap | Symbol | Mode | Checked | Capability | Reads | Writes |
 |---|---|---|---|---|---|---|
 | `spawnWearCall` | `items/SpawnWearCall` | modify | no | `items.tool_wear_debit` | durability:opaquePtr (rcx), delta:s32 (r8d), actor:entityId (r9d), programCtx:opaquePtr (r12), durAccessor:u64 (r14), frameBase:opaquePtr (rbp), stackPtr:opaquePtr (rsp) | delta:s32 (r8d) |
+| `releaseCount` | `combat/ReleaseCount` | modify | yes | `combat.release` | count:s32 (eax), event:opaquePtr (rbx), subSequence:opaquePtr (rdi), programCtx:opaquePtr (r12), frameBase:opaquePtr (rbp) | count:s32 (eax) |
+| `releaseSpawn` | `combat/ReleaseSpawn` | observe (mutates memory) | yes | `combat.release` | params:opaquePtr (rdx), event:opaquePtr (rbx) | - |
 
 ### `items.areaDeposit`
 

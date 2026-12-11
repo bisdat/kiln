@@ -89,6 +89,9 @@ void boot(const KilnApi* api, KilnOwner owner, bool hits, bool (*pending_index)(
 Landings land_step(uint8_t* data, uint64_t count, const HitLayout& layout, bool (*already_hit)(void* user, uint32_t impact, uint32_t target),
                void* user);
 }  // namespace kc::damage
+namespace kc::release {  // release.cpp: kiln.combat.release (Combat.OnRelease), published by this plugin too
+void boot(const KilnApi* api, KilnOwner owner);
+}  // namespace kc::release
 static_assert(sizeof(KilnCombatEvent) == 144, "KilnCombatEvent layout (managed mirror: Kiln.Combat/Native.cs)");
 static_assert(sizeof(KilnAttributeIds) == 28 && sizeof(KilnAttributeValue) == 40, "attribute layouts (managed mirror: Kiln.Combat/Native.cs)");
 
@@ -3436,6 +3439,8 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     kc::shelter::boot(api, owner, g_hits_ok);
     // kiln.combat.damage (0.2.0-dev.32.9, kiln#174): the end of the game's damage computation; links only with a handler
     kc::damage::boot(api, owner, g_hits_ok, &damage_pending_index);
+    // kiln.combat.release (0.2.0-dev.32.37): a shot's projectile count and spread; links only with a handler
+    kc::release::boot(api, owner);
     if (!kiln::retire::attach(api, owner, &owner_retiring)) LOGI("kiln.hooks has no owner cleanup: a revoked owner's subscriptions stay");
     // Published even when parts are off on this build: those functions return KILN_ERR_UNAVAILABLE, status() says so.
     return api->register_service(owner, KilnStr{KILN_COMBAT_SERVICE, std::strlen(KILN_COMBAT_SERVICE)}, &kTable);

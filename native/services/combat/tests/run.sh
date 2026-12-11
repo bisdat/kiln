@@ -113,6 +113,12 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../
 # EntityDamagedEvent program_id and post-armour type-weight capture across unheld, held, weakspot and Kiln hits
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/damaged_events_test.cpp" -o "$out/damaged-events-test"
 "$out/damaged-events-test"
+# kiln.combat.release (Combat.OnRelease, 0.2.0-dev.32.37): the shot's count, the event the dispatcher sees, the extra
+# projectiles' yaw and consume over fake memory; ASan/UBSan, then TSan (each worker's shot is its own)
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -I"$here/../../../core/abi" "$here/release_test.cpp" -o "$out/release-test"
+"$out/release-test"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread -I"$here/../../../core/abi" "$here/release_test.cpp" -o "$out/release-test-tsan"
+setarch "$(uname -m)" -R "$out/release-test-tsan"
 
 # Read-only environment observations: real slice-wrap coordinator and owner-draining subscriptions.
 sed -n '/^void KILN_CALL on_world_event(/,/^}/p' "$here/../combat.cpp" > "$out/environment_world_event.h"

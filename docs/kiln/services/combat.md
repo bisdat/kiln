@@ -15,6 +15,7 @@ killing blow, hit reaction, damage number on clients, kill credit / XP for the a
 | Evidence | `docs/re/combat.md` |
 | Action speed | `kiln.combat.speed` (`kiln_action_speed.h`), `native/services/combat/action_speed.cpp`, `sigdb/symbols/{server,client}.d/combat-speed.json`, `Kiln.ActionSpeed`; evidence `docs/re/action-speed.md` ([below](#action-speed)) |
 | Damage calculation | `kiln.combat.damage` (`kiln_combat_damage.h`), `native/services/combat/damage.cpp` / `damage_core.h`, `sigdb/symbols/server.d/combat-damage.json` (shared with the client), `Combat.OnDamageCalculated`; evidence `docs/re/combat.md` "Damage computation" ([below](#damage-calculation)) |
+| Releases (projectile count and spread) | `kiln.combat.release` (`kiln_combat_release.h`), `native/services/combat/release.cpp` / `release_core.h`, `sigdb/symbols/server.d/combat-release.json` (shared with the client), `Combat.OnRelease`; evidence `docs/re/abilities.md` (actor_spawn_entity) and the fragment's comments ([below](#releases-projectile-count-and-spread)) |
 | Player against player | `kiln.combat.hostility` (`kiln_combat_hostility.h`), `native/services/combat/hostility.cpp` / `hostility_core.h`, `sigdb/symbols/server.d/combat-pvp.json` (shared with the client), `Kiln.PlayerHostility`; evidence `docs/re/admin-protect.md` ([below](#player-against-player)) |
 
 Fails soft: the service is always published; a part that does not resolve on a build makes its functions return
@@ -1033,6 +1034,86 @@ Combat.OnDamageCalculated((ref DamageCalculation hit) =>
 - **Sample note.** `CritMultiplies` multiplies the hit by the crit factor but keeps the backstab bonus additive,
   outside the crit, by design: a critical backstab is `hit x crit + base x backstab`, not `(hit + backstab) x crit`. Change
   that line if a mod wants backstab inside the crit.
+
+## Releases: projectile count and spread
+
+Since 0.2.0-dev.32.37. `Combat.OnRelease` runs once for every spawn event of a shot that fires (a bow's arrow, a wand's
+bolt, a staff's spell, a thrown item, a creature's projectile), after the game rolled how many projectiles that event
+spawns, and lets the handler set the count, the yaw between the extra projectiles and whether they spend ammo. It is the
+hook behind "this bow fires two more arrows" and behind a mod attribute such as "extra arrows".
+
+```csharp
+// this bow fires two more arrows with every shot, 8 degrees apart
+var myBow = new ItemId(0x6a4f1c2bu);  // the bow's item id
+Combat.OnRelease((ref ReleaseEvent e) =>
+{
+    if (e.Weapon != myBow || !e.IsOwnProjectile || e.EventIndex != 0) return;
+    e.Count += 2;
+    e.Spread = 8f;
+});
+```
+
+- **What a shot is in the game.** A ranged attack is an action sequence; the projectile is one of its spawn events
+  (the game's SpawnEntityEvent). The bow's shot belongs to the arrow (`Attack_Player_Ranged_Bow_Shoot`, the same for every
+  bow): its arrow event at 0.4 s, and with the Multi Shot skills up to three more events a moment later, each gated by its
+  skill and a chance (20 %, 20 %, 25 %). A wand's bolt, a staff's spell and a thrown item are one event each (a wand's
+  spread attack two). When an event's time comes, the game's actor sequence spawner checks its skill and chance, rolls
+  its count (1 for every vanilla projectile) and spawns that many projectiles, each with the event's own random
+  orientation (Multi Shot's +-2 degrees of yaw).
+- **Read** (`ReleaseEvent`): `Shooter`, `Weapon` (the held bow, wand or staff, or the thrown item), `Ammo` (the arrow or
+  the spell; none for a wand), `ShotItem` (`Ammo` when there is one, else `Weapon`), `SequenceId` (FNV-1a of the
+  sequence's GUID; `IsSequence(guid)`, `ReleaseEvent.SequenceIdOf(guid)`), `EventIndex` (this event among the sequence
+  part's spawn events, the `k` of the registry's `events[SpawnEntityEvent#k]`: 0 is the bow's own arrow; -1 when not
+  found), `IsOwnProjectile` (the event fires the used item's own projectile, not a fixed template), `IsProjectile`,
+  `EventConsumes` (the game's own projectiles of this event spend an arrow: regular and special arrows, not eternal
+  ones), `GameCount` (the game's roll).
+- **Write:** `Count` (starts at `GameCount`; 0 fires none; kept in 0..`ReleaseEvent.MaxCount` = 255, the event's own count
+  fields are 8-bit), `Spread` (degrees, starts at `ReleaseEvent.DefaultSpread` = 5; a value that is not a finite number
+  counts as 0) and `Consume` (starts false). Change nothing and the shot is the game's own.
+- **How the extras fly.** The game's own projectiles (`GameCount`) keep the aim. Extra projectile `j` (0, 1, 2, ...) turns
+  about the shot's own up axis by +1, -1, +2, -2, ... times `Spread`, the axis the game's own yaw jitter uses, so a
+  volley fans out evenly around the crosshair; the event's random orientation applies to each as well. The launch speed
+  turns with it. Extras are free unless `Consume` is true; then each spends one of the used item where the event itself
+  consumes (`EventConsumes`), never more than the game's own would. Fewer than `GameCount` fires fewer.
+- **Per weapon** ("this bow fires N more arrows"): compare `Weapon` with the bow's id, and take only its own projectile's
+  first event (`IsOwnProjectile && EventIndex == 0`) so the Multi Shot events keep their own count; or leave `EventIndex`
+  out to multiply every arrow of the shot. A mod attribute reads the shooter: `e.Count += extraArrows(e.Shooter)`.
+- **Several mods** chain by priority (highest first, then the order they were added). Each sees what the one before left
+  in `Count`, `Spread` and `Consume`; `GameCount` stays the game's. A handler that throws is skipped for that event (its
+  changes undone) and logged three times; the chain goes on.
+- **Threads.** The handler runs synchronously on the worker thread that runs the server world's action sequences, inside
+  the simulation step: keep it short, no blocking, no tick-thread API (queue with `Context.Scheduler.Post`). Reading
+  `Attributes` and your own data is fine. `OnRelease` itself is called on the tick thread; dispose its handle to stop, or
+  it ends when the mod unloads.
+- **Side.** Server worlds only: a dedicated server, or the host of a local game. The extra projectiles are entities the
+  server spawns, so they replicate to every client, vanilla clients included, and hit, damage and drop like the game's own.
+  A client's own prediction is the game's: a joined client keeps the handler but never calls it, and a host's client
+  world and prediction storage keep the game's count (Kiln checks the calling program's storage is the server world's).
+  Whether the shooter's client shows anything of its own for the extra projectiles before the server's arrive is the
+  game's prediction (not measured yet: a lab check).
+- **Not seen:** events whose skill or chance check failed (they roll no count), SpawnImpact events (melee hits, area
+  effects), creature attacks' per-target spawns, and what a projectile's own program spawns (an explosion, a gem's shards).
+- **Capability** `combat.release` (kiln-combat.dll at its load): off with the reason when the build's spawn sites do not
+  match (sigdb), when kiln.types lacks one of the fields below, or with a kiln-combat.dll older than 0.2.0-dev.32.37.
+  kiln.log: `release: spawn sites resolved (...)` at boot, `release: fields from kiln.types: ...` and `release: links in:
+  ...` with the first handler (two kiln.hooks mid links, installed then and never before; without a handler each returns
+  after one atomic load), a dispatcher fault or a call over 0.2 ms (the first few).
+- **C table** `kiln.combat.release` v1 (`native/core/abi/services/kiln_combat_release.h`): `set_dispatcher(fn, user)`
+  (tick; one dispatcher, Kiln.Combat's) and `status` (`available`, `installed`, `dispatcher`, counters `dispatched`,
+  `changed`, `extras`, `other_world`, `faults`, `slow`, and `detail`). The dispatcher gets a `KilnReleaseEvent` (48 bytes)
+  per event: flags, shooter, weapon, ammo, sequence, event index, the game's count, in/out `count`, `spread`, `consume`.
+- **Per build** (sigdb feature `combat.release`, `sigdb/symbols/server.d/combat-release.json`): in the SpawnEntityEvent
+  branch of `items/ActorSpawnUpdate`, the return of the count roll (eax = the count; rbx the event, rdi the playing
+  sub-sequence, r12 the program iterator, the Actor component at a frame slot) and the call to `spawn/ActorSpawnEntity`
+  in its loop (rdx = the spawn parameters, whose rotation and consume byte Kiln changes for an extra projectile); from
+  kiln.types the trigger context's used item, ammunition and sequence id, the event's template, consume and isProjectile
+  and the event header's size. Qualified statically on server 27235125 and client 27234833
+  (`native/services/combat/tests/release_sigdb_test.py`: the sites, the slots, the register contract, no branch into a
+  link, and a changed register turns only this feature off).
+- **Tests.** Host: `native/services/combat/tests/run.sh` (`release_test.cpp`: the count and its clamp, the event as the
+  dispatcher sees it, the k-th spawn event, the extras' yaw and consume, other events and loops untouched, one shot per
+  worker; ASan/UBSan and TSan). Managed: `managed/tests/Kiln.Contract.Tests/ReleaseTests.cs` (fake table: the event, a
+  per-weapon rule, the clamps, the chain, a throwing handler, unload, the joined client, the capability).
 
 ## Inline entity hits (upcoming mod API 0.2.47)
 

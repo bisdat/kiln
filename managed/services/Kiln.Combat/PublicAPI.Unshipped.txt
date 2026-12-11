@@ -1,1 +1,27 @@
 #nullable enable
+const Kiln.ReleaseEvent.DefaultSpread = 5 -> float
+const Kiln.ReleaseEvent.MaxCount = 255 -> int
+Kiln.ReleaseEvent
+Kiln.ReleaseEvent.Ammo.get -> Kiln.ItemId
+Kiln.ReleaseEvent.Consume.get -> bool
+Kiln.ReleaseEvent.Consume.set -> void
+Kiln.ReleaseEvent.Count.get -> int
+Kiln.ReleaseEvent.Count.set -> void
+Kiln.ReleaseEvent.EventConsumes.get -> bool
+Kiln.ReleaseEvent.EventIndex.get -> int
+Kiln.ReleaseEvent.GameCount.get -> int
+Kiln.ReleaseEvent.IsOwnProjectile.get -> bool
+Kiln.ReleaseEvent.IsProjectile.get -> bool
+Kiln.ReleaseEvent.IsSequence(System.Guid sequence) -> bool
+Kiln.ReleaseEvent.ReleaseEvent() -> void
+Kiln.ReleaseEvent.SequenceId.get -> uint
+Kiln.ReleaseEvent.Shooter.get -> Kiln.EntityId
+Kiln.ReleaseEvent.ShotItem.get -> Kiln.ItemId
+Kiln.ReleaseEvent.Spread.get -> float
+Kiln.ReleaseEvent.Spread.set -> void
+Kiln.ReleaseEvent.Weapon.get -> Kiln.ItemId
+Kiln.ReleaseHandler
+override Kiln.ReleaseEvent.ToString() -> string!
+static Kiln.Combat.OnRelease(Kiln.ReleaseHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.ReleaseEvent.SequenceIdOf(System.Guid sequence) -> uint
+virtual Kiln.ReleaseHandler.Invoke(ref Kiln.ReleaseEvent release) -> void

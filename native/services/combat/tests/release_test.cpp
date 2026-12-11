@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: MIT
+// kiln.combat.release (Combat.OnRelease, 0.2.0-dev.32.37): release_core.h over fake memory, no game. The count the
+// dispatcher sets and its clamp, the event as the dispatcher sees it (shooter, items, sequence, the k-th SpawnEntityEvent,
+// own projectile, consume), the shot armed for the loop, and each spawn of the loop: the game's own untouched, the extra
+// ones turned about their own up axis by +1, -1, +2, -2 steps and freed unless the handler kept consume; another
+// event's spawns and a second loop untouched. Threads: each worker's shot is its own (run under TSan too).
+//   g++ -std=c++20 -fsanitize=address,undefined -I native/core/abi native/services/combat/tests/release_test.cpp
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <thread>
+#include <vector>
+
+#include "../release_core.h"
+
+using namespace kc::release;
+
+static int g_fail = 0, g_checks = 0;
+#define CHECK(c)                                                         \
+    do {                                                                 \
+        ++g_checks;                                                      \
+        if (!(c)) {                                                      \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);     \
+            ++g_fail;                                                    \
+        }                                                                \
+    } while (0)
+static bool near(float a, float b, float eps = 1e-4f) { return std::fabs(a - b) <= eps; }
+
+// The layout of server 27235125 / client 27234833 (sigdb and kiln.types there).
+static Layout layout() {
+    Layout L;
+    L.actor = 0x390;
+    L.trigger = 0;
+    L.sequence_id = 0;
+    L.used_item = 0x38;
+    L.used_ammo = 0x4c;
+    L.ev_template = 0x80;
+    L.ev_consume = 0xea;
+    L.ev_projectile = 0x148;
+    L.variant_size = 12;
+    L.params_consume = 0xe0;
+    L.params_rot = 0x30;
+    return L;
+}
+
+// q applied to v (x, y, z): v' = q v q*.
+static void rotate(const float q[4], const float v[3], float out[3]) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float tx = 2.f * (y * v[2] - z * v[1]), ty = 2.f * (z * v[0] - x * v[2]), tz = 2.f * (x * v[1] - y * v[0]);
+    out[0] = v[0] + w * tx + (y * tz - z * ty);
+    out[1] = v[1] + w * ty + (z * tx - x * tz);
+    out[2] = v[2] + w * tz + (x * ty - y * tx);
+}
+static float yaw_of(const float q[4]) {  // the heading of local forward (+z) in the horizontal plane, degrees
+    const float f[3] = {0, 0, 1};
+    float o[3];
+    rotate(q, f, o);
+    return std::atan2(o[0], o[2]) * 180.f / 3.14159265f;
+}
+
+// A sub-sequence: SequenceEvents {i32 offset, u32 count} at +0, then 12-byte variant headers, then the events' data.
+struct FakeSub {
+    alignas(8) uint8_t b[4096] = {};
+    uint32_t n = 0;
+    uint8_t* data[16] = {};
+    void add(uint32_t type, size_t size) {
+        const size_t headers = 16, first_data = 512;
+        size_t at = first_data;
+        for (uint32_t i = 0; i < n; ++i) at += 400;
+        uint8_t* h = b + headers + n * 12;
+        int32_t rel = static_cast<int32_t>((b + at) - (h + 4));
+        std::memcpy(h, &type, 4);
+        std::memcpy(h + 4, &rel, 4);
+        const uint32_t sz = static_cast<uint32_t>(size);
+        std::memcpy(h + 8, &sz, 4);
+        data[n++] = b + at;
+        const int32_t off = 16;
+        std::memcpy(b, &off, 4);
+        std::memcpy(b + 4, &n, 4);
+    }
+};
+constexpr uint32_t kSpawnEntity = 0x51e20bf3u, kSfx = 0x306db875u, kPay = 0x4e5c0937u;
+
+static void test_values() {
+    CHECK(clamp_count(-3) == 0);
+    CHECK(clamp_count(0) == 0);
+    CHECK(clamp_count(7) == 7);
+    CHECK(clamp_count(255) == 255);
+    CHECK(clamp_count(256) == 255);
+    CHECK(clamp_count(1 << 30) == 255);
+    CHECK(clean_spread(12.5f) == 12.5f);
+    CHECK(clean_spread(-4.f) == -4.f);
+    CHECK(clean_spread(NAN) == 0.f);
+    CHECK(clean_spread(INFINITY) == 0.f);
+    CHECK(extra_yaw(0, 5.f) == 5.f);
+    CHECK(extra_yaw(1, 5.f) == -5.f);
+    CHECK(extra_yaw(2, 5.f) == 10.f);
+    CHECK(extra_yaw(3, 5.f) == -10.f);
+    CHECK(extra_yaw(4, 5.f) == 15.f);
+    CHECK(extra_yaw(0, 0.f) == 0.f);
+}
+
+static void test_turn() {
+    float q[4] = {0, 0, 0, 1};
+    turn_local_yaw(q, 90.f);
+    CHECK(near(yaw_of(q), 90.f));
+    float q2[4] = {0, 0, 0, 1};
+    turn_local_yaw(q2, -10.f);
+    CHECK(near(yaw_of(q2), -10.f));
+    // a shot aimed 30 degrees up and 40 to the side: the turn is about its own up axis, like the game's yaw jitter
+    const float pitch = -30.f * 3.14159265f / 180.f, head = 40.f * 3.14159265f / 180.f;
+    const float qy[4] = {0, std::sin(head / 2), 0, std::cos(head / 2)}, qx[4] = {std::sin(pitch / 2), 0, 0, std::cos(pitch / 2)};
+    float q3[4] = {qy[3] * qx[0] + qy[0] * qx[3] + qy[1] * qx[2] - qy[2] * qx[1], qy[3] * qx[1] - qy[0] * qx[2] + qy[1] * qx[3] + qy[2] * qx[0],
+                   qy[3] * qx[2] + qy[0] * qx[1] - qy[1] * qx[0] + qy[2] * qx[3], qy[3] * qx[3] - qy[0] * qx[0] - qy[1] * qx[1] - qy[2] * qx[2]};
+    const float up[3] = {0, 1, 0};
+    float up_before[3], up_after[3], fwd_before[3], fwd_after[3];
+    const float f[3] = {0, 0, 1};
+    rotate(q3, up, up_before);
+    rotate(q3, f, fwd_before);
+    turn_local_yaw(q3, 7.f);
+    rotate(q3, up, up_after);
+    rotate(q3, f, fwd_after);
+    CHECK(near(up_before[0], up_after[0]) && near(up_before[1], up_after[1]) && near(up_before[2], up_after[2]));
+    const float dot = fwd_before[0] * fwd_after[0] + fwd_before[1] * fwd_after[1] + fwd_before[2] * fwd_after[2];
+    CHECK(near(std::acos(std::fmin(1.f, dot)) * 180.f / 3.14159265f, 7.f, 1e-2f));
+    CHECK(near(q3[0] * q3[0] + q3[1] * q3[1] + q3[2] * q3[2] + q3[3] * q3[3], 1.f));
+}
+
+static void test_index() {
+    FakeSub s;
+    s.add(kSfx, 0xa8);          // 0
+    s.add(kSpawnEntity, 336);   // 1: SpawnEntityEvent#0
+    s.add(kPay, 0x30);          // 2
+    s.add(kSpawnEntity, 336);   // 3: #1
+    s.add(kSfx, 0xa8);          // 4
+    s.add(kSpawnEntity, 336);   // 5: #2
+    CHECK(event_index(s.b, s.data[1], 12) == 0);
+    CHECK(event_index(s.b, s.data[3], 12) == 1);
+    CHECK(event_index(s.b, s.data[5], 12) == 2);
+    CHECK(event_index(s.b, s.data[2], 12) == 0);  // the k-th of its own kind
+    CHECK(event_index(s.b, s.b + 3000, 12) == -1);
+    CHECK(event_index(nullptr, s.data[1], 12) == -1);
+    CHECK(event_index(s.b, s.data[1], 0) == -1);
+    FakeSub empty;
+    CHECK(event_index(empty.b, s.data[1], 12) == -1);
+}
+
+struct Fake {
+    alignas(8) uint8_t frame[0x400] = {};
+    alignas(8) uint8_t actor[0x200] = {};
+    FakeSub sub;
+    uint8_t* event = nullptr;
+    Fake() {
+        sub.add(kSfx, 0xa8);
+        sub.add(kSpawnEntity, 336);
+        sub.add(kSpawnEntity, 336);
+        event = sub.data[2];
+        const uint32_t seq = 0xca6fdde3u, bow = 0x11112222u, arrow = 0x33334444u;
+        std::memcpy(actor + 0, &seq, 4);
+        std::memcpy(actor + 0x38, &bow, 4);
+        std::memcpy(actor + 0x4c, &arrow, 4);
+        event[0xea] = 1;
+        event[0x148] = 1;
+        uint8_t* a = actor;
+        std::memcpy(frame + 0x390, &a, sizeof a);
+    }
+};
+
+static void test_describe() {
+    const Layout L = layout();
+    Fake f;
+    KilnReleaseEvent e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    CHECK(e.size == sizeof e);
+    CHECK(e.shooter == 7);
+    CHECK(e.weapon == 0x11112222u);
+    CHECK(e.ammo == 0x33334444u);
+    CHECK(e.sequence == 0xca6fdde3u);
+    CHECK(e.event_index == 1);
+    CHECK(e.game_count == 1 && e.count == 1);
+    CHECK(e.spread == kDefaultSpread);
+    CHECK(e.consume == 0);
+    CHECK(e.flags == (KILN_RELEASE_OWN_PROJECTILE | KILN_RELEASE_EVENT_CONSUMES | KILN_RELEASE_PROJECTILE | KILN_RELEASE_INDEX_KNOWN));
+    // a fixed template, an event that does not consume, no sub-sequence
+    f.event[0x80 + 5] = 0x42;
+    f.event[0xea] = 0;
+    e = describe(L, nullptr, f.event, nullptr, 7, 2);
+    CHECK(e.flags == KILN_RELEASE_PROJECTILE);
+    CHECK(e.event_index == -1 && e.weapon == 0 && e.ammo == 0 && e.sequence == 0);
+}
+
+struct Params {
+    alignas(16) uint8_t b[0x100] = {};
+    Params() {
+        const float q[4] = {0, 0, 0, 1};
+        std::memcpy(b + 0x30, q, sizeof q);
+        b[0xe0] = 1;
+    }
+    float yaw() const {
+        float q[4];
+        std::memcpy(q, b + 0x30, sizeof q);
+        return yaw_of(q);
+    }
+};
+
+static void test_loop() {
+    const Layout L = layout();
+    Fake f;
+    Shot shot;
+    // "+2 arrows, 10 degrees apart, free": the game's arrow, then +10 and -10
+    KilnReleaseEvent e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    e.count += 2;
+    e.spread = 10.f;
+    CHECK(decide(e, f.event, &shot) == 3);
+    CHECK(shot.event == f.event && shot.game_count == 1 && shot.count == 3);
+    Params p[4];
+    CHECK(!spawn(&shot, f.event, p[0].b, L));
+    CHECK(near(p[0].yaw(), 0.f) && p[0].b[0xe0] == 1);  // the game's own: untouched
+    Params other;
+    CHECK(!spawn(&shot, f.sub.data[1], other.b, L));    // another event's spawn: untouched, the shot stays
+    CHECK(near(other.yaw(), 0.f) && other.b[0xe0] == 1);
+    CHECK(spawn(&shot, f.event, p[1].b, L));
+    CHECK(near(p[1].yaw(), 10.f) && p[1].b[0xe0] == 0);
+    CHECK(spawn(&shot, f.event, p[2].b, L));
+    CHECK(near(p[2].yaw(), -10.f) && p[2].b[0xe0] == 0);
+    CHECK(shot.event == nullptr);  // done
+    CHECK(!spawn(&shot, f.event, p[3].b, L));  // the event's next loop (no count site armed it): untouched
+    CHECK(near(p[3].yaw(), 0.f) && p[3].b[0xe0] == 1);
+
+    // consume kept: the extras spend like the game's own
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    e.count = 2;
+    e.consume = 1;
+    e.spread = -3.f;
+    CHECK(decide(e, f.event, &shot) == 2);
+    Params q[2];
+    CHECK(!spawn(&shot, f.event, q[0].b, L));
+    CHECK(spawn(&shot, f.event, q[1].b, L));
+    CHECK(near(q[1].yaw(), -3.f) && q[1].b[0xe0] == 1);
+
+    // fewer, none, too many, a spread that is not a number
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 2);
+    e.count = 1;
+    CHECK(decide(e, f.event, &shot) == 1 && shot.event == nullptr);
+    e.count = 0;
+    CHECK(decide(e, f.event, &shot) == 0 && shot.event == nullptr);
+    e.count = -5;
+    CHECK(decide(e, f.event, &shot) == 0);
+    e.count = 100000;
+    CHECK(decide(e, f.event, &shot) == 255 && shot.count == 255);
+    e.count = 3;
+    e.spread = NAN;
+    CHECK(decide(e, f.event, &shot) == 3 && shot.spread == 0.f);
+    Params r[3];
+    CHECK(!spawn(&shot, f.event, r[0].b, L) && !spawn(&shot, f.event, r[1].b, L));  // game_count 2
+    CHECK(spawn(&shot, f.event, r[2].b, L));
+    CHECK(near(r[2].yaw(), 0.f) && r[2].b[0xe0] == 0);
+    // unchanged count: nothing armed
+    e = describe(L, f.actor, f.event, f.sub.b, 7, 1);
+    CHECK(decide(e, f.event, &shot) == 1 && shot.event == nullptr);
+}
+
+// One shot per worker (release.cpp's thread_local): two workers firing the same event (the same sequence data) at once
+// each turn only their own spawns.
+static thread_local Shot t_shot;
+static void test_threads() {
+    const Layout L = layout();
+    Fake f;
+    std::vector<std::thread> ts;
+    int bad[4] = {};
+    for (int w = 0; w < 4; ++w)
+        ts.emplace_back([&, w] {
+            for (int round = 0; round < 2000; ++round) {
+                KilnReleaseEvent e = describe(L, f.actor, f.event, f.sub.b, static_cast<uint32_t>(w), 1);
+                e.count = 1 + w;
+                e.spread = 4.f;
+                t_shot.event = nullptr;
+                const int32_t n = decide(e, f.event, &t_shot);
+                for (int k = 0; k < n; ++k) {
+                    Params p;
+                    spawn(&t_shot, f.event, p.b, L);
+                    const float want = k == 0 ? 0.f : extra_yaw(k - 1, 4.f);
+                    if (!near(p.yaw(), want, 1e-3f) || p.b[0xe0] != (k == 0 ? 1 : 0)) ++bad[w];
+                }
+                if (t_shot.event) ++bad[w];
+            }
+        });
+    for (auto& t : ts) t.join();
+    for (int w = 0; w < 4; ++w) CHECK(bad[w] == 0);
+}
+
+int main() {
+    test_values();
+    test_turn();
+    test_index();
+    test_describe();
+    test_loop();
+    test_threads();
+    std::printf("release: %d checks, %d failed\n", g_checks, g_fail);
+    return g_fail ? 1 : 0;
+}

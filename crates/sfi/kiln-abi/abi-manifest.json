@@ -2122,6 +2122,57 @@
       },
       "sha256": "9f986f6ecb5f5e1247baa0108a0b87efd54ecb0faa7f097186958003fbb99cd5"
     },
+    "native/core/abi/services/kiln_combat_release.h": {
+      "function_macros": [],
+      "inline_helpers": [],
+      "layouts": {
+        "KilnCombatReleaseApi": {
+          "align": 8,
+          "fields": {
+            "header": 0,
+            "set_dispatcher": 8,
+            "status": 16
+          },
+          "size": 24
+        },
+        "KilnReleaseEvent": {
+          "align": 4,
+          "fields": {
+            "ammo": 16,
+            "consume": 40,
+            "count": 32,
+            "event_index": 24,
+            "flags": 4,
+            "game_count": 28,
+            "reserved": 41,
+            "sequence": 20,
+            "shooter": 8,
+            "size": 0,
+            "spread": 36,
+            "weapon": 12
+          },
+          "size": 48
+        },
+        "KilnReleaseStatus": {
+          "align": 8,
+          "fields": {
+            "available": 4,
+            "changed": 24,
+            "detail": 64,
+            "dispatched": 16,
+            "dispatcher": 12,
+            "extras": 32,
+            "faults": 48,
+            "installed": 8,
+            "other_world": 40,
+            "size": 0,
+            "slow": 56
+          },
+          "size": 232
+        }
+      },
+      "sha256": "91088876ff3a8f1dce767df656e3fa60286693712ccc0b2e225a4c2436451a99"
+    },
     "native/core/abi/services/kiln_combat_shelter.h": {
       "function_macros": [],
       "inline_helpers": [],
@@ -14596,7 +14647,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "e13ef0349bd534026d3c171bc64cb01e659825734b3f8d891fec7d2367aaa88a",
+    "src/layout.rs": "19123d30869b6932cf710d35eebaf7ba3768abcabfad45752063f9e49bfd0bf1",
     "src/services/kiln_abilities.rs": "c3da9af67f24ca6cda6df041b818c75a8f9e4f4f3a09d731ae8901f116cf01db",
     "src/services/kiln_action_speed.rs": "a06289a6762a788439d26ef4beb86f3918103f0db1492a41f3e1441dfef246b2",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -14618,6 +14669,7 @@
     "src/services/kiln_combat.rs": "50fd6a0c704bfdcda83e65184d2c443b47e63d91f43eec947cb87757c1fd1532",
     "src/services/kiln_combat_damage.rs": "2dde09c4e2270751f57bb3c50b3c5904f2c395d5043a86e90a5533ab01c90073",
     "src/services/kiln_combat_hostility.rs": "d8f6cf1dbe9b38b4d8be20738b07c05dee1f3bd4085f1f047eca4f3acb87fa0b",
+    "src/services/kiln_combat_release.rs": "e7718f6d0aed5e238162ac0c5269f15b02f1464173d0682885e91697d10b04fb",
     "src/services/kiln_combat_shelter.rs": "dcff034c19d3adafcabcd8c60bc8054adaec731df566a0ae6aee1926577b964a",
     "src/services/kiln_component_changes.rs": "91d043f6b4257e141af61bc4659fcb8a5d3be65dbcdfac9d338dc9910f108288",
     "src/services/kiln_content.rs": "1bb2a51f64c9b9509979eee682ccfc0f38ab2d98a0175a3e608f370556e56455",
@@ -14727,7 +14779,7 @@
     "src/services/kiln_world_area.rs": "dd53fafd521a4c1e9e8de84f1c1c9e4e5c724c10de8c32772911aa5dc8697f30",
     "src/services/kiln_world_budget.rs": "b196426492d0525df1317c08e4927f3f3ff35817990bed8f2b58c02d174bab98",
     "src/services/kiln_worldtables.rs": "3d423bb8cfd5235f82230a1942bbc334d86b55d343e5e5880c671a57d1469fce",
-    "src/services/mod.rs": "5a304729b1cffd9094d9fa832a6986ee2481802533103f43184c040ac4153679"
+    "src/services/mod.rs": "39a0db06ad5a642411c9f8a2edb4e77b66e4799a62ed954de6f47f92cd41fc4d"
   },
   "schema": 1,
   "target": "x86_64-pc-windows-msvc"

@@ -146,7 +146,7 @@
         "Combat.ActorState"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3058-3064"
+        "native/services/combat/combat.cpp:3061-3067"
       ],
       "confidence": "checked",
       "note": "the game's state test's override layer (flags, on/off) read instead of the raw state bits; a read"
@@ -168,15 +168,15 @@
         {
           "symbol": "combat/AttrChangeRecord",
           "mode": "observe",
-          "at": "native/services/combat/combat.cpp:3188"
+          "at": "native/services/combat/combat.cpp:3191"
         }
       ],
       "api": [
         "Combat.OnHeal"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3216",
-        "native/services/combat/combat.cpp:1120-1126"
+        "native/services/combat/combat.cpp:3219",
+        "native/services/combat/combat.cpp:1123-1129"
       ],
       "confidence": "checked",
       "note": "reads rbx/r13/r14 (attribute, before, after) for health rises and records them; no register is changed. kAttrHealth (0x8EB84995, combat_internal.h:25) is a compiled-in attribute hash"
@@ -269,7 +269,7 @@
         "Combat.OnDeath"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3094-3097"
+        "native/services/combat/combat.cpp:3097-3100"
       ],
       "confidence": "checked",
       "note": "walks the game's event queue blocks (evq.*) and the actor state for deaths; reads only. Since 0.2.0-dev.32.16 the death record's size and its dead entity id come from kiln.types at on_ready: without them only death events are off",
@@ -300,12 +300,12 @@
         {
           "symbol": "combat/FallCheck",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3170"
+          "at": "native/services/combat/combat.cpp:3173"
         },
         {
           "symbol": "combat/FallStore",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3165"
+          "at": "native/services/combat/combat.cpp:3168"
         }
       ],
       "writes": [
@@ -322,17 +322,17 @@
             "combat/fall.pct2"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:3109 fall.pct must be 0xC, fall.frame a disp8 0x80..0xFF"
+            "native/services/combat/combat.cpp:3112 fall.pct must be 0xC, fall.frame a disp8 0x80..0xFF"
           ],
-          "at": "native/services/combat/combat.cpp:1092-1097"
+          "at": "native/services/combat/combat.cpp:1095-1100"
         }
       ],
       "api": [
         "Combat.OnFall"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3099-3110",
-        "native/services/combat/combat.cpp:1052-1094"
+        "native/services/combat/combat.cpp:3102-3113",
+        "native/services/combat/combat.cpp:1055-1097"
       ],
       "confidence": "checked"
     },
@@ -357,12 +357,12 @@
         {
           "symbol": "combat/HitConclusion",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3209"
+          "at": "native/services/combat/combat.cpp:3212"
         },
         {
           "symbol": "combat/ApplyHit",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3216"
+          "at": "native/services/combat/combat.cpp:3219"
         }
       ],
       "writes": [
@@ -404,10 +404,10 @@
             "keen::ecs::HitEventFlags.ForceInterrupt"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:3091-3099 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)",
+            "native/services/combat/combat.cpp:3094-3102 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)",
             "native/services/combat/combat_internal.h:34-40 HitOffsets: position +0x6C, normal +0x78, direction +0x84, permission source +0xA8, stamina +0xC0, aggro +0xC8, reaction +0xE0, push back +0xE2, target faction +0xF0 (uncaptured; the entity ids are captured, the transforms reflected)"
           ],
-          "at": "native/services/combat/combat.cpp:684-698"
+          "at": "native/services/combat/combat.cpp:687-701"
         }
       ],
       "api": [
@@ -415,12 +415,12 @@
         "Combat.Damage"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3088-3100",
-        "native/services/combat/combat.cpp:3220-3225",
-        "native/services/combat/combat.cpp:684-698",
+        "native/services/combat/combat.cpp:3091-3103",
+        "native/services/combat/combat.cpp:3223-3228",
+        "native/services/combat/combat.cpp:687-701",
         "native/services/combat/combat_internal.h:29-40",
-        "native/services/combat/combat.cpp:2600-2652",
-        "native/services/combat/combat.cpp:3378-3415"
+        "native/services/combat/combat.cpp:2603-2655",
+        "native/services/combat/combat.cpp:3381-3418"
       ],
       "confidence": "checked",
       "note": "since 0.2.0-dev.32.16 the entity ids come from @combat/HitConclusion.entities (inputs of this row only); Kiln's own damage requests also need the HitCandidate transforms and HitEventFlags bits from kiln.types (read at on_ready): without them damage() refuses alone and the hooks stay on"
@@ -662,7 +662,7 @@
         {
           "symbol": "combat/RegenAdd",
           "mode": "steer",
-          "at": "native/services/combat/combat.cpp:3181"
+          "at": "native/services/combat/combat.cpp:3184"
         }
       ],
       "writes": [
@@ -672,15 +672,15 @@
             "combat/RegenAdd",
             "combat/AttrAdd"
           ],
-          "at": "native/services/combat/combat.cpp:1116"
+          "at": "native/services/combat/combat.cpp:1119"
         }
       ],
       "api": [
         "Combat.OnHeal"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3113",
-        "native/services/combat/combat.cpp:1103-1117"
+        "native/services/combat/combat.cpp:3116",
+        "native/services/combat/combat.cpp:1106-1120"
       ],
       "confidence": "checked"
     },
@@ -810,16 +810,16 @@
             "keen::FactionType.PlayerAlly"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:3091-3093 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
+            "native/services/combat/combat.cpp:3094-3096 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
           ],
-          "at": "native/services/combat/combat.cpp:3428"
+          "at": "native/services/combat/combat.cpp:3431"
         }
       ],
       "api": [
         "VillagerGuard"
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:3427-3434",
+        "native/services/combat/combat.cpp:3430-3437",
         "native/services/content/villagercombat.hpp:39"
       ],
       "confidence": "checked",
@@ -852,9 +852,9 @@
             "combat/hit.size"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:3091-3093 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
+            "native/services/combat/combat.cpp:3094-3096 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
           ],
-          "at": "native/services/combat/combat.cpp:3066-3090"
+          "at": "native/services/combat/combat.cpp:3069-3093"
         }
       ],
       "api": [
@@ -862,7 +862,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_combat.h:29",
-        "native/services/combat/combat.cpp:3056-3126"
+        "native/services/combat/combat.cpp:3059-3129"
       ],
       "confidence": "checked"
     },
@@ -999,9 +999,9 @@
             "combat/hit.health_change"
           ],
           "literals": [
-            "native/services/combat/combat.cpp:3091-3093 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
+            "native/services/combat/combat.cpp:3094-3096 hit record size 0x150, kind +0x144, flags +0x98, health change +0xBC (the captures must equal these)"
           ],
-          "at": "native/services/combat/combat.cpp:3428"
+          "at": "native/services/combat/combat.cpp:3431"
         }
       ],
       "evidence": [
@@ -1030,7 +1030,7 @@
         }
       ],
       "evidence": [
-        "native/services/combat/combat.cpp:1302-1305",
+        "native/services/combat/combat.cpp:1305-1308",
         "native/services/content/villagercombat.hpp:39-42"
       ],
       "confidence": "guess",
@@ -1057,7 +1057,7 @@
           "via": [
             "combat/ApplyHit"
           ],
-          "at": "native/services/combat/combat.cpp:774",
+          "at": "native/services/combat/combat.cpp:777",
           "constants": [
             "combat/hit.health_change",
             "combat/hit.flags",
@@ -1113,6 +1113,110 @@
           "at": "native/services/combat/environment_damage.cpp:165-170"
         }
       ]
+    },
+    "combat.release": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "server",
+        "client"
+      ],
+      "producer": "kiln.combat.release",
+      "class": 4,
+      "inputs": {
+        "symbols": [
+          "world/CurrentEntityId",
+          "items/JobStorage"
+        ],
+        "constants": [
+          "world.storage",
+          "storage.kind"
+        ],
+        "layouts": [
+          "keen::ecs::Actor.currentAction",
+          "keen::actor::ActionSequence.triggerContext",
+          "keen::actor::ActionSequenceTriggerContext.sequenceRuntimeId",
+          "keen::actor::SequenceRuntimeId.sequenceId",
+          "keen::actor::ActionSequenceTriggerContext.usedItem",
+          "keen::actor::ActionSequenceTriggerContext.usedAmmunition",
+          "keen::ItemInstanceInfo.itemId",
+          "keen::actor::SpawnEntityEvent.templateReference",
+          "keen::actor::SpawnEntityEvent.consume",
+          "keen::actor::SpawnEntityEvent.isProjectile",
+          "keen::BlobVariant<keen::SequenceEvent>@size"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "combat/ReleaseSpawn",
+          "mode": "steer",
+          "at": "native/services/combat/release.cpp:244"
+        },
+        {
+          "symbol": "combat/ReleaseCount",
+          "mode": "steer",
+          "at": "native/services/combat/release.cpp:246"
+        }
+      ],
+      "writes": [
+        {
+          "what": "a SpawnEntityEvent's projectile count (eax after the roll) as the dispatcher set it",
+          "via": [
+            "combat/ReleaseCount"
+          ],
+          "at": "native/services/combat/release.cpp:172"
+        },
+        {
+          "what": "an extra projectile's spawn rotation (turned about its own up axis) and its consume byte (cleared unless the dispatcher kept it)",
+          "via": [
+            "combat/ReleaseSpawn"
+          ],
+          "constants": [
+            "combat/release.params_rot",
+            "combat/release.params_consume"
+          ],
+          "at": "native/services/combat/release_core.h:164-165"
+        }
+      ],
+      "api": [
+        "Combat.OnRelease"
+      ],
+      "evidence": [
+        "native/services/combat/release.cpp:291",
+        "sigdb/symbols/server.d/combat-release.json:1"
+      ],
+      "confidence": "checked"
+    },
+    "kiln.combat.release": {
+      "kind": "service",
+      "sides": [
+        "server"
+      ],
+      "producer": "kiln.combat.release",
+      "class": 4,
+      "inputs": {
+        "capabilities": [
+          "combat.release"
+        ]
+      },
+      "writes": [
+        {
+          "what": "combat.release: a shot's projectile count, the extra projectiles' rotation and consume byte (release.cpp's two mid links)",
+          "via": [
+            "combat/ReleaseCount",
+            "combat/ReleaseSpawn"
+          ],
+          "constants": [
+            "combat/release.params_rot",
+            "combat/release.params_consume"
+          ],
+          "at": "native/services/combat/release_core.h:164-165"
+        }
+      ],
+      "evidence": [
+        "native/core/abi/services/kiln_combat_release.h:49"
+      ],
+      "confidence": "checked",
+      "note": "highest class of its table: combat.release"
     }
   }
 }
