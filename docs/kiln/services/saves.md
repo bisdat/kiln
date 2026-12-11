@@ -151,7 +151,7 @@ data (objects are serialized when the mod unloads and read into the new instance
   known to follow waits for it (at most 1 s), so a save is written once ("One write per save", below). Pruning stops between two files when a staging waits, and runs again (with the save folder, so it still
   keeps the generations of the game's backups) after the next confirmation. A pruning reads only the world files,
   backups and kept manifests that changed since the last one (by size and write time, from the folder listing); the
-  first pruning of a process reads them all. Since 0.2.0-dev.32.36.1 that first pruning waits for the 3rd confirmation
+  first pruning of a process reads them all. Since 0.2.0-dev.32.37 that first pruning waits for the 3rd confirmation
   after load (then every 10th: 13th, 23rd, ...; it was the 1st, 11th, ...), so its reads stay out of the world's
   load-in. The 1st confirmation still prunes when the save's `manifests/` folder holds more than 60 confirmed
   manifests (twice the 30 generations a pruning keeps; one folder listing, no file read): sessions that end before

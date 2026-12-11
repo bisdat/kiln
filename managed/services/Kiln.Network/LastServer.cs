@@ -22,7 +22,7 @@ internal static class LastServer
     /// (<see cref="NetRefusal.Missing"/>), not every required mod this client lacks.</summary>
     public static void Record(string outcome, string? reason, NetServerAdvert advert, string? serverKiln, IReadOnlyList<string>? refusedFor = null)
     {
-        var kiln = KilnMods();  // Mods.All here, on the answer's thread; state/native.json is read on the pool (review 32.36.1)
+        var kiln = KilnMods();  // Mods.All here, on the answer's thread; state/native.json is read on the pool (review 32.37)
         Task.Run(() =>
         {
             try

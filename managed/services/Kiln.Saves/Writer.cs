@@ -89,8 +89,8 @@ internal sealed unsafe class SaveWriter
     internal static Func<bool> LowIoAvailable = OperatingSystem.IsWindows;
 
     /// <summary>This thread's file work goes behind everyone else's (its I/O priority very low) until
-    /// <see cref="EndLowIo"/>, for pruning (0.2.0-dev.32.36.1). Only the I/O priority: its CPU and memory priority stay as
-    /// they are. Review 32.36.1: Windows' background mode (SetThreadPriority THREAD_MODE_BACKGROUND_BEGIN) lowers those too,
+    /// <see cref="EndLowIo"/>, for pruning (0.2.0-dev.32.37). Only the I/O priority: its CPU and memory priority stay as
+    /// they are. Review 32.37: Windows' background mode (SetThreadPriority THREAD_MODE_BACKGROUND_BEGIN) lowers those too,
     /// and its documentation warns of priority inversions for a thread that shares heaps and locks with others; a managed
     /// thread always shares the GC heap and must reach a safe point when the tick thread's allocation collects, which a
     /// low-priority thread on a busy 4-thread CPU (HTR's) may not do for seconds. Returns the priority to restore, or -1

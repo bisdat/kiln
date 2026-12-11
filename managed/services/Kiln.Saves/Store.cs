@@ -51,7 +51,7 @@ internal sealed unsafe class WorldStore
     private int _commits;
 
     /// <summary>The confirmation of the process that prunes first; then every 10th after it. The 3rd (about a minute and a
-    /// half of autosaves after load, 0.2.0-dev.32.36.1; was the 1st): the first pruning reads every manifest (about 200 files,
+    /// half of autosaves after load, 0.2.0-dev.32.37; was the 1st): the first pruning reads every manifest (about 200 files,
     /// 10-11 s on HTR's hard drive, 2026-12-10) while the game was still streaming the world in from the same disk. A
     /// test seam: Kiln.Saves.Tests runs at 1, the schedule its pruning tests were written for.</summary>
     internal const int DefaultPruneFirst = 3;
@@ -59,7 +59,7 @@ internal sealed unsafe class WorldStore
 
     internal static bool PrunesAt(int confirmation) => confirmation >= PruneFirst && (confirmation - PruneFirst) % 10 == 0;
 
-    /// <summary>Committed manifests over which the process's first confirmation prunes at once (review 32.36.1): twice the
+    /// <summary>Committed manifests over which the process's first confirmation prunes at once (review 32.37): twice the
     /// generations a pruning keeps. A folder pruned at its last session holds about <see cref="KeepGenerations"/> plus the
     /// game's backups' generations; only sessions that ended before their first pruning, many times over, bring it here.</summary>
     internal const int CrowdedManifests = 2 * KeepGenerations;

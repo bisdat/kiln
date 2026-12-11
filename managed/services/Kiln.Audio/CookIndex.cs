@@ -94,7 +94,7 @@ internal sealed class CookIndex
         if (have is { Unstamped: true })
         {
             // read on the tick before the look's first stamp (just above, at most a second ago): that stamp is the file it
-            // read, not a change (review 32.36.1: it was read a second time, on the tick)
+            // read, not a change (review 32.37: it was read a second time, on the tick)
             have.Stamp = stamp;
             have.Unstamped = false;
             return have;
@@ -113,7 +113,7 @@ internal sealed class CookIndex
 
     // Whether a mod's load has cooked audio (audio.json or cook.json), asked of the disk once per load of the mod
     // (ModFolders.LoadNumber): Sound.Describe and Voiceover.Describe scan at every call for a GUID no mod cooked (every
-    // vanilla cue), on any thread, the tick too, and asked the disk twice per loaded mod each time (review 32.36.1, HTR).
+    // vanilla cue), on any thread, the tick too, and asked the disk twice per loaded mod each time (review 32.37, HTR).
     // A mod that gains cooked audio while loaded counts from its next load, as its folders do (ModFolders).
     private static readonly ConcurrentDictionary<(string Dir, long Load), bool> HasAudio = new();
 

@@ -146,7 +146,7 @@ internal static partial class NetAdvertise
     private static readonly object IdLock = new();
 
     /// <summary>Kiln.Network's start: the server id read (or made) on the pool now, not at the first WELCOME/REJECT on the
-    /// server tick (review 32.36.1, HTR: a first read there waits for a slow disk). A join meanwhile waits for it (IdLock).</summary>
+    /// server tick (review 32.37, HTR: a first read there waits for a slow disk). A join meanwhile waits for it (IdLock).</summary>
     internal static void PrimeServerId()
     {
         if (OffTickPoller.InlineForTests) return;

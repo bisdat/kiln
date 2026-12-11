@@ -497,7 +497,7 @@ int main(int argc, char** argv) {
     // event and action counts, the game's changes under a hold) ----
     {
         {
-            GateRefresh dflt;  // 0.2.0-dev.32.36.1 (HTR): about 1 MB written every 5 s competed with the game's streaming
+            GateRefresh dflt;  // 0.2.0-dev.32.37 (HTR): about 1 MB written every 5 s competed with the game's streaming
             CHECK(dflt.look(0) && !dflt.look(59999) && dflt.look(60000), "refresh: by default the tick looks at most once a minute");
         }
         GateRefresh f(5000);

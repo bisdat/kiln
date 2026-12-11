@@ -150,7 +150,7 @@ nodes need a rule naming them exactly. `CommandSource.ForSteamId(id)` runs as a 
 (cancelable, rewritable). See `events.md`.
 
 ## Console folder and `kilnctl cmd`
-`kiln/control/console/<name>.cmd` → `<name>.result.json` (checked about once a second, off the tick, since 0.2.0-dev.32.36.1). One command per
+`kiln/control/console/<name>.cmd` → `<name>.result.json` (checked about once a second, off the tick, since 0.2.0-dev.32.37). One command per
 line, `//` comments. Every line starting with `//` is a comment, even when its first word names a registered
 doubled-prefix command: `//set` commands are not run from command files (a comment like `//set the time` never runs);
 directives `#as console | #as remote <name> [admin|user] | #as steam <id> [name] | #as player

@@ -50,7 +50,7 @@ internal static class ModFolders
 
     /// <summary>Kiln.Host, right after a batch of mods loaded (at boot, or a reload): asks the disk about every
     /// <see cref="Known"/> folder of each loaded mod there, at the load, so the passes on the server tick find the answers
-    /// and never ask the disk themselves (0.2.0-dev.32.36.1, HTR "awful": the first ask of each mod's load came on the
+    /// and never ask the disk themselves (0.2.0-dev.32.37, HTR "awful": the first ask of each mod's load came on the
     /// tick, during play, and waited for a slow disk). Answers already known for a load are kept.</summary>
     public static void Prewarm(IEnumerable<ModEntry> mods)
     {

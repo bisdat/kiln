@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Kiln.Api.Tests;
 
-/// <summary>0.2.0-dev.32.36.1 (HTR, 2026-12-10, "awful"): a settings file's first read must never run on the tick thread.
+/// <summary>0.2.0-dev.32.37 (HTR, 2026-12-10, "awful"): a settings file's first read must never run on the tick thread.
 /// The first ask for replication.json and network.json came on the server tick at a player's join and waited there for a
 /// disk that answers in seconds. The tick gets a Pending answer at once; the pool reads the file.</summary>
 public sealed class WatchedFilesTests : KilnTest
@@ -176,7 +176,7 @@ public sealed class WatchedFilesTests : KilnTest
         Assert.False(ModFolders.Has(m, "quests"));
     }
 
-    // Review 32.36.1: only the tick during play is served Pending. A thread that is not the tick (a mod's task, a network
+    // Review 32.37: only the tick during play is served Pending. A thread that is not the tick (a mod's task, a network
     // thread) acted on defaults while the pool's first read was still out; it reads the file itself, as before.
     [Fact]
     public void Another_thread_reads_a_file_whose_first_read_is_still_out()
@@ -202,7 +202,7 @@ public sealed class WatchedFilesTests : KilnTest
         }
     }
 
-    // Review 32.36.1: the tick while Kiln loads (a mod's OnLoad, before ModsLoaded) may wait for the disk; Pending is for the
+    // Review 32.37: the tick while Kiln loads (a mod's OnLoad, before ModsLoaded) may wait for the disk; Pending is for the
     // world's steps only.
     [Fact]
     public void The_tick_reads_a_file_itself_while_the_mods_load()
@@ -248,7 +248,7 @@ public sealed class WatchedFilesTests : KilnTest
         public nint Service(string name, uint minVersion) => 0;
     }
 
-    // 0.2.0-dev.32.36.1 (HTR, slow D: drive): the console folder's timer runs all session (menus and pauses too); four
+    // 0.2.0-dev.32.37 (HTR, slow D: drive): the console folder's timer runs all session (menus and pauses too); four
     // looks a second were the most frequent file-system poll Kiln made
     [Fact]
     public void The_console_folder_is_looked_at_no_more_than_once_a_second() =>

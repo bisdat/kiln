@@ -146,7 +146,7 @@ std::string splice_members(const std::string& text, const json& members);
 // (it can be megabytes, and the members change every few seconds while a world plays). The caller holds its own lock.
 class GateRefresh {
    public:
-    // once a minute (0.2.0-dev.32.36.1): the file is the launcher's view, and a write of about 1 MB every 5 s took disk time
+    // once a minute (0.2.0-dev.32.37): the file is the launcher's view, and a write of about 1 MB every 5 s took disk time
     // from the game's streaming on a slow drive (HTR, 2026-12-10)
     static constexpr uint64_t kEveryMs = 60000;
     explicit GateRefresh(uint64_t every_ms = kEveryMs) : every_(every_ms) {}

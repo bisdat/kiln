@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// 0.2.0-dev.32.36.1 (HTR, 2026-12-10): the first pruning of a session read every manifest (about 200 files, 10-11 s on a
+// 0.2.0-dev.32.37 (HTR, 2026-12-10): the first pruning of a session read every manifest (about 200 files, 10-11 s on a
 // hard drive) at the first autosave after load, while the game streamed the world in from the same disk. It now runs at
 // the 3rd confirmation. The suite's pruning tests were written for the 1st, 11th, 21st...: they keep that schedule.
 using System.Runtime.CompilerServices;
@@ -62,7 +62,7 @@ public sealed class PruneScheduleTests
         }
     }
 
-    // Review 32.36.1: sessions that end before their 3rd confirmation never prune; the 1st confirmation still prunes when the
+    // Review 32.37: sessions that end before their 3rd confirmation never prune; the 1st confirmation still prunes when the
     // folder holds more manifests than twice the generations a pruning keeps, so the folder cannot grow without bound.
     [Fact]
     public void The_first_confirmation_prunes_a_crowded_folder()

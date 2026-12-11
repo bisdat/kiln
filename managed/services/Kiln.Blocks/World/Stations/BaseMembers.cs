@@ -346,7 +346,7 @@ internal static class BaseMembersStartup
 
 /// <summary>Kiln.Host starts this before the mods load (ServiceTick.EarlyStart): the members file is read on the pool while
 /// Kiln and the world load, so the rows' first report at the first service tick and a mod's first check find it read
-/// (0.2.0-dev.32.36.1, HTR: the first read came on the tick and waited for a slow disk). It is never answered from
+/// (0.2.0-dev.32.37, HTR: the first read came on the tick and waited for a slow disk). It is never answered from
 /// before it is read: a check that comes first waits for that read (the store's lock), as it read the file itself before.</summary>
 internal static class BaseMembersWarm
 {

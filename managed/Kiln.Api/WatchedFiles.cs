@@ -13,12 +13,12 @@ namespace Kiln;
 /// that answers in seconds held the hosted world. A user keeps the <see cref="Text"/> it parsed last and parses again when
 /// <see cref="Get"/> returns another one (compare by reference). With <see cref="OffTickPoller.InlineForTests"/> every
 /// <see cref="Get"/> looks at the file itself, as the services did before, so a test sees an edit at once.
-/// 0.2.0-dev.32.36.1 (HTR, 2026-12-10, "awful"): the first ask for a file still read it on the asking thread, and the
+/// 0.2.0-dev.32.37 (HTR, 2026-12-10, "awful"): the first ask for a file still read it on the asking thread, and the
 /// first asks came on the server tick at a player's join (replication.json, network.json): on a disk that answers in
 /// seconds one such read held the hosted world. The tick now gets <see cref="Text.Pending"/> (no file yet: its user keeps
 /// its defaults) and the read runs on the pool at once; the services <see cref="Watch"/> their files when they start, so
 /// the read is long done when a player joins.
-/// Review (0.2.0-dev.32.36.1): only the tick thread during play (once the mods are loaded) is served Pending. Any other
+/// Review (0.2.0-dev.32.37): only the tick thread during play (once the mods are loaded) is served Pending. Any other
 /// thread, and the tick while Kiln loads (a mod's OnLoad), reads a file nobody looked at yet itself, as before: the load
 /// may wait for the disk, and nothing off the tick acts on defaults. Kiln.Host starts the reads of Kiln's own settings
 /// files at the load (<see cref="WatchKilnSettings"/>), so the world steps with them read. Never use this for a file whose

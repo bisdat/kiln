@@ -4,7 +4,7 @@ using Xunit;
 
 namespace ReplicationTests;
 
-/// <summary>0.2.0-dev.32.36.1 (HTR, 2026-12-10, "awful"): the remap's answers are asked on the server tick at a player's
+/// <summary>0.2.0-dev.32.37 (HTR, 2026-12-10, "awful"): the remap's answers are asked on the server tick at a player's
 /// join; their first ask read replication.json there and waited for a disk that answers in seconds. On the tick they now
 /// answer at once with their defaults until the pool has read the file, then follow it.</summary>
 [Collection("sidecars")]  // runs alone: it changes OffTickPoller.InlineForTests and WatchedFiles for the process
