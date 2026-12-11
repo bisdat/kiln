@@ -198,7 +198,8 @@ export default function Mods() {
         <DeckButton id="go-add" primary onClick={() => nav("/deck/add")}>{t("deck.app.tabs.addMods")}</DeckButton>
       ) : (
         <>
-        {sides.length > 1 && (
+        {/* not while the profile is still read: the rows are disabled until then, and the chips would take the first stop */}
+        {sides.length > 1 && (loaded || !mods.profileId) && (
           <div className="deck-places deck-sides" role="group" aria-label={t("mods.list.sideFilter")}>
             <DeckButton id="side-all" pressed={!sideOn} title={t("mods.list.sideAllTip")} onClick={() => setSide("")}>
               {t("mods.list.sideAll")} <span className="deck-side-n">{named.length}</span>
