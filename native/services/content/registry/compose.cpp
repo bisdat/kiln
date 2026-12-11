@@ -1155,7 +1155,7 @@ std::string edit_field(const Edit& e) { return e.raw.empty() ? e.field : raw_fie
 // game entry's texts are the game's loca tags, shared with whatever else names them, and an entry an older front-end defined (a
 // block, NewContent.Register, kiln.gamedata define) has the texts its definition gives. All or nothing over the selection (an entry
 // point's per-entry edit refuses that entry alone). A later edit's languages replace those languages of the slot; the others stay.
-void run_texts(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const std::vector<std::string>* resolved) {
+void run_texts(Ctx& c, State& s, const Who& w, const Edit& e, const std::vector<std::string>* resolved) {
     const RegistrySpec* reg = c.schema.registry(e.registry);
     for (const auto& [slot, t] : e.texts)
         if (!reg->texts.count(slot)) return refuse(c, w, e, e.registry + ": its entries take no " + slot);
@@ -1185,7 +1185,6 @@ void run_texts(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const
         if (!e.per_entry) return refuse(c, w, e, why);
         refuse(c, w, e, why);
     }
-    (void)report;
     for (const std::string& id : take) {
         EntryState* x = s.entry(e.registry, id);
         for (const auto& [slot, t] : e.texts) {
@@ -1239,7 +1238,7 @@ void run_edit(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const 
         for (const auto& [f, v] : defined) n.base[f->name] = v;
         // 32.37 lane G: its shown texts (a copy of another added entry starts from that one's, as its values do)
         if (!n.like.empty())
-            if (const EntryState* l = s.entry(e.registry, n.like); l && l->added && !l->adopted) n.texts = l->texts;
+            if (const EntryState* l = s.entry(e.registry, n.like); l && l->added && !l->adopted) n.texts = l->texts, n.texts_by = l->texts_by;
         for (const auto& [slot, t] : e.texts) {
             if (!reg->texts.count(slot)) return refuse_add(e.registry + ": its entries take no " + slot + "; the entry is not added");
             n.texts[slot] = t;
@@ -1261,7 +1260,7 @@ void run_edit(Ctx& c, State& s, const Who& w, const Edit& e, bool report, const 
         return;
     }
     if (w.stage == Stage::Add) return refuse(c, w, e, "stage add adds entries; field edits belong in alter or final");
-    if (e.entry == EntryOp::None && !e.texts.empty()) return run_texts(c, s, w, e, report, resolved);
+    if (e.entry == EntryOp::None && !e.texts.empty()) return run_texts(c, s, w, e, resolved);
     if (e.entry != EntryOp::Remove && e.raw.empty() && !reg->field(e.element.on ? e.element.list : e.field)) return refuse(c, w, e, e.registry + " has no field \"" + e.field + "\"");
     if (e.entry == EntryOp::None && e.raw.empty() && !e.map_key) {
         std::string why;

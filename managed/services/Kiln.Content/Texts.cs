@@ -119,11 +119,21 @@ public static partial class Texts
     /// English), then this catalog's English. With the game's markup; null when nothing has a text for the tag. Since
     /// 0.2.0-dev.32.37.</summary>
     /// <remarks>An added registry entry without a name of its own keeps its like entry's tag, so this gives the like entry's text
-    /// (the default name). Never waits: a table not read yet answers null until it is (see <see cref="Get(uint)"/>).</remarks>
+    /// (the default name); one named in some languages only (no <c>"en"</c>, no every-language text) has a tag of its own that
+    /// stands in for its like entry's, so the other languages give the like entry's text, as a client shows it. Never waits: a
+    /// table not read yet answers null until it is (see <see cref="Get(uint)"/>).</remarks>
+    /// <exception cref="ArgumentException">The language is not a key.</exception>
     public static string? Of(uint locaId, string? language = null)
     {
+        if (language is not null && language != "*" && !LanguageKey().IsMatch(language))
+            throw new ArgumentException($"\"{language}\" is not a language key (\"en\", \"de\", \"pt-BR\")", nameof(language));
+        for (var hop = 0; locaId != 0 && hop <= MaxStandIns; hop++)
+        {
+            if (Content.OwnTextCore(locaId, language, out var standsFor) is { } own) return own;
+            if (standsFor == 0 || hop == MaxStandIns) break;
+            locaId = standsFor;  // Kiln's tag has no text in this language: the tag it stands in for (its like entry's)
+        }
         if (locaId == 0) return null;
-        if (Own(locaId, language) is { } own) return own;
         try
         {
             if (Content.TextIn(locaId, language) is { Length: > 0 } game) return game;
@@ -148,8 +158,10 @@ public static partial class Texts
     {
         if (language is not null && language != "*" && !LanguageKey().IsMatch(language))
             throw new ArgumentException($"\"{language}\" is not a language key (\"en\", \"de\", \"pt-BR\")", nameof(language));
-        return Content.OwnTextCore(locaId, language);
+        return Content.OwnTextCore(locaId, language, out _);
     }
+
+    private const int MaxStandIns = 4;  // kiln.content follows a chain of stand-in tags as far (newcontent.cpp kMaxTextHops)
 
     /// <summary>As <see cref="Own(uint, string?)"/>, for a LocaTag reference (a GUID).</summary>
     public static string? Own(Guid tag, string? language = null) => tag == Guid.Empty ? null : Own(TagOf(tag), language);

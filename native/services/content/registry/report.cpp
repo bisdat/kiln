@@ -5,6 +5,7 @@
 #include "report.h"
 
 #include <cstring>
+#include <functional>
 
 #include <algorithm>
 #include <map>
@@ -271,9 +272,66 @@ namespace {
 constexpr const char* kNamedRows[] = {"fields", "conflicts", "refused", "added", "removed"};
 }  // namespace
 
+namespace {
+// 32.37 lane G review: an entry a mod added through the registry is named as its DisplayName names it once the world has it, from the
+// composed result itself, so registry.json says so already at the start (the names callback is asked before kiln.content has the
+// entry's definition, when it could only make a name from the id): its own name (the add's or a later edit's text: "en", else the
+// every-language one, else its first language's), else its like entry's name (the copy keeps the like's loca tag). An entry an older
+// front-end defined (a block, NewContent.Register, kiln.gamedata define: "source" front-end:...) keeps the callback's name: its
+// definition names it.
+struct AddedRow {
+    std::string name, like;  // name: its own text ("" none); like: the entry it copies ("" none)
+    bool front_end = false;
+};
+
+std::string own_name(const json& row) {
+    const auto texts = row.find("texts");
+    if (texts == row.end() || !texts->is_object()) return {};
+    const auto name = texts->find("name");
+    if (name == texts->end() || !name->is_object() || name->empty()) return {};
+    for (const char* k : {"en", "*"})
+        if (const auto t = name->find(k); t != name->end() && t->is_string() && !t->get_ref<const std::string&>().empty()) return t->get<std::string>();
+    for (const auto& [k, t] : name->items())
+        if (t.is_string() && !t.get_ref<const std::string&>().empty()) return t.get<std::string>();
+    return {};
+}
+}  // namespace
+
 void add_names(json& doc, const NameFn& names) {
     if (!names || !doc.is_object()) return;
+    std::map<std::pair<std::string, std::string>, AddedRow> added;
+    if (const auto rows = doc.find("added"); rows != doc.end() && rows->is_array())
+        for (const json& row : *rows) {
+            if (!row.is_object() || !row.contains("registry") || !row.contains("id") || !row["registry"].is_string() || !row["id"].is_string()) continue;
+            AddedRow a;
+            a.name = own_name(row);
+            if (const auto like = row.find("like"); like != row.end() && like->is_string()) a.like = like->get<std::string>();
+            if (const auto src = row.find("source"); src != row.end() && src->is_string()) a.front_end = src->get_ref<const std::string&>().rfind("front-end:", 0) == 0;
+            added[{row["registry"].get<std::string>(), row["id"].get<std::string>()}] = std::move(a);
+        }
     std::map<std::pair<std::string, std::string>, std::optional<std::pair<std::string, std::string>>> known;  // once per entry
+    // the callback's name of an entry, asked once; never throws
+    std::function<const std::optional<std::pair<std::string, std::string>>&(const std::string&, const std::string&, int)> name_of;
+    name_of = [&](const std::string& reg, const std::string& id, int depth) -> const std::optional<std::pair<std::string, std::string>>& {
+        auto [at, fresh] = known.try_emplace({reg, id});
+        if (!fresh) return at->second;
+        const auto a = added.find({reg, id});
+        if (a != added.end() && !a->second.front_end) {
+            if (!a->second.name.empty()) return at->second = std::make_pair(a->second.name, std::string("mod"));
+            // its like entry's name (a copy of a copy: that one's), at most a few steps (a cycle is no entry the stage adds)
+            if (!a->second.like.empty() && a->second.like != id && depth < 8)
+                if (const auto& like = name_of(reg, a->second.like, depth + 1)) return at->second = like;  // map nodes stay put
+        }
+        std::string name, source;
+        bool ok = false;
+        try {
+            ok = names(reg, id, &name, &source);
+        } catch (...) {
+            ok = false;  // never into the writer: that entry has no name
+        }
+        if (ok && !name.empty() && !source.empty()) at->second = std::make_pair(std::move(name), std::move(source));
+        return at->second;
+    };
     for (const char* list : kNamedRows) {
         const auto rows = doc.find(list);
         if (rows == doc.end() || !rows->is_array()) continue;
@@ -281,20 +339,9 @@ void add_names(json& doc, const NameFn& names) {
             if (!row.is_object()) continue;
             const auto reg = row.find("registry"), id = row.find("id");
             if (reg == row.end() || id == row.end() || !reg->is_string() || !id->is_string() || id->get_ref<const std::string&>().empty()) continue;
-            auto [at, fresh] = known.try_emplace({reg->get<std::string>(), id->get<std::string>()});
-            if (fresh) {
-                std::string name, source;
-                bool ok = false;
-                try {
-                    ok = names(at->first.first, at->first.second, &name, &source);
-                } catch (...) {
-                    ok = false;  // never into the writer: that entry has no name
-                }
-                if (ok && !name.empty() && !source.empty()) at->second = std::make_pair(std::move(name), std::move(source));
-            }
-            if (at->second) {
-                row["displayName"] = at->second->first;
-                row["displayNameSource"] = at->second->second;
+            if (const auto& n = name_of(reg->get<std::string>(), id->get<std::string>(), 0)) {
+                row["displayName"] = n->first;
+                row["displayNameSource"] = n->second;
             }
         }
     }

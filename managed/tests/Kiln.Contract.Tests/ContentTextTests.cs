@@ -117,14 +117,20 @@ public sealed unsafe class ContentTextTests : FakeTableTest
 
     // own_text (0.2.0-dev.32.37, lane G): Kiln's own texts by loca tag, any side; Texts.Of asks them first
     private static readonly Dictionary<(uint, string), string> Own = new();
+    private static readonly Dictionary<uint, uint> StandsFor = new();  // a Kiln tag -> the tag it stands in for (a clone's base's)
     private static string? _lastLanguage;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static int FakeOwnText(uint id, NativeStr language, byte* buf, nuint cap, nuint* len)
+    private static int FakeOwnText(uint id, NativeStr language, byte* buf, nuint cap, nuint* len, uint* standsFor)
     {
         _lastLanguage = language.ToString();
         *len = 0;
-        if (!Own.TryGetValue((id, _lastLanguage), out var s) && !Own.TryGetValue((id, ""), out s)) return ContentNative.NotFound;
+        if (standsFor != null) *standsFor = 0;
+        if (!Own.TryGetValue((id, _lastLanguage), out var s) && !Own.TryGetValue((id, ""), out s))
+        {
+            if (standsFor != null && StandsFor.TryGetValue(id, out var instead)) *standsFor = instead;
+            return ContentNative.NotFound;
+        }
         var b = Encoding.UTF8.GetBytes(s);
         *len = (nuint)b.Length;
         if (buf != null && cap > 0)
@@ -154,6 +160,29 @@ public sealed unsafe class ContentTextTests : FakeTableTest
         var longText = string.Concat(Enumerable.Repeat("Ä Lore. ", 400));
         Own[(0x5678, "")] = longText;
         Assert.Equal(longText, Texts.Own(0x5678));
+    }
+
+    [Fact]
+    public void A_tag_named_in_some_languages_only_gives_the_tag_it_stands_in_for_elsewhere()
+    {
+        // 0.2.0-dev.32.37 (lane G review): a registry add named in German alone has a name tag of its own (0x2222) standing in for its
+        // like item's (0x1111: here another Kiln item's, named in every language); Texts.Of in English follows it, as a client shows
+        // it; Texts.Own stays Kiln's own alone
+        Own.Clear();
+        StandsFor.Clear();
+        _t->OwnText = &FakeOwnText;
+        Own[(0x2222, "de")] = "Frostlanze";
+        StandsFor[0x2222] = 0x1111;
+        Own[(0x1111, "")] = "Ice Bolt";
+        Assert.Equal("Frostlanze", Texts.Of(0x2222, "de"));
+        Assert.Null(Texts.Own(0x2222, "en"));
+        Assert.Equal("Ice Bolt", Texts.Of(0x2222, "en"));
+        // a chain (a copy of a copy) is followed too
+        StandsFor[0x3333] = 0x2222;
+        Own[(0x3333, "fr")] = "Lance de givre";
+        Assert.Equal("Frostlanze", Texts.Of(0x3333, "de"));
+        Assert.Equal("Ice Bolt", Texts.Of(0x3333, "en"));
+        StandsFor.Clear();
     }
 
     [Fact]

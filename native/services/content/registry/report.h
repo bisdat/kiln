@@ -102,7 +102,9 @@ using NameFn = std::function<bool(const std::string& registry, const std::string
 // state/registry.json's names: each row of "fields", "conflicts", "refused", "added" and "removed" that has a "registry" and an
 // "id" gains "displayName" and "displayNameSource" (format 1 still: members a reader may ignore). names is asked once per entry;
 // a row whose entry has none stays as it was, and a names that throws is no name. The file's writer adds them (stage.cpp, on the
-// report writer thread, outside the runner's lock); report_json's document has none.
+// report writer thread, outside the runner's lock); report_json's document has none. An entry a mod added through the registry
+// (an "added" row, not an older front-end's) is named from the document itself, as its DisplayName names it once a world has it
+// (32.37): its own name text ("en", else every language's, else its first; source "mod"), else its like entry's name.
 void add_names(json& doc, const NameFn& names);
 
 // Preserve the older launcher's read limit when only the optional names push the assembled report over it.

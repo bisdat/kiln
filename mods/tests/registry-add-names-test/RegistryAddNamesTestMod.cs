@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // 0.2.0-dev.32.37, lane G: an added entry's own name and description, on a dedicated lab server (no game client: what a client
 // shows cannot be seen here; the server reads back the texts its definitions carry, through the registry and the loca path).
-//  - GameStart: items, perks and buffs added with texts (C# AddLike), an item without (the default: its like item's), and an item a
-//    data pack adds with texts; the data pack renames the C# item in French (an alter of an added entry's texts);
+//  - GameStart: items, perks and buffs added with texts (C# AddLike), an item without (the default: its like item's), an item named
+//    in German alone (its other languages: its like item's, the review's stand-in), and an item a data pack adds with texts; the
+//    data pack renames the C# item in French (an alter of an added entry's texts);
 //  - in the running world: each definition carries its texts, the clone's name and description tags answer them through
 //    kiln.content's own texts (Texts.Own, any language), Texts.Of falls back to the game's for the default, and the entry's
 //    DisplayName through the registry is its given name. registry.json's added rows (texts, textsBy) are read by the lab script.
@@ -18,6 +19,7 @@ public sealed class RegistryAddNamesTestMod : Mod
 {
     private const string M = "registry-add-names-test";
     private const string Lance = M + ":lance", Plain = M + ":plain_logs", PackLance = M + ":pack_lance", Venom = M + ":venom", Chill = M + ":chill";
+    private const string German = M + ":german_logs";  // review: named in German alone (no "en", no "*")
     private const string Wood = "game:material_t1_wood_logs", FrostSlow = "game:buff_5f5d2f5c", PoisonPerk = "game:perk_ondamage_dealt_debuff_poisoned_t2";
     private bool _ran;
     private int _pass, _fail, _loadedTicks;
@@ -37,6 +39,7 @@ public sealed class RegistryAddNamesTestMod : Mod
                 new RegistryTexts { Name = new("Frost Lance") { ["de"] = "Frostlanze" }, Description = new("A lance of ice.") { ["de"] = "Eine Lanze aus Eis." } },
                 item => item.MaxStack = 3);
             view.Items.AddLike(new(Plain), new(Wood), item => item.MaxStack = 9);
+            view.Items.AddLike(new(German), new(Wood), new RegistryTexts { Name = new() { ["de"] = "Deutsche Scheite" } }, item => item.MaxStack = 8);
             view.Perks.AddLike(new(Venom), new(PoisonPerk), new RegistryTexts { Name = "Venom", Description = "Poisons what it hits." }, _ => { });
             view.Buffs.AddLike(new(Chill), new(FrostSlow), new RegistryTexts { Name = "Chill", Description = new() { ["en"] = "Cold.", ["de"] = "Kalt." } }, _ => { });
         });
@@ -109,6 +112,17 @@ public sealed class RegistryAddNamesTestMod : Mod
         var plainDisplay = Read(v => v.Items[Plain].DisplayName);
         Check(woodText is { Length: > 0 } ? plainDisplay == woodText : plainDisplay == "Plain Logs",
             $"its DisplayName is the like item's text where readable, else made from its Kiln id: '{plainDisplay}' ({Read(v => v.Items[Plain].DisplayNameSource)})");
+
+        // review: an item named in German alone: its own name tag answers German, and every other language shows its like item's
+        // text (its tag stands in for the like item's: kiln.content's stand-in, set at the clone's build), as a client shows it
+        var german = Def(German);
+        Guid germanName = german is { } gd ? Content.Items.Get(gd.Definition.Id)?.GetRef("name") ?? Guid.Empty : Guid.Empty;
+        Check(germanName != Guid.Empty && germanName != woodName && Texts.Own(germanName, "de") == "Deutsche Scheite" && Texts.Own(germanName, "en") is null,
+            $"{German} has a name tag of its own with its German text alone: '{Texts.Own(germanName, "de")}' / en '{Texts.Own(germanName, "en")}'");
+        Check(Texts.Of(germanName, "en") == woodText && Texts.Of(germanName, "fr") == Texts.Of(woodName, "fr"),
+            $"its other languages are its like item's text (the stand-in): en '{Texts.Of(germanName, "en")}', fr '{Texts.Of(germanName, "fr")}'");
+        Check(Read(v => v.Items[German].DisplayName) is { Length: > 0 } gn && (woodText is not { Length: > 0 } || gn == woodText || gn == "Deutsche Scheite"),
+            $"its DisplayName is never empty: '{Read(v => v.Items[German].DisplayName)}' ({Read(v => v.Items[German].DisplayNameSource)})");
 
         // the data pack's add
         var pack = Def(PackLance);

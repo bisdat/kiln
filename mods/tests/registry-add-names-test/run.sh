@@ -44,6 +44,15 @@ ok = lance and lance.get("texts", {}).get("name") == {"*": "Frost Lance", "de": 
 print(("PASS" if ok else "FAIL") + f" registry.json's added row of the lance has its texts and writers: {json.dumps(lance and {k: lance.get(k) for k in ('texts', 'textsBy', 'displayName')})}")
 ok = plain is not None and "texts" not in plain
 print(("PASS" if ok else "FAIL") + f" the plain item's row has no texts (its like item's): {json.dumps(plain and {k: plain.get(k) for k in ('displayName', 'displayNameSource')})}")
+# review: the report names an added entry as its DisplayName does, from the start: its own name, else its like item's
+wood = next((r for k in ("fields", "added", "conflicts") for r in doc.get(k, []) if r.get("id") == "game:material_t1_wood_logs" and "displayName" in r), None)
+ok = lance and lance.get("displayName") == "Frost Lance" and lance.get("displayNameSource") == "mod"
+print(("PASS" if ok else "FAIL") + f" registry.json names the lance by its own name: {json.dumps(lance and {k: lance.get(k) for k in ('displayName', 'displayNameSource')})}")
+ok = plain and plain.get("displayName") not in (None, "Plain Logs") and plain.get("displayNameSource") != "derived"
+print(("PASS" if ok else "FAIL") + f" and the plain item by its like item's name, not one made from its id: {json.dumps(plain and {k: plain.get(k) for k in ('displayName', 'displayNameSource')})}")
+german = rows.get("registry-add-names-test:german_logs")
+ok = german and german.get("displayName") == "Deutsche Scheite" and german.get("texts", {}).get("name") == {"de": "Deutsche Scheite"}
+print(("PASS" if ok else "FAIL") + f" the German-only item's row: {json.dumps(german and {k: german.get(k) for k in ('texts', 'displayName')})}")
 ok = pack and pack.get("texts", {}).get("name", {}).get("de") == "Packlanze"
 print(("PASS" if ok else "FAIL") + f" the data pack's item row: {json.dumps(pack and pack.get('texts'))}")
 refused = [r for r in doc.get("refused", []) if r.get("mod") == "registry-add-names-test"]

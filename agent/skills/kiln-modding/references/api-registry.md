@@ -154,10 +154,13 @@ Entry points (`[RegistryEntryPoints]` is constant metadata Kiln reads without ru
 - **Names of added entries** (0.2.0-dev.32.37): an `items`, `perks` or `buffs` add takes its own `name` / `description`, every
   language or per language: `stage.Items.AddLike(id, like, new RegistryTexts { Name = new("Frost Lance") { ["de"] = "Frostlanze" },
   Description = "..." }, item => ...)`; data packs: `"name": {"en": "...", "de": "..."}`, `"description": "..."` on the add.
-  Left out: the like entry's own text (no "(copy)" suffix). `stage.Items.SetTexts(pattern, texts)` (data packs: an alter/final
-  edit with `select` + `name`/`description`, no `field`) renames entries a mod added, any mod's; a game entry or a block's is
-  refused. Kiln clients show them everywhere the game shows the entry's text; vanilla clients never see added entries.
-  `Texts.Of(tag, language)` reads a loca tag's text on either side (Kiln's own texts first). Docs:
+  Left out (or a language not given when there is no `en`/`*`): the like entry's own text (no "(copy)" suffix).
+  `stage.Items.SetTexts(pattern, texts)` (data packs: an alter/final edit with `select` + `name`/`description`, no `field`)
+  renames entries a mod added, any mod's; order: add, every alter, every final, load order within each, last writer of a
+  language wins. A game entry is refused (its loca tag is shared; no per-record tag rewrite exists yet); a block's too (change
+  the block). Creatures take no texts. Kiln clients show them everywhere the game shows the entry's text; vanilla clients never
+  see added entries. `Texts.Of(tag, language)` reads what a client shows for a loca tag, on either side (Kiln's own texts first,
+  then the tag a Kiln tag stands in for, then the game's). Docs:
   `docs/kiln/modding/registries/README.md#names-and-descriptions-of-added-entries`.
 - **Explicit, live changes** on the tick thread of a loaded world: `var change = Registries.Change(stage => ...); if (!change.Result.Ok) ...;
   change.Revert()`. `Ok` only when applied with nothing refused or skipped. A change is not disposable: leaving a scope never

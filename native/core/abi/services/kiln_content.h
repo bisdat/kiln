@@ -432,9 +432,10 @@ typedef struct KilnContentApi {
      * "en", then every language's "*"); empty: the fallback ("en", then "*"); "*": every language's text. Any thread, any side:
      * a dedicated server has the texts its definitions give, though only a client shows them. UTF-8, copied into buffer
      * (NUL-terminated, cut at cap); *out_len = the whole text's length (KILN_ERR_BUFFER_TOO_SMALL when it did not fit).
-     * KILN_ERR_NOT_FOUND: Kiln gives the id no text in that language nor a fallback (or id 0). KILN_ERR_INVALID_ARGUMENT: a
-     * language that is no key. */
-    KilnResult(KILN_CALL* own_text)(uint32_t loca_id, KilnStr language, char* buffer, size_t cap, size_t* out_len);
+     * KILN_ERR_NOT_FOUND: Kiln gives the id no text in that language nor a fallback (or id 0); then *stands_for (may be NULL) is
+     * the tag the id stands in for, whose text a client shows instead (a clone's name or description tag: its base's of that
+     * slot, the game's or Kiln's; 0: none), else 0. KILN_ERR_INVALID_ARGUMENT: a language that is no key. */
+    KilnResult(KILN_CALL* own_text)(uint32_t loca_id, KilnStr language, char* buffer, size_t cap, size_t* out_len, uint32_t* stands_for);
 } KilnContentApi;
 
 

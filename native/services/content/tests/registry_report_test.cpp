@@ -669,6 +669,41 @@ int main(int argc, char** argv) {
               "names: asked once per entry, though several rows (a field, a conflict line, a refusal, an added entry) name it");
         CHECK(named["fields"].size() == doc["fields"].size() && named["counts"] == doc["counts"] && !doc["fields"][0].contains("displayName"),
               "names: rows only gain the two members; report_json's own document has none (kiln.registry's report_json text)");
+        // 32.37 lane G review: an entry a mod added is named from its own name text, else its like entry's name (a copy of a copy:
+        // that one's), as its DisplayName names it once the world has it; an older front-end's entry keeps the callback's name
+        json adds = {{"added", json::array({
+            {{"registry", "items"}, {"id", "m:lance"}, {"like", kLogs}, {"source", "m"}, {"texts", {{"name", {{"*", "Frost Lance"}, {"de", "Frostlanze"}}}}}},
+            {{"registry", "items"}, {"id", "m:german"}, {"like", kLogs}, {"source", "m"}, {"texts", {{"name", {{"de", "Eislanze"}}}}}},
+            {{"registry", "items"}, {"id", "m:english"}, {"like", kLogs}, {"source", "m"}, {"texts", {{"name", {{"de", "Eis"}, {"en", "Ice"}}}}}},
+            {{"registry", "items"}, {"id", "m:plain"}, {"like", kLogs}, {"source", "m"}},
+            {{"registry", "items"}, {"id", "m:plainer"}, {"like", "m:plain"}, {"source", "m"}},
+            {{"registry", "items"}, {"id", "m:described"}, {"like", "m:lance"}, {"source", "m"}, {"texts", {{"description", {{"*", "Cold."}}}}}},
+            {{"registry", "items"}, {"id", "m:unknown"}, {"like", "game:nothing_known"}, {"source", "m"}},
+            {{"registry", "items"}, {"id", "m:loop_a"}, {"like", "m:loop_b"}, {"source", "m"}},
+            {{"registry", "items"}, {"id", "m:loop_b"}, {"like", "m:loop_a"}, {"source", "m"}},
+            {{"registry", "items"}, {"id", "blk:sword"}, {"like", kLogs}, {"source", "front-end:block"}}})},
+            {"fields", json::array({{{"registry", "items"}, {"id", "m:plain"}, {"field", "maxStack"}}})}};
+        std::map<std::string, int> asked2;
+        add_names(adds, [&](const std::string&, const std::string& id, std::string* name, std::string* src) -> bool {
+            ++asked2[id];
+            if (id == kLogs) return *name = "Wood Logs", *src = "catalog", true;
+            if (id == "game:nothing_known") return false;
+            return *name = "Derived " + id, *src = "derived", true;  // before the world: a name made from the id
+        });
+        auto named_as = [&](const char* list, size_t i) { return adds[list][i].value("displayName", "") + "|" + adds[list][i].value("displayNameSource", ""); };
+        CHECK(named_as("added", 0) == "Frost Lance|mod", ("names: an added entry's own name (every language's): " + named_as("added", 0)).c_str());
+        CHECK(named_as("added", 1) == "Eislanze|mod", ("names: named in one language only: that one: " + named_as("added", 1)).c_str());
+        CHECK(named_as("added", 2) == "Ice|mod", ("names: English before the others: " + named_as("added", 2)).c_str());
+        CHECK(named_as("added", 3) == "Wood Logs|catalog" && named_as("fields", 0) == "Wood Logs|catalog",
+              ("names: an unnamed one is named as its like entry (every row of it): " + named_as("added", 3)).c_str());
+        CHECK(named_as("added", 4) == "Wood Logs|catalog", ("names: a copy of an unnamed copy: the first like's: " + named_as("added", 4)).c_str());
+        CHECK(named_as("added", 5) == "Frost Lance|mod", ("names: a copy with a description only: its like's name: " + named_as("added", 5)).c_str());
+        CHECK(named_as("added", 6) == "Derived m:unknown|derived", ("names: a like without a name: the callback's own: " + named_as("added", 6)).c_str());
+        CHECK(adds["added"][7].contains("displayName") && adds["added"][8].contains("displayName"), "names: a cycle of likes ends (the callback's)");
+        CHECK(named_as("added", 9) == "Derived blk:sword|derived", ("names: an older front-end's entry keeps the callback's: " + named_as("added", 9)).c_str());
+        bool once2 = true;
+        for (const auto& [k, n] : asked2) once2 = once2 && n == 1;
+        CHECK(once2 && !asked2.count("m:lance") && asked2.count(kLogs), "names: still asked once per entry, never for one named by its text");
         json same = doc;
         add_names(same, NameFn{});
         CHECK(same == doc, "names: no callback: the document as it was");

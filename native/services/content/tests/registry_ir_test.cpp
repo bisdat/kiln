@@ -652,6 +652,9 @@ int main() {
         const auto d2 = r.definitions.find({"items", "a:lance2"});
         CHECK(d2 != r.definitions.end() && d2->second.texts.at("name").at("en") == "Frost Lance" && d2->second.texts.at("description").count("fr"),
               "a copy of an added entry starts from its texts at its add (not the later alter), and the final's glob reaches it too");
+        CHECK(d2 != r.definitions.end() && d2->second.texts_by.at("name") == std::vector<std::string>({"a"}) &&
+                  d2->second.texts_by.at("description") == std::vector<std::string>({"a", "b"}),
+              "and from their writers (registry.json's textsBy names who wrote what the copy shows)");
         // a game entry's texts are refused with the reason, the whole edit (the added entry it also selects keeps its texts)
         const Result g = compose(t, tb, {}, {mod("a", {add, batch(t, "a", "alter", R"([{"registry": "items", "select": "*", "name": "Thing"}])")})});
         bool game_refused = false;

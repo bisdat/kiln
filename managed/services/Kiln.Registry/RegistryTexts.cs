@@ -10,8 +10,9 @@ namespace Kiln.Registry;
 
 /// <summary>A text players see, in every language or per language: <c>new RegistryText("Frost Lance") { ["de"] = "Frostlanze" }</c>.
 /// A language key is <c>"en"</c>, <c>"de"</c>, <c>"pt-BR"</c> (case and <c>_</c> or <c>-</c> do not matter), or <c>"*"</c> for every
-/// language; the game's language picks its own key, then its primary language (<c>"pt"</c>), then <c>"en"</c>, then <c>"*"</c>.
-/// A plain string converts to the every-language text. Since 0.2.0-dev.32.37.</summary>
+/// language; the game's language picks its own key, then its primary language (<c>"pt"</c>), then <c>"en"</c>, then <c>"*"</c>;
+/// a language none of them gives shows the like entry's own text. A plain string converts to the every-language text. Since
+/// 0.2.0-dev.32.37.</summary>
 [Experimental("KILNX031")]
 public sealed class RegistryText : IEnumerable<KeyValuePair<string, string>>
 {
@@ -86,7 +87,8 @@ public sealed class RegistryText : IEnumerable<KeyValuePair<string, string>>
 /// <summary>The shown texts of an entry a mod adds (items, perks, buffs: the registries whose page lists them): its name and its
 /// description. Null: not given (an add keeps its like entry's; an edit leaves it as it is). Since 0.2.0-dev.32.37.</summary>
 /// <remarks>Kiln clients show them in tooltips, the inventory, crafting and the HUD through kiln.content's texts, the path its new
-/// items' names take. A vanilla client has no definition of an added entry at all.</remarks>
+/// items' names take. A vanilla client is never sent an added entry (an added item reaches it as an empty slot), so it shows none
+/// of them.</remarks>
 [Experimental("KILNX031")]
 public sealed record RegistryTexts
 {

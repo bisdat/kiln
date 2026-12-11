@@ -507,6 +507,7 @@ std::string schema_digest(const Schema& schema) {
         for (const auto& [fname, f] : reg.fields) spec_digest(&s, f);
         for (const Migration& m : reg.migrations) s += json({m.from, m.to, m.ids, m.fields}).dump() + "\n";
         if (!reg.aliases.empty()) s += "aliases " + json(reg.aliases).dump() + "\n";  // EMBER Q2: what an edit's names mean
+        if (!reg.texts.empty()) s += "texts " + json(reg.texts).dump() + "\n";  // 32.37 lane G: the shown texts its adds and edits take
     }
     return sha_hex(s);
 }

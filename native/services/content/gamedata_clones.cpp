@@ -65,6 +65,11 @@ std::atomic<bool> g_texts_absent{false};
 }
 extern "C" void kc_nc_set_texts_absent(uint32_t, const char*, size_t) { g_texts_absent.store(true); }
 #pragma comment(linker, "/alternatename:kc_nc_set_texts=kc_nc_set_texts_absent")
+// The tag a clone's own loca tag stands in for (its base's), which the languages its texts do not give show (newcontent.cpp, 32.37).
+// Weak as kc_nc_set_texts: an older newcontent.cpp leaves those languages without a text, as before.
+extern "C" void kc_nc_set_text_fallback(uint32_t tag, uint32_t fallback);
+extern "C" void kc_nc_set_text_fallback_absent(uint32_t, uint32_t) {}
+#pragma comment(linker, "/alternatename:kc_nc_set_text_fallback=kc_nc_set_text_fallback_absent")
 
 namespace kc::gd {
 
@@ -311,8 +316,13 @@ void publish_texts(const Def& d) {
 void dress(const Def& d, const TType* t, uint8_t* rec, size_t n) {
     for (const char* slot : {"name", "description"})
         if (has_text(d, slot))
-            if (const TField* f = t->field(slot); f && f->offset + 16 <= n)
+            if (const TField* f = t->field(slot); f && f->offset + 16 <= n) {
+                // the base's tag (the copy still holds it): what the clone's own tag shows in a language its texts do not give
+                static const uint8_t none[16] = {};
+                const uint32_t base_tag = std::memcmp(rec + f->offset, none, 16) ? fnv1a(rec + f->offset, 16) : 0;
                 derive_guid(d.guid, std::strcmp(slot, "name") == 0 ? "kiln:name" : "kiln:description", rec + f->offset);
+                kc_nc_set_text_fallback(fnv1a(rec + f->offset, 16), base_tag);
+            }
     if (!d.placeholder) return;
     std::function<void(const TType*, uint32_t, int)> inert = [&](const TType* st, uint32_t base, int depth) {
         if (depth > 6) return;

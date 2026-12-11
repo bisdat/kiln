@@ -1280,11 +1280,16 @@ string? any  = Texts.Of(tag, "de");              // Kiln's own text, else the ga
 - `Texts.Own(tag, language)`: Kiln's own text of the tag, picked as the game's UI picks it (that key, its primary language,
   `en`, then the every-language text); `language` null: English or the every-language text. Null when Kiln gives the tag
   none. `ArgumentException` for a language that is no key.
-- `Texts.Of(tag, language)`: `Own` first, then `Content.TextIn` (the client's tables; a dedicated server's Kiln catalog in
+- `Texts.Of(tag, language)`: what a client shows for the tag: `Own` first; a Kiln tag with no text in that language (texts in
+  some languages only, no `en` and no `*`) follows the tag it stands in for, its base's (a copy named in German alone shows its
+  like item's English name in English); then `Content.TextIn` (the client's tables; a dedicated server's Kiln catalog in
   English), then the catalog's English. An entry a mod added without a name of its own keeps its like entry's tag, so this gives
   the like entry's text: the default name. Never waits.
-- C: `own_text(loca_id, language, buffer, cap, out_len)` in `kiln_content.h` (appended to v4, check `header.size`):
-  `KILN_ERR_NOT_FOUND` when Kiln gives the id no text in that language nor a fallback.
+- C: `own_text(loca_id, language, buffer, cap, out_len, stands_for)` in `kiln_content.h` (appended to v4, check
+  `header.size`): `KILN_ERR_NOT_FOUND` when Kiln gives the id no text in that language nor a fallback; then `*stands_for` (may
+  be NULL) is the tag the id stands in for (a clone's base's of that slot, whose text a client shows there), else 0.
+- A clone's own name or description tag stands in for the tag its base had in that slot (kiln.content's items and kiln.gamedata's
+  perk and buff clones, since 0.2.0-dev.32.37): a language its texts do not give shows the base's text, not none.
 
 ### Languages and item names from any thread (C, since 0.2.0-dev.32.17)
 The game keeps two text tables: the selected language's (the settings' choice) and a fallback language's (En_Us,
