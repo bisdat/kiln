@@ -10,9 +10,7 @@
 #include <cstdlib>
 
 namespace kiln_rules_creative {
-bool test_idle = false;
-bool idle() { return test_idle; }
-bool flame_creative() { return test_idle; }
+bool flame_creative() { return false; }
 }
 
 // noclip.cpp is not part of this test (noclip_hook_test.cpp runs it with these hooks)
@@ -363,17 +361,21 @@ int main() {
     f::refresh(); f::reset();
     check(f::g_local_player == 0, "world reset drops the cached local identity immediately");
     set_rule(e, &rule);
-    kiln_rules_creative::test_idle = true;
-    const auto before = entities;
-    run_state(c); run_grav(c); f::mover_pre(reinterpret_cast<uint8_t*>(it));
-    check(entities == before, "an idle creative service (idle() no longer rises for Creative Mode since 0.2.0-dev.32.37) leaves all three flight hooks idle before entity lookup");
-    f::note_flying(e, dyn); dyn[0x59] = flight_math::kBuildingFlying; c.rax = flight_math::kBuildingFlying;
-    run_state(c);
-    check(c.rax == flight_math::kFalling, "going idle ends an existing Kiln flight before handing movement over");
-    c.rax = flight_math::kBuildingFlying;
-    run_state(c);
-    check(c.rax == flight_math::kBuildingFlying, "after handing over, a third-party flight is left alone");
-    kiln_rules_creative::test_idle = false;
+    {
+        // Creative Mode's flight beside Kiln's (since 0.2.0-dev.32.37 nothing stands aside for it as a whole): a player
+        // whose Kiln rules no longer fly them lands from Kiln's flight, and a flight Kiln did not start is left alone
+        const uint32_t was = rule.flags;
+        rule.flags = 0;
+        set_rule(e, &rule);
+        f::note_flying(e, dyn); dyn[0x59] = flight_math::kBuildingFlying; c.rax = flight_math::kBuildingFlying;
+        run_state(c);
+        check(c.rax == flight_math::kFalling, "a Kiln flight whose rule is gone ends (Creative Mode's flight may take over)");
+        c.rax = flight_math::kBuildingFlying;
+        run_state(c);
+        check(c.rax == flight_math::kBuildingFlying, "a BuildingFlying Kiln did not start (Creative Mode's own flight) is left alone");
+        rule.flags = was;
+        set_rule(e, &rule);
+    }
     std::string off;
     feat_on = false;
     check(f::install(&api, 0, off) == 0 && off.find("rules.flight") != std::string::npos,

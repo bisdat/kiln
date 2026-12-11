@@ -412,7 +412,7 @@ int main() {
     flame_on = true;
     off.clear();
     const int asks = flame_asks;
-    check(c::install(&api, 0, off) == 0 && off.find("Creative Mode") == std::string::npos && flame_asks == asks + 1 && !c::idle(),
+    check(c::install(&api, 0, off) == 0 && off.find("Creative Mode") == std::string::npos && flame_asks == asks + 1,
           "since 0.2.0-dev.32.37 Creative Mode running is asked and logged, but nothing stands aside for it (the player picks overlaps)");
     flame_on = false;
     check(c::flame_creative() && flame_asks == asks + 1, "once seen running, Creative Mode stays seen (its hooks stay too)");
@@ -426,10 +426,10 @@ int main() {
         flame_published_table = &flame_table_symbols;
         flame_symbols_state = KILN_FLAME_SYMBOLS_NONE;
         off.clear();
-        check(!c::flame_creative() && c::install(&api, 0, off) == 0 && off.find("Creative Mode runs") == std::string::npos && !c::idle(),
+        check(!c::flame_creative() && c::install(&api, 0, off) == 0 && off.find("Creative Mode runs") == std::string::npos,
               "a Creative Mode without symbols for this build leaves Kiln's creative hooks on");
         flame_symbols_state = KILN_FLAME_SYMBOLS_RECIPES;
-        check(c::flame_creative() && !c::idle(), "a Creative Mode that may resolve this build from its recipes counts as running; the hooks stay on");
+        check(c::flame_creative(), "a Creative Mode that may resolve this build from its recipes counts as running; the hooks stay on");
         c::g_flame = false;
         flame_symbols_state = KILN_FLAME_SYMBOLS_FOUND;
         check(c::flame_creative(), "a Creative Mode with its symbol file for this build counts as running");
@@ -468,7 +468,7 @@ int main() {
     call_fog_hook(map, nullptr, 120);
     check(fog_calls == old_fog + 1, "with no map reveal in the rules the installed fog hook passes through");
     {
-        // Lazy fogDiscover subscription: idle mode leaves both fog subscriptions off, radius arms before only,
+        // Lazy fogDiscover subscription: the default map leaves both fog subscriptions off, radius arms before only,
         // whole arms after only, and default/reset_map disarms both.
         c::g_flame = false;
         flame_on = false;

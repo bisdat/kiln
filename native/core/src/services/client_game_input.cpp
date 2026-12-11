@@ -38,6 +38,9 @@ const char* const kActionbarUnbound =
 const char* const kActionbarUnchecked = "the action-bar selection was not checked against this build's reflection";
 
 // ---- the sample store: a sequence lock over atomic words, so readers on any thread never see a torn sample ----
+// No fences: each word is stored with release (after the odd sequence) and loaded with acquire (before the re-read of
+// the sequence), which orders the same accesses, costs nothing on x86 (plain moves), and is what ThreadSanitizer
+// models (g++ refuses atomic_thread_fence under -fsanitize=thread).
 constexpr size_t kWords = sizeof(KilnGameInputSample) / 8;
 static_assert(sizeof(KilnGameInputSample) % 8 == 0, "the sample is whole words");
 std::atomic<uint64_t> g_seq{0};
@@ -49,9 +52,8 @@ void publish(const KilnGameInputSample& s) {
     std::memcpy(w, &s, sizeof w);
     const uint64_t seq = g_seq.load(std::memory_order_relaxed);
     g_seq.store(seq + 1, std::memory_order_relaxed);
-    std::atomic_thread_fence(std::memory_order_release);
-    for (size_t i = 0; i < kWords; ++i) g_words[i].store(w[i], std::memory_order_relaxed);
-    g_published_ns.store(now_ns(), std::memory_order_relaxed);
+    for (size_t i = 0; i < kWords; ++i) g_words[i].store(w[i], std::memory_order_release);
+    g_published_ns.store(now_ns(), std::memory_order_release);
     g_seq.store(seq + 2, std::memory_order_release);
 }
 
@@ -63,9 +65,8 @@ bool load(KilnGameInputSample* out, int64_t* at_ns) {
             continue;
         }
         uint64_t w[kWords];
-        for (size_t i = 0; i < kWords; ++i) w[i] = g_words[i].load(std::memory_order_relaxed);
-        const int64_t at = g_published_ns.load(std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_acquire);
+        for (size_t i = 0; i < kWords; ++i) w[i] = g_words[i].load(std::memory_order_acquire);
+        const int64_t at = g_published_ns.load(std::memory_order_acquire);
         if (g_seq.load(std::memory_order_relaxed) != a) continue;
         std::memcpy(out, w, sizeof w);
         *at_ns = at;
@@ -495,7 +496,7 @@ void observe(const Observation& o, const Game& g) {
     s.pressed = pressed;
     s.held_kind = kind;
     s.held_item = item_id;
-    s.flags = bow_drawn(kind, item_id, ranged, now) ? KILN_GAME_INPUT_BOW_DRAWN : 0u;
+    s.flags = bow_drawn(kind, item_id, ranged, now) ? uint32_t{KILN_GAME_INPUT_BOW_DRAWN} : 0u;  // one type: g++ -Wextra
     s.gate = gate();
     s.digital = digital;
     s.sequence = ++g_sequence;

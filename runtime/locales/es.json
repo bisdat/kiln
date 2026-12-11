@@ -974,7 +974,7 @@
       },
       "character_flight": {
         "label": "Vuelo del personaje",
-        "help": "Vuela libremente: salta para despegar, mantén saltar para subir, agáchate para bajar."
+        "help": "Vuela libremente: salta para despegar (o usa la tecla de vuelo, que se elige en Despegue), mantén saltar para subir, agáchate para bajar."
       },
       "no_clip": {
         "label": "Sin colisiones",
@@ -1489,14 +1489,14 @@
   "flight": {
     "key": {
       "category": "Vuelo del personaje",
-      "toggle": "Vuelo sí o no (despegue con tecla de vuelo)",
+      "toggle": "Vuelo sí o no, mando (despegue con tecla de vuelo)",
+      "toggle_keyboard": "Vuelo sí o no, teclado (despegue con tecla de vuelo)",
       "up": "Volar hacia arriba (con el vuelo activado por la tecla)",
       "down": "Volar hacia abajo (con el vuelo activado por la tecla)"
     },
     "toast": {
       "on": "Vuelo activado: deja el suelo para volar; {up} sube, {down} baja.",
       "off": "Vuelo desactivado: un salto vuelve a ser un salto.",
-      "pick": "La tecla de vuelo necesita el despegue con tecla de vuelo: elígelo en Ajustes > Kiln > Vuelo del personaje o en el menú creativo.",
       "no_flight": "El vuelo del personaje no está activado para ti aquí.",
       "jump_here": "Aquí el vuelo del personaje despega saltando: el Kiln del servidor es más antiguo o una de sus reglas pide saltar."
     }

@@ -1391,17 +1391,19 @@ internal static partial class CreativeMenu
     }
 
     // How character flight takes off (since 0.2.0-dev.32.37): the player's own pick (Settings > Kiln > Character flight,
-    // flight-client.json) as chips, and what the flight key and the up and down keys are. Answers the bottom.
+    // character-flight-client.json) as chips, and what the flight key and the up and down keys are. Answers the bottom.
     private static float Takeoff(UiKit k, float x0, float x1, float y)
     {
         y = k.Divider(x0, x1, y + k.U(6), T("creative.flight.takeoff.caption"));
         var now = (int)Kiln.FlightKeys.Takeoff;
         var (pick, bottom) = ChipRow(k, "##creative.flight.takeoff", _takeoffNames, now, x0, x1, y);
         if (pick >= 0 && pick != now) Kiln.FlightKeys.SetTakeoff((CharacterFlightTakeoff)pick);
-        string Bound(string id, string fallback) => KeyBindings.Find(id)?.Key.ToString() ?? fallback;
+        // the keys as the Keys page writes them ("RB + LS", "F6"); an unbound one is left out
+        string Bound(string id) => KeyBindings.Find(id)?.Key is { IsNone: false } key ? KeyLayout.Show(key) : "";
+        var toggle = string.Join(" / ", new[] { Bound(Kiln.FlightKeys.ToggleId), Bound(Kiln.FlightKeys.KeyboardToggleId) }.Where(k => k.Length > 0));
         var help = Kiln.FlightKeys.Takeoff == CharacterFlightTakeoff.FlightKey
-            ? KilnText.T("creative.flight.takeoff.key_help", ("toggle", Bound(Kiln.FlightKeys.ToggleId, Kiln.FlightKeys.ToggleDefault)),
-                ("up", Bound(Kiln.FlightKeys.UpId, Kiln.FlightKeys.UpDefault)), ("down", Bound(Kiln.FlightKeys.DownId, Kiln.FlightKeys.DownDefault)))
+            ? KilnText.T("creative.flight.takeoff.key_help", ("toggle", toggle.Length > 0 ? toggle : "-"),
+                ("up", Bound(Kiln.FlightKeys.UpId)), ("down", Bound(Kiln.FlightKeys.DownId)))
             : T("creative.flight.takeoff.jump_help");
         return bottom + k.U(10) + Para(k, x0, bottom + k.U(10), x1 - x0, help, 19, UiToken.Muted) + k.U(8);
     }

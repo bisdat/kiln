@@ -60,7 +60,6 @@ uint64_t faults();
 namespace kiln_rules_creative {
 // True when Creative Mode (the Flame mod "creative") runs in this process (kiln.flame; logged once, stays true).
 bool flame_creative();
-bool idle();  // always false since 0.2.0-dev.32.37 (nothing stands aside for Creative Mode as a whole)
 // Installs what this build has (since 0.2.0-dev.32.37 also while Creative Mode runs); `off` collects what is off (for status). Returns
 // KILN_RULES_HOOK_* bits. Called at the first world (kiln.flame answers only after every plugin's on_ready).
 uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off);

@@ -200,7 +200,10 @@ public static partial class Creative
     // ------------------------------------------------------------------- kept choices, Creative Mode alongside ------
 
     /// <summary>The kept choices (<see cref="CreativeChoices"/>): &lt;configDir&gt;/rules/creative-choices.json.</summary>
-    internal static CreativeChoices Choices = new(() => Path.Combine(RulesPresets.Folder, CreativeChoices.FileName));
+    internal static CreativeChoices Choices = new(() => Path.Combine(RulesPresets.Folder, CreativeChoices.FileName))
+    {
+        Failed = why => RulesRuntime.Log(LogLevel.Warn, $"creative: kept choices not written ({why}); they hold for this session"),
+    };
 
     // The players whose flight default (Creative Mode alongside) was looked at in this creative session.
     private static readonly HashSet<EntityId> FlameChecked = new();

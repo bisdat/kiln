@@ -35,13 +35,16 @@ internal sealed class CreativeChoiceBook
     public Dictionary<string, CreativeChoice> Players { get; set; } = new(StringComparer.Ordinal);
 }
 
-/// <summary>The book's rules (pure but for the file; unit-tested with a file the test owns). Tick thread.</summary>
-internal sealed class CreativeChoices(Func<string> path)
+/// <summary>The book's rules (pure but for the file; unit-tested with a file the test owns). Tick thread; the file is
+/// read once (the first look) and written off the tick: <paramref name="write"/> (path, text, failed), by default
+/// OffTickWriter (one pool worker, through a .tmp and a rename, the newest text wins).</summary>
+internal sealed class CreativeChoices(Func<string> path, Action<string, string, Action<Exception>>? write = null,
+    int maxPlayers = CreativeChoices.MaxPlayers)
 {
     /// <summary>The file's name in the rules folder.</summary>
     public const string FileName = "creative-choices.json";
 
-    /// <summary>At most this many players are kept (the oldest choices go first).</summary>
+    /// <summary>At most this many players are kept (the oldest choices go first; tests pass a smaller limit).</summary>
     public const int MaxPlayers = 4096;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -52,16 +55,28 @@ internal sealed class CreativeChoices(Func<string> path)
 
     private CreativeChoiceBook? _book;
     private string? _loadedFrom;
+    private bool _readFailed;
 
-    /// <summary>Why the file could not be read or written last (null: fine).</summary>
-    public string? Problem { get; private set; }
+    private volatile string? _problem;
+
+    /// <summary>Why the file could not be read or written last (null: fine). A write that fails off the tick sets it, and
+    /// <see cref="Failed"/> hears it.</summary>
+    public string? Problem
+    {
+        get => _problem;
+        private set => _problem = value;
+    }
+
+    /// <summary>A write that failed off the tick (any thread): the file and why. The choice still holds for the session.</summary>
+    public Action<string>? Failed { get; set; }
 
     /// <summary>The player's kept choices, or null.</summary>
     public CreativeChoice? Get(string? key) => key is not null && Book().Players.TryGetValue(key, out var c) ? c : null;
 
     /// <summary>The player chose <paramref name="effect"/> on or off (and, for character flight on, <paramref name="flight"/>).
-    /// Written at once. False when there is no key (the player cannot be told apart from the next one) or the file failed
-    /// (<see cref="Problem"/>; the choice still holds for the session).</summary>
+    /// Written off the tick. False when there is no key (the player cannot be told apart from the next one) or the file could
+    /// not be read (<see cref="Problem"/>: locked or no access; the choice still holds for the session, and the file is not
+    /// written over).</summary>
     public bool Put(string? key, string name, string effect, bool on, CharacterFlightMode? flight = null, DateTime? now = null)
     {
         if (key is null) return false;
@@ -71,8 +86,8 @@ internal sealed class CreativeChoices(Func<string> path)
         c.Effects[effect] = on;
         if (effect.Equals("character-flight", StringComparison.OrdinalIgnoreCase)) c.Flight = on ? flight ?? c.Flight : null;
         c.At = now ?? DateTime.UtcNow;
-        if (book.Players.Count > MaxPlayers)
-            foreach (var old in book.Players.OrderBy(kv => kv.Value.At).Take(book.Players.Count - MaxPlayers).Select(kv => kv.Key).ToList())
+        if (book.Players.Count > maxPlayers)
+            foreach (var old in book.Players.OrderBy(kv => kv.Value.At).Take(book.Players.Count - maxPlayers).Select(kv => kv.Key).ToList())
                 book.Players.Remove(old);
         return Save(book);
     }
@@ -89,31 +104,39 @@ internal sealed class CreativeChoices(Func<string> path)
             foreach (var c in _book.Players.Values)
                 c.Effects = new Dictionary<string, bool>(c.Effects ?? new(), StringComparer.OrdinalIgnoreCase);
             Problem = null;
+            _readFailed = false;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
         {
             Problem = $"{file}: {e.Message}";
             _book = new();
+            // a file that cannot be read now (locked, no access) is never written over with this session's book; one that
+            // is not a book at all (broken JSON) is replaced by the next choice, as any other file Kiln writes
+            _readFailed = e is IOException or UnauthorizedAccessException;
         }
         return _book;
     }
 
     private bool Save(CreativeChoiceBook book)
     {
+        if (_readFailed) return false;  // the file is there but could not be read: never replace it with this session's book
         var file = path();
+        string text;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            var tmp = file + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(book, Json));
-            File.Move(tmp, file, overwrite: true);
-            Problem = null;
-            return true;
+            text = JsonSerializer.Serialize(book, Json);  // on the tick: the book is the tick's (a small file, one per choice)
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception e) when (e is NotSupportedException or JsonException)
         {
             Problem = $"{file}: {e.Message}";
             return false;
         }
+        (write ?? OffTickWriter.Write)(file, text, e =>
+        {
+            Problem = $"{file}: {e.Message}";
+            try { Failed?.Invoke(Problem); }
+            catch (Exception) { /* a listener that throws never stops the writer */ }
+        });
+        return true;
     }
 }

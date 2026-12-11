@@ -162,7 +162,7 @@ void note_flying(uint32_t e, const void* dyn) {
 // `dyn` is the record of a flight of `e` that Kiln has not seen end, moved there (see above): it replaces the entity's
 // record seen least recently. False when Kiln has no such flight of `e`.
 bool follow_move(uint32_t e, const void* dyn) {
-    if (!e || kiln_rules_creative::idle()) return false;
+    if (!e) return false;
     const auto ptr = reinterpret_cast<uintptr_t>(dyn);
     uintptr_t from = 0;
     if (e <= 1023) {
@@ -228,7 +228,7 @@ void report_moves() {
 }
 
 bool flight_possible() {
-    return (!kiln_rules_creative::idle() && (kiln_rules_bridge::flags_seen() & kFlies) != 0) ||
+    return (kiln_rules_bridge::flags_seen() & kFlies) != 0 ||
            g_flew.load(std::memory_order_relaxed);
 }
 
@@ -288,14 +288,13 @@ void state_body(StateTap::ModifyEvent& ev) {
     void* actor = *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(ev.stackPtr) + static_cast<uint8_t>(L.loco_actor));
     if (!dyn || !actor) return;
     const uint8_t cur = dyn[L.loco_state];
-    if (cur != flight_math::kBuildingFlying && (kiln_rules_creative::idle() ||
-        !(kiln_rules_bridge::flags_seen() & kFlies))) return;
+    if (cur != flight_math::kBuildingFlying && !(kiln_rules_bridge::flags_seen() & kFlies)) return;
     const uint8_t game = ev.nextState;
     uint32_t e = 0;
     KilnRulesPlayer r{};
     const bool has = rules_for(ev.programCtx, &e, &r);
     const bool was_ours = owned(e, dyn, cur == flight_math::kBuildingFlying);
-    const bool enabled = has && armed(r) && !kiln_rules_creative::idle();
+    const bool enabled = has && armed(r);
     if (!enabled && !(cur == flight_math::kBuildingFlying && was_ours)) return;
     float input_vy = 0.0f;
     std::memcpy(&input_vy, dyn + 4, sizeof input_vy);  // inputVelocity.y
@@ -316,7 +315,7 @@ void state_body(StateTap::ModifyEvent& ev) {
 
 // ---- gravity, after the strength is chosen and the step's time read ----
 void grav_body(FlightGravTap::ModifyEvent& ev) {
-    if (kiln_rules_creative::idle() || ev.gravity == 0.0f || !(kiln_rules_bridge::flags_seen() & kFlies)) return;
+    if (ev.gravity == 0.0f || !(kiln_rules_bridge::flags_seen() & kFlies)) return;
     uint32_t e = 0;
     KilnRulesPlayer r{};
     if (!rules_for(ev.programCtx, &e, &r) || !armed(r)) return;
@@ -330,7 +329,7 @@ void grav_body(FlightGravTap::ModifyEvent& ev) {
 // ---- the vertical input, before the BuildingFlying mover ----
 // True when Kiln steers this character's flight: the mover then runs with the default row pinned (hk_mover_before/after).
 bool mover_pre(uint8_t* it) {
-    if (kiln_rules_creative::idle() || !(kiln_rules_bridge::flags_seen() & kFlies)) return false;
+    if (!(kiln_rules_bridge::flags_seen() & kFlies)) return false;
     void* ctx = *reinterpret_cast<void**>(it);
     auto* dyn = *reinterpret_cast<float* const*>(it + L.mover_dynloco);
     const auto* input = *reinterpret_cast<const uint8_t* const*>(it + L.player_input);
@@ -427,7 +426,7 @@ void hk_mover_after(MoverFn::AfterEvent& ev) {
 
 // noclip.cpp: is `dyn` (an entity's DynamicLocomotion) in a flight Kiln started, and do `ctx`'s rules carry NoClip now.
 bool noclip_flight(void* ctx, const uint8_t* dyn, uint32_t* entity, bool* faulted) {
-    if (kiln_rules_creative::idle() || !(kiln_rules_bridge::flags_seen() & KILN_RULES_NOCLIP)) return false;
+    if (!(kiln_rules_bridge::flags_seen() & KILN_RULES_NOCLIP)) return false;
     if (dyn[L.loco_state] != flight_math::kBuildingFlying) return false;
     KilnRulesPlayer r{};
     return rules_for(ctx, entity, &r, faulted) && noclip(r) && owned(*entity, dyn, true);
@@ -484,7 +483,6 @@ void refresh() {
     if (g_pinned.load(std::memory_order_relaxed) && !g_pinned_told.exchange(true))
         logf(KILN_LOG_INFO, "character flight: the mover steers with the body's default row (the game's sneak and strafing rows "
              "are not used while Kiln flies a character)");
-    (void)kiln_rules_creative::flame_creative();
     KilnClientState st{};
     st.size = sizeof st;
     // Hosts use the authoritative per-entity snapshots in both worlds. A stale local snapshot must never regrant

@@ -61,12 +61,13 @@ internal static unsafe class RulesNet
 
     internal static void WriteFlightInput(FlightInput m, NetWriter w) => w.Byte((byte)m.Takeoff).Bool(m.On);
 
-    // An unknown take-off (a later Kiln's) reads as Jump; On only means something with the flight key.
+    // An unknown take-off (a later Kiln's) reads as Jump. On is kept whatever the pick: a server's rule set may ask for the
+    // flight key for a player who picked Jump (RulesRuntime.WithFlightKey reads On only where the flight key is in effect).
     internal static FlightInput ReadFlightInput(ref NetReader r)
     {
         var t = (CharacterFlightTakeoff)r.Byte();
         var on = r.Bool();
-        return Enum.IsDefined(t) ? new(t, on && t == CharacterFlightTakeoff.FlightKey) : default;
+        return new(Enum.IsDefined(t) ? t : CharacterFlightTakeoff.Jump, on);
     }
 
     internal static bool FlightKeyReady(NetPeer? peer)

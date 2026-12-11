@@ -1075,37 +1075,61 @@ not end it: the flight goes with the character (see "NoClip", what ends it), and
 
 ### Take-off: Jump or the flight key (since 0.2.0-dev.32.37)
 Each player picks how character flight takes off, in **Settings > Kiln > Character flight** (Kiln's client config
-`flight`, `kiln/config/flight-client.json`, `"takeoff": "Jump" | "FlightKey"`). The creative menu's Character flight
-panel shows the same pick as chips under **Take off**:
+`character-flight`, `kiln/config/character-flight-client.json`, `"takeoff": "Jump" | "FlightKey"`). The creative menu's
+Character flight panel shows the same pick as chips under **Take off**:
 
 | Take-off | What it does |
 |---|---|
 | **Jump** (the default) | as above: airborne, the character takes off. A jump always starts a flight while flight is on. |
-| **Flight key** | Kiln's flight key turns flight on and off, so a jump stays a jump. While it is off the character walks, runs, jumps and glides as in the game. While it is on the character walks and sprints on the ground as usual and takes off as soon as it leaves the ground (a jump, a ledge). **Up** and **down** climb and sink, as do jump and sneak. Pressing the key in the air ends the flight and the character falls. Turning the key on does not lift the character by itself: press up or jump. |
+| **Flight key** | Kiln's flight key turns flight on and off, so a jump stays a jump. While it is off the character walks, runs, jumps and glides as in the game. While it is on the character walks and sprints on the ground as usual and takes off as soon as it leaves the ground (a jump, a ledge). **Up** and **down** climb and sink, as do jump and sneak. Pressing the key in the air ends the flight and the character falls. Turning the key on does not lift the character by itself: press up or jump (see below why). |
 
 The keys are in **Kiln menu > Keys**, category "Character flight", rebindable to a key or a controller button or chord:
 
 | Key | Id | Default | Works |
 |---|---|---|---|
-| Flight on or off | `kiln.flight.toggle` | controller **RB + left stick click** (`Pad:RB+LS`) | with the Flight key take-off picked. Keyboard players bind their own key. |
+| Flight on or off, controller | `kiln.flight.toggle` | **RB + left stick click** (`Pad:RB+LS`), the same chord as Creative Mode's (Nexus 146) flight key | only while the flight key take-off is in effect |
+| Flight on or off, keyboard | `kiln.flight.toggle.keyboard` | **F6** (the function row, with Kiln's F7 creative menu and F9 ShroudForge) | only while the flight key take-off is in effect |
 | Fly up | `kiln.flight.up` | controller **Y** (`Pad:Y`) | only while the flight key has flight on |
 | Fly down | `kiln.flight.down` | controller **B** (`Pad:B`) | only while the flight key has flight on |
 
-Up and down are switched off whenever the flight key does not have flight on, so B and Y keep their game actions then.
-They press the game's own Jump and Sneak in this game's input (`kiln.client.game_input`, `GameAction.Jump` and the new
-`GameAction.Sneak`), so they reach the server in the replicated input like a held key. There is no extra message per
-press and nothing the server has to trust. The sticks move and turn as in the game. A toast says what the key did
-("Flight on", "Flight off"), or why it did nothing: the take-off pick is Jump, character flight is not on for you, or
-this server takes off by jumping.
+What the game still gets:
+
+- **The two toggles** fire only while the flight key take-off is in effect: the player's pick, or a server rule set's
+  `CharacterFlightTakeoff = FlightKey`. With the default Jump take-off they do nothing, and RB + left stick and F6
+  reach the game (and Creative Mode) as before. A press is kept from the game only when it turns Kiln's flight on or
+  off (the server's rules carry flight by the flight key). Otherwise the press still reaches the game, so Creative
+  Mode's own flight key on the same chord keeps working. RB is held for the chord and always reaches the game.
+- **Up and down** are switched off whenever the flight key does not have flight on, so B and Y keep their game actions
+  then. While it is on, Y and B are Kiln's during play, on the ground too (Y jumps, which takes off; B sneaks). The
+  game's dodge and its other Y and B actions come back when the key turns flight off. The game's own menus and screens
+  still get B and Y.
+
+Up and down press the game's own Jump and Sneak in this game's input (`kiln.client.game_input`, `GameAction.Jump` and
+the new `GameAction.Sneak`), so they reach the server in the replicated input like a held key. There is no extra
+message per press and nothing the server has to trust. Sneak is the key as held: with the game's sneak set to toggle,
+B toggles sneaking on the ground as the game's sneak key does (the flight ignores the sneak mode, issue #25). The
+sticks move and turn as in the game. A toast says what the key did ("Flight on", "Flight off"), or why it did nothing:
+character flight is not on for you here, or this server takes off by jumping. While Creative Mode runs in the same
+game, a press that does nothing for Kiln says nothing, because it was Creative Mode's flight key.
+
+**No automatic lift.** Turning the key on leaves the character on the ground. The request was to walk, run and
+sprint on the ground while flight is on, so a lift would undo that. A jump pressed by Kiln at that moment would also
+reach the server before the server's `FLIGHT_ON` reaches the player's game: it would be a plain jump, and a second
+press in the air opens the glider. Up (Y) or jump takes off at once, with flight already armed on both sides.
 
 Server authority is unchanged: the server's rules decide whether there is a flight at all (`CharacterFlight`, the
 server's `allowCharacterFlight`, `BuildingArea` bounds). The client sends only its take-off pick and whether its key
 is on (kiln:rules message 4, `FlightInput`), and the server folds them into the flags it publishes to both worlds
-(`KILN_RULES_FLIGHT_KEY`, `KILN_RULES_FLIGHT_ON`). Flight leaving the rules (turned off, a building area left, another
-server) turns the key off again, so flight never starts by itself later. A rule set may pick the take-off for its
-players: `PlayerRules.CharacterFlightTakeoff` (`Jump`, `FlightKey`; JSON `"characterFlightTakeoff": "FlightKey"`). When
-rule sets disagree, an explicit `FlightKey` wins, then an explicit `Jump`. With no rule's opinion the player's own pick
-applies. `EffectiveRules.CharacterFlightTakeoff` is the take-off in effect.
+(`KILN_RULES_FLIGHT_KEY`, `KILN_RULES_FLIGHT_ON`). A client claiming its key is on where the rules carry no flight
+changes nothing (`FLIGHT_ON` is only ever published with `CHARACTER_FLIGHT` and `FLIGHT_KEY`), and claiming the Jump
+take-off where a rule set asks for the flight key changes nothing either. The worst a client can do is fly less.
+Flight leaving the rules (turned off, a building area left, another server) turns the key off again, so flight never
+starts by itself later. A rule set may pick the take-off for its players: `PlayerRules.CharacterFlightTakeoff`
+(`Jump`, `FlightKey`; JSON `"characterFlightTakeoff": "FlightKey"`). When rule sets disagree, an explicit `FlightKey`
+wins, then an explicit `Jump`. With no rule's opinion the player's own pick applies.
+`EffectiveRules.CharacterFlightTakeoff` is the take-off in effect. A rule set's `FlightKey` works for a player who
+picked Jump too: their game turns the toggles on when the server's rules carry `KILN_RULES_FLIGHT_KEY`, and message 4
+carries the key's state whatever the pick.
 
 Older peers: a server without the flight key (before 0.2.0-dev.32.37) drops message 4 unread, and its players take off
 by jumping (the toast says so). A client without it never reports the hook bit (`KILN_RULES_HOOK_FLIGHT_KEY`), and the

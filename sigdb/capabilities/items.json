@@ -88,7 +88,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2218"
+          "at": "native/services/rules/rules.cpp:2217"
         },
         {
           "symbol": "stations/client.UiAvailableCount",
@@ -184,7 +184,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2169"
+          "at": "native/services/rules/rules.cpp:2168"
         }
       ],
       "writes": [
@@ -544,7 +544,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2218"
+          "at": "native/services/rules/rules.cpp:2217"
         },
         {
           "symbol": "ui/GemForgeAffordSlot",
@@ -652,7 +652,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2169"
+          "at": "native/services/rules/rules.cpp:2168"
         }
       ],
       "writes": [
@@ -762,7 +762,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2169"
+          "at": "native/services/rules/rules.cpp:2168"
         }
       ],
       "writes": [
@@ -810,7 +810,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2169"
+          "at": "native/services/rules/rules.cpp:2168"
         }
       ],
       "writes": [
@@ -3811,7 +3811,7 @@
         {
           "symbol": "items/InventoryRemoveItems",
           "mode": "steer",
-          "at": "native/services/rules/creative.cpp:410"
+          "at": "native/services/rules/creative.cpp:407"
         }
       ],
       "writes": [
@@ -3822,17 +3822,17 @@
             "rules/BuffConsumed"
           ],
           "literals": [
-            "native/services/rules/creative.cpp:263 Result12 {u8 error; pad; u32 zero; u32 still missing}, 12 bytes zeroed"
+            "native/services/rules/creative.cpp:262 Result12 {u8 error; pad; u32 zero; u32 still missing}, 12 bytes zeroed"
           ],
-          "at": "native/services/rules/creative.cpp:273-284"
+          "at": "native/services/rules/creative.cpp:272-283"
         }
       ],
       "api": [
         "kiln.rules KILN_RULES_KEEP_CONSUMABLES"
       ],
       "evidence": [
-        "native/services/rules/creative.cpp:396-419",
-        "native/services/rules/creative.cpp:263-295"
+        "native/services/rules/creative.cpp:393-416",
+        "native/services/rules/creative.cpp:262-294"
       ],
       "confidence": "checked",
       "note": "the hook on InventoryRemoveItems is shared with rules.consume (ammunition); producer is kiln.rules though the skeleton placed the row in items.json."
@@ -3849,12 +3849,12 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2169"
+          "at": "native/services/rules/rules.cpp:2168"
         },
         {
           "symbol": "rules/RecipePayAlt",
           "mode": "steer",
-          "at": "native/services/rules/creative.cpp:384"
+          "at": "native/services/rules/creative.cpp:381"
         }
       ],
       "writes": [
@@ -3869,7 +3869,7 @@
             "items/tx.operator"
           ],
           "literals": [
-            "native/services/rules/creative.cpp:384 RecipePayAlt's call returns at RecipePaid + 7"
+            "native/services/rules/creative.cpp:381 RecipePayAlt's call returns at RecipePaid + 7"
           ],
           "at": "native/services/rules/creative.cpp:233-250"
         }
@@ -3879,10 +3879,10 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/rules.json:489",
-        "native/services/rules/creative.cpp:378-389",
+        "native/services/rules/creative.cpp:375-386",
         "native/services/rules/creative.cpp:225-250",
         "native/services/rules/rules.cpp:1195-1196",
-        "native/services/rules/rules.cpp:2166-2172"
+        "native/services/rules/rules.cpp:2165-2171"
       ],
       "confidence": "checked",
       "note": "Producer kiln.rules (creative.cpp binds it); the InventoryPay hook it shares also carries kiln.items' crafting sources. api: free crafting through Kiln.Rules' player flags (member name not traced)."
@@ -4079,7 +4079,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2169"
+          "at": "native/services/rules/rules.cpp:2168"
         }
       ],
       "writes": [
@@ -4164,7 +4164,7 @@
         {
           "symbol": "rules/InventoryPay",
           "mode": "steer",
-          "at": "native/services/rules/rules.cpp:2169"
+          "at": "native/services/rules/rules.cpp:2168"
         }
       ],
       "writes": [
@@ -4202,7 +4202,7 @@
         "native/services/items/stations.cpp:7411-7428",
         "native/services/items/stations.cpp:1987-2121",
         "native/services/items/stations.cpp:1922-1975",
-        "native/services/rules/creative.cpp:256",
+        "native/services/rules/creative.cpp:255",
         "native/services/rules/rules.cpp:1205-1207",
         "managed/services/Kiln.Blocks/World/Stations/StationsOutputs.cs:26"
       ],

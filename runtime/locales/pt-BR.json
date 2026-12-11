@@ -972,7 +972,7 @@
       },
       "character_flight": {
         "label": "Voo do personagem",
-        "help": "Voe livremente: pule para decolar, segure pular para subir, agache para descer."
+        "help": "Voe livremente: pule para decolar (ou use a tecla de voo, escolhida em Decolagem), segure pular para subir, agache para descer."
       },
       "no_clip": {
         "label": "Sem colisão",
@@ -1487,14 +1487,14 @@
   "flight": {
     "key": {
       "category": "Voo do personagem",
-      "toggle": "Voo ligado ou desligado (decolagem pela tecla de voo)",
+      "toggle": "Voo ligado ou desligado, controle (decolagem pela tecla de voo)",
+      "toggle_keyboard": "Voo ligado ou desligado, teclado (decolagem pela tecla de voo)",
       "up": "Voar para cima (com o voo ligado pela tecla)",
       "down": "Voar para baixo (com o voo ligado pela tecla)"
     },
     "toast": {
       "on": "Voo ligado: saia do chão para voar; {up} sobe, {down} desce.",
       "off": "Voo desligado: um pulo é um pulo de novo.",
-      "pick": "A tecla de voo precisa da decolagem pela tecla de voo: escolha em Configurações > Kiln > Voo do personagem ou no menu criativo.",
       "no_flight": "O voo do personagem não está ligado para você aqui.",
       "jump_here": "Aqui o voo do personagem decola com um pulo: o Kiln do servidor é mais antigo ou uma regra dele pede o pulo."
     }

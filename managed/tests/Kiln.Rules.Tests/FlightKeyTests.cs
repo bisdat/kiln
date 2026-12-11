@@ -81,6 +81,7 @@ public class FlightKeyTests
 
     [Theory]
     [InlineData(CharacterFlightTakeoff.Jump, true)]
+    [InlineData(CharacterFlightTakeoff.Jump, false)]
     [InlineData(CharacterFlightTakeoff.FlightKey, true)]
     [InlineData(CharacterFlightTakeoff.FlightKey, false)]
     public void TheFlightInputRoundTrips(CharacterFlightTakeoff takeoff, bool on)
@@ -92,26 +93,59 @@ public class FlightKeyTests
         var r = new NetReader(body);
         var read = RulesNet.ReadFlightInput(ref r);
         Assert.Equal(takeoff, read.Takeoff);
-        Assert.Equal(on && takeoff == CharacterFlightTakeoff.FlightKey, read.On);  // On only means something with the key
+        Assert.Equal(on, read.On);  // kept whatever the pick: a server's rule may ask for the key (WithFlightKey decides)
     }
 
     [Fact]
-    public void AnUnknownTakeoffReadsAsJump()
+    public void AnUnknownTakeoffReadsAsJumpAndKeepsTheKey()
     {
         var r = new NetReader(new byte[] { 9, 1 });
-        Assert.Equal(default, RulesNet.ReadFlightInput(ref r));
+        Assert.Equal(new RulesNet.FlightInput(CharacterFlightTakeoff.Jump, true), RulesNet.ReadFlightInput(ref r));
     }
 
     [Fact]
-    public void TheFlightKeyTogglesOnlyWithTheFlightKeyTakeoffAndFlightOn()
+    public void TheFlightKeyTogglesWhereTheRulesCarryFlightByTheKey()
     {
         const uint flight = RulesNative.CharacterFlight | RulesNative.FlightKey;
-        Assert.Equal((true, "flight.toast.on"), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, flight));
-        Assert.Equal((false, "flight.toast.off"), FlightKeys.Toggle(true, CharacterFlightTakeoff.FlightKey, flight | RulesNative.FlightOn));
-        Assert.Equal((false, "flight.toast.pick"), FlightKeys.Toggle(false, CharacterFlightTakeoff.Jump, flight));
-        Assert.Equal((false, "flight.toast.no_flight"), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, 0));
-        // an older server: flight, but no flight key bit
-        Assert.Equal((false, "flight.toast.jump_here"), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, RulesNative.CharacterFlight));
+        Assert.Equal<(bool, string?)>((true, "flight.toast.on"), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, flight));
+        Assert.Equal<(bool, string?)>((false, "flight.toast.off"), FlightKeys.Toggle(true, CharacterFlightTakeoff.FlightKey, flight | RulesNative.FlightOn));
+        Assert.Equal<(bool, string?)>((false, "flight.toast.no_flight"), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, 0));
+        // an older server, or a rule set asking for jumping: flight, but no flight key bit
+        Assert.Equal<(bool, string?)>((false, "flight.toast.jump_here"), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, RulesNative.CharacterFlight));
+        // Creative Mode runs here (its flight key is the same chord): a press that does nothing for Kiln says nothing
+        Assert.Equal<(bool, string?)>((false, null), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, 0, quiet: true));
+        Assert.Equal<(bool, string?)>((true, "flight.toast.on"), FlightKeys.Toggle(false, CharacterFlightTakeoff.FlightKey, flight, quiet: true));
+    }
+
+    [Fact]
+    public void ARuleSetsFlightKeyWorksForAPlayerWhoPickedJump()
+    {
+        // the server's rules carry the key (PlayerRules.CharacterFlightTakeoff = FlightKey): the pick does not matter here
+        const uint flight = RulesNative.CharacterFlight | RulesNative.FlightKey;
+        Assert.True(FlightKeys.Active(CharacterFlightTakeoff.Jump, flight));
+        Assert.Equal<(bool, string?)>((true, "flight.toast.on"), FlightKeys.Toggle(false, CharacterFlightTakeoff.Jump, flight));
+        Assert.True(FlightKeys.Keep(true, CharacterFlightTakeoff.Jump, flight | RulesNative.FlightOn));
+        // and the server flies them by it although their message says Jump: On counts where the key is in effect
+        var rules = Combine(CharacterFlightTakeoff.Jump, Flight, new PlayerRules { CharacterFlightTakeoff = CharacterFlightTakeoff.FlightKey });
+        var on = RulesRuntime.WithFlightKey(rules, new(CharacterFlightTakeoff.Jump, true), keyReady: true);
+        Assert.Equal(All, on.Native.Flags & All);
+        // the player's own Jump pick with no rule's opinion: On means nothing
+        var jump = RulesRuntime.WithFlightKey(Combine(CharacterFlightTakeoff.Jump, Flight), new(CharacterFlightTakeoff.Jump, true), keyReady: true);
+        Assert.Equal(RulesNative.CharacterFlight, jump.Native.Flags & All);
+    }
+
+    [Fact]
+    public void TheFlightKeysFireOnlyWithTheFlightKeyTakeoffAndKeepThePressOnlyWhenItActs()
+    {
+        // a controller player who never picked the flight key keeps RB + left stick (and Creative Mode's same chord)
+        Assert.False(FlightKeys.Active(CharacterFlightTakeoff.Jump, 0));
+        Assert.False(FlightKeys.Active(CharacterFlightTakeoff.Jump, RulesNative.CharacterFlight));
+        Assert.True(FlightKeys.Active(CharacterFlightTakeoff.FlightKey, 0));
+        // picked, but nothing for the key to do here (no flight, or flight by jumping): the press still reaches the game
+        Assert.False(FlightKeys.Acts(0));
+        Assert.False(FlightKeys.Acts(RulesNative.CharacterFlight));
+        Assert.False(FlightKeys.Acts(RulesNative.FlightKey));
+        Assert.True(FlightKeys.Acts(RulesNative.CharacterFlight | RulesNative.FlightKey));
     }
 
     [Fact]
@@ -136,11 +170,16 @@ public class FlightKeyTests
     }
 
     [Fact]
-    public void TheDefaultBindingsAreControllerButtonsThatParse()
+    public void TheDefaultBindingsParseControllerAndKeyboard()
     {
-        Assert.Equal(("Pad:RB+LS", "Pad:Y", "Pad:B"), (FlightKeys.ToggleDefault, FlightKeys.UpDefault, FlightKeys.DownDefault));
+        Assert.Equal(("Pad:RB+LS", "F6", "Pad:Y", "Pad:B"),
+            (FlightKeys.ToggleDefault, FlightKeys.KeyboardToggleDefault, FlightKeys.UpDefault, FlightKeys.DownDefault));
         foreach (var k in new[] { FlightKeys.ToggleDefault, FlightKeys.UpDefault, FlightKeys.DownDefault })
-            Assert.True(KeyChord.TryParse(k, out _), k);
+            Assert.True(KeyChord.TryParse(k, out var c) && c.IsPad, k);
+        Assert.True(KeyChord.TryParse(FlightKeys.KeyboardToggleDefault, out var f6) && !f6.IsPad && f6.Mods == KeyMods.None, "F6");
+        // not one of Kiln's own defaults: the creative menu (F7), the Kiln menu (Insert), the chat log (PageUp)
+        Assert.DoesNotContain(FlightKeys.KeyboardToggleDefault, new[] { CreativeMenu.DefaultKey, "Insert", "PageUp", "F9" });
+        Assert.Equal("character-flight", FlightKeys.ConfigName);  // Settings > Kiln shows it as "Character flight"
     }
 
     [Fact]

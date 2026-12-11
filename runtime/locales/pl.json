@@ -1456,7 +1456,7 @@
       },
       "character_flight": {
         "label": "Lot postaci",
-        "help": "Lataj swobodnie: skocz, by wystartować, przytrzymaj skok, by się wznosić, skradaj się, by opadać."
+        "help": "Lataj swobodnie: skocz, by wystartować (albo użyj klawisza lotu, wybieranego w sekcji Start), przytrzymaj skok, by się wznosić, skradaj się, by opadać."
       },
       "no_clip": {
         "label": "Brak kolizji",
@@ -2163,14 +2163,14 @@
   "flight": {
     "key": {
       "category": "Lot postaci",
-      "toggle": "Lot wł./wył. (start klawiszem lotu)",
+      "toggle": "Lot wł./wył., kontroler (start klawiszem lotu)",
+      "toggle_keyboard": "Lot wł./wył., klawiatura (start klawiszem lotu)",
       "up": "Leć w górę (gdy klawisz lotu włączył lot)",
       "down": "Leć w dół (gdy klawisz lotu włączył lot)"
     },
     "toast": {
       "on": "Lot włączony: opuść ziemię, aby lecieć; {up} wznosi, {down} obniża.",
       "off": "Lot wyłączony: skok znów jest skokiem.",
-      "pick": "Klawisz lotu wymaga startu klawiszem lotu: wybierz go w Ustawienia > Kiln > Lot postaci lub w menu kreatywnym.",
       "no_flight": "Lot postaci nie jest tu dla ciebie włączony.",
       "jump_here": "Tutaj lot postaci startuje skokiem: Kiln serwera jest starszy lub jedna z jego zasad wymaga skoku."
     }

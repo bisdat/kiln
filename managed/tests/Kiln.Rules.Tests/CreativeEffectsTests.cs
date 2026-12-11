@@ -556,12 +556,18 @@ public sealed unsafe class CreativeEffectsIntegrationTests
         private readonly CreativeChoices _previous = Creative.Choices;
         public Choices(bool flame)
         {
-            Creative.Choices = new CreativeChoices(() => Path.Combine(Dir, CreativeChoices.FileName));
+            Creative.Choices = new CreativeChoices(() => Path.Combine(Dir, CreativeChoices.FileName), WriteNow);
             RulesRuntime.KeyProbe = e => e == P ? "character/test-77" : null;
             CreativeFlame.Reset();
             CreativeFlame.Probe = () => flame;
         }
         public string File => Path.Combine(Dir, CreativeChoices.FileName);
+        // the game's writer runs off the tick (OffTickWriter); here at once, so a test reads the file right after a choice
+        public static void WriteNow(string file, string text, Action<Exception> failed)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            System.IO.File.WriteAllText(file, text);
+        }
         public void Dispose()
         {
             Creative.Choices = _previous;
@@ -675,9 +681,53 @@ public sealed unsafe class CreativeEffectsIntegrationTests
         using var c = new Choices(flame: false);
         Directory.CreateDirectory(c.Dir);
         File.WriteAllText(c.File, "{ not json");
-        var book = new CreativeChoices(() => c.File);
+        var book = new CreativeChoices(() => c.File, Choices.WriteNow);
         Assert.Null(book.Get("character/test-77"));
         Assert.NotNull(book.Problem);
+        // not a book at all: the next choice replaces it
+        Assert.True(book.Put("character/test-77", "Tester", "stamina", false));
+        Assert.False(new CreativeChoices(() => c.File).Get("character/test-77")!.Effects["stamina"]);
+    }
+
+    [Fact]
+    public void ChoicesAreWrittenOffTheTickThroughTheWriter()
+    {
+        using var c = new Choices(flame: false);
+        var writes = new List<(string File, string Text)>();
+        Action<Exception>? failed = null;
+        var book = new CreativeChoices(() => c.File, (file, text, f) => { writes.Add((file, text)); failed = f; });
+        string? told = null;
+        book.Failed = why => told = why;
+        Assert.True(book.Put("character/test-77", "Tester", "free-crafting", false));
+        Assert.False(File.Exists(c.File));  // the caller (the tick) never touches the disk itself
+        var (path, json) = Assert.Single(writes);
+        Assert.Equal(c.File, path);
+        Assert.Contains("character/test-77", json);
+        Assert.Contains("free-crafting", json);
+        failed!(new IOException("disk full"));  // the worker's failure: said, and the choice still holds for the session
+        Assert.Contains("disk full", told);
+        Assert.Contains("disk full", book.Problem);
+        Assert.False(book.Get("character/test-77")!.Effects["free-crafting"]);
+    }
+
+    [Fact]
+    public void TheChoicesFileKeepsAtMostMaxPlayersOldestFirstOut()
+    {
+        using var c = new Choices(flame: false);
+        Assert.Equal(4096, CreativeChoices.MaxPlayers);
+        var book = new CreativeChoices(() => c.File, (_, _, _) => { }, maxPlayers: 3);
+        var t0 = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (var i = 0; i <= 3; i++)
+            Assert.True(book.Put($"steam/{i}", "p" + i, "stamina", false, now: t0.AddSeconds(i)));
+        Assert.Null(book.Get("steam/0"));  // the oldest went
+        Assert.NotNull(book.Get("steam/1"));
+        Assert.NotNull(book.Get("steam/3"));
+        Assert.True(book.Put("steam/1", "p1", "stamina", true, now: t0.AddSeconds(10)));  // a new choice makes it the newest
+        Assert.True(book.Put("steam/4", "p4", "stamina", false, now: t0.AddSeconds(11)));
+        Assert.Null(book.Get("steam/2"));
+        Assert.NotNull(book.Get("steam/1"));
+        // a player's effects are only the known effect names Creative passes, so one entry stays small
+        Assert.Single(book.Get("steam/1")!.Effects);
     }
 
     [Fact]

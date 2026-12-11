@@ -805,7 +805,6 @@ internal static unsafe class RulesRuntime
         }
     }
 
-    // A player's key, or null with `wait` when their character is not known yet (a player still joining).
     /// <summary>The player's stable key (their character, else their Steam id; NoClipReturns.KeyOf), or null while it is
     /// not known (the character comes with the join) or cannot be told apart. Creative's kept choices use it; a lab
     /// character's key lasts one session only, so it answers null for one.</summary>
@@ -815,6 +814,7 @@ internal static unsafe class RulesRuntime
     /// <summary>Tests: replaces <see cref="PlayerKeyOf"/>.</summary>
     internal static Func<EntityId, string?>? KeyProbe;
 
+    // A player's key, or null with `wait` when their character is not known yet (a player still joining).
     private static string? ReturnKeyOf(EntityId e, out bool wait)
     {
         wait = false;

@@ -381,7 +381,7 @@ no wall-clock timeout decides whether a sticky state falls.
 **Since 0.2.0-dev.32.37 Kiln no longer steps aside as a whole.** The coordinator's call of 2026-12-10: Kiln's creative
 mode runs beside Creative Mode, as it does beside mods that leave rules at the game's default. kiln.rules installs its
 creative hooks while Creative Mode runs (it hooks over Creative Mode's jump, as above), and each acts only for players
-whose Kiln rules carry the effect. `idle()` is always false. Players pick the overlaps with `/creative effect <name>
+whose Kiln rules carry the effect. `idle()` and its guards are gone. Players pick the overlaps with `/creative effect <name>
 off`, kept in `<configDir>/rules/creative-choices.json`. The one default: Kiln's character flight and NoClip start off
 for a player in creative mode unless they turned it on themselves, once per creative session, with a chat line and a
 kiln.log line saying which mod flies them (`Creative.FlameDefaults`). `CreativeAccess.Idle` is no longer sent. Not yet

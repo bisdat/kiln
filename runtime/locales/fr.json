@@ -972,7 +972,7 @@
       },
       "character_flight": {
         "label": "Vol du personnage",
-        "help": "Volez librement : sautez pour décoller, maintenez saut pour monter, accroupissez-vous pour descendre."
+        "help": "Volez librement : sautez pour décoller (ou utilisez la touche de vol, à choisir sous Décollage), maintenez saut pour monter, accroupissez-vous pour descendre."
       },
       "no_clip": {
         "label": "Sans collision",
@@ -1487,14 +1487,14 @@
   "flight": {
     "key": {
       "category": "Vol du personnage",
-      "toggle": "Vol oui ou non (décollage par touche de vol)",
+      "toggle": "Vol oui ou non, manette (décollage par touche de vol)",
+      "toggle_keyboard": "Vol oui ou non, clavier (décollage par touche de vol)",
       "up": "Monter en vol (quand la touche de vol a activé le vol)",
       "down": "Descendre en vol (quand la touche de vol a activé le vol)"
     },
     "toast": {
       "on": "Vol activé : quittez le sol pour voler ; {up} monte, {down} descend.",
       "off": "Vol coupé : un saut est de nouveau un saut.",
-      "pick": "La touche de vol demande le décollage par touche de vol : choisissez-le dans Paramètres > Kiln > Vol du personnage, ou dans le menu créatif.",
       "no_flight": "Le vol du personnage n'est pas activé pour vous ici.",
       "jump_here": "Ici, le vol du personnage décolle par un saut : le Kiln du serveur est plus ancien, ou une de ses règles demande le saut."
     }

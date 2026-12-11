@@ -974,7 +974,7 @@
       },
       "character_flight": {
         "label": "Charakterflug",
-        "help": "Fliege frei: Springe zum Abheben, halte Springen zum Steigen, schleiche zum Sinken."
+        "help": "Fliege frei: Springe zum Abheben (oder nutze die Flugtaste, wählbar unter Abheben), halte Springen zum Steigen, schleiche zum Sinken."
       },
       "no_clip": {
         "label": "No clip",
@@ -1489,14 +1489,14 @@
   "flight": {
     "key": {
       "category": "Charakterflug",
-      "toggle": "Flug an oder aus (Abheben per Flugtaste)",
+      "toggle": "Flug an oder aus, Controller (Abheben per Flugtaste)",
+      "toggle_keyboard": "Flug an oder aus, Tastatur (Abheben per Flugtaste)",
       "up": "Hoch fliegen (wenn die Flugtaste den Flug angeschaltet hat)",
       "down": "Runter fliegen (wenn die Flugtaste den Flug angeschaltet hat)"
     },
     "toast": {
       "on": "Flug an: Verlasse den Boden, um zu fliegen; {up} steigt, {down} sinkt.",
       "off": "Flug aus: Ein Sprung ist wieder ein Sprung.",
-      "pick": "Die Flugtaste braucht das Abheben per Flugtaste: wähle es unter Einstellungen > Kiln > Charakterflug oder im Kreativmenü.",
       "no_flight": "Charakterflug ist hier für dich nicht an.",
       "jump_here": "Hier hebt der Charakterflug per Sprung ab: Das Kiln des Servers ist älter, oder eine seiner Regeln verlangt Springen."
     }

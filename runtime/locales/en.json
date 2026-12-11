@@ -1882,7 +1882,7 @@
     "ui": {
       "too_much_text": "This window has more text than it can show (1 MiB at most).",
       "no_picture": "(no picture: {reason})",
-      "unavailable": "— ({reason})",
+      "unavailable": "\u2014 ({reason})",
       "too_many_rows": "{count} rows: more than this table shows ({max})"
     },
     "ui_command": {
@@ -2122,14 +2122,14 @@
   "flight": {
     "key": {
       "category": "Character flight",
-      "toggle": "Flight on or off (flight key take-off)",
+      "toggle": "Flight on or off, controller (flight key take-off)",
+      "toggle_keyboard": "Flight on or off, keyboard (flight key take-off)",
       "up": "Fly up (while the flight key has flight on)",
       "down": "Fly down (while the flight key has flight on)"
     },
     "toast": {
       "on": "Flight on: leave the ground to fly; {up} climbs, {down} sinks.",
       "off": "Flight off: a jump is a jump again.",
-      "pick": "The flight key needs flight key take-off: pick it in Settings > Kiln > Character flight, or in the creative menu.",
       "no_flight": "Character flight is not on for you here.",
       "jump_here": "Here character flight takes off by jumping: the server's Kiln is older, or one of its rules asks for jumping."
     }

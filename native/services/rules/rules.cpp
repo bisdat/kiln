@@ -1211,7 +1211,6 @@ using CraftPreviewFn = uint32_t (*)(void*, void*, uint32_t, uint32_t, void*, uin
 std::atomic<CraftPreviewFn> g_craft_preview{nullptr};
 
 void hk_pay_before(gf::rules::inventoryPay::BeforeEvent& ev) {
-    if (kiln_rules_creative::idle()) return;
     const uintptr_t ret = ev.caller();  // the game's call site, read before the original
     if (ret == g_upgrade_ret && g_upgrade_ret) {
         unsigned long code = 0;
@@ -1238,7 +1237,7 @@ void hk_pay_before(gf::rules::inventoryPay::BeforeEvent& ev) {
 }
 
 void hk_pay_after(gf::rules::inventoryPay::AfterEvent& ev) {
-    if (ev.cancelled() || kiln_rules_creative::idle()) return;
+    if (ev.cancelled()) return;
     if (const auto preview = g_craft_preview.load(std::memory_order_acquire))
         ev.set_result(preview(ev.tx, ev.costs, ev.owner, ev.multiplier, ev.extra, ev.caller(), ev.result()));
 }
