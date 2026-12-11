@@ -146,9 +146,28 @@ public sealed record VfxRef
     public static implicit operator VfxRef(BlockHandle handle) => new(handle.ToString());
 }
 
-/// <summary>A stat of a character. Premade instances name the game's attributes; <c>new Stat("my-key", guid, Whole: true)</c> names any other.</summary>
+/// <summary>How a modifier of a <see cref="Stat"/> is applied (<see cref="Stat.Of(AttributeId, StatKind)"/>). Since 0.2.0-dev.32.37.</summary>
+public enum StatKind
+{
+    /// <summary>Whole points, added (strength, maximum health, armour, a regeneration delay in milliseconds): a modifier takes
+    /// whole numbers. The kind of the game's integer attributes.</summary>
+    Points = 0,
+    /// <summary>A number, added: for a multiplier or a share 0.1 is 10% more, for a speed in metres per second 0.1 m/s more.
+    /// The kind of the game's float attributes.</summary>
+    Share = 1,
+    /// <summary>A number the game subtracts, as its resistances do (the DamageSusceptibility attributes): 0.25 takes a quarter of
+    /// that damage away, -0.25 adds a quarter.</summary>
+    Resist = 2,
+}
+
+/// <summary>A stat of a character: one of the game's attributes, and how a modifier of it applies. The premade instances name the
+/// useful ones; <see cref="Of(AttributeId)"/> names any of the game's 307 (<c>Stat.Of(GameAttributes.Movement_SwimRun)</c>), and
+/// <c>new Stat("my-key", guid, Whole: true)</c> any GUID. JSON names a stat by a premade's key (<c>"max-health"</c>), an attribute's
+/// debug name (<c>"CritChance_Adder_Melee"</c>, with <c>":points"</c>, <c>":share"</c> or <c>":resist"</c> to pick the kind), its id
+/// (<c>"0xaca624c1"</c>) or a GUID (a share).</summary>
 /// <param name="Key">The name JSON gives this stat (<c>"max-health"</c>).</param>
-/// <param name="Attribute">The GUID of the game's attribute it changes.</param>
+/// <param name="Attribute">The GUID of the game's attribute it changes (for an attribute no game data names, a stand-in with the same
+/// FNV-1a, which the game reads the same: <see cref="AttributeId.Guid"/>).</param>
 /// <param name="Whole">True: whole points (strength, maximum health, armour), so a modifier takes whole numbers. False: a share, 0.1 being 10%.</param>
 /// <param name="Subtract">True: the game applies a modifier as a subtraction, as the resistances do (0.25 takes a quarter of that damage away). False: it adds.</param>
 [JsonConverter(typeof(StatConverter))]
@@ -157,6 +176,88 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     private static Stat Points(string key, string guid) => new(key, new Guid(guid), Whole: true);
     private static Stat Share(string key, string guid) => new(key, new Guid(guid));
     private static Stat Resist(string key, string guid) => new(key, new Guid(guid), Subtract: true);
+    private static Stat Make(string key, AttributeId attribute, StatKind kind) =>
+        new(key, attribute.Guid, Whole: kind == StatKind.Points, Subtract: kind == StatKind.Resist);
+
+    /// <summary>The game's attribute this stat changes (FNV-1a of <see cref="Attribute"/>): its catalog record, display name and
+    /// format are <c>Id.Info</c>, <c>Id.DisplayName</c>. Since 0.2.0-dev.32.37.</summary>
+    public AttributeId Id => AttributeId.Of(Attribute);
+
+    /// <summary>How a modifier applies: <see cref="StatKind.Points"/> when <see cref="Whole"/>, <see cref="StatKind.Resist"/> when
+    /// <see cref="Subtract"/>, else <see cref="StatKind.Share"/>. Since 0.2.0-dev.32.37.</summary>
+    public StatKind Kind => Whole ? StatKind.Points : Subtract ? StatKind.Resist : StatKind.Share;
+
+    /// <summary>The stat's name in a tooltip: a premade's (or a mod's own lower-case) key as words ("Move Speed"), else its attribute's
+    /// <see cref="AttributeId.DisplayName"/> ("Melee Critical Strike Chance"). Never null or empty. Since 0.2.0-dev.32.37.</summary>
+    public string DisplayName => Key.Length > 0 && Key.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') && Key.Any(char.IsAsciiLetter)
+        ? string.Join(' ', Key.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(w => w switch
+        {
+            "vs" => "against",
+            "mps" => "(m/s)",
+            _ => char.ToUpperInvariant(w[0]) + w[1..],
+        }))
+        : Id.DisplayName;
+
+    /// <summary>Any of the game's attributes as a stat, with the kind its value type asks for: <see cref="StatKind.Resist"/> for a
+    /// DamageSusceptibility attribute, <see cref="StatKind.Points"/> for an integer one, else <see cref="StatKind.Share"/>. The
+    /// premade of the same attribute and kind when there is one (<c>Stat.Of(GameAttributes.Strength_Base)</c> is
+    /// <see cref="Strength"/>). Works for the attributes no game data names by GUID too. Since 0.2.0-dev.32.37.</summary>
+    /// <param name="attribute">A <c>GameAttributes</c> member, an id or a GUID.</param>
+    /// <exception cref="ArgumentException"><paramref name="attribute"/> is <see cref="AttributeId.None"/>.</exception>
+    public static Stat Of(AttributeId attribute) => Of(attribute, DefaultKind(attribute));
+
+    /// <summary>Any of the game's attributes as a stat of the given kind (a premade of the same attribute and kind when there is
+    /// one). Its key is the attribute's debug name, with <c>":points"</c>, <c>":share"</c> or <c>":resist"</c> when the kind is not
+    /// the attribute's own (<c>"Movement_Sprint"</c>, <c>"0x1a2b3c4d"</c> for an id the catalog does not know). Since 0.2.0-dev.32.37.</summary>
+    /// <exception cref="ArgumentException"><paramref name="attribute"/> is <see cref="AttributeId.None"/>, or
+    /// <paramref name="kind"/> is not a <see cref="StatKind"/>.</exception>
+    public static Stat Of(AttributeId attribute, StatKind kind)
+    {
+        if (attribute.IsNone) throw new ArgumentException("no attribute (0)", nameof(attribute));
+        if (!Enum.IsDefined(kind)) throw new ArgumentException($"{kind} is not a StatKind", nameof(kind));
+        var guid = attribute.Guid;
+        foreach (var p in Current)
+            if (p.Attribute == guid && p.Kind == kind) return p;
+        var key = attribute.Name;
+        if (kind != DefaultKind(attribute)) key += ":" + kind.ToString().ToLowerInvariant();
+        return Make(key, attribute, kind);
+    }
+
+    private static StatKind DefaultKind(AttributeId attribute) => attribute.Info switch
+    {
+        { Format: AttributeFormat.Susceptibility } => StatKind.Resist,
+        { IsWhole: true } => StatKind.Points,
+        _ => StatKind.Share,
+    };
+
+    /// <summary>The stat a JSON key names (<see cref="Stat"/>): a premade's key, an attribute's debug name with an optional
+    /// <c>":points"</c>/<c>":share"</c>/<c>":resist"</c>, <c>"0x..."</c> or a GUID (a share). Null when it names none.</summary>
+    internal static Stat? FromKey(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        if (Premade(key) is { } known) return known;
+        if (Guid.TryParse(key, out var g)) return new Stat(key, g);
+        var name = key;
+        StatKind? kind = null;
+        var colon = key.LastIndexOf(':');
+        if (colon > 0 && Enum.TryParse<StatKind>(key[(colon + 1)..], ignoreCase: true, out var k) && Enum.IsDefined(k))
+        {
+            name = key[..colon];
+            kind = k;
+        }
+        if (GameAttributes.Find(name) is { } info) return kind is { } kk ? Of(info.Id, kk) : Of(info.Id);
+        if (name.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && AttributeId.TryParse(name, out var id))
+            return kind is { } kk2 ? Of(id, kk2) : Of(id);
+        return null;
+    }
+
+    private static Stat? Premade(string key)
+    {
+        foreach (var p in All)
+            if (p.Key == key) return p;
+        return null;
+    }
+
 
     // ---- the six attributes, whole points
     /// <summary>The strength attribute, in whole points.</summary>
@@ -193,7 +294,9 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     // ---- shares: 0.1 is 10% more, -0.5 is half
     /// <summary>Movement speed, as a share: 0.1 is 10% more, -0.5 is half.</summary>
     public static readonly Stat MoveSpeed = Share("move-speed", "75f222d4-8cb9-4e4b-bb99-73f692d78f07");
-    /// <summary>Sprint speed, as a share: 0.1 is 10% more.</summary>
+    /// <summary>Sprint speed (Movement_Sprint), in metres per second, added: 0.1 is 0.1 m/s, about 1% of the player's 8 m/s. Not a
+    /// share, as this premade once said: use <see cref="SprintSpeedMetersPerSecond"/> (the same) or <see cref="MoveSpeed"/> (a share).</summary>
+    [Obsolete("Stat.SprintSpeed adds metres per second, not a share: 0.1 is 0.1 m/s, about 1% of the player's 8 m/s. Use Stat.SprintSpeedMetersPerSecond (the same, named for what it does) or Stat.MoveSpeed for a share of all movement.")]
     public static readonly Stat SprintSpeed = Share("sprint-speed", "fb6d1030-dbd4-4c07-89e7-534d28b1a9c0");
     /// <summary>Melee damage, as a share: 0.1 is 10% more.</summary>
     public static readonly Stat MeleeDamage = Share("melee-damage", "a673b002-e7f7-49ea-95db-334c72b418bc");
@@ -207,7 +310,9 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     public static readonly Stat CritDamage = Share("crit-damage", "1a6ad674-9023-4647-b6f4-f50534bbfe5b");
     /// <summary>Healing, as a share: 0.1 is 10% more.</summary>
     public static readonly Stat Healing = Share("healing", "a45270b3-b791-4dd7-906c-d75ca03f3689");
-    /// <summary>Parry, as a share: 0.1 is 10% more.</summary>
+    /// <summary>Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7 to
+    /// 1.2. Not a share, as this premade once said: use <see cref="ParryBase"/> (the same) or <see cref="ParryPower"/> (a share).</summary>
+    [Obsolete("Stat.Parry adds a flat amount to the parry base (weapons give 0.7 to 1.2), not a share. Use Stat.ParryBase for the same, or Stat.ParryPower for a share (0.1 = 10% more parry power).")]
     public static readonly Stat Parry = Share("parry", "1d05303a-24d0-4bc1-b7f2-d81e599de00a");
     /// <summary>Stamina used for climbing, as a share: -0.1 is 10% less.</summary>
     public static readonly Stat StaminaUseClimb = Share("stamina-use-climb", "533f9fc9-316e-466e-95e7-b2a7be0658af");
@@ -246,6 +351,113 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
     /// <summary>Resistance to poison damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).</summary>
     public static readonly Stat ResistPoison = Resist("resist-poison", "96f041eb-8611-4664-a826-0262abc52e58");
 
+    // ---- since 0.2.0-dev.32.37: the attributes the attribute research found useful (docs/kiln/services/attributes.md)
+    // magic
+    /// <summary>Mana cost (ManaCostMod), as a share: -0.1 makes spells 10% cheaper. The game charges <c>int(cost × ManaCostMod)</c>.</summary>
+    public static readonly Stat ManaCost = Make("mana-cost", GameAttributes.ManaCostMod, StatKind.Share);
+    /// <summary>The delay before mana regenerates (Mana_RechargeTimeout), in whole milliseconds: -200 starts it 0.2 s sooner (the
+    /// player's is 500).</summary>
+    public static readonly Stat ManaRegenDelay = Make("mana-regen-delay", GameAttributes.Mana_RechargeTimeout, StatKind.Points);
+    /// <summary>The delay before health regenerates (Health_RechargeTimeout), in whole milliseconds (the player's is 500).</summary>
+    public static readonly Stat HealthRegenDelay = Make("health-regen-delay", GameAttributes.Health_RechargeTimeout, StatKind.Points);
+    /// <summary>The delay before stamina regenerates (Stamina_RechargeTimeout), in whole milliseconds (the player's is 500).</summary>
+    public static readonly Stat StaminaRegenDelay = Make("stamina-regen-delay", GameAttributes.Stamina_RechargeTimeout, StatKind.Points);
+    /// <summary>Spell charge time (RangedCombat_Spell_ChargeDurationMod), as a share: -0.2 charges 20% faster. The game charges for
+    /// <c>max(weapon, spell) × this</c>.</summary>
+    public static readonly Stat SpellChargeTime = Make("spell-charge-time", GameAttributes.RangedCombat_Spell_ChargeDurationMod, StatKind.Share);
+
+    // ranged
+    /// <summary>Bow draw time (RangedCombat_Arrow_ChargeDurationMod), as a share: -0.2 draws 20% faster. No game source changes it.</summary>
+    public static readonly Stat DrawTime = Make("draw-time", GameAttributes.RangedCombat_Arrow_ChargeDurationMod, StatKind.Share);
+
+    // critical strikes: the chance bonuses add after the 75% cap, for hits of that kind
+    /// <summary>Melee critical strike chance (CritChance_Adder_Melee), as a share: 0.05 is 5 points more on melee hits.</summary>
+    public static readonly Stat MeleeCritChance = Make("melee-crit-chance", GameAttributes.CritChance_Adder_Melee, StatKind.Share);
+    /// <summary>Ranged critical strike chance (CritChance_Adder_Ranged), as a share: 0.05 is 5 points more on bow hits.</summary>
+    public static readonly Stat RangedCritChance = Make("ranged-crit-chance", GameAttributes.CritChance_Adder_Ranged, StatKind.Share);
+    /// <summary>Magical critical strike chance (CritChance_Adder_Magic), as a share: 0.05 is 5 points more on wand and staff hits.</summary>
+    public static readonly Stat MagicCritChance = Make("magic-crit-chance", GameAttributes.CritChance_Adder_Magic, StatKind.Share);
+    /// <summary>Critical strike damage bonus (CritDamageMod_Adder, where the game's crit damage perks add), as a share: 0.1 is 10
+    /// points on top of the base 150%. <see cref="CritDamage"/> is the base itself.</summary>
+    public static readonly Stat CritDamageBonus = Make("crit-damage-bonus", GameAttributes.CritDamageMod_Adder, StatKind.Share);
+
+    // stagger: damage to the enemy's stamina (its poise), which overpowers it at 0
+    /// <summary>Stagger with every attack (StaminaDamageMod), as a share: 0.1 is 10% more damage to the enemy's stamina.</summary>
+    public static readonly Stat Stagger = Make("stagger", GameAttributes.StaminaDamageMod, StatKind.Share);
+    /// <summary>Stagger with melee attacks (StaminaDamageMod_Melee, the Heavy Handed skill's), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat MeleeStagger = Make("melee-stagger", GameAttributes.StaminaDamageMod_Melee, StatKind.Share);
+    /// <summary>Stagger with ranged attacks (StaminaDamageMod_Range), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat RangedStagger = Make("ranged-stagger", GameAttributes.StaminaDamageMod_Range, StatKind.Share);
+    /// <summary>Stagger with magic attacks (StaminaDamageMod_Magic), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat MagicStagger = Make("magic-stagger", GameAttributes.StaminaDamageMod_Magic, StatKind.Share);
+
+    // damage by weapon class, as shares: 0.1 is 10% more
+    /// <summary>Staff damage (WeaponCategoryDamageMod_Staff), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat StaffDamage = Make("staff-damage", GameAttributes.WeaponCategoryDamageMod_Staff, StatKind.Share);
+    /// <summary>Wand damage (WeaponCategoryDamageMod_Wand), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat WandDamage = Make("wand-damage", GameAttributes.WeaponCategoryDamageMod_Wand, StatKind.Share);
+    /// <summary>Bow damage (WeaponCategoryDamageMod_Bow), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat BowDamage = Make("bow-damage", GameAttributes.WeaponCategoryDamageMod_Bow, StatKind.Share);
+    /// <summary>Dagger damage (WeaponCategoryDamageMod_Dagger), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DaggerDamage = Make("dagger-damage", GameAttributes.WeaponCategoryDamageMod_Dagger, StatKind.Share);
+    /// <summary>One-handed melee damage: axes, clubs and swords (WeaponCategoryDamageMod_Single), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat OneHandedDamage = Make("one-handed-damage", GameAttributes.WeaponCategoryDamageMod_Single, StatKind.Share);
+    /// <summary>Two-handed melee damage: axes, clubs and hammers (WeaponCategoryDamageMod_TwoHand), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat TwoHandedDamage = Make("two-handed-damage", GameAttributes.WeaponCategoryDamageMod_TwoHand, StatKind.Share);
+    /// <summary>Greatsword damage (WeaponCategoryDamageMod_GreatSword), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat GreatswordDamage = Make("greatsword-damage", GameAttributes.WeaponCategoryDamageMod_GreatSword, StatKind.Share);
+    /// <summary>Unarmed damage (WeaponCategoryDamageMod_Unarmed), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat UnarmedDamage = Make("unarmed-damage", GameAttributes.WeaponCategoryDamageMod_Unarmed, StatKind.Share);
+    /// <summary>Damage with thrown explosives (WeaponCategoryDamageMod_Throwable), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat ThrowingDamage = Make("throwing-damage", GameAttributes.WeaponCategoryDamageMod_Throwable, StatKind.Share);
+
+    // special hits, as shares on top of the game's base
+    /// <summary>Skillshot damage, hits on weak points (DamageModSkillShot_Adder), as a share: 0.1 is 10 points more.</summary>
+    public static readonly Stat SkillshotDamage = Make("skillshot-damage", GameAttributes.DamageModSkillShot_Adder, StatKind.Share);
+    /// <summary>Backstab damage (DamageModBackstab_Adder), as a share: 0.1 is 10 points more.</summary>
+    public static readonly Stat BackstabDamage = Make("backstab-damage", GameAttributes.DamageModBackstab_Adder, StatKind.Share);
+    /// <summary>Sneak attack damage (DamageModSneak_Adder), as a share: 1 is 100 points more on top of the base 1000%.</summary>
+    public static readonly Stat SneakAttackDamage = Make("sneak-attack-damage", GameAttributes.DamageModSneak_Adder, StatKind.Share);
+    /// <summary>Merciless attack damage (DamageModMerciless_Adder), as a share: 1 is 100 points more on top of the base 600%.</summary>
+    public static readonly Stat MercilessDamage = Make("merciless-damage", GameAttributes.DamageModMerciless_Adder, StatKind.Share);
+
+    // damage against an enemy family, as shares: 0.1 is 10% more
+    /// <summary>Damage against magical enemies (DamageModAgainst_Mage), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsMagical = Make("damage-vs-magical", GameAttributes.DamageModAgainst_Mage, StatKind.Share);
+    /// <summary>Damage against melee enemies (DamageModAgainst_Melee), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsMelee = Make("damage-vs-melee", GameAttributes.DamageModAgainst_Melee, StatKind.Share);
+    /// <summary>Damage against ranged enemies (DamageModAgainst_Ranged), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsRanged = Make("damage-vs-ranged", GameAttributes.DamageModAgainst_Ranged, StatKind.Share);
+    /// <summary>Damage against flying enemies (DamageModAgainst_Flying), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsFlying = Make("damage-vs-flying", GameAttributes.DamageModAgainst_Flying, StatKind.Share);
+    /// <summary>Damage against the Hollow (DamageModAgainst_Faction_Skeleton), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsHollow = Make("damage-vs-hollow", GameAttributes.DamageModAgainst_Faction_Skeleton, StatKind.Share);
+    /// <summary>Damage against the Drak (DamageModAgainst_Faction_Drak), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsDrak = Make("damage-vs-drak", GameAttributes.DamageModAgainst_Faction_Drak, StatKind.Share);
+    /// <summary>Damage against the Fell (DamageModAgainst_Faction_Fogger), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsFell = Make("damage-vs-fell", GameAttributes.DamageModAgainst_Faction_Fogger, StatKind.Share);
+    /// <summary>Damage against the Vukah (DamageModAgainst_Faction_Vukah), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsVukah = Make("damage-vs-vukah", GameAttributes.DamageModAgainst_Faction_Vukah, StatKind.Share);
+    /// <summary>Damage against Scavengers (DamageModAgainst_Faction_Scavenger), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsScavenger = Make("damage-vs-scavenger", GameAttributes.DamageModAgainst_Faction_Scavenger, StatKind.Share);
+    /// <summary>Damage against wildlife (DamageModAgainst_Faction_Wildlife_Wildbeast), as a share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsWildlife = Make("damage-vs-wildlife", GameAttributes.DamageModAgainst_Faction_Wildlife_Wildbeast, StatKind.Share);
+    /// <summary>Damage against the Ancients (DamageModAgainst_Faction_Ancients; the Attributes screen has no row for it), as a
+    /// share: 0.1 is 10% more.</summary>
+    public static readonly Stat DamageVsAncients = Make("damage-vs-ancients", GameAttributes.DamageModAgainst_Faction_Ancients, StatKind.Share);
+
+    // the two fixed premades' correct forms
+    /// <summary>Sprint speed in metres per second (Movement_Sprint), added: 0.8 is 0.8 m/s faster, about 10% of the player's 8 m/s.
+    /// What <see cref="SprintSpeed"/> always did, under a name that says so.</summary>
+    public static readonly Stat SprintSpeedMetersPerSecond = Make("sprint-speed-mps", GameAttributes.Movement_Sprint, StatKind.Share);
+    /// <summary>Parry power as a share (ParryProficiency_Multiplier, the Power Parry skill's): 0.1 is 10% more of the weapon's or
+    /// shield's own parry power.</summary>
+    public static readonly Stat ParryPower = Make("parry-power", GameAttributes.ParryProficiency_Multiplier, StatKind.Share);
+    /// <summary>Parry power's base (ParryProficiency_Base, where a weapon's or shield's own parry power goes: 0.7 on two-handed
+    /// weapons and daggers, 1.0 on shields), added as a flat amount: 0.1 is 0.1 more power. What <see cref="Parry"/> always did.</summary>
+    public static readonly Stat ParryBase = Make("parry-base", GameAttributes.ParryProficiency_Base, StatKind.Share);
+
+#pragma warning disable CS0618  // the obsolete premades stay readable by their keys
     internal static readonly Stat[] All =
     [
         Strength, Constitution, Dexterity, Endurance, Intelligence, Spirit,
@@ -254,7 +466,19 @@ public sealed record Stat(string Key, Guid Attribute, bool Whole = false, bool S
         StaminaUseClimb, StaminaUseGlide, StaminaUseSprint,
         PhysicalArmor, MagicalArmor, Block,
         ResistPhysical, ResistMagical, ResistCut, ResistPierce, ResistBlunt, ResistFire, ResistIce, ResistLightning, ResistShroud, ResistPoison,
+        ManaCost, ManaRegenDelay, HealthRegenDelay, StaminaRegenDelay, SpellChargeTime, DrawTime,
+        MeleeCritChance, RangedCritChance, MagicCritChance, CritDamageBonus,
+        Stagger, MeleeStagger, RangedStagger, MagicStagger,
+        StaffDamage, WandDamage, BowDamage, DaggerDamage, OneHandedDamage, TwoHandedDamage, GreatswordDamage, UnarmedDamage, ThrowingDamage,
+        SkillshotDamage, BackstabDamage, SneakAttackDamage, MercilessDamage,
+        DamageVsMagical, DamageVsMelee, DamageVsRanged, DamageVsFlying, DamageVsHollow, DamageVsDrak, DamageVsFell, DamageVsVukah,
+        DamageVsScavenger, DamageVsWildlife, DamageVsAncients,
+        SprintSpeedMetersPerSecond, ParryPower, ParryBase,
     ];
+
+    /// <summary>The premades that are not obsolete: what <see cref="Of(AttributeId, StatKind)"/> answers with.</summary>
+    private static readonly Stat[] Current = [.. All.Where(s => !ReferenceEquals(s, SprintSpeed) && !ReferenceEquals(s, Parry))];
+#pragma warning restore CS0618
 }
 
 internal sealed class TemplateRefConverter : JsonConverter<TemplateRef>
@@ -325,16 +549,12 @@ internal sealed class VfxRefConverter : JsonConverter<VfxRef>
     }
 }
 
-// a premade's key ("move-speed"), or a GUID for an attribute with no premade (taken as a share; in C#, new Stat(...) says which)
+// a premade's key ("move-speed"), an attribute's debug name ("CritChance_Adder_Melee", ":points"/":share"/":resist" to pick the kind),
+// its id ("0xaca624c1"), or a GUID for an attribute with no premade (taken as a share; in C#, new Stat(...) says which)
 internal sealed class StatConverter : JsonConverter<Stat>
 {
-    private static Stat Parse(string? s)
-    {
-        var known = Stat.All.FirstOrDefault(x => x.Key == s);
-        if (known != null) return known;
-        if (Guid.TryParse(s, out var g)) return new Stat(s!, g);
-        throw new JsonException($"\"{s}\" is not a stat; there are {string.Join(", ", Stat.All.Select(x => x.Key))}");
-    }
+    private static Stat Parse(string? s) => Stat.FromKey(s) ?? throw new JsonException(
+        $"\"{s}\" is not a stat: a premade's key ({string.Join(", ", Stat.All.Select(x => x.Key))}), a GameAttributes name (\"CritChance_Adder_Melee\"), \"0x\" and 8 hex digits, or a GUID");
 
     public override Stat Read(ref Utf8JsonReader r, Type t, JsonSerializerOptions o) => Parse(r.GetString());
     public override void Write(Utf8JsonWriter w, Stat v, JsonSerializerOptions o) => w.WriteStringValue(v.Key);

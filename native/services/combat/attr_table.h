@@ -41,6 +41,7 @@ struct Attr {
 };
 
 struct Group {
+    uint32_t type = 0;                     // BaseAttributeResource.type: FNV-1a of "sint32", "uint32" or "float32" (since 0.2.0-dev.32.37)
     std::vector<Attr> attrs;               // slot order
     std::vector<uint32_t> first_formula;   // structure[0].calculation: the current value's formula
     std::vector<std::vector<uint32_t>> formulas;  // structure[i].calculation of every slot (since 0.2.0-dev.32.11)
@@ -95,6 +96,7 @@ inline bool parse_container(const uint8_t* d, size_t n, const Layout& L, std::ve
         if (id_count == 0 || id_count != name_count || id_count > 255)
             return *why = "group " + std::to_string(g) + ": ids and names differ in number", false;
         Group grp;
+        if (!rd(d, n, base + L.off_type, &grp.type)) return *why = "group " + std::to_string(g) + ": its type is outside the resource", false;
         for (uint32_t i = 0; i < id_count; ++i) {
             Attr a;
             if (!rd(d, n, ids + static_cast<size_t>(i) * L.id_size, &a.id)) return *why = "an id is outside the resource", false;
@@ -128,6 +130,36 @@ inline bool parse_container(const uint8_t* d, size_t n, const Layout& L, std::ve
         out->push_back(std::move(grp));
     }
     return true;
+}
+
+// ---- kiln.attributes (since 0.2.0-dev.32.37): any attribute by id ----
+// The value types of BaseAttributeResource.type, FNV-1a of the type's name; the numbers are KILN_ATTRIBUTE_* (kiln_attributes.h).
+inline constexpr uint32_t kTypeSint32 = 0x9859f31eu, kTypeUint32 = 0x32940becu, kTypeFloat32 = 0xe89f7410u;
+inline uint8_t value_type(uint32_t type_hash) {
+    switch (type_hash) {
+    case kTypeSint32: return 0;
+    case kTypeUint32: return 1;
+    case kTypeFloat32: return 2;
+    default: return 0xFF;
+    }
+}
+// A slot's four bytes as a number by its group's value type (an unknown type reads as a signed integer).
+inline double value_of(uint32_t bits, uint8_t type) {
+    if (type == 1) return static_cast<double>(bits);
+    if (type == 2) {
+        float f = 0;
+        std::memcpy(&f, &bits, sizeof f);
+        return static_cast<double>(f);
+    }
+    int32_t i = 0;
+    std::memcpy(&i, &bits, sizeof i);
+    return static_cast<double>(i);
+}
+// FNV-1a-32 of a text: a component type's hash is that of its qualified name ("keen::ecs::" + the group's root).
+inline uint32_t fnv1a(std::string_view s) {
+    uint32_t h = 0x811c9dc5u;
+    for (const char c : s) h = (h ^ static_cast<uint8_t>(c)) * 0x01000193u;
+    return h;
 }
 
 // What kiln.combat exposes: one pair per kind. The names are the attribute resource's debug names.

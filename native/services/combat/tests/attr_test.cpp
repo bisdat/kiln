@@ -15,6 +15,7 @@
 
 #include "../attr_table.h"
 #include "services/kiln_combat.h"
+#include "services/kiln_attributes.h"
 
 #include "emf/emf_api.h"  // EMF's attribute ids (MIT): the cross-check of the resolved ids
 
@@ -74,6 +75,16 @@ static_assert(offsetof(KilnAttributeValue, size) == 0 && offsetof(KilnAttributeV
               sizeof(KilnAttributeValue) == 40);
 static_assert(KILN_ATTR_HEALTH == 1 && KILN_ATTR_STAMINA == 2 && KILN_ATTR_MANA == 3 && KILN_ATTR_BODY_HEAT == 4 &&
               KILN_ATTR_OXYGEN == 5);
+// kiln.attributes v1 (since 0.2.0-dev.32.37; managed mirror: Kiln.Players/AttributeReads.cs)
+static_assert(KILN_ATTRIBUTES_VERSION == 1);
+static_assert(offsetof(KilnAttributesApi, header) == 0 && offsetof(KilnAttributesApi, status) == 8 &&
+              offsetof(KilnAttributesApi, read) == 16 && offsetof(KilnAttributesApi, read_many) == 24 && sizeof(KilnAttributesApi) == 32);
+static_assert(offsetof(KilnAttributeRead, size) == 0 && offsetof(KilnAttributeRead, id) == 4 && offsetof(KilnAttributeRead, root) == 8 &&
+              offsetof(KilnAttributeRead, slot) == 12 && offsetof(KilnAttributeRead, type) == 14 && offsetof(KilnAttributeRead, bits) == 16 &&
+              offsetof(KilnAttributeRead, component) == 20 && offsetof(KilnAttributeRead, value) == 24 && sizeof(KilnAttributeRead) == 32);
+static_assert(offsetof(KilnAttributesStatus, ready) == 4 && offsetof(KilnAttributesStatus, groups) == 8 &&
+              offsetof(KilnAttributesStatus, attributes) == 12 && offsetof(KilnAttributesStatus, detail) == 16 && sizeof(KilnAttributesStatus) == 176);
+static_assert(KILN_ATTRIBUTE_SINT32 == 0 && KILN_ATTRIBUTE_UINT32 == 1 && KILN_ATTRIBUTE_FLOAT32 == 2 && KILN_ATTRIBUTE_UNKNOWN_TYPE == 0xFF);
 // the parser's kinds are the ABI's
 static_assert(kc::attr::kKinds[0].kind == KILN_ATTR_HEALTH && kc::attr::kKinds[1].kind == KILN_ATTR_STAMINA &&
               kc::attr::kKinds[2].kind == KILN_ATTR_MANA && kc::attr::kKinds[3].kind == KILN_ATTR_BODY_HEAT &&
@@ -86,6 +97,7 @@ using kc::attr::Layout;
 struct GroupSpec {
     std::vector<std::pair<std::string, uint32_t>> attrs;
     std::vector<uint32_t> formula;
+    uint32_t type = kc::attr::kTypeSint32;  // BaseAttributeResource.type
 };
 
 struct Builder {
@@ -113,7 +125,7 @@ std::vector<uint8_t> build(const std::vector<GroupSpec>& groups, const Layout& L
     for (size_t g = 0; g < groups.size(); ++g) {
         const size_t base = array + g * L.elem_size;
         const GroupSpec& s = groups[g];
-        B.put<uint32_t>(base + L.off_type, 0x9859f31eu);
+        B.put<uint32_t>(base + L.off_type, s.type);
         const size_t ids = B.grow(s.attrs.size() * L.id_size);
         for (size_t i = 0; i < s.attrs.size(); ++i) B.put<uint32_t>(ids + i * L.id_size, s.attrs[i].second);
         B.blob(base + L.off_ids, ids, static_cast<uint32_t>(s.attrs.size()));
@@ -165,6 +177,30 @@ void synthetic() {
     CHECK(!kc::attr::resolve_pair(parsed, kc::attr::kKinds[3], L, &p, &why) && !why.empty(), "a group without a maximum is refused: %s", why.c_str());
     CHECK(!kc::attr::resolve_pair(parsed, kc::attr::kKinds[0], L, &p, &why), "no Health group: %s", why.c_str());
 
+    // kiln.attributes: every group's value type, and a slot's bits as a number by it
+    CHECK(parsed[0].type == kc::attr::kTypeSint32 && kc::attr::value_type(parsed[0].type) == KILN_ATTRIBUTE_SINT32, "sint32 group");
+    {
+        std::vector<GroupSpec> typed = groups;
+        typed[1].type = kc::attr::kTypeFloat32;
+        typed[2].type = kc::attr::kTypeUint32;
+        typed[3].type = 0x12345678u;
+        const auto tb = build(typed);
+        std::vector<kc::attr::Group> tp;
+        CHECK(kc::attr::parse_container(tb.data(), tb.size(), L, &tp, &why), "%s", why.c_str());
+        CHECK(tp.size() == 4 && kc::attr::value_type(tp[1].type) == KILN_ATTRIBUTE_FLOAT32 &&
+                  kc::attr::value_type(tp[2].type) == KILN_ATTRIBUTE_UINT32 && kc::attr::value_type(tp[3].type) == KILN_ATTRIBUTE_UNKNOWN_TYPE,
+              "value types");
+    }
+    CHECK(kc::attr::kTypeSint32 == kc::attr::fnv1a("sint32") && kc::attr::kTypeUint32 == kc::attr::fnv1a("uint32") &&
+              kc::attr::kTypeFloat32 == kc::attr::fnv1a("float32"),
+          "the type hashes are FNV-1a of the names");
+    CHECK(kc::attr::fnv1a("keen::ecs::Stamina") == 0x92410664u, "the component hash of a group (kiln_combat.h's example)");
+    CHECK(kc::attr::value_of(0xFFFFFFFFu, KILN_ATTRIBUTE_SINT32) == -1.0, "sint32");
+    CHECK(kc::attr::value_of(0xFFFFFFFFu, KILN_ATTRIBUTE_UINT32) == 4294967295.0, "uint32");
+    CHECK(kc::attr::value_of(0x3F400000u, KILN_ATTRIBUTE_FLOAT32) == 0.75, "float32 0.75 (the player's crit cap)");
+    CHECK(kc::attr::value_of(0x41000000u, KILN_ATTRIBUTE_FLOAT32) == 8.0, "float32 8 (the player's sprint speed)");
+    CHECK(kc::attr::value_of(5u, KILN_ATTRIBUTE_UNKNOWN_TYPE) == 5.0, "unknown: signed");
+
     // another layout (a build that moved the fields): the parser follows it
     Layout M = L;
     M.elem_size = 36, M.off_ids = 8, M.off_structure = 0x10, M.off_names = 0x18, M.off_type = 4, M.container_attrs = 8;
@@ -208,6 +244,16 @@ void real(const std::vector<uint8_t>& bytes) {
     std::string why;
     CHECK(kc::attr::parse_container(bytes.data(), bytes.size(), L, &groups, &why), "%s", why.c_str());
     CHECK(groups.size() > 40, "the game's resource has %zu groups", groups.size());
+    // kiln.attributes: every group has a value type Kiln knows; a few known ones
+    size_t total = 0;
+    for (const auto& g : groups) {
+        CHECK(kc::attr::value_type(g.type) != KILN_ATTRIBUTE_UNKNOWN_TYPE, "%s: type 0x%08X", g.root_name().c_str(), g.type);
+        total += g.attrs.size();
+        if (g.root_name() == "CritChance") CHECK(g.type == kc::attr::kTypeFloat32, "CritChance is float32");
+        if (g.root_name() == "Level") CHECK(g.type == kc::attr::kTypeUint32, "Level is uint32");
+        if (g.root_name() == "Health") CHECK(g.type == kc::attr::kTypeSint32, "Health is sint32");
+    }
+    std::printf("  %zu groups, %zu attributes\n", groups.size(), total);
     struct Want {
         uint32_t kind;
         uint32_t cur, max;
