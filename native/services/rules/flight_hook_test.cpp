@@ -146,6 +146,22 @@ int main() {
     run_state(c);
     check(flags == 0 && c.rax == flight_math::kFalling, "unrelated actors never read flags or acquire flight");
     e = 3;
+    // since 0.2.0-dev.32.37: with the flight key the rule arms only while the key has flight on
+    rule.flags = KILN_RULES_CHARACTER_FLIGHT | KILN_RULES_FLIGHT_KEY;
+    set_rule(e, &rule);
+    run_state(c);
+    check(c.rax == flight_math::kFalling, "flight key off: airborne, the player falls as in the game (a jump is a jump)");
+    set_xmm6(c, 9);
+    run_grav(c);
+    check(get_xmm6(c) == 9, "flight key off: the game's gravity");
+    rule.flags = KILN_RULES_CHARACTER_FLIGHT | KILN_RULES_FLIGHT_KEY | KILN_RULES_FLIGHT_ON;
+    set_rule(e, &rule);
+    c.rax = flight_math::kFalling;
+    run_state(c);
+    check(c.rax == flight_math::kBuildingFlying, "flight key on: airborne, the player takes off");
+    rule.flags = KILN_RULES_CHARACTER_FLIGHT;
+    set_rule(e, &rule);
+    c.rax = flight_math::kFalling;
     run_state(c);
     check(c.rax == flight_math::kBuildingFlying, "the rule's player takes off through the production hook");
     set_xmm6(c, 9);
@@ -350,10 +366,10 @@ int main() {
     kiln_rules_creative::test_idle = true;
     const auto before = entities;
     run_state(c); run_grav(c); f::mover_pre(reinterpret_cast<uint8_t*>(it));
-    check(entities == before, "late Creative Mode leaves all three flight hooks idle before entity lookup");
+    check(entities == before, "an idle creative service (idle() no longer rises for Creative Mode since 0.2.0-dev.32.37) leaves all three flight hooks idle before entity lookup");
     f::note_flying(e, dyn); dyn[0x59] = flight_math::kBuildingFlying; c.rax = flight_math::kBuildingFlying;
     run_state(c);
-    check(c.rax == flight_math::kFalling, "late Creative Mode ends an existing Kiln flight before handing movement over");
+    check(c.rax == flight_math::kFalling, "going idle ends an existing Kiln flight before handing movement over");
     c.rax = flight_math::kBuildingFlying;
     run_state(c);
     check(c.rax == flight_math::kBuildingFlying, "after handing over, a third-party flight is left alone");

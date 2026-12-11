@@ -24,6 +24,9 @@ internal static unsafe class RulesNative
     // since 0.2.0-dev.32.17: GlideBoost's values are a Creative boost strength's (over x1); natively held at 1750 m/s and 5000 m/s²
     // instead of 120 m/s and 100 m/s². kiln-game-value: not a game value: Kiln's own C ABI flag bit (kiln_rules.h)
     public const uint GlideStrength = 0x800000;
+    // since 0.2.0-dev.32.37: CharacterFlight takes off by the player's flight key (FlightKey), armed while FlightOn.
+    // kiln-game-value: not a game value: Kiln's own C ABI flag bits (kiln_rules.h)
+    public const uint FlightKey = 0x1000000, FlightOn = 0x2000000;
 
     // KilnRulesStatus.hooks
     public const uint HookFly = 0x01, HookCursor = 0x02, HookCosts = 0x04, HookDig = 0x08, HookZone = 0x10, HookShroud = 0x20,
@@ -38,6 +41,8 @@ internal static unsafe class RulesNative
 
     // since 0.2.0-dev.32.17: the landing read is on (not a hook), and KilnRulesLanding.flags
     public const uint HookLanding = 0x10000000; // kiln-game-value: not a game value: Kiln's own C ABI status bit (kiln_rules.h)
+    // since 0.2.0-dev.32.37: character flight's hooks read FlightKey and FlightOn (only ever with HookFlight)
+    public const uint HookFlightKey = 0x20000000; // kiln-game-value: not a game value: Kiln's own C ABI status bit (kiln_rules.h)
     public const uint LandingReadyKnown = 0x1, LandingReady = 0x2, LandingTeleportsKnown = 0x4; // kiln-game-value: not a game value: Kiln's own C ABI flags (kiln_rules.h)
 
     // map_reveal modes
@@ -268,7 +273,7 @@ internal readonly record struct RulesNativePart(uint Flags, float BuildCost, flo
     /// (GlideBoost's plane path included) runs as before steering existed.</summary>
     public RulesNativePart WithoutSteer => this with { Flags = Flags & ~RulesNative.GlideSteer, GlideSteerLimit = 0f };
 
-    private const uint FlightFlags = RulesNative.CharacterFlight | RulesNative.FlightBaseOnly;
+    private const uint FlightFlags = RulesNative.CharacterFlight | RulesNative.FlightBaseOnly | RulesNative.FlightKey | RulesNative.FlightOn;
     public RulesNativePart WithoutFlight => this with { Flags = Flags & ~FlightFlags };
 
     /// <summary>Without NoClip: for a game that has not confirmed its collision hook (its prediction would collide

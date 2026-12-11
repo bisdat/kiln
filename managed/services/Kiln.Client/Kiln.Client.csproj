@@ -21,5 +21,7 @@
     <InternalsVisibleTo Include="Kiln.Ui" />
     <InternalsVisibleTo Include="Kiln.Blocks" />
     <InternalsVisibleTo Include="Kiln.Blocks.Tests" />
+    <!-- Kiln.Rules' flight keys press the game's Jump and Sneak as Kiln's own subscriber (GameInput.ServiceOnSample) -->
+    <InternalsVisibleTo Include="Kiln.Rules" />
   </ItemGroup>
 </Project>

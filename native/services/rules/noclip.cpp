@@ -207,7 +207,7 @@ uint32_t install(const KilnApi* api, KilnOwner owner, bool flight, std::string& 
     if (!flight) {
         note("NoClip (needs character flight)");
         lower(owner, KILN_CAP_REASON_POLICY,
-              "character flight's hooks are off here (rules.flight, or Creative Mode runs): NoClip flies with them");
+              "character flight's hooks are off here (rules.flight): NoClip flies with them");
         return 0;
     }
     g_subs.after = ResolveFn::after(owner, &hk_resolve_after, 0, 0, "rules/ResolveActorCollider");

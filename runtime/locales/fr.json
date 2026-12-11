@@ -1105,7 +1105,14 @@
       "off": "Désactivé",
       "unlimited": "Illimité",
       "building": "Zones de construction uniquement",
-      "help": "Sautez pour décoller, maintenez le saut pour monter, accroupissez-vous pour descendre, sprintez pour aller plus vite ; descendre jusqu'au sol vous pose. Touche : {key} (menu Kiln > Touches)."
+      "help": "Sautez pour décoller, maintenez le saut pour monter, accroupissez-vous pour descendre, sprintez pour aller plus vite ; descendre jusqu'au sol vous pose. Touche : {key} (menu Kiln > Touches).",
+      "takeoff": {
+        "caption": "Décollage",
+        "jump": "Saut",
+        "key": "Touche de vol",
+        "jump_help": "Un saut (ou un pas dans le vide) lance le vol. Votre propre réglage, gardé dans ce jeu (Paramètres > Kiln > Vol du personnage).",
+        "key_help": "{toggle} active et coupe le vol, un saut reste donc un saut. Activé, vous marchez et sprintez au sol et volez dès que vous le quittez ; {up} monte, {down} descend (saut et accroupi aussi). Touches : menu Kiln > Touches."
+      }
     },
     "time": {
       "caption": "Heure de la journée",
@@ -1475,6 +1482,21 @@
       "description": "Provient d'un mod que votre jeu n'a pas pu charger. Rien n'est perdu : le serveur conserve le véritable objet.",
       "from": "{item} du mod {mod} (ID {id}). Votre jeu n'a pas pu le charger, il est donc inutilisable ici. Rien n'est perdu : le serveur conserve le véritable objet.",
       "from_unknown": "Provient d'un mod que votre jeu n'a pas (ID {id}). Inutilisable ici. Rien n'est perdu : le serveur conserve le véritable objet."
+    }
+  },
+  "flight": {
+    "key": {
+      "category": "Vol du personnage",
+      "toggle": "Vol oui ou non (décollage par touche de vol)",
+      "up": "Monter en vol (quand la touche de vol a activé le vol)",
+      "down": "Descendre en vol (quand la touche de vol a activé le vol)"
+    },
+    "toast": {
+      "on": "Vol activé : quittez le sol pour voler ; {up} monte, {down} descend.",
+      "off": "Vol coupé : un saut est de nouveau un saut.",
+      "pick": "La touche de vol demande le décollage par touche de vol : choisissez-le dans Paramètres > Kiln > Vol du personnage, ou dans le menu créatif.",
+      "no_flight": "Le vol du personnage n'est pas activé pour vous ici.",
+      "jump_here": "Ici, le vol du personnage décolle par un saut : le Kiln du serveur est plus ancien, ou une de ses règles demande le saut."
     }
   }
 }

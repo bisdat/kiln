@@ -15,7 +15,7 @@ public static class CreativeTools
 
     /// <summary>Whether <paramref name="player"/> may take items: creative mode is on for them (which only an admin can
     /// turn on), and this build can give items.</summary>
-    public static bool CanGive(EntityId player) => Creative.IsOn(player) && ItemsReady() && !CreativeFlame.Running;
+    public static bool CanGive(EntityId player) => Creative.IsOn(player) && ItemsReady();
 
     /// <summary>Whether <paramref name="player"/> may change the world's time: they have the creative permission
     /// (<see cref="Creative.PermissionNode"/>; admins, a hosted world's host).</summary>
@@ -43,7 +43,6 @@ public static class CreativeTools
         bool gemSlot, SlotId? slot)
     {
         Game.AssertTickThread();
-        if (CreativeFlame.Running) return new(false, Creative.IsOn(player), CreativeFlame.Note + ".");
         if (!Creative.IsOn(player)) return new(false, false, "Taking items needs creative mode (/creative).");
         if (!ItemsReady()) return new(false, true, "This server's game build cannot give items (kiln.items).");
         var info = Items.Get(item);
@@ -148,12 +147,6 @@ public static class CreativeTools
     internal static void WorldClosed() { Gives.Clear(); _cycleSpeed = null; }
 
     private static double? _cycleSpeed;
-    internal static void StepAside()
-    {
-        var held = _cycleSpeed;
-        _cycleSpeed = null;
-        if (held is not null && Time.CanSetSpeed && Time.HeldSpeed == held) Time.SetSpeed(null);
-    }
 
     /// <summary>Jumps the world's clock forward to <paramref name="hours"/> (0..24). Refused unless
     /// <see cref="MayChangeTime"/>.</summary>
@@ -171,7 +164,6 @@ public static class CreativeTools
     public static CreativeResult SetTime(double hours, string who)
     {
         Game.AssertTickThread();
-        if (CreativeFlame.Running) return new(false, false, CreativeFlame.Note + ".");
         if (!double.IsFinite(hours)) return new(false, false, "not a time of day");
         if (!TimeReady()) return new(false, false, "This build cannot set the time of day (kiln.time).");
         Time.Set(hours);
@@ -194,7 +186,6 @@ public static class CreativeTools
     public static CreativeResult SetCycle(TimeCycle cycle, string who)
     {
         Game.AssertTickThread();
-        if (CreativeFlame.Running) return new(false, false, CreativeFlame.Note + ".");
         if (!Enum.IsDefined(cycle)) return new(false, false, "unknown cycle");
         if (!CycleReady()) return new(false, false, "This build cannot hold the clock's speed (kiln.time, feature time.scale).");
         Time.SetCycle(cycle);
@@ -482,14 +473,13 @@ internal static class CreativeServer
     {
         var a = CreativeAccess.None;
         var admin = CreativeTools.HasPermission(player);
-        var idle = CreativeFlame.Running;
+        // since 0.2.0-dev.32.37 never Idle for Creative Mode (Flame): both run, the player picks the overlaps
         if (admin) a |= CreativeAccess.Admin;
         if (Creative.IsOn(player)) a |= CreativeAccess.On;
-        if (idle) a |= CreativeAccess.Idle;
         if (CreativeTools.CanGive(player)) a |= CreativeAccess.Give;
-        if (admin && !idle && CreativeTools.TimeReady()) a |= CreativeAccess.Time;
-        if (admin && !idle && CreativeTools.CycleReady()) a |= CreativeAccess.Cycle;
-        if (!idle && Creative.IsOn(player))
+        if (admin && CreativeTools.TimeReady()) a |= CreativeAccess.Time;
+        if (admin && CreativeTools.CycleReady()) a |= CreativeAccess.Cycle;
+        if (Creative.IsOn(player))
         {
             try
             {

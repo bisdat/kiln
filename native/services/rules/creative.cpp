@@ -310,7 +310,11 @@ std::atomic<bool> g_flame_off{false};  // seen started without symbols for this 
 
 }  // namespace
 
-bool idle() { return g_flame.load(std::memory_order_relaxed); }
+// Since 0.2.0-dev.32.37 Kiln's creative hooks no longer stand aside for Creative Mode as a whole: they go in over its own
+// and act only for players whose Kiln rules carry the effect, and which effects a player keeps is their choice
+// (Kiln.Rules: /creative effect <name> off, kept per player; Kiln's character flight starts off while Creative Mode runs).
+// idle() stays for the call sites and the tests that ask; it no longer turns anything off.
+bool idle() { return false; }
 
 bool flame_creative() {
     if (g_flame.load()) return true;
@@ -335,8 +339,9 @@ bool flame_creative() {
         }
     }
     if (!g_flame.exchange(true))
-        logf(KILN_LOG_INFO, "Creative Mode (the Flame mod \"creative\") runs in this game: Kiln's creative hooks stay off "
-                            "(free crafting, kept consumables, storage upgrade, map reveal, craft buttons, character flight)");
+        logf(KILN_LOG_INFO, "Creative Mode (the Flame mod \"creative\") runs in this game too: Kiln's creative hooks go in over "
+                            "its own and act only for effects a player has on in Kiln's creative mode (each player picks the "
+                            "overlaps with /creative effect <name> off; Kiln's character flight starts off while it runs)");
     return true;
 }
 
@@ -368,11 +373,7 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     auto note = [&off](const char* s) { off += off.empty() ? s : std::string(", ") + s; };
     const bool client = api->side() == KILN_SIDE_CLIENT;
     uint32_t hooks = 0;
-    if (flame_creative()) {
-        note(client ? "free crafting, kept consumables, map reveal, craft buttons (Creative Mode runs)"
-                    : "free crafting, kept consumables (Creative Mode runs)");
-        return 0;
-    }
+    (void)flame_creative();  // logged once; since 0.2.0-dev.32.37 nothing stands aside for it here
 
     // free crafting: both payers, or neither (a recipe of either kind must not stay paid while the other is free)
     const uintptr_t pay = gf::rules::inventoryPay::address();

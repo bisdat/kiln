@@ -16,6 +16,11 @@
 //    steer" at speed and when braking, so in the game's own sneak mode (the sneak key toggles it) the flight ignored
 //    the sneak key and drifted on (GitHub issue #25; flight_math.h pin_rows).
 //
+// With KILN_RULES_FLIGHT_KEY (since 0.2.0-dev.32.37) CHARACTER_FLIGHT arms only while KILN_RULES_FLIGHT_ON is set too: the
+// player's flight key, which their game sends to the server (Kiln.Rules) and the server puts in the same rules on both
+// sides. The flight key's up and down are the game's own Jump and Sneak, pressed in the player's game (kiln.client.game_input),
+// so they reach the server in the replicated PlayerInput like a held key.
+//
 // KILN_RULES_NOCLIP flies with the same three hooks (flight_math.h says where it differs); noclip.cpp adds the
 // collision step and asks noclip_flight() here whose it may skip.
 //
@@ -104,8 +109,7 @@ struct Stats {
 // address that is not one of its own, is that flight's record moved: it takes the place of the entity's record seen
 // least recently (a host's other world sees its own record every step; a paused one takes its place back when it
 // resumes). Without this, a teleport left the character in the sticky BuildingFlying state with no hook to end it: no
-// walking and no animation, with collision back. Nothing is adopted while Kiln's flight steps aside for Creative Mode,
-// and an entity whose Kiln flight is over has nothing that could have moved.
+// walking and no animation, with collision back. An entity whose Kiln flight is over has nothing that could have moved.
 constexpr int kRecent = 64;
 std::atomic<bool> g_flew{false};
 std::atomic<uintptr_t> g_player_dyn[1024][2]{};
@@ -266,11 +270,16 @@ flight_math::Actor actor_of(void* actor) {
     return a;
 }
 
-// armed: the rules let the character fly, by CHARACTER_FLIGHT or by NOCLIP (which flies everywhere: flight_math.h).
-bool armed(const KilnRulesPlayer& r) { return (r.flags & kFlies) != 0; }
-bool flight(const KilnRulesPlayer& r) { return (r.flags & KILN_RULES_CHARACTER_FLIGHT) != 0; }
+// CHARACTER_FLIGHT, and with the flight key only while the player turned flight on (flight_math.h character_flight)
+bool flight(const KilnRulesPlayer& r) {
+    return flight_math::character_flight((r.flags & KILN_RULES_CHARACTER_FLIGHT) != 0, (r.flags & KILN_RULES_FLIGHT_KEY) != 0,
+                                         (r.flags & KILN_RULES_FLIGHT_ON) != 0);
+}
 bool noclip(const KilnRulesPlayer& r) { return (r.flags & KILN_RULES_NOCLIP) != 0; }
 bool base_only(const KilnRulesPlayer& r) { return (r.flags & KILN_RULES_FLIGHT_BASE_ONLY) != 0; }
+// armed: the rules let the character fly, by CHARACTER_FLIGHT (with the flight key: turned on) or by NOCLIP (which flies
+// everywhere: flight_math.h).
+bool armed(const KilnRulesPlayer& r) { return flight(r) || noclip(r); }
 
 // ---- the state, right after LocoNextState ----
 void state_body(StateTap::ModifyEvent& ev) {
@@ -518,10 +527,8 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
         off += off.empty() ? "character flight (rules.flight)" : ", character flight (rules.flight)";
         return 0;
     }
-    if (kiln_rules_creative::flame_creative()) {
-        off += off.empty() ? "character flight (Creative Mode runs)" : ", character flight (Creative Mode runs)";
-        return 0;
-    }
+    // Since 0.2.0-dev.32.37 also while Creative Mode runs: its flight and Kiln's are both there, and Kiln flies only a
+    // player whose rules carry the flight (Kiln.Rules starts Kiln's flight off for them while Creative Mode runs).
     // The rows are pinned through a slot of the mover's iterator: anything but a small pointer slot and rows near the
     // start of Locomotion is not the layout this was written for, and flight stays off (a flight that cannot hold its
     // speed in the game's sneak mode is the bug of issue #25).
@@ -551,7 +558,7 @@ uint32_t install(const KilnApi* api, KilnOwner owner, std::string& off) {
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     logf(KILN_LOG_INFO, "character flight: state rva 0x%llx, gravity 0x%llx, mover 0x%llx (BuildingFlying for players with the rule)",
          (unsigned long long)(state_site - base), (unsigned long long)(grav_site - base), (unsigned long long)(mover - base));
-    return KILN_RULES_HOOK_FLIGHT;
+    return KILN_RULES_HOOK_FLIGHT | KILN_RULES_HOOK_FLIGHT_KEY;  // these hooks read FLIGHT_KEY and FLIGHT_ON (since 0.2.0-dev.32.37)
 }
 
 void counters(uint64_t* takeoffs, uint64_t* landings, uint64_t* ends, uint64_t* faults) {

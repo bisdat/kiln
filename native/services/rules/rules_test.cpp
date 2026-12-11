@@ -36,7 +36,7 @@ int main() {
             KILN_RULES_HOOK_CURSOR_REPORTED, KILN_RULES_HOOK_PLAYER_COMPASS, KILN_RULES_HOOK_PLAYER_NAMEPLATE,
             KILN_RULES_HOOK_PLAYER_NEAR, KILN_RULES_HOOK_PLAYER_NEAR_EXTRA, KILN_RULES_HOOK_ACTIVE_ALTAR_PLACEMENT,
             KILN_RULES_HOOK_ACTIVE_ALTAR_REMOVAL, KILN_RULES_HOOK_NO_GLIDER, KILN_RULES_HOOK_FALL_SPEED,
-            KILN_RULES_HOOK_TOOL_RADIUS, KILN_RULES_HOOK_MINE_ANY, KILN_RULES_HOOK_LANDING};
+            KILN_RULES_HOOK_TOOL_RADIUS, KILN_RULES_HOOK_MINE_ANY, KILN_RULES_HOOK_LANDING, KILN_RULES_HOOK_FLIGHT_KEY};
         uint32_t seen = 0;
         bool own = true;
         for (uint32_t h : hooks) {
@@ -45,6 +45,25 @@ int main() {
         }
         check(own && KILN_RULES_HOOK_LANDING == 0x10000000u,
               "every KilnRulesStatus.hooks bit is one bit of its own (the landing read takes 0x10000000)");
+    }
+    {  // since 0.2.0-dev.32.37: the flight key's two flag bits and its hook bit take the next free bits
+        const uint32_t flags[] = {KILN_RULES_FLY_ANYWHERE, KILN_RULES_BUILD_OUTSIDE_BASES, KILN_RULES_IGNORE_NO_BUILD_ZONES,
+            KILN_RULES_IGNORE_ENEMIES, KILN_RULES_IGNORE_SHROUD, KILN_RULES_IGNORE_BASE_PERMISSIONS, KILN_RULES_SHROUD_FREEZE,
+            KILN_RULES_GLIDE_UNLIMITED, KILN_RULES_GLIDE_BOOST, KILN_RULES_FREE_CRAFTING, KILN_RULES_KEEP_CONSUMABLES,
+            KILN_RULES_CHARACTER_FLIGHT, KILN_RULES_FLIGHT_BASE_ONLY, KILN_RULES_GLIDE_STEER, KILN_RULES_NOCLIP,
+            KILN_RULES_IGNORE_TOO_FAR, KILN_RULES_IGNORE_OCCUPIED, KILN_RULES_IGNORE_SURFACE_ANGLE,
+            KILN_RULES_IGNORE_TERRAIN_MATERIAL, KILN_RULES_IGNORE_WATER, KILN_RULES_NO_GLIDER,
+            KILN_RULES_IGNORE_ACTIVE_ALTAR_REMOVAL, KILN_RULES_MINE_ANY, KILN_RULES_GLIDE_STRENGTH, KILN_RULES_FLIGHT_KEY,
+            KILN_RULES_FLIGHT_ON};
+        uint32_t seen = 0;
+        bool own = true;
+        for (uint32_t f : flags) {
+            own = own && f != 0 && (f & (f - 1)) == 0 && (seen & f) == 0;
+            seen |= f;
+        }
+        check(own && KILN_RULES_FLIGHT_KEY == 0x1000000u && KILN_RULES_FLIGHT_ON == 0x2000000u &&
+                  KILN_RULES_HOOK_FLIGHT_KEY == 0x20000000u,
+              "every KilnRulesPlayer.flags bit is one bit of its own (the flight key takes 0x1000000 and 0x2000000)");
     }
     KilnRulesPlayer input = kDefault, out;
     input.size = 24;

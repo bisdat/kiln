@@ -1,1 +1,2 @@
 #nullable enable
+Kiln.GameAction.Sneak = 6 -> Kiln.GameAction

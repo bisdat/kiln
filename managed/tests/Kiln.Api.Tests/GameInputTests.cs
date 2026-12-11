@@ -86,8 +86,8 @@ public sealed unsafe class GameInputTests : IDisposable
         Assert.Equal((4, 8, 12), (Offset(&h, &h.Flags), Offset(&h, &h.Release), Offset(&h, &h.Reserved)));
         Assert.Equal(1u, GameInputNative.HoldActionbar);
         // KILN_GAME_ACTION_* and KILN_GAME_HELD_* (Kiln.ActionKind's numbers)
-        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5 }, Enum.GetValues<GameAction>().Select(a => (int)a));
-        Assert.Equal(new[] { "PrimaryAttack", "SecondaryAttack", "Block", "Dodge", "Jump", "Interact" }, Enum.GetNames<GameAction>());
+        Assert.Equal(new[] { 0, 1, 2, 3, 4, 5, 6 }, Enum.GetValues<GameAction>().Select(a => (int)a));
+        Assert.Equal(new[] { "PrimaryAttack", "SecondaryAttack", "Block", "Dodge", "Jump", "Interact", "Sneak" }, Enum.GetNames<GameAction>());
         Assert.Equal((0, 1, 2), ((int)ActionKind.Melee, (int)ActionKind.Bow, (int)ActionKind.Tool));
     }
 
@@ -201,7 +201,7 @@ public sealed unsafe class GameInputTests : IDisposable
     public void Arguments_and_native_refusals()
     {
         Assert.Throws<ArgumentNullException>(() => GameInput.OnSample(null!));
-        Assert.Throws<ArgumentOutOfRangeException>(() => GameInput.Repeat((GameAction)6, TimeSpan.FromMilliseconds(100)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => GameInput.Repeat((GameAction)7, TimeSpan.FromMilliseconds(100)));
         FakeGameInputTable.Rc = 5;  // BUFFER_TOO_SMALL
         Assert.Contains("64 subscriptions", Assert.Throws<InvalidOperationException>(() => GameInput.OnSample((ref GameInputSample s) => { })).Message);
         FakeGameInputTable.Rc = 3;  // UNAVAILABLE (a refused install)

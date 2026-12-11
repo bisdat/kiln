@@ -412,8 +412,8 @@ int main() {
     flame_on = true;
     off.clear();
     const int asks = flame_asks;
-    check(c::install(&api, 0, off) == 0 && off.find("(Creative Mode runs)") != std::string::npos && flame_asks == asks + 1,
-          "with Creative Mode running nothing is hooked, before any symbol lookup, and status says why");
+    check(c::install(&api, 0, off) == 0 && off.find("Creative Mode") == std::string::npos && flame_asks == asks + 1 && !c::idle(),
+          "since 0.2.0-dev.32.37 Creative Mode running is asked and logged, but nothing stands aside for it (the player picks overlaps)");
     flame_on = false;
     check(c::flame_creative() && flame_asks == asks + 1, "once seen running, Creative Mode stays seen (its hooks stay too)");
     {
@@ -429,10 +429,10 @@ int main() {
         check(!c::flame_creative() && c::install(&api, 0, off) == 0 && off.find("Creative Mode runs") == std::string::npos && !c::idle(),
               "a Creative Mode without symbols for this build leaves Kiln's creative hooks on");
         flame_symbols_state = KILN_FLAME_SYMBOLS_RECIPES;
-        check(c::flame_creative() && c::idle(), "a Creative Mode that may resolve this build from its recipes keeps them off");
+        check(c::flame_creative() && !c::idle(), "a Creative Mode that may resolve this build from its recipes counts as running; the hooks stay on");
         c::g_flame = false;
         flame_symbols_state = KILN_FLAME_SYMBOLS_FOUND;
-        check(c::flame_creative(), "a Creative Mode with its symbol file for this build keeps them off");
+        check(c::flame_creative(), "a Creative Mode with its symbol file for this build counts as running");
         c::g_flame = false;
         flame_published_table = &flame_table_old;
         check(c::flame_creative(), "an older kiln-flame (no symbols()) is still asked whether Creative Mode runs");
@@ -455,15 +455,18 @@ int main() {
     bind_test_hooks();
     store(g_players[3], &rules);
     c::g_recipe_ret = 100;
-    check(!c::pay_free(100, tx, 3), "late Creative Mode disables an already installed recipe waiver");
+    // Since 0.2.0-dev.32.37 a late Creative Mode turns nothing off: Kiln's hooks keep acting for the players whose Kiln
+    // rules carry the effect (the player picks the overlaps with /creative effect <name> off).
+    check(c::pay_free(100, tx, 3), "late Creative Mode leaves the installed recipe waiver to the player's rules");
     const int old_removals = removals;
-    check(call_remove(&out, tx, 3, 7, uint64_t{8}, 1, 250)->error == 1 && removals == old_removals + 1,
-          "late Creative Mode makes installed food hooks call the original exactly once");
+    out = {1, {}, 1, 1};
+    check(call_remove(&out, tx, 3, 7, uint64_t{8}, 1, 250) == &out && out.error == 0 && removals == old_removals,
+          "late Creative Mode leaves the installed food hooks to the player's rules");
     store(g_local, &rules);
-    check(!kiln_rules_free_crafting_preview(1), "late Creative Mode gives the crafting menu's dry run back to the game");
+    check(kiln_rules_free_crafting_preview(1) == 1, "late Creative Mode leaves the crafting menu's dry run to the local rules");
     const int old_fog = fog_calls;
     call_fog_hook(map, nullptr, 120);
-    check(fog_calls == old_fog + 1, "late Creative Mode disables installed map widening and sweeps");
+    check(fog_calls == old_fog + 1, "with no map reveal in the rules the installed fog hook passes through");
     {
         // Lazy fogDiscover subscription: idle mode leaves both fog subscriptions off, radius arms before only,
         // whole arms after only, and default/reset_map disarms both.

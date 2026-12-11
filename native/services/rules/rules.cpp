@@ -2108,8 +2108,8 @@ void install() {
         note("costs (rules.costs)");
     }
     // creative mode's hooks and the inventory payment (free crafting, kept consumables, the storage upgrade, map reveal,
-    // craft buttons) are installed at the first world (arm_payments): only then can kiln.flame tell whether Creative Mode
-    // runs, which hooks the same functions
+    // craft buttons) are installed at the first world (arm_payments), after kiln.flame can say whether Creative Mode runs
+    // (logged; since 0.2.0-dev.32.37 they go in over its hooks too)
     // mining (lazily subscribed while MINE_ANY or dig_damage != 1)
     if (feat("rules.dig") && gf::rules::terrainDamage::is_resolved() && gf::gameplay::terraformImpact::is_resolved() &&
         cst("gameplay/impact.arg_offset", &L.arg_offset) && cst("gameplay/impact.arg_base", &L.arg_base) &&
@@ -2201,7 +2201,8 @@ void install() {
 }
 
 // The creative hooks and the inventory payment, once, at the first world (any kind): kiln-flame fills its mod list in its
-// on_ready, after this service's, so kiln.flame answers only from then on. With Creative Mode running nothing is hooked.
+// on_ready, after this service's, so kiln.flame answers only from then on (it is logged; since 0.2.0-dev.32.37 the hooks
+// go in while Creative Mode runs too).
 std::atomic<bool> g_armed{false};
 
 void arm_payments() {
@@ -2211,10 +2212,8 @@ void arm_payments() {
     [&] {
         // creative mode's hooks (creative.cpp): free crafting answers through the payment hooked below
         g_hooks |= kiln_rules_creative::install(g_api, g_owner, off);
-        if (kiln_rules_creative::flame_creative()) {
-            note("storage upgrade (Creative Mode runs)");
-            return;  // Creative Mode pays for chest upgrades its own way: no second hook on the payment
-        }
+        // since 0.2.0-dev.32.37 also while Creative Mode runs: the payment hook answers only for a player whose Kiln rules
+        // carry free crafting or BuildCost 0 (their choice); everything else goes on to Creative Mode's hook and the game
         // the storage-chest upgrade's payment (counted with the costs); the same hook serves free crafting
         const uintptr_t pay = gf::rules::inventoryPay::address();
         if ((g_hooks & KILN_RULES_HOOK_CRAFT) && (!pay || !install_pay())) {
@@ -2246,7 +2245,7 @@ void arm_payments() {
             g_hooks |= KILN_RULES_HOOK_PAYMENT;
         }
     }();
-    g_hooks |= kiln_rules_flight::install(g_api, g_owner, off);  // character flight yields to Creative Mode too
+    g_hooks |= kiln_rules_flight::install(g_api, g_owner, off);
     g_hooks |= kiln_rules_noclip::install(g_api, g_owner, (g_hooks & KILN_RULES_HOOK_FLIGHT) != 0, off);
     if (off.empty()) return;
     std::lock_guard lock(g_detail_mu);

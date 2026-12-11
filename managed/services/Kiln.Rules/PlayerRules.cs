@@ -242,6 +242,15 @@ public sealed record PlayerRules
     /// <c>rules.json</c> sets <c>allowCharacterFlight</c>; denied where the build has no flight hooks.</summary>
     public CharacterFlightMode? CharacterFlight { get; init; }
 
+    /// <summary>How <see cref="CharacterFlight"/> takes off: <see cref="Kiln.CharacterFlightTakeoff.Jump"/> (any airborne
+    /// step, the default) or <see cref="Kiln.CharacterFlightTakeoff.FlightKey"/> (the player turns flight on and off with
+    /// Kiln's flight key, so a jump stays a jump; up and down have keys of their own, controller buttons by default).
+    /// Null (the usual): the player's own choice, Settings &gt; Kiln &gt; Character flight in their game. An explicit
+    /// <see cref="Kiln.CharacterFlightTakeoff.FlightKey"/> in any rule set wins, then an explicit
+    /// <see cref="Kiln.CharacterFlightTakeoff.Jump"/>. A player whose game has no Kiln with the flight key (before
+    /// 0.2.0-dev.32.37) takes off by jumping. NoClip is not affected. Since 0.2.0-dev.32.37.</summary>
+    public CharacterFlightTakeoff? CharacterFlightTakeoff { get; init; }
+
     /// <summary>The character moves through terrain, blocks and props: it flies as with <see cref="CharacterFlight"/>
     /// (at once, from the ground and from water too; jump climbs, sneak sinks, sprint is faster) and the game's
     /// collision step is skipped for it while it does. It needs Kiln in the player's game with the same hook (the
@@ -410,6 +419,7 @@ public sealed record PlayerRules
         NoGlider = other.NoGlider ?? NoGlider, FallSpeed = other.FallSpeed ?? FallSpeed,
         Water = other.Water ?? Water,
         CharacterFlight = other.CharacterFlight ?? CharacterFlight,
+        CharacterFlightTakeoff = other.CharacterFlightTakeoff ?? CharacterFlightTakeoff,
         NoClip = other.NoClip ?? NoClip,
         SkillCost = other.SkillCost ?? SkillCost,
         PlayerCompassDistance = other.PlayerCompassDistance ?? PlayerCompassDistance,
@@ -704,6 +714,16 @@ public sealed record EffectiveRules
     /// <summary>The character flight mode in force (<see cref="PlayerRules.CharacterFlight"/>); <see cref="CharacterFlightMode.Off"/> when none.</summary>
     public CharacterFlightMode CharacterFlight { get; init; }
 
+    /// <summary>How character flight takes off for the player (<see cref="PlayerRules.CharacterFlightTakeoff"/>): a rule
+    /// set's explicit choice, else the player's own (from their game), else <see cref="Kiln.CharacterFlightTakeoff.Jump"/>.
+    /// <see cref="Kiln.CharacterFlightTakeoff.Jump"/> for a player whose game has no Kiln with the flight key. Since
+    /// 0.2.0-dev.32.37.</summary>
+    public CharacterFlightTakeoff CharacterFlightTakeoff { get; init; }
+
+    // With FlightKey: the player turned flight on with the flight key (their game says so over kiln:rules). Sent to the
+    // native hooks as KILN_RULES_FLIGHT_ON on both sides; the server's rules still decide whether there is a flight at all.
+    internal bool FlightOn { get; init; }
+
     /// <summary>The character flies without collision (<see cref="PlayerRules.NoClip"/>). False again after a death or
     /// a teleport, until a rule set asks anew.</summary>
     public bool NoClip { get; init; }
@@ -759,8 +779,9 @@ public sealed record EffectiveRules
         (GlideBoost is not null ? RulesNative.GlideBoost : 0) | (GlideBoost is { Strength: > 1 } ? RulesNative.GlideStrength : 0) |
         (GlideSteer is not null ? RulesNative.GlideSteer : 0) |
         (FreeCrafting ? RulesNative.FreeCrafting : 0) | (KeepConsumables ? RulesNative.KeepConsumables : 0) |
-        (CharacterFlight == CharacterFlightMode.Unlimited || CharacterFlight == CharacterFlightMode.BuildingArea && FlightAreaAllowed
-            ? RulesNative.CharacterFlight : 0) | (NoClip ? RulesNative.NoClip : 0) | (NoGlider ? RulesNative.NoGlider : 0) |
+        (FlightArmed ? RulesNative.CharacterFlight : 0) |
+        (FlightArmed && CharacterFlightTakeoff == CharacterFlightTakeoff.FlightKey ? RulesNative.FlightKey : 0) |
+        (FlightArmed && CharacterFlightTakeoff == CharacterFlightTakeoff.FlightKey && FlightOn ? RulesNative.FlightOn : 0) | (NoClip ? RulesNative.NoClip : 0) | (NoGlider ? RulesNative.NoGlider : 0) |
         (MineAnyMaterial ? RulesNative.MineAny : 0),
         (float)BuildCost, (float)BuildRefund, (float)DigDamage, (float)MinShroudTime, (float)GlideSink,
         (float)(GlideBoost?.Thrust ?? 0), (float)(GlideBoost?.MaxSpeed ?? 0), (float)(GlideBoost?.Lift ?? 0),
@@ -769,6 +790,10 @@ public sealed record EffectiveRules
         PlayerNearDistance: PlayerNearDistance, FallSpeed: (float)FallSpeed, ActiveAltarPlacement: ActiveAltarPlacement,
         DigRadius: (float)DigRadius, RakeRadius: (float)RakeRadius, OvergrowthRadius: (float)OvergrowthRadius,
         DecayRadius: (float)DecayRadius);
+
+    // The CharacterFlight bit: anywhere, or inside a verified building area.
+    private bool FlightArmed => CharacterFlight == CharacterFlightMode.Unlimited ||
+                                CharacterFlight == CharacterFlightMode.BuildingArea && FlightAreaAllowed;
 
     /// <summary>The same values, ignoring <see cref="From"/>.</summary>
     public bool SameAs(EffectiveRules o) => this with { From = o.From, Denied = o.Denied } == o;
@@ -817,7 +842,8 @@ public sealed record EffectiveRules
         if (FallSpeed != 1) parts.Add(FallSpeed == 0 ? "no falling" : $"falls x{FallSpeed:0.##}");
         if (Water is { } w) parts.Add("water: " + w);
         if (CharacterFlight != CharacterFlightMode.Off)
-            parts.Add(CharacterFlight == CharacterFlightMode.BuildingArea ? "character flight (building areas)" : "character flight");
+            parts.Add((CharacterFlight == CharacterFlightMode.BuildingArea ? "character flight (building areas" : "character flight (anywhere") +
+                      (CharacterFlightTakeoff == CharacterFlightTakeoff.FlightKey ? FlightOn ? ", flight key: on)" : ", flight key: off)" : ")"));
         if (NoClip) parts.Add("NoClip");
         if (SkillCost != 1) parts.Add(SkillCost == 0 ? "free skills" : $"skills x{SkillCost:0.##}");
         if (PlayerCompassDistance is { } compass) parts.Add($"player compass {compass:0.##} m");
@@ -830,7 +856,8 @@ public sealed record EffectiveRules
 /// <summary>How <see cref="PlayerRules"/> combine (pure: unit-tested without a game).</summary>
 internal static class RulesMath
 {
-    public static EffectiveRules Combine(EntityId player, IReadOnlyList<(RuleSet? Set, PlayerRules Rules)> sets, RulesLimits limits)
+    public static EffectiveRules Combine(EntityId player, IReadOnlyList<(RuleSet? Set, PlayerRules Rules)> sets, RulesLimits limits,
+        CharacterFlightTakeoff pick = CharacterFlightTakeoff.Jump)
     {
         bool Switch(Func<PlayerRules, bool?> get, bool fallback = false)
         {
@@ -939,6 +966,7 @@ internal static class RulesMath
             FallSpeed = Math.Min(Product(r => r.FallSpeed), PlayerRules.FallSpeedLimit),
             Water = Water(sets.Select(s => s.Rules.Water)),
             CharacterFlight = Flight(sets.Select(s => s.Rules.CharacterFlight)),
+            CharacterFlightTakeoff = Takeoff(sets.Select(s => s.Rules.CharacterFlightTakeoff)) ?? pick,
             NoClip = Switch(r => r.NoClip),
             SkillCost = Smallest(r => r.SkillCost),
             PlayerCompassDistance = Distance(r => r.PlayerCompassDistance),
@@ -985,6 +1013,18 @@ internal static class RulesMath
             else if (m == CharacterFlightMode.BuildingArea && best == CharacterFlightMode.Off) best = CharacterFlightMode.BuildingArea;
         }
         return best;
+    }
+
+    // An explicit FlightKey wins, then an explicit Jump; null: no rule set says (the player's own choice applies).
+    public static CharacterFlightTakeoff? Takeoff(IEnumerable<CharacterFlightTakeoff?> takeoffs)
+    {
+        CharacterFlightTakeoff? said = null;
+        foreach (var t in takeoffs)
+        {
+            if (t == CharacterFlightTakeoff.FlightKey) return CharacterFlightTakeoff.FlightKey;
+            if (t == CharacterFlightTakeoff.Jump) said = CharacterFlightTakeoff.Jump;
+        }
+        return said;
     }
 
     // The most generous of each value.
@@ -1216,4 +1256,17 @@ public enum CharacterFlightMode
     Unlimited = 1,
     /// <summary>Only inside a base's building zone.</summary>
     BuildingArea = 2,
+}
+
+/// <summary>How character flight takes off (<see cref="PlayerRules.CharacterFlightTakeoff"/>). Since 0.2.0-dev.32.37.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CharacterFlightTakeoff>))]
+public enum CharacterFlightTakeoff
+{
+    /// <summary>Airborne, the character takes off: a jump (or a step off a ledge) starts the flight. Jump climbs, sneak
+    /// sinks. The default.</summary>
+    Jump = 0,
+    /// <summary>The player turns flight on and off with Kiln's flight key; a jump stays a jump while it is off. While it is
+    /// on, the character walks, runs and sprints on the ground and takes off as soon as it leaves the ground; Kiln's up and
+    /// down keys (controller Y and B by default) climb and sink, as do jump and sneak.</summary>
+    FlightKey = 1,
 }

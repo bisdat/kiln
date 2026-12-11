@@ -1,1 +1,8 @@
 #nullable enable
+Kiln.CharacterFlightTakeoff
+Kiln.CharacterFlightTakeoff.FlightKey = 1 -> Kiln.CharacterFlightTakeoff
+Kiln.CharacterFlightTakeoff.Jump = 0 -> Kiln.CharacterFlightTakeoff
+Kiln.EffectiveRules.CharacterFlightTakeoff.get -> Kiln.CharacterFlightTakeoff
+Kiln.EffectiveRules.CharacterFlightTakeoff.init -> void
+Kiln.PlayerRules.CharacterFlightTakeoff.get -> Kiln.CharacterFlightTakeoff?
+Kiln.PlayerRules.CharacterFlightTakeoff.init -> void

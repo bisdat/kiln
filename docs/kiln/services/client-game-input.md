@@ -76,9 +76,12 @@ clear the family.
 | `Dodge` | `Evade` | - | dodge |
 | `Jump` | `Jump` | - | jump |
 | `Interact` | `ContextualAction` | `ContextualAction_Tap`, `_Hold` | interact (E) |
+| `Sneak` (since 0.2.0-dev.32.37, `KILN_GAME_ACTION_SNEAK` 6) | `Sneak` | - | sneak (the key as held, before the game's own toggle setting; character flight sinks while it is held) |
 
 A press written for one sample has no `_Hold`: the game's heavy attack comes from holding, so one-sample presses are
-light attacks. The list may grow (append only).
+light attacks. The list may grow (append only). `Sneak`'s bit is named, not numbered: `PlayerInputType` bit 55 on
+27054636 and older, 56 from server 27054986 (kiln.types resolves it). Kiln.Rules' flight keys press `Jump` and `Sneak`
+as Kiln's own subscriber (no mod owner; [rules.md](rules.md) "Take-off: Jump or the flight key").
 
 ## When handlers run: the gates
 

@@ -58,6 +58,9 @@ enum: Ok, NotFound, NotAnAltar, PartUnavailable
 ## CharacterFlightMode — How `PlayerRules.CharacterFlight` lets the character fly.
 enum: Off, Unlimited, BuildingArea
 
+## CharacterFlightTakeoff `upcoming` — How character flight takes off (`PlayerRules.CharacterFlightTakeoff`).
+enum: Jump, FlightKey
+
 ## Creative — Creative mode for one player: the `creative` preset (`Rules.Preset`: Kiln's own, or the server's `<configDir>/rules/creative.json`) applied as a Kiln rule set for the...
 - `static Effects(EntityId player) -> IReadOnlyList<CreativeEffectState>` `0.2.18` — Fresh status of every named effect, including locked/excluded effects.
 - `static IsOn(EntityId player) -> bool` — Whether `player` is in creative mode.
@@ -107,6 +110,7 @@ enum: Off, Unlimited, BuildingArea
 - `BuildOutsideBases { get; init; } -> bool` — The player may build outside bases (`PlayerRules.BuildOutsideBases`).
 - `BuildRefund { get; init; } -> double` — The multiplier on what dismantling and undo give back (`PlayerRules.BuildRefund`).
 - `CharacterFlight { get; init; } -> CharacterFlightMode` — The character flight mode in force (`PlayerRules.CharacterFlight`); `CharacterFlightMode.Off` when none.
+- `CharacterFlightTakeoff { get; init; } -> CharacterFlightTakeoff` `upcoming` — How character flight takes off for the player (`PlayerRules.CharacterFlightTakeoff`): a rule set's explicit choice...
 - `DecayRadius { get; init; } -> double` `0.2.44` — The multiplier on the radius of the player's decay edits (`PlayerRules.DecayRadius`).
 - `Denied { get; init; } -> IReadOnlyList<string>` — What the server's limits or unavailable features took away, when they did.
 - `DigDamage { get; init; } -> double` — The multiplier on the damage the player's tools deal to terrain and building blocks (`PlayerRules.DigDamage`).
@@ -207,6 +211,7 @@ enum: RuleEnded, Death, Teleport, Left `0.2.3`
 - `BuildOutsideBases { get; init; } -> bool?` — Build outside bases (the game's "outside a building zone").
 - `BuildRefund { get; init; } -> double?` — x what dismantling and undo give back.
 - `CharacterFlight { get; init; } -> CharacterFlightMode?` — The character itself flies (not the building spark): airborne, it takes off; jump climbs, sneak sinks, sprint is...
+- `CharacterFlightTakeoff { get; init; } -> CharacterFlightTakeoff?` `upcoming` — How `PlayerRules.CharacterFlight` takes off: `CharacterFlightTakeoff.Jump` (any airborne step, the default) or...
 - `static Creative { get; } -> PlayerRules` — Kiln's built-in "creative" preset: free flight and building anywhere outside other players' bases, nothing costs or...
 - `static CreativeExtras { get; } -> PlayerRules` — What `/creative` requests in addition to the preset where it says nothing.
 - `DecayRadius { get; init; } -> double?` `0.2.44` — x the radius in which the player's tools add or remove decay (the game's DecayAdd and DecayRemove edits).

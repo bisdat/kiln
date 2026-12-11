@@ -26,6 +26,7 @@ public sealed class CreativeEffectsTests
     }
 }
 
+[Collection(nameof(CreativeFlameTests))]  // CreativeFlame.Probe is process-wide
 public sealed unsafe class CreativeEffectsIntegrationTests
 {
     private static readonly EntityId P = new(77);
@@ -548,22 +549,141 @@ public sealed unsafe class CreativeEffectsIntegrationTests
         Assert.False(Creative.SetEffect(P, "stamina", true).Ok);
     }
 
+    // Creative Mode (Flame) alongside, kept choices in a file the test owns (since 0.2.0-dev.32.37).
+    private sealed class Choices : IDisposable
+    {
+        public readonly string Dir = Path.Combine(Path.GetTempPath(), "kiln-choices-" + Guid.NewGuid().ToString("N"));
+        private readonly CreativeChoices _previous = Creative.Choices;
+        public Choices(bool flame)
+        {
+            Creative.Choices = new CreativeChoices(() => Path.Combine(Dir, CreativeChoices.FileName));
+            RulesRuntime.KeyProbe = e => e == P ? "character/test-77" : null;
+            CreativeFlame.Reset();
+            CreativeFlame.Probe = () => flame;
+        }
+        public string File => Path.Combine(Dir, CreativeChoices.FileName);
+        public void Dispose()
+        {
+            Creative.Choices = _previous;
+            RulesRuntime.KeyProbe = null;
+            CreativeFlame.Probe = null;
+            CreativeFlame.Reset();
+            try { Directory.Delete(Dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static readonly PlayerRules FlightBaseline = PlayerRules.CreativeExtras.With(PlayerRules.Creative) with
+    {
+        CharacterFlight = CharacterFlightMode.Unlimited, NoClip = true,
+    };
+
     [Fact]
-    public void FlameHandoffAndOffOrSessionCleanupDiscardEffectDefaults()
+    public void WithCreativeModeRunningEveryEffectIsThePlayersToSwitch()
     {
         using var f = new Fixture();
-        CreativeFlame.Probe = () => true;
-        CreativeFlame.Reset();
-        try
-        {
-            var before = f.Set.Rules;
-            Assert.False(Creative.SetEffect(P, "stamina", false).Ok);
-            Assert.Equal(before, f.Set.Rules);
-            Assert.All(Creative.Effects(P), e => Assert.NotNull(e.Locked));
-            Creative.StepAside();
-            Assert.False(f.Set.Active);
-        }
-        finally { CreativeFlame.Probe = null; CreativeFlame.Reset(); }
+        using var c = new Choices(flame: true);
+        Assert.True(Creative.IsOn(P));
+        var off = Creative.SetEffect(P, "stamina", false);
+        Assert.True(off.Ok);
+        Assert.True(Creative.SetEffect(P, "stamina", true).Ok);
+        Assert.All(Creative.Effects(P), e => Assert.NotEqual("Creative mode is not active.", e.Locked));
+        Assert.Equal(CreativeAccess.None, CreativeServer.StateOf(P).Access & CreativeAccess.Idle);
+    }
+
+    [Fact]
+    public void WithCreativeModeRunningKilnsFlightStartsOffAndSaysWhichModFlies()
+    {
+        using var f = new Fixture(FlightBaseline);
+        using var c = new Choices(flame: true);
+        Assert.Equal(CharacterFlightMode.Unlimited, f.Set.Rules.CharacterFlight);
+        Creative.FlameDefaults();
+        Assert.Null(f.Set.Rules.CharacterFlight);
+        Assert.False(f.Set.Rules.NoClip ?? false);
+        Assert.NotNull(f.Set.Rules.MinStamina);  // nothing else is switched off for it
+        Assert.False(Creative.Effects(P).Single(e => e.Name == "character-flight").Requested);
+        // once per creative session: the player's own switch is not undone on the next tick
+        var on = Creative.SetEffect(P, "character-flight", true);
+        Assert.True(on.Ok);
+        Assert.Contains("Kiln flies you", on.Message);
+        Creative.FlameDefaults();
+        Assert.Equal(CharacterFlightMode.Unlimited, f.Set.Rules.CharacterFlight);
+    }
+
+    [Fact]
+    public void WithoutCreativeModeKilnsFlightIsLeftAlone()
+    {
+        using var f = new Fixture(FlightBaseline);
+        using var c = new Choices(flame: false);
+        Creative.FlameDefaults();
+        Assert.Equal(CharacterFlightMode.Unlimited, f.Set.Rules.CharacterFlight);
+        Assert.True(f.Set.Rules.NoClip);
+    }
+
+    [Fact]
+    public void AKeptFlightChoiceWinsOverTheCreativeModeDefault()
+    {
+        using var f = new Fixture(FlightBaseline);
+        using var c = new Choices(flame: true);
+        Assert.True(Creative.Choices.Put("character/test-77", "Tester", "character-flight", true, CharacterFlightMode.Unlimited));
+        Creative.FlameDefaults();
+        Assert.Equal(CharacterFlightMode.Unlimited, f.Set.Rules.CharacterFlight);  // their choice: Kiln flies them
+        Assert.False(f.Set.Rules.NoClip ?? false);  // not chosen: off while Creative Mode runs
+    }
+
+    [Fact]
+    public void ChoicesAreKeptInTheFileAndReadBackByANewSession()
+    {
+        using var f = new Fixture();
+        using var c = new Choices(flame: false);
+        Assert.True(Creative.SetEffect(P, "free-crafting", false).Ok);
+        Assert.True(Creative.SetFlight(P, CharacterFlightMode.BuildingArea).Ok);
+        Assert.True(File.Exists(c.File));
+        var again = new CreativeChoices(() => c.File).Get("character/test-77");
+        Assert.NotNull(again);
+        Assert.False(again!.Effects["free-crafting"]);
+        Assert.True(again.Effects["character-flight"]);
+        Assert.Equal(CharacterFlightMode.BuildingArea, again.Flight);
+        Assert.Null(new CreativeChoices(() => c.File).Get("character/someone-else"));
+    }
+
+    [Fact]
+    public void KeptChoicesApplyWhenCreativeModeIsTurnedOnAgain()
+    {
+        using var f = new Fixture();
+        using var c = new Choices(flame: false);
+        Assert.True(Creative.Choices.Put("character/test-77", "Tester", "free-crafting", false));
+        typeof(Creative).GetMethod("ApplyChoices", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, [P, f.Set]);
+        Assert.False(Creative.Effects(P).Single(e => e.Name == "free-crafting").Requested);
+        Assert.True(Creative.Effects(P).Single(e => e.Name == "stamina").Requested);  // untouched: as the preset has it
+    }
+
+    [Fact]
+    public void ALabCharacterOrUnknownPlayerKeepsNothing()
+    {
+        using var c = new Choices(flame: false);
+        Assert.False(Creative.Choices.Put(null, "x", "free-crafting", false));
+        Assert.False(File.Exists(c.File));
+        RulesRuntime.KeyProbe = null;
+        Get<HashSet<EntityId>>(typeof(RulesRuntime), "Characters").Add(P);
+        try { Assert.Null(RulesRuntime.PlayerKeyOf(P)); }  // a lab character's key lasts one session
+        finally { Get<HashSet<EntityId>>(typeof(RulesRuntime), "Characters").Remove(P); }
+    }
+
+    [Fact]
+    public void ABrokenChoicesFileIsAProblemNotACrash()
+    {
+        using var c = new Choices(flame: false);
+        Directory.CreateDirectory(c.Dir);
+        File.WriteAllText(c.File, "{ not json");
+        var book = new CreativeChoices(() => c.File);
+        Assert.Null(book.Get("character/test-77"));
+        Assert.NotNull(book.Problem);
+    }
+
+    [Fact]
+    public void OffOrSessionCleanupDiscardEffectDefaults()
+    {
+        using (var f = new Fixture()) Assert.True(Creative.SetEffect(P, "stamina", false).Ok);
         Assert.Empty(Get<Dictionary<EntityId, PlayerRules>>(typeof(Creative), "Defaults"));
         Creative.Forget();
         Assert.False(Creative.SetEffect(P, "stamina", true).Ok);

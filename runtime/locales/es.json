@@ -1107,7 +1107,14 @@
       "off": "Desactivado",
       "unlimited": "Ilimitado",
       "building": "Solo zonas de construcción",
-      "help": "Salta para despegar, mantén saltar para subir, agáchate para bajar, esprinta para ir más rápido; al bajar hasta el suelo aterrizas. Tecla: {key} (menú de Kiln > Teclas)."
+      "help": "Salta para despegar, mantén saltar para subir, agáchate para bajar, esprinta para ir más rápido; al bajar hasta el suelo aterrizas. Tecla: {key} (menú de Kiln > Teclas).",
+      "takeoff": {
+        "caption": "Despegue",
+        "jump": "Saltar",
+        "key": "Tecla de vuelo",
+        "jump_help": "Un salto (o bajar de un borde) inicia el vuelo. Es tu propio ajuste, guardado en este juego (Ajustes > Kiln > Vuelo del personaje).",
+        "key_help": "{toggle} activa y desactiva el vuelo, así que un salto sigue siendo un salto. Activado, caminas y corres por el suelo y vuelas en cuanto lo dejas; {up} sube, {down} baja (también saltar y agacharse). Teclas: menú de Kiln > Teclas."
+      }
     },
     "time": {
       "caption": "Hora del día",
@@ -1477,6 +1484,21 @@
       "description": "De un mod que tu juego no pudo cargar. No se pierde nada: el servidor conserva el objeto real.",
       "from": "{item} del mod {mod} (ID {id}). Tu juego no pudo cargarlo, así que aquí no se puede usar. No se pierde nada: el servidor conserva el objeto real.",
       "from_unknown": "De un mod que tu juego no tiene (ID {id}). Aquí no se puede usar. No se pierde nada: el servidor conserva el objeto real."
+    }
+  },
+  "flight": {
+    "key": {
+      "category": "Vuelo del personaje",
+      "toggle": "Vuelo sí o no (despegue con tecla de vuelo)",
+      "up": "Volar hacia arriba (con el vuelo activado por la tecla)",
+      "down": "Volar hacia abajo (con el vuelo activado por la tecla)"
+    },
+    "toast": {
+      "on": "Vuelo activado: deja el suelo para volar; {up} sube, {down} baja.",
+      "off": "Vuelo desactivado: un salto vuelve a ser un salto.",
+      "pick": "La tecla de vuelo necesita el despegue con tecla de vuelo: elígelo en Ajustes > Kiln > Vuelo del personaje o en el menú creativo.",
+      "no_flight": "El vuelo del personaje no está activado para ti aquí.",
+      "jump_here": "Aquí el vuelo del personaje despega saltando: el Kiln del servidor es más antiguo o una de sus reglas pide saltar."
     }
   }
 }

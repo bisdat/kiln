@@ -33,6 +33,7 @@ internal sealed class CreativeEffect(byte id, string name, string label, params 
         null => false,
         bool b => b,
         CharacterFlightMode m => m != CharacterFlightMode.Off,
+        CharacterFlightTakeoff => false,  // how the flight takes off grants nothing by itself (since 0.2.0-dev.32.37)
         double d => field.Name is "BuildCost" or "BuildRefund" or "GlideSink" ? d != 1 :
             field.Name == "DigDamage" ? d != 1 : d > 0,
         _ => true,
@@ -60,6 +61,7 @@ internal sealed class CreativeEffect(byte id, string name, string label, params 
         bool b => b ? "on" : "off",
         double d => d.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
         CharacterFlightMode m => m.ToString(),
+        CharacterFlightTakeoff t => t.ToString(),
         _ => JsonSerializer.Serialize(value, PlayerRules.Json).ReplaceLineEndings("").Replace("  ", ""),
     };
 
@@ -122,7 +124,7 @@ internal static class CreativeEffects
         new(18, "glider-boost", "Glider boost", "GlideBoost"),
         new(19, "glider-steering", "Glider steering", "GlideSteer"),
         new(20, "water", "Water refills", "Water"),
-        new(21, "character-flight", "Character flight", "CharacterFlight"),
+        new(21, "character-flight", "Character flight", "CharacterFlight", "CharacterFlightTakeoff"),
         new(22, "no-clip", "No clip", "NoClip"),
     ];
 
@@ -224,24 +226,31 @@ public static partial class Creative
     /// <summary>Restores or withdraws one named effect on Creative's own live rule set. On restores the captured entry
     /// preset (or the last explicit /creative flight selection); it never fills missing preset fields with built-in
     /// defaults. Refused inputs, exclusions and denials do not mutate rules. Trusted server API, like Set; callers
-    /// must enforce their existing authorization. Off leaves other owners and temporary landing safety alone.</summary>
+    /// must enforce their existing authorization. Off leaves other owners and temporary landing safety alone. Since
+    /// 0.2.0-dev.32.37 the player's choice is kept (creative-choices.json) and applied again whenever creative mode is
+    /// turned on for them, also while Creative Mode (the Flame mod) runs: which mod does what is theirs to pick.</summary>
     [TickThreadOnly]
     public static CreativeResult SetEffect(EntityId player, string name, bool on)
     {
         Game.AssertTickThread();
         var effect = CreativeEffects.Find(name);
         if (effect is null) return new(false, IsOn(player), "Unknown Creative effect. Use /creative effect for names.");
-        if (CreativeFlame.Running) return new(false, false, CreativeFlame.Note + ".");
         if (!Sets.TryGetValue(player, out var set) || !set.Active)
             return new(false, false, "Creative mode must be on before changing its effects.");
         var restore = Defaults.GetValueOrDefault(player) ?? set.Rules;
         if (on && LockReason(player, set, effect, restore) is { } why) return new(false, true, why);
         var next = effect.Edit(set.Rules, restore, on);
         if (next != set.Rules) Update(set, next);
+        Choose(player, effect.Name, on, on && effect.Name == "character-flight" ? restore.CharacterFlight : null);
         CreativeServer.Push(player);
         var state = Effects(player).Single(e => e.Name == effect.Name);
+        var flight = effect.Name is "character-flight" or "no-clip";
+        if (flight && CreativeFlame.Running)
+            RulesRuntime.Log(LogLevel.Info, $"creative: {NameOf(player)} turned Kiln's {effect.Label.ToLowerInvariant()} {(on ? "on" : "off")}" +
+                                            FlameFlightNote(NameOf(player), on, log: true));
         return new(true, true, $"{effect.Label} is {(state.Requested ? "on" : "off")}." +
-            (state.OtherOwners ? " Another mod or rule also grants it, so it may still apply." : ""));
+            (state.OtherOwners ? " Another mod or rule also grants it, so it may still apply." : "") +
+            (flight ? FlameFlightNote(NameOf(player), on, log: false) : ""));
     }
 
     /// <summary>Fresh status of every named effect, including locked/excluded effects. Requested and Locked describe
@@ -251,7 +260,7 @@ public static partial class Creative
     {
         Game.AssertTickThread();
         Sets.TryGetValue(player, out var set);
-        var active = set is { Active: true } && !CreativeFlame.Running;
+        var active = set is { Active: true };
         var current = active ? set!.Rules : new PlayerRules();
         var restore = active ? Defaults.GetValueOrDefault(player) ?? current : new PlayerRules();
         var support = CreativeEffects.ManagedSupport();
@@ -307,5 +316,11 @@ public static partial class Creative
         finally { ModContext.CurrentMod = outer; }
     }
 
-    internal static void Forget(EntityId player) { Sets.Remove(player); Defaults.Remove(player); BoostWanted.Remove(player); }
+    internal static void Forget(EntityId player)
+    {
+        Sets.Remove(player);
+        Defaults.Remove(player);
+        BoostWanted.Remove(player);
+        FlameChecked.Remove(player);
+    }
 }

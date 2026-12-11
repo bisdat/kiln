@@ -90,12 +90,8 @@ internal static partial class CreativeMenu
         {
             return;  // no Kiln.Ui (a dedicated server's host folder)
         }
-        if (CreativeFlame.Running)
-        {
-            // Creative Mode's own menu serves this game: no Kiln key, screen or pause-menu entry to compete with it
-            RulesRuntime.Log(LogLevel.Info, "creative menu: idle (Creative Mode runs in this game; its own menu applies)");
-            return;
-        }
+        if (CreativeFlame.Running)  // since 0.2.0-dev.32.37 both menus are there: the player picks which mod does what
+            RulesRuntime.Log(LogLevel.Info, "creative menu: Creative Mode runs in this game too; Kiln's creative menu stays (the player picks the overlaps)");
         var outer = ModContext.CurrentMod;
         ModContext.CurrentMod = null;  // Kiln's, not the mod whose tick happened to start it
         try
@@ -341,7 +337,6 @@ internal static partial class CreativeMenu
     // The key: off when flying, else the mode last picked in the menu.
     private static void ToggleFlight()
     {
-        if (CreativeFlame.Running) return;
         CreativeStateMsg? st;
         lock (Lock) st = _state;
         if (st is not { } s || (s.Access & CreativeAccess.On) == 0) return;

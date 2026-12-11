@@ -17,6 +17,10 @@
 // written too, to keep the place), adds the landing read's bit to message 2 (this game reports its landing) and message 3,
 // LandingReport, to the server: what the player's own game reads of its protection and its ground while a protected
 // teleport runs. An older server drops message 3 unread and ignores the bit; an older game never sends either.
+// 0.2.0-dev.32.37 (the flight key) adds the flight key's hook bit to message 2 (this game's flight reads KILN_RULES_FLIGHT_KEY
+// and FLIGHT_ON) and message 4, FlightInput, to the server: the player's take-off pick (Settings > Kiln > Character flight)
+// and whether their flight key has flight on. An older server drops message 4 unread and ignores the bit (its players take
+// off by jumping); an older game never sends either.
 namespace Kiln;
 
 internal static unsafe class RulesNet
@@ -36,13 +40,105 @@ internal static unsafe class RulesNet
     /// <see cref="RulesNative.HookFallSpeed"/>).</summary>
     internal readonly record struct ClientHooks(uint Hooks);
     internal const uint PredictedHooks = RulesNative.HookGlideSteer | RulesNative.HookNoClip | RulesNative.HookFallSpeed |
-        RulesNative.HookLanding;  // since 0.2.0-dev.32.17: not predicted, but this game reports its landing (message 3)
+        RulesNative.HookLanding |  // since 0.2.0-dev.32.17: not predicted, but this game reports its landing (message 3)
+        RulesNative.HookFlightKey;  // since 0.2.0-dev.32.37: this game's flight reads the flight key's bits
     private static readonly HashSet<NetPeer> SteerPeers = new();
     private static readonly HashSet<NetPeer> NoClipPeers = new();  // since dev.27: games that confirmed the collision hook
     private static readonly HashSet<NetPeer> FallPeers = new();  // since dev.32.12: games that confirmed the fall-speed hook
     internal const ushort MsgLandingReport = 3;
     private static readonly HashSet<NetPeer> LandingPeers = new();  // since dev.32.17: games that report their landing
     private static readonly Dictionary<NetPeer, LandingReport> Reports = new();  // each such game's last report
+    internal const ushort MsgFlightInput = 4;
+    private static readonly HashSet<NetPeer> FlightKeyPeers = new();  // since dev.32.37: games whose flight reads the flight key
+    private static readonly Dictionary<NetPeer, FlightInput> Inputs = new();  // each such game's last FlightInput
+    private static FlightInput _hostInput;     // a hosting game's own player: set in this process, no message
+    private static FlightInput _localInput;    // this game's flight key (client), as FlightKeys last set it
+    private static FlightInput? _inputSent;
+
+    /// <summary>Message 4 (since 0.2.0-dev.32.37): the player's take-off pick and whether their flight key has flight on.
+    /// The server's rules still decide whether there is a flight at all (RulesRuntime.WithFlightKey).</summary>
+    internal readonly record struct FlightInput(CharacterFlightTakeoff Takeoff, bool On);
+
+    internal static void WriteFlightInput(FlightInput m, NetWriter w) => w.Byte((byte)m.Takeoff).Bool(m.On);
+
+    // An unknown take-off (a later Kiln's) reads as Jump; On only means something with the flight key.
+    internal static FlightInput ReadFlightInput(ref NetReader r)
+    {
+        var t = (CharacterFlightTakeoff)r.Byte();
+        var on = r.Bool();
+        return Enum.IsDefined(t) ? new(t, on && t == CharacterFlightTakeoff.FlightKey) : default;
+    }
+
+    internal static bool FlightKeyReady(NetPeer? peer)
+    {
+        lock (Lock) return peer is { State: NetPeerState.Ready } && FlightKeyPeers.Contains(peer);
+    }
+
+    /// <summary>Server: the player's take-off pick and flight key (default: Jump, off). Their game's last message 4, or
+    /// for a hosting game's own player what it set here; tests set <see cref="InputProbe"/>.</summary>
+    internal static FlightInput FlightInputOf(EntityId player)
+    {
+        if (InputProbe is { } probe) return probe(player);
+        try
+        {
+            if (Client.IsHosting && Client.LocalPlayer == player) lock (Lock) return _hostInput;
+        }
+        catch (Exception)
+        {
+            // no kiln.client: a dedicated server
+        }
+        if (!Network.Available) return default;
+        var peer = Network.PeerOf(player);
+        lock (Lock) return peer is { State: NetPeerState.Ready } && FlightKeyPeers.Contains(peer) && Inputs.TryGetValue(peer, out var i) ? i : default;
+    }
+
+    /// <summary>Tests: replaces <see cref="FlightInputOf"/>.</summary>
+    internal static Func<EntityId, FlightInput>? InputProbe;
+
+    internal static void FlightInputFrom(NetPeer peer, FlightInput input)
+    {
+        lock (Lock)
+        {
+            if (peer.State != NetPeerState.Ready) return;
+            if (Inputs.TryGetValue(peer, out var was) && was == input) return;
+            Inputs[peer] = input;
+        }
+        RulesRuntime.Dirty();
+    }
+
+    /// <summary>Client: this game's take-off pick and flight key changed (FlightKeys). Sent to the server on the next
+    /// client tick (again after every join); a hosting game's own player takes it at once.</summary>
+    internal static void SetLocalInput(FlightInput input)
+    {
+        bool hosting;
+        try
+        {
+            hosting = Client.IsHosting;
+        }
+        catch (Exception)
+        {
+            hosting = false;
+        }
+        lock (Lock)
+        {
+            if (_localInput == input && (!hosting || _hostInput == input)) return;
+            _localInput = input;
+            if (hosting) _hostInput = input;
+        }
+        if (hosting) RulesRuntime.Dirty();
+    }
+
+    private static void ClientInput(in TickInfo _)
+    {
+        try
+        {
+            if (Client.IsHosting) return;
+            FlightInput now;
+            lock (Lock) now = _localInput;
+            if (_inputSent != now && _channel?.SendToServer(now) == true) _inputSent = now;
+        }
+        catch (Exception) { } // no client world or channel yet; retry next client tick
+    }
     private static LandingReport? _hostReport;  // a hosting game's own player: read in this process, no message
     private static LandingReport? _landingSent;
     private static uint _landingTeleports;
@@ -105,6 +201,12 @@ internal static unsafe class RulesNet
             else NoClipPeers.Remove(peer);
             if ((hooks & RulesNative.HookFallSpeed) != 0 && peer.State == NetPeerState.Ready) FallPeers.Add(peer);
             else FallPeers.Remove(peer);
+            if ((hooks & RulesNative.HookFlightKey) != 0 && peer.State == NetPeerState.Ready) FlightKeyPeers.Add(peer);
+            else
+            {
+                FlightKeyPeers.Remove(peer);
+                Inputs.Remove(peer);
+            }
         }
         RulesRuntime.Dirty();
     }
@@ -206,7 +308,9 @@ internal static unsafe class RulesNet
         {
             if (Client.IsHosting) return;
             _clientHooks = RulesNative.Hooks;
-            var enabled = (_clientHooks & RulesNative.HookFlight) != 0 && !CreativeFlame.Running;
+            // since 0.2.0-dev.32.37 also while Creative Mode (Flame) runs: whether Kiln flies the player is their choice
+            // (/creative effect character-flight; Kiln's flight starts off while Creative Mode runs: Creative.FlameDefaults)
+            var enabled = (_clientHooks & RulesNative.HookFlight) != 0;
             if (_flightSent != enabled && _channel?.SendToServer(new FlightCapability(enabled)) == true) _flightSent = enabled;
         }
         catch (Exception) { } // no client world or channel yet; retry next client tick
@@ -281,28 +385,35 @@ internal static unsafe class RulesNet
                         static (m, c) => ClientHooksOf(c.Sender, m.Hooks), NetDirection.ToServer)
                     .Register<LandingReport>(MsgLandingReport, static (m, w) => WriteLandingReport(m, w),
                         static (ref NetReader r) => ReadLandingReport(ref r),
-                        static (m, c) => LandingReportOf(c.Sender, m), NetDirection.ToServer);
+                        static (m, c) => LandingReportOf(c.Sender, m), NetDirection.ToServer)
+                    .Register<FlightInput>(MsgFlightInput, static (m, w) => WriteFlightInput(m, w),
+                        static (ref NetReader r) => ReadFlightInput(ref r),
+                        static (m, c) => FlightInputFrom(c.Sender, m), NetDirection.ToServer);
                 Network.Disconnected += _ =>
                 {
                     _flightSent = null;
                     _hooksSent = null;
                     _landingSent = null;
+                    _inputSent = null;
                     SetLocal(RulesNativePart.Default);
                     RulesSkillCost.Client(1f, 0);
                 };
-                Network.ServerReady += _ => { _flightSent = null; _hooksSent = null; _landingSent = null; };
+                Network.ServerReady += _ => { _flightSent = null; _hooksSent = null; _landingSent = null; _inputSent = null; };
                 Events.On<NetPeerLeftEvent>(e => { FlightCapabilityOf(e.Peer, false); ClientHooksOf(e.Peer, 0); });
                 Events.On<ServerStoppingEvent>(_ =>
                 {
                     lock (Lock)
                     {
                         FlightPeers.Clear(); SteerPeers.Clear(); NoClipPeers.Clear(); FallPeers.Clear(); LandingPeers.Clear(); Reports.Clear();
+                        FlightKeyPeers.Clear(); Inputs.Clear();
                         _hostReport = null;
+                        _hostInput = default;
                     }
                 });
                 Client.Tick += ClientFlight;
                 Client.Tick += ClientPredicts;
                 Client.Tick += ClientLanding;
+                Client.Tick += ClientInput;
             }
             catch (Exception e)
             {
@@ -404,6 +515,7 @@ internal static class RulesStartup
             CreativeNet.Start();
             _ = CreativeFlame.Running;  // logs once when Creative Mode runs here
             CreativeMenu.Start();
+            FlightKeys.Start();  // since 0.2.0-dev.32.37: character flight's take-off pick and flight key (game client)
         }
         catch (Exception e) when (e is FileNotFoundException or FileLoadException or TypeLoadException)
         {

@@ -1589,7 +1589,7 @@
       },
       "character_flight": {
         "label": "Character flight",
-        "help": "Fly freely: jump to take off, hold jump to climb, sneak to sink."
+        "help": "Fly freely: jump to take off (or use the flight key, picked under Take off), hold jump to climb, sneak to sink."
       },
       "no_clip": {
         "label": "No clip",
@@ -1722,7 +1722,14 @@
       "off": "Off",
       "unlimited": "Unlimited",
       "building": "Building areas only",
-      "help": "Jump to take off, hold jump to climb, sneak to sink, sprint for speed; sinking onto the ground lands. Key: {key} (Kiln menu > Keys)."
+      "help": "Jump to take off, hold jump to climb, sneak to sink, sprint for speed; sinking onto the ground lands. Key: {key} (Kiln menu > Keys).",
+      "takeoff": {
+        "caption": "Take off",
+        "jump": "Jump",
+        "key": "Flight key",
+        "jump_help": "A jump (or a step off a ledge) starts the flight. Your own setting, kept in this game (Settings > Kiln > Character flight).",
+        "key_help": "{toggle} turns flight on and off, so a jump stays a jump. While it is on you walk and sprint on the ground and fly as soon as you leave it; {up} climbs, {down} sinks (jump and sneak too). Keys: Kiln menu > Keys."
+      }
     },
     "time": {
       "caption": "Time of day",
@@ -1875,7 +1882,7 @@
     "ui": {
       "too_much_text": "This window has more text than it can show (1 MiB at most).",
       "no_picture": "(no picture: {reason})",
-      "unavailable": "\u2014 ({reason})",
+      "unavailable": "— ({reason})",
       "too_many_rows": "{count} rows: more than this table shows ({max})"
     },
     "ui_command": {
@@ -2110,6 +2117,21 @@
       "description": "From a mod your game could not load. Nothing is lost: the server keeps the real item.",
       "from": "{item} from the mod {mod} (id {id}). Your game could not load it, so it can't be used here. Nothing is lost: the server keeps the real item.",
       "from_unknown": "From a mod your game does not have (id {id}). It can't be used here. Nothing is lost: the server keeps the real item."
+    }
+  },
+  "flight": {
+    "key": {
+      "category": "Character flight",
+      "toggle": "Flight on or off (flight key take-off)",
+      "up": "Fly up (while the flight key has flight on)",
+      "down": "Fly down (while the flight key has flight on)"
+    },
+    "toast": {
+      "on": "Flight on: leave the ground to fly; {up} climbs, {down} sinks.",
+      "off": "Flight off: a jump is a jump again.",
+      "pick": "The flight key needs flight key take-off: pick it in Settings > Kiln > Character flight, or in the creative menu.",
+      "no_flight": "Character flight is not on for you here.",
+      "jump_here": "Here character flight takes off by jumping: the server's Kiln is older, or one of its rules asks for jumping."
     }
   }
 }

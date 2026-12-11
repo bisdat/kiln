@@ -30,6 +30,9 @@ public enum GameAction
     Jump,
     /// <summary>Interact (the game's <c>ContextualAction</c>, with its tap and hold).</summary>
     Interact,
+    /// <summary>Sneak (the game's <c>Sneak</c>): the key as held, before the game's own sneak toggle setting. Character
+    /// flight sinks while it is held. Since Kiln 0.2.0-dev.32.37.</summary>
+    Sneak,
 }
 
 /// <summary>Called for each input sample of the local player (<see cref="GameInput.OnSample"/>), on the game's main
@@ -401,6 +404,110 @@ public static unsafe class GameInput
         }
     }
 
+    /// <summary>Kiln's own subscriber (no mod: Kiln.Rules' flight keys, since 0.2.0-dev.32.37): <paramref name="handler"/>
+    /// at every open sample under a native owner of Kiln's (<paramref name="ownerId"/>), for the life of the process (or
+    /// until the handle is disposed). Null with <paramref name="why"/> where game input is unavailable. A handler that
+    /// throws is logged once and keeps running (Kiln's own code). Any thread.</summary>
+    internal static IDisposable? ServiceOnSample(string ownerId, GameInputHandler handler, out string? why)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        why = null;
+        try
+        {
+            Rows.Ensure();
+            if (!Client.IsClient) { why = "a dedicated server"; return null; }
+            var t = GameInputNative.Members;
+            if (t == null) { why = "kiln.client.game_input is not here"; return null; }
+            if (!Capabilities.Is(Capability)) { why = $"{Capability}: {Capabilities.Get(Capability).ReasonText}"; return null; }
+            var owner = Backend.Current.OwnerCreate(ownerId);
+            if (owner == 0) { why = "no owner for Kiln's own subscriber"; return null; }
+            var sub = new ServiceSubscription(handler, ownerId).Bind();
+            ulong native = 0;
+            var rc = t->Subscribe(owner, &OnServiceSampleNative, (void*)sub.Handle, &native);
+            if (rc != GameInputNative.Ok || native == 0)
+            {
+                sub.Free();
+                why = $"kiln.client.game_input's subscribe answered {rc}";
+                return null;
+            }
+            sub.NativeHandle = native;
+            return sub;
+        }
+        catch (Exception e)
+        {
+            why = e.Message;
+            return null;
+        }
+    }
+
+    private sealed class ServiceSubscription(GameInputHandler handler, string ownerId) : IDisposable
+    {
+        public readonly GameInputHandler Handler = handler;
+        public readonly string OwnerId = ownerId;
+        public readonly nint Handle = GCHandle.ToIntPtr(GCHandle.Alloc(null));
+        public ulong NativeHandle;
+        public int Told;
+        private int _disposed;
+
+        public bool Disposed => Volatile.Read(ref _disposed) != 0;
+
+        public void Free()
+        {
+            Interlocked.Exchange(ref _disposed, 1);
+            GCHandle.FromIntPtr(Handle).Free();
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            var t = GameInputNative.Members;
+            if (t != null && NativeHandle != 0) t->Unsubscribe(NativeHandle);
+            GCHandle.FromIntPtr(Handle).Free();
+        }
+
+        // the handle's target is set once the object exists (a primary constructor cannot pass `this` to its initializers)
+        public ServiceSubscription Bind()
+        {
+            var h = GCHandle.FromIntPtr(Handle);
+            h.Target = this;
+            return this;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnServiceSampleNative(GameInputNative.Sample* s, void* user)
+    {
+        ServiceSubscription? sub;
+        try
+        {
+            sub = user != null ? GCHandle.FromIntPtr((nint)user).Target as ServiceSubscription : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return;
+        }
+        if (sub is null || sub.Disposed) return;
+        var outerLive = Live;
+        var outerMod = ModContext.CurrentMod;
+        try
+        {
+            ModContext.CurrentMod = null;
+            Live = (nint)s;
+            var sample = new GameInputSample(s);
+            sub.Handler(ref sample);
+        }
+        catch (Exception e)
+        {
+            if (Interlocked.Exchange(ref sub.Told, 1) == 0)
+                try { Backend.Current.Log(0, LogLevel.Warn, $"{sub.OwnerId}: game input handler threw: {e.Message}"); } catch { }
+        }
+        finally
+        {
+            Live = outerLive;
+            ModContext.CurrentMod = outerMod;
+        }
+    }
+
     /// <summary>The row of kiln.client.game_input's action-bar hold (v2, since 0.2.0-dev.32.16): Kiln.ToolInput's Hotbar.</summary>
     internal const string ActionbarCapability = "client.actionbar_hold";
 
@@ -489,7 +596,7 @@ internal static unsafe class GameInputNative
     public const int V1Size = 40;         // the table up to unsubscribe (v1)
     public const uint MinRepeatMs = 50;
     public const int MaxSubscriptions = 64;
-    public const int ActionCount = 6;
+    public const int ActionCount = 7;
 
     /// <summary>The bit of an action in the masks; 0 for a value outside <see cref="GameAction"/>.</summary>
     public static uint Bit(GameAction action) => (uint)action < ActionCount ? 1u << (int)action : 0u;

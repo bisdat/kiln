@@ -6,7 +6,7 @@ namespace Kiln.Rules.Tests;
 [CollectionDefinition(nameof(CreativeFlameTests), DisableParallelization = true)]
 public sealed class CreativeFlameCollection;
 
-/// <summary>Kiln's creative mode goes idle while Creative Mode (a Flame mod) runs in the same game.</summary>
+/// <summary>Kiln's creative mode beside Creative Mode (a Flame mod) in the same game.</summary>
 [Collection(nameof(CreativeFlameTests))]
 public sealed class CreativeFlameTests : IDisposable
 {
@@ -41,21 +41,17 @@ public sealed class CreativeFlameTests : IDisposable
         Assert.Contains("6AEB144C-2A3F000", CreativeFlame.SwitchedOff);
     }
 
-    /// <summary>A Creative Mode that has no symbol file for this build but recipes may still resolve the build and hook
-    /// the same functions: Kiln's creative mode stays idle, and /creative says why and what to do if the mod's menu
-    /// does not open.</summary>
+    /// <summary>A Creative Mode that has no symbol file for this build but recipes may still resolve the build: it counts
+    /// as running, and /creative status says what to do if the mod's menu does not open.</summary>
     [Fact]
-    public void ACreativeModeThatMayResolveTheBuildKeepsKilnsIdleAndCreativeSaysWhatToDo()
+    public void ACreativeModeThatMayResolveTheBuildCountsAsRunningAndStatusSaysWhatToDo()
     {
         CreativeFlame.Probe = () => true;
         CreativeFlame.SymbolsProbe = () => (CreativeFlame.SymbolsRecipes, Sigs);
         Assert.True(CreativeFlame.Running);
-        var on = Creative.Set(P, true);
-        Assert.False(on.Ok);
-        Assert.Contains("Creative Mode", on.Message);
-        Assert.Contains("no symbol file for this game build", on.Message);
-        Assert.Contains(Sigs, on.Message);
-        Assert.Contains("Kiln profile", on.Message);
+        var status = Creative.Status();
+        Assert.Contains("no symbol file for this game build", status);
+        Assert.Contains(Sigs, status);
         Assert.Null(CreativeFlame.SwitchedOff);
     }
 
@@ -83,35 +79,28 @@ public sealed class CreativeFlameTests : IDisposable
         Assert.DoesNotContain("Creative Mode", Creative.Status());
     }
 
+    /// <summary>Since 0.2.0-dev.32.37 Kiln's creative mode runs beside Creative Mode: nothing refuses for it; the player
+    /// picks the overlaps.</summary>
     [Fact]
-    public void CreativeModeRunningRefusesEveryCreativeEntryPoint()
+    public void CreativeModeRunningRefusesNothing()
     {
         CreativeFlame.Probe = () => true;
-        var on = Creative.Set(P, true);
-        Assert.False(on.Ok);
-        Assert.False(on.On);
-        Assert.Contains("Creative Mode", on.Message);
-        Assert.False(Creative.IsOn(P));
-        Assert.False(Creative.Set(P, false).On);  // turning off still answers
-
-        Assert.False(CreativeTools.SetTime(12, "the console").Ok);
-        Assert.False(CreativeTools.SetCycle(TimeCycle.Stopped, "the console").Ok);
+        Assert.True(CreativeFlame.Running);
+        Assert.DoesNotContain("Creative Mode", CreativeTools.SetTime(12, "the console").Message);
+        Assert.DoesNotContain("Creative Mode", CreativeTools.SetCycle(TimeCycle.Stopped, "the console").Message);
         var give = CreativeTools.Give(P, new ItemId(1)).GetAwaiter().GetResult();
-        Assert.False(give.Ok);
-        Assert.Contains("Creative Mode", give.Message);
-        Assert.False(CreativeTools.CanGive(P));
-        Assert.Contains("Creative Mode", CreativeMap.Set(1) ?? "");
+        Assert.DoesNotContain("Creative Mode", give.Message);  // refused for not being in creative mode, not for Creative Mode
+        Assert.DoesNotContain("Creative Mode", CreativeMap.Set(1) ?? "");
         Assert.StartsWith(CreativeFlame.Note, Creative.Status());
+        Assert.Contains("/creative effect", CreativeFlame.Note);
     }
 
     [Fact]
-    public void TheStateTellsTheMenuItIsIdleAndGrantsNoTools()
+    public void TheStateNeverTellsTheMenuToGoIdle()
     {
         CreativeFlame.Probe = () => true;
         var st = CreativeServer.StateOf(P);
-        Assert.True((st.Access & CreativeAccess.Idle) != 0);
-        Assert.Equal(CreativeAccess.None, st.Access & (CreativeAccess.Give | CreativeAccess.Time | CreativeAccess.Cycle | CreativeAccess.On));
-        Assert.Contains("Creative Mode", st.Hooks);
+        Assert.Equal(CreativeAccess.None, st.Access & CreativeAccess.Idle);
     }
 
     [Fact]
@@ -125,7 +114,7 @@ public sealed class CreativeFlameTests : IDisposable
     }
 
     [Fact]
-    public void LateCreativeModeRefusesAnExistingCreativeSessionAndRetiresItsRules()
+    public void LateCreativeModeKeepsAnExistingCreativeSession()
     {
         var set = new RuleSet(RuleScope.ForPlayer(P), PlayerRules.Creative, "kiln", "creative", null);
         var sets = (Dictionary<EntityId, RuleSet>)typeof(Creative).GetField("Sets",
@@ -136,53 +125,11 @@ public sealed class CreativeFlameTests : IDisposable
             CreativeFlame.Probe = () => false;
             Assert.True(Creative.IsOn(P));
             CreativeFlame.Probe = () => true;
-            Assert.False(Creative.Set(P, true).Ok); // "already on" cannot bypass the Flame refusal
-            Assert.False(Creative.IsOn(P));
-            typeof(CreativeNet).GetMethod("Drain", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-                .Invoke(null, null);
-            Assert.False(set.Active);
-            Assert.Empty(Creative.Players);
+            Assert.True(Creative.IsOn(P));
+            Assert.True(Creative.Set(P, true).Ok);  // "already on"
+            Assert.True(set.Active);
+            Assert.Contains(P, Creative.Players);
         }
-        finally { sets.Remove(P); set.Dispose(); }
-    }
-}
-
-public sealed unsafe class CreativeCycleHandoffTests
-{
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-    private struct TimeTable
-    {
-        public uint Size, Version;
-        public nint Get, Set, Weather;
-        public delegate* unmanaged[Cdecl]<float, int> Scale;
-        public delegate* unmanaged[Cdecl]<float> Hold;
-    }
-    private static float _speed;
-    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
-    private static float Hold() => _speed;
-    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
-    private static int Scale(float speed) { _speed = speed; return 0; }
-
-    [Fact]
-    public void LateFlameStartReleasesOnlyTheClockSpeedCreativeWasHolding()
-    {
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
-        var field = typeof(Time).GetField("_table", flags)!;
-        var old = field.GetValue(null);
-        var held = typeof(CreativeTools).GetField("_cycleSpeed", flags)!;
-        TimeTable table = new() { Size = (uint)sizeof(TimeTable), Version = 1, Scale = &Scale, Hold = &Hold };
-        try
-        {
-            field.SetValue(null, System.Reflection.Pointer.Box(&table, field.FieldType));
-            _speed = 0;
-            held.SetValue(null, (double?)0);
-            CreativeTools.StepAside();
-            Assert.Equal(-1, _speed); // stopped sun returns to the game's clock
-            _speed = 2;
-            held.SetValue(null, (double?)0);
-            CreativeTools.StepAside();
-            Assert.Equal(2, _speed); // a later writer's speed is preserved
-        }
-        finally { field.SetValue(null, old); held.SetValue(null, null); }
+        finally { sets.Remove(P); set.Dispose(); Creative.Forget(); }
     }
 }

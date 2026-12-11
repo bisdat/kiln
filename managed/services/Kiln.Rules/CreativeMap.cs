@@ -319,8 +319,6 @@ internal static unsafe class CreativeMap
         None,
         /// <summary>No creative permission in this world (and creative mode off).</summary>
         Permission,
-        /// <summary>Creative Mode (the Flame mod) runs in this game.</summary>
-        Flame,
         /// <summary>This game build has no map reveal hook.</summary>
         Unavailable,
         /// <summary>The one-time warning was not confirmed (creative-map.json edited by hand).</summary>
@@ -416,7 +414,7 @@ internal static unsafe class CreativeMap
     public static string? Set(int choice, int? context = null, bool confirm = false)
     {
         if (choice < 0 || choice >= Choices.Length) return "unknown choice";
-        if (choice != 0 && CreativeFlame.Running) return CreativeFlame.Note;
+        // since 0.2.0-dev.32.37 also while Creative Mode (Flame) runs: two reveals only uncover more; the player's choice
         if (!Available) return "this game build has no map reveal hook";
         string? saveError;
         lock (Lock)
@@ -516,7 +514,6 @@ internal static unsafe class CreativeMap
             var held = _want == 0 ? HeldReason.None
                 : _allowed is null ? HeldReason.None  // not in a world: nothing to say yet
                 : _allowed != true ? HeldReason.Permission
-                : CreativeFlame.Running ? HeldReason.Flame
                 : !available ? HeldReason.Unavailable
                 : !Book.Warned ? HeldReason.Warning
                 : HeldReason.None;

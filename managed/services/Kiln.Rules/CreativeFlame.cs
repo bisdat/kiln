@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Creative Mode (Nexus mod 146, a Flame mod) and Kiln's own creative mode in one game: the third-party mod hooks the same
-// game systems (crafting and building payments, consumables, the map's fog, time of day, movement), so Kiln's creative
-// features go idle while it runs. kiln-flame (a Kiln plugin, docs/kiln/engines/flame.md) publishes kiln.flame with
+// game systems (crafting and building payments, consumables, the map's fog, time of day, movement). Until
+// 0.2.0-dev.32.37 Kiln's creative features went idle while it ran; now both run, like Kiln's creative mode beside other
+// mods that leave a rule at the game's default: each player picks the overlaps with /creative effect <name> off (kept),
+// and the one default Kiln picks for them is its character flight (and NoClip) off unless they turned it on themselves,
+// so only one mod flies them (Creative.FlameDefaults). kiln-flame (a Kiln plugin, docs/kiln/engines/flame.md) publishes kiln.flame with
 // running("creative"); without that plugin there is no service and Kiln's creative mode works as usual.
 //
 // A Creative Mode that cannot do its job does not count: from kiln-flame 1.1.0, kiln.flame symbols("creative") says
@@ -9,8 +12,8 @@
 // a symbol file for it (sigs\<build key>.json) nor recipes to resolve it from (symbols\), the mod switches its game
 // features off by its own rule (the player's start of 2026-11-11, run from the Library: "No recipes at ...\symbols to
 // resolve this build from: game features stay disabled"), and Kiln's creative mode stays available and says why. With
-// recipes only, the mod may still resolve the build and hook the same functions: Kiln's stays idle, and every refusal
-// says why and what to do.
+// recipes only, the mod may still resolve the build and hook the same functions: it counts as running, and status
+// says what to do if its menu does not open.
 using System.Runtime.InteropServices;
 
 namespace Kiln;
@@ -24,14 +27,15 @@ internal static unsafe class CreativeFlame
     // kiln_flame.h KILN_FLAME_SYMBOLS_*
     public const uint SymbolsUnknown = 0, SymbolsFound = 1, SymbolsRecipes = 2, SymbolsNone = 3;
 
-    private const string IdleNote = "Creative Mode (the Flame mod \"creative\") runs in this game, so Kiln's creative mode stays idle: " +
-                                    "use Creative Mode's own menu";
+    private const string IdleNote = "Creative Mode (the Flame mod \"creative\") runs in this game too: Kiln's creative mode works " +
+                                    "beside it, you pick which mod does what with /creative effect <name> on|off (kept), and Kiln's " +
+                                    "character flight starts off so Creative Mode's flight flies you unless you turn Kiln's on";
 
-    /// <summary>What a refused creative request and <c>/creative status</c> say while Creative Mode runs (no final
-    /// period). With only recipes for this game build, also why its menu may not open and what to do then.</summary>
+    /// <summary>What <c>/creative status</c> and the log say while Creative Mode runs (no final period). With only recipes
+    /// for this game build, also why its menu may not open and what to do then.</summary>
     public static string Note => Volatile.Read(ref _symbols) == SymbolsRecipes
         ? IdleNote + $". It has no symbol file for this game build ({_sigs}) and resolves the build from its recipes if it can; " +
-          "if its menu does not open, it switched itself off until it is updated: switch it off in the Kiln profile to use Kiln's /creative"
+          "if its menu does not open, it switched itself off until it is updated"
         : IdleNote;
 
     /// <summary>Why Kiln's creative mode is available although Creative Mode is in the profile (null otherwise): it has
@@ -75,8 +79,8 @@ internal static unsafe class CreativeFlame
     /// <summary>Tests: replaces symbols("creative") (state, sigs file).</summary>
     internal static Func<(uint State, string File)>? SymbolsProbe;
 
-    /// <summary>Creative Mode runs (or may have entered) in this process and may be doing its job: Kiln's creative mode
-    /// stays idle. False for one kiln-flame says has no symbols for this game build (<see cref="SwitchedOff"/>). Logged
+    /// <summary>Creative Mode runs (or may have entered) in this process and may be doing its job: Kiln's flight starts
+    /// off for players who did not choose it (Creative.FlameDefaults). False for one kiln-flame says has no symbols for this game build (<see cref="SwitchedOff"/>). Logged
     /// once.</summary>
     public static bool Running
     {
@@ -95,8 +99,7 @@ internal static unsafe class CreativeFlame
                 return Volatile.Read(ref _state) == 1;
             }
             if (Interlocked.Exchange(ref _state, 1) != 1)
-                RulesRuntime.Log(LogLevel.Info, $"creative: {Note}. Off while it runs: /creative on, the creative menu, taking items, " +
-                                                "the time of day and the cycle, and kiln.rules' creative hooks.");
+                RulesRuntime.Log(LogLevel.Info, $"creative: {Note}.");
             return true;
         }
     }

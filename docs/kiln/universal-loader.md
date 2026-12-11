@@ -415,8 +415,11 @@ Every adapter writes a `.schema/<engine>/<id>.json` snapshot, so the launcher st
   - **hooks that replace** (Creative Mode's free building and Kiln.Rules' `BuildCost`): Kiln refuses the second and
     tells the player which to switch off, unless both are on a known-compatible list;
   - **hooks that observe**: both run.
-- **Defaults.** Kiln's own feature yields to a third-party mod the player switched on explicitly (Kiln's creative hooks
-  go idle while Flame's Creative Mode runs), and says so in the log and the Library.
+- **Defaults.** Kiln's own feature yields to a third-party mod the player switched on explicitly, and says so in the
+  log and the Library. Kiln's creative mode beside Flame's Creative Mode (since 0.2.0-dev.32.37): both run, and the
+  player picks the overlaps per effect (`/creative effect <name> off`, kept). The default is that Kiln's flight (and
+  NoClip) yields unless the player turned it on ([services/rules.md](services/rules.md#creative-menu)). Before that,
+  Kiln's creative hooks went idle as a whole.
 - **Duplicate engines.** Never two copies of one engine (EMF's own rule: one EMF loader per process). A hosted engine
   steps aside when the real one is chained, and vice versa.
 

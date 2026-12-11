@@ -378,6 +378,16 @@ speed are retired on the next server tick. Pending/entered reservations remain s
 flight ownership uses entity plus locomotion-object identity, lasts until the flight ends, and resets on world changes;
 no wall-clock timeout decides whether a sticky state falls.
 
+**Since 0.2.0-dev.32.37 Kiln no longer steps aside as a whole.** The coordinator's call of 2026-12-10: Kiln's creative
+mode runs beside Creative Mode, as it does beside mods that leave rules at the game's default. kiln.rules installs its
+creative hooks while Creative Mode runs (it hooks over Creative Mode's jump, as above), and each acts only for players
+whose Kiln rules carry the effect. `idle()` is always false. Players pick the overlaps with `/creative effect <name>
+off`, kept in `<configDir>/rules/creative-choices.json`. The one default: Kiln's character flight and NoClip start off
+for a player in creative mode unless they turned it on themselves, once per creative session, with a chat line and a
+kiln.log line saying which mod flies them (`Creative.FlameDefaults`). `CreativeAccess.Idle` is no longer sent. Not yet
+seen in a lab with the real Creative Mode: both payment hooks in one chain (Kiln's answers only for its own players,
+then passes on).
+
 ### 2. Food, drinks, potions and bandages
 The consume events in the game data (listed by `mods/tests/creative-test` from kiln.gamedata) **[rt]**: ApplyBuffEvent 11
 (`UseItem_Bandage_buff`, `UseItem_Food_Liquid_Buff`, `UseItem_Food_Buff`, `UseItem_Flask_FogElixir`,
