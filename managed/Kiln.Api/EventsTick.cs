@@ -95,6 +95,8 @@ internal static class ServiceTick
          ("Kiln.Map", "Kiln.MapStartup"),
          // 0.2.0-dev.32.3 (Living Legends #52): villagers.combat from the start, kept in step (its other rows wait for a use)
          ("Kiln.Creatures", "Kiln.VillagerCombatStartup"),
+         // 0.2.0-dev.32.37 (kiln#257): animals.read/animals.write from the start, and the tick of Animals' events and AutoRepair
+         ("Kiln.Creatures", "Kiln.AnimalsStartup"),
          // 0.2.0-dev.32.16: Kiln.Build's transaction and job rows from the start (Shaper K2), and /build in every Kiln world
          // for hosts and admins without a mod asking for it (owner 12-03); its other rows still start at its first use
          ("Kiln.Build", "Kiln.BuildStartup"),

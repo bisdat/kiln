@@ -52,6 +52,7 @@ available is generated from a boot's `capabilities.json`: [../status.generated.m
 | [notices.md](notices.md) | Notices: short messages on a player's screen from the server, Kiln's toast (solo, co-op host and joined Kiln players; chat for the others; since 0.2.0-dev.31.33, mod API 0.2.30) |
 | [loot-chests.md](loot-chests.md) | Loot chests (Kiln.Blocks): one chest instance filled from a policy of its own (loot table or entries, slots, gear level and rarest rarity, refill timer) and optionally locked behind an item the server takes once per unlock; kept with the chest in the world's data (since 0.2.0-dev.32.16) |
 | [survivors.md](survivors.md) | kiln.survivors: recruit roster survivors, give their summon tool, summon them into a base, assign beds (since 0.2.0-dev.31) |
+| [animals.md](animals.md) | `Animals` (Kiln.Creatures, since 0.2.0-dev.32.37): the game's tamed farm animals and pets: their needs (the hungry icon), feeders, beds and homes; `Reset` (what picking one up and putting it down does to its searches and links), `AssignBed`, `UnassignBed`, `SetHome` |
 | [pacing.md](pacing.md) | kiln.pacing: where the game waits, and its task pools |
 | [player-state.md](player-state.md) | Player state and actions |
 | [player-storage.md](player-storage.md) | Kiln.Items: persistent storage for every player (a quiver, a spellbook, an extra bag) that is not part of the backpack (since 0.2.0-dev.30.7, mod API 0.2.16) |

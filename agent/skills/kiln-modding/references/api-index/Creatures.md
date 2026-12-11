@@ -20,6 +20,96 @@
 - `Set(string path, double value) -> void` — Sets a numeric field (as `AiAccess.Set` does, with the number written as text).
 - `Set(string path, string value) -> void` — Sets a field (text: numbers, true/false, enum names, flags "A|B" or "+A -B", GUIDs, seconds for keen::Time).
 
+## AnimalBedLostEvent `upcoming` — A tamed animal lost its bed: it had one and has none now (the game let go of it, a path check failed, the bed went, another animal was given it, a mod took it).
+- `Animal { get; } -> EntityId` — The animal.
+- `Bed { get; } -> EntityId` — The bed it had (it may be gone).
+- `Involves(EntityId entity) -> bool` — About `AnimalBedLostEvent.Animal` or `AnimalBedLostEvent.Bed` (an `EventFilter.Entities` filter).
+
+## AnimalHungryChangedEvent `upcoming` — A tamed animal turned hungry, or was fed and is no longer (the game's Food need, the hungry icon).
+- `Animal { get; } -> EntityId` — The animal.
+- `Hungry { get; } -> bool` — It is hungry now (`AnimalNeeds.Food` is set); false: it ate.
+- `Involves(EntityId entity) -> bool` — About `AnimalHungryChangedEvent.Animal` (an `EventFilter.Entities` filter).
+- `Needs { get; } -> AnimalNeeds` — All its unmet needs now.
+
+## AnimalInfo `upcoming` — One tamed animal or pet as the game keeps it now (`Animals.Find`, `Animals.List`): its needs, its feeders, its bed and its home.
+- `Baby { get; init; } -> bool` — It is a baby that grows up later.
+- `Bed { get; init; } -> EntityId` — Its bed (the animal's side of the link); `EntityId.None` when it has none.
+- `BedRadius { get; init; } -> float` — How far from `AnimalInfo.Home` its bed search looks, in metres (its template's); 0 when unknown.
+- `DisplayName { get; init; } -> string` — The name players see for it, never null or empty: its template's display name, else one made from the template's...
+- `DisplayNameSource { get; init; } -> DisplayNameSource` — Where `AnimalInfo.DisplayName` comes from.
+- `Entity { get; init; } -> EntityId` — The animal's entity (it changes at every load, like every entity's).
+- `Feeders { get; init; } -> IReadOnlyList<EntityId>` — The feeders it eats from (up to 8): the ones its last search found with food, within reach.
+- `FeederSearch { get; init; } -> AnimalSearch` — Where its search for feeders stands.
+- `HasBed { get; } -> bool` — It has a bed.
+- `Home { get; init; } -> WorldPosition?` — Its home, null when it has none: where it was placed or tamed (saved with the world).
+- `Hungry { get; } -> bool` — The hungry icon: `AnimalNeeds.Food` is set.
+- `IsPet { get; init; } -> bool` — The game counts it as a pet (a cat, dog or later kind), not a farm animal: pet bowls and pillows serve it.
+- `Kind { get; init; } -> AnimalKind` — Its kind (its template's animal type).
+- `KindName { get; init; } -> string` — The game's name of its kind ("Cat"), "" when its template has none.
+- `MealDue { get; init; } -> bool` — A meal is due: the game takes food from one of `AnimalInfo.Feeders` at its next feeding check, and counts it hungry...
+- `Needs { get; init; } -> AnimalNeeds` — The needs the game counts as unmet now (what its icons show).
+- `SearchRadius { get; init; } -> float` — How far from `AnimalInfo.Home` its other searches look (feeders, things of interest), in metres (its template's); 0...
+- `Sheltered { get; } -> bool` — Its bed counts as sheltered: `AnimalNeeds.Shelter` is not set.
+- `State { get; init; } -> AnimalState` — What its behaviour is doing now.
+- `Target { get; init; } -> EntityId` — What it walks to or uses now (a bed, a feeder, something interesting); `EntityId.None` when nothing.
+- `Template { get; init; } -> Guid?` — Its template's GUID; null when Kiln could not read it.
+- `TemplateName { get; init; } -> string?` — Its template's name (`Animal_Pet_Cat_01_Black`); null when Kiln could not read it.
+- `UnreachableBeds { get; init; } -> IReadOnlyList<EntityId>` — Beds its last path checks could not reach (up to 4).
+
+## AnimalKind `upcoming` — What kind of animal the game says it is (its template's animal type), by the game's names.
+enum: Unknown, None, Fish, FarmAnimal, Bunny, Catdeer, Goat, SandDigger, Turkey, Yak, Capybara, Pet, Cat, Dog, Panda
+
+## AnimalNeeds `upcoming` — The needs the game counts as unmet for a tamed animal: what its icons show (the game's own needs bits, sent to every player).
+enum: None, Shelter, Sleep, Food
+
+## AnimalResult `upcoming` — The answer to a write of `Animals`, after the game took it (a step or two; `Animals.Reset` a few more).
+- `Animal { get; init; } -> EntityId` — The animal.
+- `Bed { get; init; } -> EntityId` — The bed it was given (`Animals.AssignBed`); `EntityId.None` otherwise.
+- `Displaced { get; init; } -> EntityId` — The animal that lost `AnimalResult.Bed` to it; `EntityId.None` when the bed was free.
+- `Ok { get; init; } -> bool` — Every write was taken (or there was nothing to change).
+- `Reason { get; init; } -> string?` — Why not, when not `AnimalResult.Ok`; null otherwise.
+- `Writes { get; init; } -> IReadOnlyList<WorldWriteResult>` — The game's answer to each write, in the order they were asked.
+
+## Animals `upcoming` — The game's tamed farm animals and pets: their needs (the hungry icon), the feeders they eat from, their beds and their homes; and the repairs a mod can make...
+- `static AssignBed(EntityId animal, EntityId bed) -> Task<AnimalResult>` — Gives the animal `bed`, the way the game links an animal to the bed its search found (both ends: the animal's bed...
+- `static AutoRepair(TimeSpan? stuckFor = null) -> IDisposable` — Turns Kiln's automatic repair on: every tamed animal whose feeder search has waited on one query for `stuckFor` or...
+- `static AutoRepairAfter { get; } -> TimeSpan?` — The threshold `Animals.AutoRepair` works with now: the shortest any mod or admin asked for; null when it is off.
+- `static BedsFor(EntityId animal) -> IReadOnlyList<AnimalTargetInfo>` — The beds the game's own bed search would pick from for `animal`, nearest to it first: beds that serve its kind...
+- `static CanRead { get; } -> bool` — The reads work here (`Animals.ReadCapability`).
+- `static CanWrite { get; } -> bool` — The writes work here (`Animals.WriteCapability`).
+- `static Find(EntityId animal) -> AnimalInfo?` — The tamed animal or pet `animal` is, now; null when it is none (no such entity, a wild animal, not an animal).
+- `static Fits(EntityId animal, EntityId target) -> bool` — Whether `target` serves `animal`'s kind (the game's own kinds test, as `AnimalTargetInfo.Fits`); false when either...
+- `static List() -> IReadOnlyList<AnimalInfo>` — Every tamed animal and pet in the server world now, with its needs, feeders, bed and home.
+- `const ReadCapability = "animals.read" -> string` — The capability of the reads: the game's tamed animals' layout is known on this build (kiln.types).
+- `static Reset(EntityId animal, bool keepBed = false) -> Task<AnimalResult>` — Resets the animal's searches and links the way picking it up and putting it down does, and keeps the animal (its...
+- `static SetHome(EntityId animal, WorldPosition home) -> Task<AnimalResult>` — Makes `home` the animal's home and leaves it where it stands.
+- `static Target(EntityId target) -> AnimalTargetInfo?` — The bed or feeder `target` is, now; null when it is none.
+- `static Targets() -> IReadOnlyList<AnimalTargetInfo>` — Every bed and feeder for tamed animals in the server world now (pillows, bowls, troughs), with the kinds it serves...
+- `static UnassignBed(EntityId animal) -> Task<AnimalResult>` — Takes the animal's bed from it (both ends).
+- `const WriteCapability = "animals.write" -> string` — The capability of the writes (`Animals.Reset`, `Animals.AssignBed`, `Animals.UnassignBed`, `Animals.SetHome`): the...
+
+## AnimalSearch `upcoming` — Where a tamed animal's search for feeders stands (its food source search and the path checks after it).
+enum: Idle, Running, Ending
+
+## AnimalState `upcoming` — What a tamed animal's behaviour is doing now (the game's animal states, by their names).
+enum: Unknown, Invalid, Init, Start, Idle, Roam, Sitting, Sleep, Wakeup, Eating, Interested, GreetPlayer, AvoidBuildingCursor, AvoidWater, DrinkWater, SwimInPlace, FinishTask
+
+## AnimalTargetInfo `upcoming` — One bed or feeder for tamed animals (`Animals.Target`, `Animals.Targets`): what it serves and who uses it.
+- `Available { get; init; } -> bool` — The game counts it usable (false while it stands in water).
+- `DisplayName { get; init; } -> string` — The name players see for it, never null or empty.
+- `DisplayNameSource { get; init; } -> DisplayNameSource` — Where `AnimalTargetInfo.DisplayName` comes from.
+- `Entity { get; init; } -> EntityId` — The bed's or feeder's entity.
+- `Fits(AnimalInfo animal) -> bool` — Whether it serves `animal`'s kind: the test the game's own searches make (its kinds, FarmAnimal for every farm...
+- `Fits(AnimalKind kind) -> bool` — Whether it serves animals of `kind` (the same test as `AnimalTargetInfo.Fits`).
+- `IsBed { get; init; } -> bool` — It is a bed (a pillow).
+- `IsFood { get; init; } -> bool` — It is a feeder (a bowl or trough).
+- `Kinds { get; init; } -> IReadOnlyList<AnimalKind>` — The kinds it serves; empty: every kind.
+- `Occupant { get; init; } -> EntityId` — The animal it is linked to (a bed's sleeper, a feeder's eater while it goes there); `EntityId.None` when free.
+- `Position { get; init; } -> WorldPosition?` — Where it stands; null when unknown.
+- `Sheltered { get; init; } -> bool?` — Whether the game counts the place sheltered (its own shelter check); null when it has no shelter check.
+- `Template { get; init; } -> Guid?` — Its template's GUID; null when Kiln could not read it.
+- `TemplateName { get; init; } -> string?` — Its template's name (`Animal_Pet_Housing_Sleeping_Bed_Cat`); null when Kiln could not read it.
+
 ## ArsenalAttack — One attack of an arsenal.
 - `Abort { get; init; } -> List<RuleCondition>?` — Ends it when one holds.
 - `Chance { get; init; } -> double?` — The attack's `selectionChance`: the game rolls under it when it selects an attack.

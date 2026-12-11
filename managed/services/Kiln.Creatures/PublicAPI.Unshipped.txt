@@ -1,1 +1,178 @@
 #nullable enable
+const Kiln.Animals.ReadCapability = "animals.read" -> string!
+const Kiln.Animals.WriteCapability = "animals.write" -> string!
+Kiln.AnimalInfo
+Kiln.AnimalInfo.AnimalInfo() -> void
+Kiln.AnimalInfo.Baby.get -> bool
+Kiln.AnimalInfo.Baby.init -> void
+Kiln.AnimalInfo.Bed.get -> Kiln.EntityId
+Kiln.AnimalInfo.Bed.init -> void
+Kiln.AnimalInfo.BedRadius.get -> float
+Kiln.AnimalInfo.BedRadius.init -> void
+Kiln.AnimalInfo.<Clone>$() -> Kiln.AnimalInfo!
+Kiln.AnimalInfo.DisplayName.get -> string!
+Kiln.AnimalInfo.DisplayName.init -> void
+Kiln.AnimalInfo.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.AnimalInfo.DisplayNameSource.init -> void
+Kiln.AnimalInfo.Entity.get -> Kiln.EntityId
+Kiln.AnimalInfo.Entity.init -> void
+Kiln.AnimalInfo.Equals(Kiln.AnimalInfo? other) -> bool
+Kiln.AnimalInfo.FeederSearch.get -> Kiln.AnimalSearch
+Kiln.AnimalInfo.FeederSearch.init -> void
+Kiln.AnimalInfo.Feeders.get -> System.Collections.Generic.IReadOnlyList<Kiln.EntityId>!
+Kiln.AnimalInfo.Feeders.init -> void
+Kiln.AnimalInfo.HasBed.get -> bool
+Kiln.AnimalInfo.Home.get -> Kiln.WorldPosition?
+Kiln.AnimalInfo.Home.init -> void
+Kiln.AnimalInfo.Hungry.get -> bool
+Kiln.AnimalInfo.IsPet.get -> bool
+Kiln.AnimalInfo.IsPet.init -> void
+Kiln.AnimalInfo.Kind.get -> Kiln.AnimalKind
+Kiln.AnimalInfo.Kind.init -> void
+Kiln.AnimalInfo.KindName.get -> string!
+Kiln.AnimalInfo.KindName.init -> void
+Kiln.AnimalInfo.MealDue.get -> bool
+Kiln.AnimalInfo.MealDue.init -> void
+Kiln.AnimalInfo.Needs.get -> Kiln.AnimalNeeds
+Kiln.AnimalInfo.Needs.init -> void
+Kiln.AnimalInfo.SearchRadius.get -> float
+Kiln.AnimalInfo.SearchRadius.init -> void
+Kiln.AnimalInfo.Sheltered.get -> bool
+Kiln.AnimalInfo.State.get -> Kiln.AnimalState
+Kiln.AnimalInfo.State.init -> void
+Kiln.AnimalInfo.Target.get -> Kiln.EntityId
+Kiln.AnimalInfo.Target.init -> void
+Kiln.AnimalInfo.Template.get -> System.Guid?
+Kiln.AnimalInfo.Template.init -> void
+Kiln.AnimalInfo.TemplateName.get -> string?
+Kiln.AnimalInfo.TemplateName.init -> void
+Kiln.AnimalInfo.UnreachableBeds.get -> System.Collections.Generic.IReadOnlyList<Kiln.EntityId>!
+Kiln.AnimalInfo.UnreachableBeds.init -> void
+Kiln.AnimalKind
+Kiln.AnimalKind.Bunny = 3 -> Kiln.AnimalKind
+Kiln.AnimalKind.Capybara = 9 -> Kiln.AnimalKind
+Kiln.AnimalKind.Cat = 11 -> Kiln.AnimalKind
+Kiln.AnimalKind.Catdeer = 4 -> Kiln.AnimalKind
+Kiln.AnimalKind.Dog = 12 -> Kiln.AnimalKind
+Kiln.AnimalKind.FarmAnimal = 2 -> Kiln.AnimalKind
+Kiln.AnimalKind.Fish = 1 -> Kiln.AnimalKind
+Kiln.AnimalKind.Goat = 5 -> Kiln.AnimalKind
+Kiln.AnimalKind.None = 0 -> Kiln.AnimalKind
+Kiln.AnimalKind.Panda = 13 -> Kiln.AnimalKind
+Kiln.AnimalKind.Pet = 10 -> Kiln.AnimalKind
+Kiln.AnimalKind.SandDigger = 6 -> Kiln.AnimalKind
+Kiln.AnimalKind.Turkey = 7 -> Kiln.AnimalKind
+Kiln.AnimalKind.Unknown = -1 -> Kiln.AnimalKind
+Kiln.AnimalKind.Yak = 8 -> Kiln.AnimalKind
+Kiln.AnimalNeeds
+Kiln.AnimalNeeds.Food = 4 -> Kiln.AnimalNeeds
+Kiln.AnimalNeeds.None = 0 -> Kiln.AnimalNeeds
+Kiln.AnimalNeeds.Shelter = 1 -> Kiln.AnimalNeeds
+Kiln.AnimalNeeds.Sleep = 2 -> Kiln.AnimalNeeds
+Kiln.AnimalResult
+Kiln.AnimalResult.Animal.get -> Kiln.EntityId
+Kiln.AnimalResult.Animal.init -> void
+Kiln.AnimalResult.AnimalResult() -> void
+Kiln.AnimalResult.Bed.get -> Kiln.EntityId
+Kiln.AnimalResult.Bed.init -> void
+Kiln.AnimalResult.<Clone>$() -> Kiln.AnimalResult!
+Kiln.AnimalResult.Displaced.get -> Kiln.EntityId
+Kiln.AnimalResult.Displaced.init -> void
+Kiln.AnimalResult.Equals(Kiln.AnimalResult? other) -> bool
+Kiln.AnimalResult.Ok.get -> bool
+Kiln.AnimalResult.Ok.init -> void
+Kiln.AnimalResult.Reason.get -> string?
+Kiln.AnimalResult.Reason.init -> void
+Kiln.AnimalResult.Writes.get -> System.Collections.Generic.IReadOnlyList<Kiln.WorldWriteResult!>!
+Kiln.AnimalResult.Writes.init -> void
+Kiln.Animals
+Kiln.AnimalSearch
+Kiln.AnimalSearch.Ending = 2 -> Kiln.AnimalSearch
+Kiln.AnimalSearch.Idle = 0 -> Kiln.AnimalSearch
+Kiln.AnimalSearch.Running = 1 -> Kiln.AnimalSearch
+Kiln.AnimalState
+Kiln.AnimalState.AvoidBuildingCursor = 11 -> Kiln.AnimalState
+Kiln.AnimalState.AvoidWater = 12 -> Kiln.AnimalState
+Kiln.AnimalState.DrinkWater = 13 -> Kiln.AnimalState
+Kiln.AnimalState.Eating = 8 -> Kiln.AnimalState
+Kiln.AnimalState.FinishTask = 15 -> Kiln.AnimalState
+Kiln.AnimalState.GreetPlayer = 10 -> Kiln.AnimalState
+Kiln.AnimalState.Idle = 3 -> Kiln.AnimalState
+Kiln.AnimalState.Init = 1 -> Kiln.AnimalState
+Kiln.AnimalState.Interested = 9 -> Kiln.AnimalState
+Kiln.AnimalState.Invalid = 0 -> Kiln.AnimalState
+Kiln.AnimalState.Roam = 4 -> Kiln.AnimalState
+Kiln.AnimalState.Sitting = 5 -> Kiln.AnimalState
+Kiln.AnimalState.Sleep = 6 -> Kiln.AnimalState
+Kiln.AnimalState.Start = 2 -> Kiln.AnimalState
+Kiln.AnimalState.SwimInPlace = 14 -> Kiln.AnimalState
+Kiln.AnimalState.Unknown = -1 -> Kiln.AnimalState
+Kiln.AnimalState.Wakeup = 7 -> Kiln.AnimalState
+Kiln.AnimalTargetInfo
+Kiln.AnimalTargetInfo.AnimalTargetInfo() -> void
+Kiln.AnimalTargetInfo.Available.get -> bool
+Kiln.AnimalTargetInfo.Available.init -> void
+Kiln.AnimalTargetInfo.<Clone>$() -> Kiln.AnimalTargetInfo!
+Kiln.AnimalTargetInfo.DisplayName.get -> string!
+Kiln.AnimalTargetInfo.DisplayName.init -> void
+Kiln.AnimalTargetInfo.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.AnimalTargetInfo.DisplayNameSource.init -> void
+Kiln.AnimalTargetInfo.Entity.get -> Kiln.EntityId
+Kiln.AnimalTargetInfo.Entity.init -> void
+Kiln.AnimalTargetInfo.Equals(Kiln.AnimalTargetInfo? other) -> bool
+Kiln.AnimalTargetInfo.Fits(Kiln.AnimalInfo! animal) -> bool
+Kiln.AnimalTargetInfo.IsBed.get -> bool
+Kiln.AnimalTargetInfo.IsBed.init -> void
+Kiln.AnimalTargetInfo.IsFood.get -> bool
+Kiln.AnimalTargetInfo.IsFood.init -> void
+Kiln.AnimalTargetInfo.Kinds.get -> System.Collections.Generic.IReadOnlyList<Kiln.AnimalKind>!
+Kiln.AnimalTargetInfo.Kinds.init -> void
+Kiln.AnimalTargetInfo.Occupant.get -> Kiln.EntityId
+Kiln.AnimalTargetInfo.Occupant.init -> void
+Kiln.AnimalTargetInfo.Position.get -> Kiln.WorldPosition?
+Kiln.AnimalTargetInfo.Position.init -> void
+Kiln.AnimalTargetInfo.Sheltered.get -> bool?
+Kiln.AnimalTargetInfo.Sheltered.init -> void
+Kiln.AnimalTargetInfo.Template.get -> System.Guid?
+Kiln.AnimalTargetInfo.Template.init -> void
+Kiln.AnimalTargetInfo.TemplateName.get -> string?
+Kiln.AnimalTargetInfo.TemplateName.init -> void
+override Kiln.AnimalInfo.Equals(object? obj) -> bool
+override Kiln.AnimalInfo.GetHashCode() -> int
+override Kiln.AnimalInfo.ToString() -> string!
+override Kiln.AnimalResult.Equals(object? obj) -> bool
+override Kiln.AnimalResult.GetHashCode() -> int
+override Kiln.AnimalResult.ToString() -> string!
+override Kiln.AnimalTargetInfo.Equals(object? obj) -> bool
+override Kiln.AnimalTargetInfo.GetHashCode() -> int
+override Kiln.AnimalTargetInfo.ToString() -> string!
+static Kiln.AnimalInfo.operator !=(Kiln.AnimalInfo? left, Kiln.AnimalInfo? right) -> bool
+static Kiln.AnimalInfo.operator ==(Kiln.AnimalInfo? left, Kiln.AnimalInfo? right) -> bool
+static Kiln.AnimalResult.operator !=(Kiln.AnimalResult? left, Kiln.AnimalResult? right) -> bool
+static Kiln.AnimalResult.operator ==(Kiln.AnimalResult? left, Kiln.AnimalResult? right) -> bool
+static Kiln.Animals.AssignBed(Kiln.EntityId animal, Kiln.EntityId bed) -> System.Threading.Tasks.Task<Kiln.AnimalResult!>!
+static Kiln.Animals.CanRead.get -> bool
+static Kiln.Animals.CanWrite.get -> bool
+static Kiln.Animals.Find(Kiln.EntityId animal) -> Kiln.AnimalInfo?
+static Kiln.Animals.List() -> System.Collections.Generic.IReadOnlyList<Kiln.AnimalInfo!>!
+static Kiln.Animals.Reset(Kiln.EntityId animal, bool keepBed = false) -> System.Threading.Tasks.Task<Kiln.AnimalResult!>!
+static Kiln.Animals.SetHome(Kiln.EntityId animal, Kiln.WorldPosition home) -> System.Threading.Tasks.Task<Kiln.AnimalResult!>!
+static Kiln.Animals.Target(Kiln.EntityId target) -> Kiln.AnimalTargetInfo?
+static Kiln.Animals.Targets() -> System.Collections.Generic.IReadOnlyList<Kiln.AnimalTargetInfo!>!
+static Kiln.Animals.UnassignBed(Kiln.EntityId animal) -> System.Threading.Tasks.Task<Kiln.AnimalResult!>!
+static Kiln.AnimalTargetInfo.operator !=(Kiln.AnimalTargetInfo? left, Kiln.AnimalTargetInfo? right) -> bool
+static Kiln.AnimalTargetInfo.operator ==(Kiln.AnimalTargetInfo? left, Kiln.AnimalTargetInfo? right) -> bool
+Kiln.AnimalBedLostEvent
+Kiln.AnimalBedLostEvent.Animal.get -> Kiln.EntityId
+Kiln.AnimalBedLostEvent.Bed.get -> Kiln.EntityId
+Kiln.AnimalHungryChangedEvent
+Kiln.AnimalHungryChangedEvent.Animal.get -> Kiln.EntityId
+Kiln.AnimalHungryChangedEvent.Hungry.get -> bool
+Kiln.AnimalHungryChangedEvent.Needs.get -> Kiln.AnimalNeeds
+Kiln.AnimalTargetInfo.Fits(Kiln.AnimalKind kind) -> bool
+static Kiln.Animals.AutoRepairAfter.get -> System.TimeSpan?
+static Kiln.Animals.AutoRepair(System.TimeSpan? stuckFor = null) -> System.IDisposable!
+static Kiln.Animals.BedsFor(Kiln.EntityId animal) -> System.Collections.Generic.IReadOnlyList<Kiln.AnimalTargetInfo!>!
+static Kiln.Animals.Fits(Kiln.EntityId animal, Kiln.EntityId target) -> bool
+Kiln.AnimalHungryChangedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.AnimalBedLostEvent.Involves(Kiln.EntityId entity) -> bool

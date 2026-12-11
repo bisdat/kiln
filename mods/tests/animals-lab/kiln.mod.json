@@ -1,0 +1,9 @@
+{
+  "id": "animals-lab",
+  "name": "Animals lab",
+  "version": "0.1.0",
+  "apiVersion": "0.1",
+  "entryAssembly": "AnimalsLab.dll",
+  "side": "server",
+  "clients": "none"
+}

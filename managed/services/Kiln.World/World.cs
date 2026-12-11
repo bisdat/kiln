@@ -161,6 +161,20 @@ public static unsafe partial class World
         return true;
     }
 
+    /// <summary>Copies <paramref name="into"/>'s length of the entity's component from <paramref name="offset"/>, in place
+    /// (no copy of the whole component). False when the entity has no such component or the bytes lie outside it.
+    /// Kiln.Creatures' Animals watch (since 0.2.0-dev.32.37) reads a few bytes of every tamed animal with it.</summary>
+    [TickThreadOnly]
+    internal static bool TryReadAt(EntityId entity, string component, int offset, Span<byte> into)
+    {
+        var t = Tick("World.TryReadAt");
+        uint size = 0;
+        var p = entity.IsNone ? null : t->Component(entity.Value, ComponentHash(component), &size);
+        if (p == null || offset < 0 || (ulong)offset + (ulong)into.Length > size) return false;
+        new ReadOnlySpan<byte>((byte*)p + offset, into.Length).CopyTo(into);
+        return true;
+    }
+
     /// <summary>Copies the first <c>sizeof(T)</c> bytes of the entity's template value of <paramref name="component"/>
     /// (kiln.world's template_component, since 0.2.0-dev.32.9): the data its template gives every entity spawned from
     /// it, what the game's programs read through a <c>tpl</c> slot. False when the entity has none, the type is smaller

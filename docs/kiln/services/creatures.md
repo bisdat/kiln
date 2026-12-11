@@ -216,6 +216,8 @@ Errors (unknown base, missing id, unknown variant in a rule) and warnings (unkno
 | `CreatureStateEvent` | enemy01 `SetState` ran in the previous step | `Entity`, `From`, `To` (`EnemyState`), `Condition` (`StateCondition` from HandleCondition), `Step`, `Template` |
 | `CreatureTargetEvent` | `SelectedTargets.targets[0]` of an active creature changed (checked every other step for creatures with a state change in the last 2 minutes) | `Entity`, `Target`, `Previous`, `Acquired`, `Lost`, `State` |
 | `CreatureVariantAppliedEvent` | a variant was applied | `Entity`, `Variant`, `Natural` |
+| `AnimalHungryChangedEvent` | a tamed animal's Food need was set or cleared (Kiln looks about once a second while someone listens; since 0.2.0-dev.32.37, [animals.md](animals.md#events-and-autorepair)) | `Animal`, `Hungry`, `Needs` |
+| `AnimalBedLostEvent` | a tamed animal that had a bed has none (as above) | `Animal`, `Bed` |
 
 Mechanism: HandleCondition is the only caller of SetState (one call site); mid hooks at both entries (worker threads)
 record (entity from the program context, old state from the dynamic state, new state, condition) in a buffer that Pre

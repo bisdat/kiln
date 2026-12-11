@@ -30,6 +30,7 @@ internal static unsafe class CreaturesCaps
         HoldsNative.Report();  // villagers.hold (since 0.2.0-dev.31.33): kiln.routines' holds and routines.decisions
         VillagerCombatCaps.Report();  // villagers.combat (since 0.2.0-dev.31.33): the guard, the brain gate, the worker skip
         HomeWrites.Report();   // villagers.home (since 0.2.0-dev.31.33): kiln.creatures' declared writes of the home
+        AnimalCaps.Report();   // animals.read, animals.write (since 0.2.0-dev.32.37): the tamed animals' layout and writes
     }
 
     /// <summary>The service is here but older than the call needs: names kiln.creatures, with what is missing.</summary>

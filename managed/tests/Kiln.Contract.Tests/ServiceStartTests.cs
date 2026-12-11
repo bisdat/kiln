@@ -157,7 +157,8 @@ public sealed class ServiceStartTests
         ["Kiln.Build"] = "build.* lowered when kiln.build is missing, at its first use; the first tick starts only the " +
                          "transaction and job rows and /build (BuildStartup, since 0.2.0-dev.32.16)",
         ["Kiln.Creatures"] = "creatures.* lowered when kiln.creatures is missing, at its first use; the first tick starts " +
-                             "villagers.combat's row and /creature (VillagerCombatStartup, since 0.2.0-dev.32.3, /creature built-in since dev.32.30)",
+                             "villagers.combat's row and /creature (VillagerCombatStartup, since 0.2.0-dev.32.3, /creature built-in since dev.32.30), " +
+                             "and animals.read/animals.write with Animals' tick (AnimalsStartup, since 0.2.0-dev.32.37)",
         ["Kiln.Hooks"] = "kiln.hooks probed again after a registry reset",
         ["Kiln.Example"] = "the template: only the core's kiln.example row",
         ["Kiln.Blocks"] = "its rows exist from its first use (an item block's compile, the affix session), so a " +

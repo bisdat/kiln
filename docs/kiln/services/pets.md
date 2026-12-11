@@ -11,6 +11,9 @@ safe one: every player protected, a downed pet a bodyless recovery anchor.
 
 Author guide: [modding/pets.md](../modding/pets.md). Sample: `mods/samples/PetsSample`.
 
+The game's own tamed farm animals and pets (their needs, feeders, beds and homes, and the pick-up/put-down repair)
+are `Animals` in Kiln.Creatures: [animals.md](animals.md) (since 0.2.0-dev.32.37).
+
 ## The choices, and where a mod makes them
 
 | Choice | Where | Kiln's default |
