@@ -6561,6 +6561,13 @@
           "gamePending": true
         },
         {
+          "title": "Leftover sigdb files no longer switch features off",
+          "text": "Files left in kiln/sigdb by an older Kiln (an FTP upload over an old install) are ignored and named in kiln.log instead of turning features off (reported by mT, Kindred Flame).",
+          "area": "servers",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
           "title": "Impact damage values written as whole numbers",
           "text": "DamageSetup's wood, stone, metal and explosion values a mod sets are no longer written as floats (which gave absurd damage); mods built against an older SDK keep the old behaviour until rebuilt.",
           "area": "api",
