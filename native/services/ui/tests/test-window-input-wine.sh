@@ -17,3 +17,5 @@ wine "$KILN_OUT/cmake/bin/ui-window-input-test.exe" | tr -d '\r'
 # greeneye-pad-freeze: Kiln's XInput hook over one a Greeneye mod made during Kiln's start (a fresh process: the hooks
 # are made once per process)
 wine "$KILN_OUT/cmake/bin/ui-window-input-test.exe" pad-order | tr -d '\r'
+# kiln#251: controller rumble through the XInput library the game polls (a fresh process: no XInput loaded at its start)
+wine "$KILN_OUT/cmake/bin/ui-window-input-test.exe" pad-rumble | tr -d '\r'

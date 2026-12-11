@@ -44,6 +44,18 @@
  * pressed). Read only: it never changes what the game reads.
  * Any thread.
  *
+ * Rumble (rumble_play .. set_game_rumble, since 0.2.0-dev.32.37, mod API 0.2.56; kiln#251): the controllers' two motors,
+ * driven through XInputSetState of the XInput library the game polls, called at its export (so a hook there, Steam
+ * Input's or another loader's, gets it as it gets the game's polls: a Steam Input pad presented as an Xbox pad rumbles).
+ * Enshrouded on PC never calls XInputSetState itself (docs/re/pad-rumble.md). Each rumble_play is one effect: both motors
+ * at the strengths asked (0..1), for duration_ms (0: until rumble_stop), optionally fading to 0 over that time
+ * (KILN_UI_RUMBLE_FADE). Effects on one controller mix: each motor runs at the strongest effect's value. When the last
+ * effect on a controller ends, its motors go to 0. Effects belong to their owner: rumble_stop_owner ends them, and so
+ * does the core revoking the owner (a mod unloading). Kiln stops every motor when it shuts down. A pad the game reads
+ * through DirectInput (a PlayStation pad without Steam Input) has no XInput motors: nothing reaches it.
+ * set_game_rumble is the player's "Controller rumble" setting (Kiln.Ui's call; the game's own vibration sounds driven
+ * into the motors by Kiln.Audio, docs/kiln/services/audio.md); game_rumble reads it. Any thread.
+ *
  * Readers check header.size against the end of each slot they call; the table is append-only. */
 #ifndef KILN_UI_INPUT_H
 #define KILN_UI_INPUT_H
@@ -129,6 +141,33 @@ typedef struct KilnUiPadState {
     uint32_t reserved2[2];
 } KilnUiPadState;           /* 88 bytes */
 
+/* rumble_play: KilnUiRumble.controller, the controller the player last moved (a stick off centre, a button, a trigger) */
+#define KILN_UI_PAD_ACTIVE 0xFFFFFFFFu
+
+/* KilnUiRumble.flags */
+enum { KILN_UI_RUMBLE_FADE = 1u /* both motors fall linearly from the strengths asked to 0 over duration_ms (> 0) */ };
+
+/* rumble_play */
+typedef struct KilnUiRumble {
+    uint32_t size;          /* sizeof(KilnUiRumble) */
+    uint32_t controller;    /* 0..3, or KILN_UI_PAD_ACTIVE (0 when no controller moved yet) */
+    float low;              /* the low-frequency motor (the left, heavy one), 0..1 (clamped) */
+    float high;             /* the high-frequency motor (the right, light one), 0..1 (clamped) */
+    uint32_t duration_ms;   /* how long; 0: until rumble_stop (not with KILN_UI_RUMBLE_FADE) */
+    uint32_t flags;         /* KILN_UI_RUMBLE_* */
+} KilnUiRumble;             /* 24 bytes */
+
+/* rumble_state */
+typedef struct KilnUiRumbleState {
+    uint32_t size;          /* set by the caller: sizeof(KilnUiRumbleState) */
+    uint32_t controller;    /* 0..3 */
+    float low, high;        /* the motors as Kiln last set them (0 when idle) */
+    uint32_t effects;       /* effects playing on this controller now */
+    uint32_t last_result;   /* XInputSetState's last answer for it (0 ERROR_SUCCESS, 1167 ERROR_DEVICE_NOT_CONNECTED);
+                               0xFFFFFFFF: never called */
+    uint64_t sets;          /* XInputSetState calls Kiln made for this controller */
+} KilnUiRumbleState;        /* 32 bytes */
+
 typedef struct KilnUiInputApi {
     KilnServiceHeader header; /* KILN_UI_INPUT_VERSION; append-only */
     /* fn(input) for every new press of `sources` (KILN_UI_OWN_*), and the repeats, release and end of the presses it
@@ -150,6 +189,25 @@ typedef struct KilnUiInputApi {
     /* Controller 0..3 as the game's last poll read it (above; set out->size first). UNAVAILABLE: kiln.ui never saw the
      * game load XInput (out->connected 0). INVALID_ARGUMENT: NULL, size too small or controller > 3. Any thread. */
     KilnResult(KILN_CALL* pad_state)(uint32_t controller, KilnUiPadState* out);
+
+    /* ---- since 0.2.0-dev.32.37 (mod API 0.2.56): rumble (above); check header.size ---- */
+    /* Starts an effect; *out its handle. INVALID_ARGUMENT: NULL, size too small, controller not 0..3 or ACTIVE, a
+     * strength not a number, FADE with duration 0, an unknown flag. UNAVAILABLE: no XInput library is loaded (or it has
+     * no XInputSetState), or not a game client. KILN_ERR_REVOKED: the owner retired. Any thread. */
+    KilnResult(KILN_CALL* rumble_play)(KilnOwner owner, const KilnUiRumble* rumble, KilnHandle* out);
+    /* Ends an effect at once (the motors follow the other effects on its controller, or stop). NOT_FOUND: not a playing
+     * effect (it ended, was stopped, or its owner's went). Any thread. */
+    KilnResult(KILN_CALL* rumble_stop)(KilnHandle effect);
+    /* Ends every effect of `owner`; returns how many. Any thread. */
+    uint32_t(KILN_CALL* rumble_stop_owner)(KilnOwner owner);
+    /* Controller 0..3's motors (set out->size first). UNAVAILABLE: no XInput library (the rest is still filled).
+     * INVALID_ARGUMENT: NULL, size too small, controller > 3. Any thread. */
+    KilnResult(KILN_CALL* rumble_state)(uint32_t controller, KilnUiRumbleState* out);
+    /* The player's "Controller rumble" setting: on (1) or off (0), and its strength 0..2 (1: as the game's sounds ask).
+     * Kiln.Ui's call. INVALID_ARGUMENT: strength not a number. Any thread. */
+    KilnResult(KILN_CALL* set_game_rumble)(uint32_t on, float strength);
+    /* The setting: 1 on, 0 off (the default: Enshrouded has rumble off on PC); *strength (may be NULL) its strength. */
+    uint32_t(KILN_CALL* game_rumble)(float* strength);
 } KilnUiInputApi;
 
 #ifdef __cplusplus

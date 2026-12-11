@@ -960,6 +960,16 @@ KilnResult KILN_CALL api_status_json(char* buf, size_t cap, size_t* out_len) {
                   static_cast<unsigned long long>(s.played), static_cast<unsigned long long>(s.failed),
                   static_cast<unsigned long long>(s.game_starts), static_cast<unsigned long long>(s.game_starts_off_main));
     j += b;
+    {
+        bool va = false, vh = false;
+        uint32_t vs = 0;
+        uint64_t seen = 0, reported = 0;
+        vibration_status(&va, &vh, &vs, &seen, &reported);
+        std::snprintf(b, sizeof b, "\"vibration\":{\"available\":%s,\"hooked\":%s,\"subscribers\":%u,\"seen\":%llu,\"reported\":%llu},",
+                      va ? "true" : "false", vh ? "true" : "false", vs, static_cast<unsigned long long>(seen),
+                      static_cast<unsigned long long>(reported));
+        j += b;
+    }
     j += "\"scenes\":[";
     for (int i = 0; i < KILN_AUDIO_SCENES; ++i) j += (i ? "," : "") + std::to_string(s.scenes[i]);
     j += "],\"gameThreads\":[";
@@ -1003,7 +1013,8 @@ KilnResult KILN_CALL api_status_json(char* buf, size_t cap, size_t* out_len) {
 
 // the managed mirror (managed/services/Kiln.Audio/AudioNative.cs) relies on these sizes
 static_assert(sizeof(KilnAudioPlay) == 72 && sizeof(KilnSoundInfo) == 88 && sizeof(KilnAudioStatus) == 144 &&
-              sizeof(KilnAudioApi) == 104);
+              sizeof(KilnAudioApi) == 120 && sizeof(KilnAudioVibration) == 136 && offsetof(KilnAudioVibration, duration_ns) == 40 &&
+              offsetof(KilnAudioVibration, position) == 48 && offsetof(KilnAudioVibration, name) == 72);
 
 // ---- the Gate's localAudio kind; the table's calls recorded with it ----
 namespace cg = kiln::clientgate;
@@ -1130,6 +1141,8 @@ const KilnAudioApi kTable = {
     &t_voiceover_stop,
     &t_narrate,
     &api_status_json,
+    &vibration_subscribe,
+    &vibration_unsubscribe,
 };
 
 void KILN_CALL on_ready(void*) {

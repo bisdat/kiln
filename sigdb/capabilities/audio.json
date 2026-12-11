@@ -82,6 +82,35 @@
       "confidence": "guess",
       "note": "sound requests relayed over Kiln's channel"
     },
+    "audio.vibration": {
+      "kind": "sigdb-feature",
+      "sides": [
+        "client"
+      ],
+      "producer": "core",
+      "class": 2,
+      "inputs": {
+        "layouts": [
+          "keen::SoundContainerResource.hasPosition",
+          "keen::SoundContainerResource.minDistance",
+          "keen::SoundContainerResource.maxDistance",
+          "keen::SoundResource.duration",
+          "keen::SoundResource.debugName"
+        ]
+      },
+      "hooks": [
+        {
+          "symbol": "audio/SoundPlayVibration",
+          "mode": "observe",
+          "at": "native/services/audio/vibration.cpp:271"
+        }
+      ],
+      "evidence": [
+        "native/services/audio/vibration.cpp:253-261"
+      ],
+      "confidence": "checked",
+      "note": "the game's vibration sounds reported to subscribers (kiln#251); reads only"
+    },
     "audio.voiceover": {
       "kind": "sigdb-feature",
       "sides": [

@@ -198,6 +198,9 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined "$here
 "$out/xinput_order_test"
 g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/xinput_order_test.cpp" -o "$out/xinput_order_tsan_test"
 "$out/xinput_order_tsan_test" >/dev/null
+# controller rumble's effects and motors (rumble_mix.h, kiln#251): mixing, ends, fades, owners, what is sent
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/rumble_mix_test.cpp" -o "$out/rumble_mix_test"
+"$out/rumble_mix_test"
 # a game controller's buttons as key presses (0.2.0-dev.30.5): codes, pad modifiers, order, what the game keeps (pad_keys.h)
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/pad_keys_test.cpp" -o "$out/pad_keys_test"
 "$out/pad_keys_test"

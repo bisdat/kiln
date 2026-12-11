@@ -96,6 +96,13 @@ bool g_lore_push(uintptr_t mgr, const uint8_t guid[16], uint32_t name, uint32_t 
 // SEH-guarded reads of the manager.
 bool g_read(uintptr_t addr, void* out, size_t n);
 
+// vibration.cpp (kiln_audio.h subscribe_vibration, kiln#251): the game's vibration sounds. vibration_init at game_init
+// (feature audio.vibration); the rest any thread.
+bool vibration_init();
+KilnResult vibration_subscribe(KilnOwner owner, KilnAudioVibrationFn fn, void* user, KilnHandle* out);
+KilnResult vibration_unsubscribe(KilnHandle h);
+void vibration_status(bool* available, bool* hooked, uint32_t* subscribers, uint64_t* seen, uint64_t* reported);
+
 // Service callbacks from the hooks (audio.cpp).
 void on_scenes_captured();
 void on_vo_update_pre(uintptr_t mgr);
