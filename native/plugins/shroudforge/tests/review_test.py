@@ -159,6 +159,7 @@ class StageTests(unittest.TestCase):
             target = root / 'repo/tools/deploy-server.sh'
             target.parent.mkdir(parents=True)
             shutil.copyfile(REPO / 'tools/deploy-server.sh', target)
+            write(root / 'repo/tools/package/fetch-dotnet.sh', '#!/bin/sh\nexit 0\n', True)  # deploy checks the .NET cache first
             server, out, bins = root / 'fake-server', root / 'build', root / 'bin'
             write(server / 'enshrouded_server.exe', 'fixture only - never executed')
             for path in ('shroudforge-runtime.dll', 'kfc-runtime.dll', 'NOTICE.txt', 'SOURCE.txt', 'version.json',

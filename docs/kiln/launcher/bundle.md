@@ -219,8 +219,9 @@ start's `boot.json` version: right after an update that had not been started yet
 "Kiln proxy 0.2.0-dev.32.36", which looked like a stale core (a mod author's report on 32.36; the 32.36 runtime's core
 says 0.2.0-dev.32.36). Now the last start's version appears only when it differs ("Kiln X (the last start ran Y)"), and
 a proxy and a core of different versions in the game turn the step red with a banner that offers Repair (build metadata
-does not count: `install::versions_differ`, the launcher's `coreStep`, so a dev build's `0.2.0-dev` markers against its
-`0.2.0-dev+<date>.<git>` receipt are no mismatch). `tools/release/lib/plugins.py check` (release.sh and checks.sh, on
+does not count: `install::versions_differ`, the launcher's `coreStep`, so a local build's `0.2.0-dev.32.37.local` markers
+against its `0.2.0-dev.32.37.local+<date>.<git>` receipt are no mismatch; a local build is the current release plus `.local`,
+docs/kiln/building-on-linux.md). `tools/release/lib/plugins.py check` (release.sh and checks.sh, on
 the runtime zip) fails a runtime whose proxy or core marker is missing or is not the manifest's `kiln` version (the
 bundle's `version` without its `+build` metadata); a stage folder, which has no `version` yet, is not held to it. The
 server pack and the Docker images are built from that zip's bytes (`serverpack.py` checks every file's sha256 against

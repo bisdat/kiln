@@ -54,6 +54,15 @@ server_pid() {
 p=$(server_pid "$server")
 [[ -z $p ]] || { echo "server in $server is running (pid $p); stop it first" >&2; exit 1; }
 
+# kiln/dotnet/ is copied from .cache/dotnet-win-x64/root (tools/package/fetch-dotnet.sh), which is not in git: a fresh
+# worktree has none, and the copy at the end of the deploy would stop with rsync rc 23 after the whole build. Checked
+# first, with or without --no-build; fetch-dotnet.sh uses a cached pinned zip as is and downloads only a missing one.
+if ! "$repo/tools/package/fetch-dotnet.sh" --check >/dev/null 2>&1; then
+  echo "deploy: no usable private .NET runtime in $repo/.cache/dotnet-win-x64 (a fresh worktree has none): fetching it with tools/package/fetch-dotnet.sh" >&2
+  "$repo/tools/package/fetch-dotnet.sh" >&2 \
+    || { echo "deploy: tools/package/fetch-dotnet.sh failed; kiln/dotnet/ cannot be laid out without the pinned .NET runtime (needs network once, then it is cached)" >&2; exit 1; }
+fi
+
 out=${KILN_OUT:-$repo/native/build}
 export KILN_OUT=$out
 warn() { echo "deploy: WARNING: $*" >&2; }

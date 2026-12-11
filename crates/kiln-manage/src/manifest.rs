@@ -297,8 +297,9 @@ fn is_utc_time(s: &str) -> bool {
 }
 
 /// A numbered release's version (tools/release/version.sh: `X.Y.Z`, `X.Y.Z-dev.N`, quick fix `X.Y.Z-dev.N.M`): no pre-release
-/// part, or one that ends in a number. VERSION's working version (`0.2.0-dev`, what local builds stamp) and `0.0.0-unknown`
-/// are not. Same rule as KilnBuild.cs IsNumberedRelease.
+/// part, or one that ends in a number. VERSION's working version (`0.2.0-dev`), a local build of the tree
+/// (`0.2.0-dev.32.37.local`: tools/release/version.sh build) and `0.0.0-unknown` are not. Same rule as KilnBuild.cs
+/// IsNumberedRelease.
 fn is_numbered_release(v: &SemVersion) -> bool {
     v.pre.last().is_none_or(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
 }
@@ -1781,7 +1782,8 @@ mod tests {
         // the release number still orders: a later release, a quick fix
         assert!(b("0.2.0-dev.32.24+20261206.1111111", Some("2026-12-06T01:00:00Z")).is_newer_than(&runtime));
         assert!(b("0.2.0-dev.32.23.1+20261206.1111111", Some("2026-12-06T01:00:00Z")).is_newer_than(&runtime));
-        // a dev build of a working version (VERSION's 0.2.0-dev, 0.0.0-unknown) still orders by its time, then its day
+        // a dev build of a working version (VERSION's 0.2.0-dev, a local build's 0.2.0-dev.32.37.local, 0.0.0-unknown) still
+        // orders by its time, then its day
         assert!(b("0.0.0-unknown+20261107.0f0a3f6", None).is_newer_than(&b("0.0.0-unknown+20261106.0f0a3f6", None)));
     }
 
@@ -1802,6 +1804,7 @@ mod tests {
             ("0.2.0-dev", false),
             ("0.0.0-unknown", false),
             ("0.2.0-dev.local", false),
+            ("0.2.0-dev.32.37.local", false),
             ("0.2.0-beta1", false),
             ("0.2.0-dev.32.23-test", false),
         ] {

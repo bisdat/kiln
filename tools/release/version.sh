@@ -3,9 +3,22 @@
 #   tools/release/version.sh dev [N]     X.Y.Z-dev.N   N: the given number, else the commit count of HEAD
 #   tools/release/version.sh stable      X.Y.Z         (VERSION without its pre-release part)
 #   tools/release/version.sh check V     exits 1 unless V is a release version for this VERSION (X.Y.Z or X.Y.Z-dev.N)
+#   tools/release/version.sh build       the version a build of this tree stamps (see below)
 # VERSION holds the version being worked on (e.g. 0.2.0-dev). Dev releases number their builds; semver orders the
 # number as a number (0.2.0-dev.9 < 0.2.0-dev.10 < 0.2.0). Build metadata (+...) is never used: the updater would
 # ignore it.
+#
+# build: what a build of this tree calls itself (native/CMakeLists.txt -> kiln_version.h and the KilnCore/1 marker, the
+# kiln-sfi stamp, tools/package/stage.sh's kiln-runtime.json; managed/KilnVersion.props and crates/kiln-manage/build.rs
+# do the same by this rule, tools/release/test_version.py keeps the three equal). A release export's VERSION is the
+# release's own (release.sh writes it before anything is built: 0.2.0-dev.32.37, 0.2.0): printed as it is. A tree's
+# committed VERSION is the working version (0.2.0-dev), which sorts below every release, so a mod's
+# "kiln": ">=0.2.0-dev.32.36" read as too new for a local build of 32.37's code. There the build is the tree's current
+# release (agent/skills/kiln-modding/references/versions.md, "**Current:** Kiln 0.2.0-dev.32.37, ...") with ".local":
+# 0.2.0-dev.32.37.local. Semver puts it above 0.2.0-dev.32.37 (one identifier more) and below 0.2.0-dev.32.38, so it
+# satisfies ">=0.2.0-dev.32.36" and ">=0.2.0-dev.32.37", not a later release's. The commit and day come after it, as
+# for every build ("+<yyyymmdd>.<git>", native/cmake/kiln_build_stamp.sh). A line that is missing, or names another
+# X.Y.Z than VERSION (after a stable release, until it is updated), leaves VERSION as it is.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 base=$(sed 's/[-+].*//' "$repo/VERSION" | tr -d '[:space:]')
@@ -20,5 +33,17 @@ case ${1:-} in
     v=${2:?usage: $0 check VERSION}
     [[ $v == "$base" || $v =~ ^${base//./\\.}-dev\.[1-9][0-9]*(\.[1-9][0-9]*)?$ ]] || {
       echo "version '$v' is not $base, $base-dev.<n> or a quick fix $base-dev.<n>.<m> (VERSION is $(cat "$repo/VERSION"))" >&2; exit 1; } ;;
-  *) echo "usage: $0 dev [N] | stable | check VERSION" >&2; exit 2 ;;
+  build)
+    v=$(head -1 "$repo/VERSION" | tr -d '[:space:]')
+    working() {  # a pre-release whose last identifier is not a number (0.2.0-dev), and no build metadata
+      [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+\.)*[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*$ ]]
+    }
+    if working "$v"; then
+      cur=$(sed -n 's/^\*\*Current:\*\* Kiln \([0-9A-Za-z.+-]*\).*$/\1/p' "$repo/agent/skills/kiln-modding/references/versions.md" 2>/dev/null | head -1 || true)
+      if [[ $cur =~ ^[0-9]+\.[0-9]+\.[0-9]+-([0-9A-Za-z-]+\.)*[0-9]+$ && ${cur%%-*} == "$base" ]]; then
+        v=$cur.local
+      fi
+    fi
+    echo "$v" ;;
+  *) echo "usage: $0 dev [N] | stable | check VERSION | build" >&2; exit 2 ;;
 esac

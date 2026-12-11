@@ -74,16 +74,19 @@ fn main() {
         .compile("sfi_fault");
 }
 
-/// kiln_build_stamp() (src/lib.rs): "<VERSION><KILN_BUILD>", byte for byte the stamp native/cmake/kiln_build_stamp.cpp
-/// gives the native DLLs of the same build: the repository's VERSION (its first line, as native/CMakeLists.txt reads it)
-/// and KILN_BUILD, the build metadata that build's native/cmake/kiln_build_stamp.sh generated ("+<yyyymmdd>.<git>" or
-/// "+nogit.<nonce>"; build.sh and tools/package/stage.sh pass it). Without KILN_BUILD the DLL exports the version only,
+/// kiln_build_stamp() (src/lib.rs): "<version><KILN_BUILD>", byte for byte the stamp native/cmake/kiln_build_stamp.cpp
+/// gives the native DLLs of the same build: the version that build stamps (KILN_VERSION, which build.sh passes: the native
+/// build's generated/kiln_version.h, i.e. tools/release/version.sh build; unset, the repository's VERSION, its first
+/// line) and KILN_BUILD, the build metadata that build's native/cmake/kiln_build_stamp.sh generated ("+<yyyymmdd>.<git>"
+/// or "+nogit.<nonce>"; build.sh and tools/package/stage.sh pass it). Without KILN_BUILD the DLL exports the version only,
 /// like a native DLL built without build metadata: no core trusts it.
 fn build_stamp() {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let version_file = std::path::Path::new(&manifest).join("../../../VERSION");
     println!("cargo:rerun-if-changed={}", version_file.display());
     println!("cargo:rerun-if-env-changed=KILN_BUILD");
+    println!("cargo:rerun-if-env-changed=KILN_VERSION");
+    let given = std::env::var("KILN_VERSION").unwrap_or_default().trim().to_string();
     let build = std::env::var("KILN_BUILD").unwrap_or_default();
     let stamp_char = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
     assert!(
@@ -91,13 +94,17 @@ fn build_stamp() {
         "KILN_BUILD must be empty or +[0-9A-Za-z.-]+ (native/cmake/kiln_build_stamp.sh), found {build:?}"
     );
     // A checkout without VERSION (a scratch copy of the crate) builds an unstamped DLL; a stamped build needs it.
-    let version = match std::fs::read_to_string(&version_file) {
-        Ok(text) => text.lines().next().unwrap_or("").trim().to_string(),
-        Err(e) if build.is_empty() => {
-            println!("cargo:warning=kiln_build_stamp: no {} ({e}): the DLL exports no version", version_file.display());
-            String::new()
+    let version = if !given.is_empty() {
+        given
+    } else {
+        match std::fs::read_to_string(&version_file) {
+            Ok(text) => text.lines().next().unwrap_or("").trim().to_string(),
+            Err(e) if build.is_empty() => {
+                println!("cargo:warning=kiln_build_stamp: no {} ({e}): the DLL exports no version", version_file.display());
+                String::new()
+            }
+            Err(e) => panic!("KILN_BUILD is set but {} cannot be read: {e}", version_file.display()),
         }
-        Err(e) => panic!("KILN_BUILD is set but {} cannot be read: {e}", version_file.display()),
     };
     assert!(
         version.chars().all(|c| stamp_char(c) || c == '+'),

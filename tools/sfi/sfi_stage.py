@@ -79,6 +79,16 @@ def framing(repo):
 
 
 def kiln_version(repo):
+    """The version this tree's build stamps: what the core's build stamp starts with (native/CMakeLists.txt). VERSION's own
+    for a release; for a committed tree the current release + ".local" (tools/release/version.sh build). A tree without that
+    script (a scratch copy): VERSION as it is."""
+    script = os.path.join(repo, "tools", "release", "version.sh")
+    if os.path.isfile(script):
+        import subprocess
+        done = subprocess.run(["bash", script, "build"], capture_output=True, text=True, timeout=60)
+        if done.returncode != 0 or not done.stdout.strip():
+            raise ValueError(f"tools/release/version.sh build failed ({done.returncode}): {done.stderr.strip()}")
+        return done.stdout.strip()
     with open(os.path.join(repo, "VERSION"), encoding="utf-8") as f:
         return f.read().strip()
 

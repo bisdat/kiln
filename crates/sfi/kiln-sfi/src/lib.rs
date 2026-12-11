@@ -1640,7 +1640,7 @@ pub fn exported() -> &'static Boundary {
     &BOUNDARY
 }
 
-/// This build's identity, "<VERSION><KILN_BUILD>" (build.rs): the stamp native/cmake/kiln_build_stamp.cpp gives the
+/// This build's identity, "<version><KILN_BUILD>" (build.rs): the stamp native/cmake/kiln_build_stamp.cpp gives the
 /// native DLLs of the same build. The core makes kiln/plugins/kiln-sfi.dll the ShroudForge-dialect owner only when
 /// [`kiln_build_stamp`] equals its own build identity (native/core/src/api.cpp load_one), so Kiln's interpreter runs
 /// only from the build of the core that loads it. Without KILN_BUILD at build time it is the version alone, which no
@@ -1689,9 +1689,13 @@ mod audit_tests {
         let stamp = unsafe { core::ffi::CStr::from_ptr(kiln_build_stamp()) };
         assert_eq!(stamp, BUILD_STAMP);
         assert_eq!(kiln_build_stamp(), kiln_build_stamp(), "always the same constant");
-        let version = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION"))
-            .map(|v| v.lines().next().unwrap_or("").trim().to_string())
-            .unwrap_or_default();
+        // KILN_VERSION when build.sh gave it (the native build's version), else VERSION's first line (build.rs)
+        let version = match option_env!("KILN_VERSION").map(str::trim).filter(|v| !v.is_empty()) {
+            Some(v) => v.to_string(),
+            None => std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION"))
+                .map(|v| v.lines().next().unwrap_or("").trim().to_string())
+                .unwrap_or_default(),
+        };
         let build = option_env!("KILN_BUILD").unwrap_or("");
         assert_eq!(stamp.to_str().unwrap(), format!("{version}{build}"));
         assert!(stamp.to_bytes().len() < 129, "the core copies at most 128 bytes (api.cpp dll_build_stamp)");

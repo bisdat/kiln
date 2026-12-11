@@ -68,6 +68,9 @@ case $cmd in
     valid "$name" || { echo "name must be [a-z0-9-]+" >&2; exit 2; }
     [[ -e $LABS/$name ]] && { echo "lab $name exists" >&2; exit 1; }
     ss -uln | grep -q ":$port " && { echo "UDP port $port is in use" >&2; exit 1; }
+    # the machine's lab base and prefix (not per worktree; docs/kiln/linux-server.md, "Lab base"): said before a lab folder is made
+    [[ -f $BASE/enshrouded_server.exe ]] || { echo "no lab base $BASE (a vanilla SteamCMD server install; docs/kiln/linux-server.md, Lab base; KILN_LAB_ROOT names its folder)" >&2; exit 1; }
+    [[ -d $BASE_PFX ]] || { echo "no lab Wine prefix $BASE_PFX (docs/kiln/linux-server.md, Lab base; KILN_LAB_ROOT names its folder)" >&2; exit 1; }
     mkdir -p "$LABS/$name"
     for f in "$BASE"/*; do
       case $(basename "$f") in kiln|savegame|logs|dinput8.dll|enshrouded_server.json|backup) continue ;; esac
@@ -91,6 +94,7 @@ EOF
     ;;
   start)
     need; env_for "$name"
+    [[ -x $GE/wine ]] || { echo "no GE-Proton wine at $GE/wine (KILN_GE names its bin folder; docs/kiln/linux-server.md)" >&2; exit 1; }
     [[ -n $(pid_of "$name") ]] && { echo "already running ($(pid_of "$name"))"; exit 0; }
     cd "$LABS/$name"; mkdir -p logs
     mark=$(mktemp)

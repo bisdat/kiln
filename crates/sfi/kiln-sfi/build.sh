@@ -12,7 +12,7 @@ if [[ ! -f $manifest ]]; then
   printf '%s\n' 'sfi: MIT workspace has not integrated; set SFI_MANIFEST to a scratch workspace' >&2
   exit 2
 fi
-# kiln_build_stamp() (build.rs, src/lib.rs) is "<VERSION><KILN_BUILD>", the stamp native/cmake/kiln_build_stamp.cpp
+# kiln_build_stamp() (build.rs, src/lib.rs) is "<KILN_VERSION><KILN_BUILD>", the stamp native/cmake/kiln_build_stamp.cpp
 # gives the native DLLs of the same build: the core makes kiln/plugins/kiln-sfi.dll the ShroudForge-dialect owner only
 # when it equals its own (native/core/src/api.cpp load_one). KILN_BUILD: the build metadata that build's native build
 # generated (tools/package/stage.sh passes it). Unset: the native build's generated/kiln_build.h under this KILN_OUT,
@@ -30,6 +30,14 @@ if [[ ! -v KILN_BUILD ]]; then
 fi
 [[ -z $KILN_BUILD || $KILN_BUILD =~ ^\+[0-9A-Za-z.-]+$ ]] || { printf 'sfi: bad KILN_BUILD %s\n' "$KILN_BUILD" >&2; exit 2; }
 export KILN_BUILD
+# The version in front of it, which the core's own is too (native/CMakeLists.txt: tools/release/version.sh build, so a
+# local build is "0.2.0-dev.32.37.local", not VERSION's 0.2.0-dev): the native build's generated/kiln_version.h when it
+# is there, else what that build would write. Set by the caller: as given.
+if [[ ! -v KILN_VERSION ]]; then
+  KILN_VERSION=$(sed -n 's/^#define KILN_VERSION "\([^"]*\)".*$/\1/p' "$KILN_OUT/cmake/generated/kiln_version.h" 2>/dev/null | head -1 || true)
+  [[ -n $KILN_VERSION ]] || KILN_VERSION=$("$repo/tools/release/version.sh" build)
+fi
+export KILN_VERSION
 cd "$(dirname "$manifest")"
 flags=${CARGO_ENCODED_RUSTFLAGS:-}
 flags=${flags:+$flags$'\x1f'}-Ctarget-feature=+crt-static
@@ -41,4 +49,4 @@ CARGO_ENCODED_RUSTFLAGS=$flags cargo xwin build --release --locked --offline \
 mkdir -p "$KILN_OUT/cmake/bin/plugins"
 install -m 755 "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/kiln_sfi.dll" \
   "$KILN_OUT/cmake/bin/plugins/kiln-sfi.dll"
-printf 'sfi: %s (kiln_build_stamp %s%s)\n' "$KILN_OUT/cmake/bin/plugins/kiln-sfi.dll" "$(head -1 "$repo/VERSION")" "$KILN_BUILD"
+printf 'sfi: %s (kiln_build_stamp %s%s)\n' "$KILN_OUT/cmake/bin/plugins/kiln-sfi.dll" "$KILN_VERSION" "$KILN_BUILD"
