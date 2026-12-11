@@ -817,6 +817,9 @@ time with them sees almost none pass between steps, and an `await Task.Delay(...
 | kiln.client.build_cursor | unavailable | `kiln.client.build_cursor` | no fake: the service finds no native table, so its own Available is false and its row says offline |
 | kiln.combat.damage | unavailable | `kiln.combat.damage` | no fake: the service finds no native table, so its own Available is false and its row says offline |
 | kiln.combat.hostility | unavailable | `kiln.combat.hostility` | no fake: the service finds no native table, so its own Available is false and its row says offline |
+| kiln.combat.modattr | unavailable | `kiln.combat.modattr` | no fake: the service finds no native table, so its own Available is false and its row says offline |
+| kiln.combat.release | unavailable | `kiln.combat.release` | no fake: the service finds no native table, so its own Available is false and its row says offline |
+| kiln.combat.resources | unavailable | `kiln.combat.resources` | no fake: the service finds no native table, so its own Available is false and its row says offline |
 | kiln.combat.shelter | unavailable | `kiln.combat.shelter` | no fake: the service finds no native table, so its own Available is false and its row says offline |
 | kiln.combat.speed | unavailable | `kiln.combat.speed` | no fake: the service finds no native table, so its own Available is false and its row says offline |
 | kiln.combat.villagers | unavailable | `kiln.combat.villagers` | no fake: the service finds no native table, so its own Available is false and its row says offline |
