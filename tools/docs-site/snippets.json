@@ -179,7 +179,8 @@
              "method": "public override void OnRegistry(RegistryContext context)",
              "before": ["if (!Kiln.Registry.Registries.Available) return;"] }
     } },
-    "docs/kiln/modding/registries/items.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
+    "docs/kiln/modding/registries/items.md": { "cover": "all", "fences": { "1": { "wrap": "file" },
+      "2": { "wrap": "method", "stubs": ["Kiln.Registry.RegistryStage stage"] } } },
     "docs/kiln/modding/registries/limits.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
     "docs/kiln/modding/registries/movement.md": { "cover": "all", "fences": { "1": { "wrap": "file" } } },
     "docs/kiln/modding/registries/loot.md": { "cover": "all", "fences": {

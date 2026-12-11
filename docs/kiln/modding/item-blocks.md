@@ -170,7 +170,7 @@ has takes the new number in its place, a new one goes after); a wand block says 
   runs (a dedicated server, a host); players with Kiln get the rates from the server. The game's own "Attack Speed" number on a weapon is only
   shown (nothing reads it); the row follows this field.
 - **ExtraArrows** is not a mechanism yet: Kiln keeps the number by the bow's item and shows the Multishot row, but no bow shoots more arrows
-  for it until a per-weapon release hook reads it (the release hook `Combat.OnRelease` is a separate lane's). Until then a bow shoots as the
+  for it until a per-weapon release hook reads it. Until then a bow shoots as the
   game's do. For the game's bows today, raise a release's count or chance on the shot ability (below).
 - **Wand multishot.** `WandMoves.Spread` (`"spread"`) is the game's spread shot, `Attack_Player_Wand_IceChain_spread_slow`: two bolts a little
   apart, each with half the attack's damage, as the game's spread wands do (their projectiles' AttackMod 0.5), and the Multishot row (+1).

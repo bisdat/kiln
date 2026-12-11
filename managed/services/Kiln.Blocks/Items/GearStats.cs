@@ -16,7 +16,7 @@ internal static partial class Compiler
     internal const uint RowOvercharge = 0x385ebd13, RowDrawSpeed = 0x8d660f4a, RowChargeTimeId = 0x5c76837c, RowParryPower = 0xcb17623b,
         RowAttackSpeed = 0xce1adcb5, RowArrowSpeed = 0x036b8596, RowMultishot = 0xf085b678;
     /// <summary>The launch speed the game's "Arrow Speed" row counts from: every bow shows round((speed / 75 - 1) x 100)%.</summary>
-    internal const double ArrowSpeedBase = 75;
+    internal const double ArrowSpeedBase = 75;  // kiln-game-value: kept: the base of the game's Arrow Speed row (client 27234833's item data: every bow's row is round((speed / 75 - 1) x 100)), only the number Kiln shows in the row; reviewed in the attr-gear review 12-11
 
     /// <summary>A tooltip row's stored number for a value in the block's units, as the game's gear stores it: Normal rounded (a parry power of 0.7
     /// shows 1), Percentage the share x 100, Duration milliseconds from seconds, DurationMilliseconds as written, Float x 100.</summary>

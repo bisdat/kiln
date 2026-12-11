@@ -357,7 +357,7 @@ public sealed record WandMoves(string Key, string Sequence, double ReleaseSecond
     public static readonly WandMoves Special = new("special", "Attack_Player_Wand_SpecialAbility_Magnetic_Projectile", 0.35, [0], [1, 2, 3, 4]);
     /// <summary>The game's spread shot ("Multishot +1"): two bolts a little apart, each with half the attack's damage, as the game's spread wands
     /// cast; with the game's Arcane Proliferation skill a third shot sometimes follows, as with <see cref="Bolt"/>. Since 0.2.0-dev.32.37.</summary>
-    public static readonly WandMoves Spread = new("spread", "Attack_Player_Wand_IceChain_spread_slow", 0.333, [0, 1, 2], []) { Shots = 2 };
+    public static readonly WandMoves Spread = new("spread", "Attack_Player_Wand_IceChain_spread_slow", 0.333, [0, 1, 2], []) { Shots = 2 };  // kiln-game-value: kept: the spread sequence's first spawn time (server 27235125's data), the motion's documented release like Bolt's and Heavy's (only shown and used for move timing); reviewed in the attr-gear review 12-11
     internal static readonly WandMoves[] All = [Bolt, Heavy, Special, Spread];
 }
 
