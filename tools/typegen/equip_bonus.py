@@ -103,7 +103,7 @@ def header():
            "#pragma once",
            "#include <cstdint>",
            "",
-           "namespace kc::registry::gear {",
+           "namespace kc::registry::gear_rows {",
            "struct GearRow {",
            "    uint32_t config;",
            "    uint32_t row;",
@@ -120,7 +120,7 @@ def header():
             "        if (g.config == config) return &g;",
             "    return nullptr;",
             "}",
-            "}  // namespace kc::registry::gear",
+            "}  // namespace kc::registry::gear_rows",
             ""]
     return "\n".join(out)
 

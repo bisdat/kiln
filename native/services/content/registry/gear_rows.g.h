@@ -7,7 +7,7 @@
 #pragma once
 #include <cstdint>
 
-namespace kc::registry::gear {
+namespace kc::registry::gear_rows {
 struct GearRow {
     uint32_t config;
     uint32_t row;
@@ -100,4 +100,4 @@ inline const GearRow* gear_row(uint32_t config) {
         if (g.config == config) return &g;
     return nullptr;
 }
-}  // namespace kc::registry::gear
+}  // namespace kc::registry::gear_rows
