@@ -59,9 +59,14 @@ public static unsafe partial class Items
     /// </summary>
     /// <param name="player">The player character.</param>
     /// <returns>Ok with the set; not Ok with the reason when the entity is not a player character with an identity
-    /// kiln.decisions can tell apart, or a slot points outside the player's inventories.</returns>
+    /// kiln.decisions can tell apart, or a slot points outside the player's inventories and player storages.</returns>
     /// <remarks>Reads only; changes nothing and holds no snapshot. Hotbar, main hand and the building materials are not
-    /// part of a set.</remarks>
+    /// part of a set. A slot selected in place in one of the player's own storages (<see cref="EquipOptions.InPlace"/>,
+    /// since 0.2.0-dev.32.37, GitHub #186) is named with that storage slot: a plain stack as a
+    /// <see cref="StackEquipment"/> whose <see cref="StackEquipment.Source"/> is the storage slot, an item with its own
+    /// entity as an <see cref="InstanceEquipment"/>. <see cref="SelectedCell"/> reads one slot's selection alone. Sets do
+    /// not select or deselect storage slots: <see cref="PlanSet"/> refuses while any equipment slot of the player is
+    /// selected in a storage (change those slots with <see cref="Equip"/> and <see cref="Unequip"/>).</remarks>
     /// <exception cref="ArgumentException"><paramref name="player"/> is none.</exception>
     /// <exception cref="InvalidOperationException">Not on the tick thread, or called inside the server world's step (call
     /// it in Pre or Post: a mod's tick and event handlers run there).</exception>
@@ -88,9 +93,10 @@ public static unsafe partial class Items
         var inventory = Read(player);
         if (inventory == null) return new EquipmentSetCaptureResult(false, $"entity {player} has no inventory", null);
         var entries = new EquipmentSetEntry[EquipmentSetRules.SlotCount];
+        List<InventorySlot>? storages = null;  // read only when a slot points outside the player's own inventories
         foreach (var slot in Enum.GetValues<EquipmentSlot>())
         {
-            var (selection, why) = SelectionAt(PlayerSlots.Equipment(sel, slot), inventory.Slots);
+            var (selection, why) = SelectionAt(PlayerSlots.Equipment(sel, slot), inventory.Slots, () => storages ??= PlayerStorageSlots(player));
             if (selection is null) return new EquipmentSetCaptureResult(false, $"{slot}: {why}", null);
             entries[(int)slot] = new EquipmentSetEntry(slot, selection);
         }
@@ -590,22 +596,45 @@ public static unsafe partial class Items
     }
 
     /// <summary>What an equipment slot that points at <paramref name="at"/> holds, from a read of the player's inventory
-    /// (pure: the unit tests build the slots by hand). Null with the reason when it cannot be named.</summary>
-    internal static (EquipmentSetSelection? Selection, string? Why) SelectionAt(SlotId at, IReadOnlyList<InventorySlot> slots)
+    /// and, when the slot is in none of its pages, of the player's own storages (<paramref name="storages"/>, asked only
+    /// then: a slot selected in place, GitHub #186). Pure: the unit tests build the slots by hand. Null with the reason
+    /// when it cannot be named.</summary>
+    internal static (EquipmentSetSelection? Selection, string? Why) SelectionAt(SlotId at, IReadOnlyList<InventorySlot> slots,
+        Func<IReadOnlyList<InventorySlot>>? storages = null)
     {
         if (at.IsNone) return (new EmptyEquipment(), null);
-        InventorySlot? s = null;
-        foreach (var x in slots)
-            if (x.Slot == at)
-            {
-                s = x;
-                break;
-            }
-        if (s is null) return (null, $"the equipment slot points at {at}, which is not one of the player's inventories");
+        var s = SlotIn(slots, at) ?? (storages is null ? null : SlotIn(storages(), at));
+        if (s is null) return (null, $"the equipment slot points at {at}, which is not one of the player's inventories or player storages");
         if (s.IsEmpty) return (new EmptyEquipment(), null);
         if (!s.Ref.IsNone) return (new InstanceEquipment(s.Ref), null);
         if (!s.ItemEntity.IsNone) return (null, $"the item in {at} has an item entity kiln.items gave no stamp (items.instances)");
         return (new StackEquipment(s.Item, at, s.Count), null);
+    }
+
+    private static InventorySlot? SlotIn(IReadOnlyList<InventorySlot> slots, SlotId at)
+    {
+        foreach (var x in slots)
+            if (x.Slot == at) return x;
+        return null;
+    }
+
+    /// <summary>The slots of every player storage of <paramref name="player"/> that has a holder now (tick thread); empty
+    /// where player storage is off.</summary>
+    internal static List<InventorySlot> PlayerStorageSlots(EntityId player)
+    {
+        var list = new List<InventorySlot>();
+        IReadOnlyList<PlayerStorageInfo> infos;
+        try
+        {
+            infos = PlayerStorageRuntime.Of(player);
+        }
+        catch (KilnUnavailableException)
+        {
+            return list;
+        }
+        foreach (var info in infos)
+            if (!info.Holder.IsNone && Read(info.Holder) is { } contents) list.AddRange(contents.Slots);
+        return list;
     }
 
     // ---- the native snapshot (PlanSet, EquipSet) ----

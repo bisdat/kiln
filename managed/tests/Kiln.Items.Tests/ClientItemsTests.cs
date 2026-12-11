@@ -142,6 +142,10 @@ public sealed unsafe class ClientItemsTests : IDisposable
         // kiln_items_client.h: KilnItemsClientMove 40 bytes, KilnItemsClientStatus 184, KilnItemsClientMoveStatus 64, the
         // table 72 on x64
         Assert.True(ClientItemsNative.LayoutOk);
+        // v3 (GitHub #186): KilnItemsClientStorageCell 16 bytes {slot, item, equipment_slot, reserved[3]}, the table 104
+        Assert.Equal((16, 104), (sizeof(ClientItemsNative.StorageCell), sizeof(ClientItemsNative.TableV3)));
+        Assert.Equal(12, (int)Marshal.OffsetOf<ClientItemsNative.StorageCell>(nameof(ClientItemsNative.StorageCell.EquipmentSlot)));
+        Assert.Equal(96, (int)Marshal.OffsetOf<ClientItemsNative.TableV3>(nameof(ClientItemsNative.TableV3.StorageCells)));
         Assert.Equal((40, 184, 64, 72), (sizeof(ClientItemsNative.Move), sizeof(ClientItemsNative.Status),
             sizeof(ClientItemsNative.MoveStatus), sizeof(ClientItemsNative.Table)));
         Assert.Equal(8, (int)Marshal.OffsetOf<ClientItemsNative.Move>(nameof(ClientItemsNative.Move.SourceSlot)));

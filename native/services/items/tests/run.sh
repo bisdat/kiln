@@ -24,6 +24,8 @@ for run in "items-client-stations-native-test.exe" "items-storage-native-test.ex
 done
 echo "== equip_in_place_test (host)"
 bash "$here/equip_in_place_test.sh" || fail=1
+echo "== storage_ammo_test (host)"
+bash "$here/storage_ammo_test.sh" || fail=1
 # the move / ledger / transfer rules, handlers, reports and hooks against a fake inventory world (move_test.cpp)
 echo "== xfer_logic_test (host)"
 bash "$here/xfer_logic_test.sh" || fail=1

@@ -4182,7 +4182,13 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientStatus2, equip_queued) == 12);
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientStatus2, equips_sent) == 16);
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientStatus2, detail) == 24);
-    assert!(core::mem::size_of::<crate::services::kiln_items_client::KilnItemsClientApi>() == 96);
+    assert!(core::mem::size_of::<crate::services::kiln_items_client::KilnItemsClientStorageCell>() == 16);
+    assert!(core::mem::align_of::<crate::services::kiln_items_client::KilnItemsClientStorageCell>() == 8);
+    assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientStorageCell, slot) == 0);
+    assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientStorageCell, item) == 8);
+    assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientStorageCell, equipment_slot) == 12);
+    assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientStorageCell, reserved) == 13);
+    assert!(core::mem::size_of::<crate::services::kiln_items_client::KilnItemsClientApi>() == 104);
     assert!(core::mem::align_of::<crate::services::kiln_items_client::KilnItemsClientApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientApi, status) == 8);
@@ -4196,6 +4202,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientApi, status2) == 72);
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientApi, submit_equip) == 80);
     assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientApi, equip_status) == 88);
+    assert!(core::mem::offset_of!(crate::services::kiln_items_client::KilnItemsClientApi, storage_cells) == 96);
     assert!(core::mem::size_of::<crate::services::kiln_items_inventory_kinds::KilnInventoryKindRow>() == 8);
     assert!(core::mem::align_of::<crate::services::kiln_items_inventory_kinds::KilnInventoryKindRow>() == 4);
     assert!(core::mem::offset_of!(crate::services::kiln_items_inventory_kinds::KilnInventoryKindRow, entity) == 0);

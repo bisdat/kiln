@@ -121,8 +121,20 @@ Log.Info(_ammo.ToString());   // "... shown", or why not here (a dedicated serve
   nothing moves it back.
 - `PlayerStorageAmmoOptions.InPlace` calls `Items.Equip` with `EquipOptions.InPlace` instead (when
   `Items.InPlaceEquipsAvailable` is true): Kiln selects the storage slot directly without moving any stack or consuming
-  backpack space (`Items.Unequip` also clears storage-selected slots). Live client HUD highlighting and projectile
-  debit from unlinked storage cells still need in-game verification.
+  backpack space (`Items.Unequip` also clears storage-selected slots). Since 0.2.0-dev.32.37 the selected spell or
+  arrow charges and draws as from the backpack (Kiln tells the player's game which storage slot is selected: the game
+  itself has no copy of storage pages and cast with no charge time before;
+  [#186](https://github.com/frostdev-ops/kiln/issues/186)). Both the server and the player need 0.2.0-dev.32.37 or
+  later for that. Live client HUD highlighting still needs in-game verification.
+- To find which storage slot an equipment slot selects (a plain stack has no `IsEquipped` mark), ask
+  `Items.SelectedCell(player, EquipmentSlot.Arrow)` and compare it with `storage.Slot(player, i)`; `Items.CaptureSet`
+  names the same slot in its `StackEquipment.Source` (since 0.2.0-dev.32.37):
+
+  ```csharp
+  var cell = Items.SelectedCell(player, EquipmentSlot.Spell);
+  for (var i = 0; i < book.Slots; i++)
+      if (!cell.IsNone && book.Slot(player, i) == cell) Log.Info($"the spell comes from slot {i} of {book.Key}");
+  ```
 - `PlayerStorageAmmoOptions.Activate` (mutually exclusive with `InPlace`) uses `PlayerStorage.Activate` instead: Kiln moves the stack into the backpack and
   equips it there, then tries to return the different stack this storage last activated for that ammunition slot, if
   the remembered backpack cell still holds that item. If the equip fails, Kiln instead tries to return what it

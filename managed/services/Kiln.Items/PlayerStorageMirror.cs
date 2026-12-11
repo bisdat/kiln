@@ -12,6 +12,14 @@
 //                     game that joined another's world has no catalog of its own to tell
 //   client -> server  Ack     v1: [view, seq] the update the game applied
 //   client -> server  Pick    v1: [key, kind, item] a pick of a row ProvideAmmo showed: a wish the server checks
+//   server -> client  Cells   v1 (since 0.2.0-dev.32.37, GitHub #186): [view, seq] [cells: equipment slot, slot, item]
+//                     the player's equipment slots (ranged weapon, arrows, spell, bait) that select a cell of one of
+//                     their storages (Items.Equip with EquipOptions.InPlace), and what lies there. A storage page is a
+//                     server entity the player's game never holds, so the game's own lookup of the selected arrow or
+//                     spell finds nothing there and its cast takes no charge or draw time; kiln.items.client fills that
+//                     lookup from these cells (native/services/items/storage_ammo.cpp). Sent on a change, again every
+//                     5 s while there are cells and once more 5 s after they went (no ack: the latest set wins); a game
+//                     without it ignores message 4.
 //
 // Delivery: kiln.net can accept an update and lose it later, so the server sends the latest set again when the game has
 // not acknowledged it after 5 s, each wait twice the one before up to 60 s (a game that never answers costs one update
@@ -139,6 +147,47 @@ internal sealed record StorageAmmoPick(string Key, byte Kind, uint Item)
     }
 }
 
+/// <summary>One equipment slot selected in a storage cell: the game's equipment slot (12 ranged weapon, 14 arrow, 15 spell,
+/// 16 bait), the cell (page entity and index) and the item in it.</summary>
+internal readonly record struct StorageMirrorCell(byte EquipmentSlot, ulong Slot, uint Item);
+
+/// <summary>Server to client: the player's equipment slots that select a storage cell (GitHub #186). The latest wins.</summary>
+internal sealed record StorageMirrorCells(uint View, uint Seq, StorageMirrorCell[] Cells)
+{
+    public const ushort Id = 4;
+    public const int MaxCells = ClientItemsNative.MaxStorageCells;
+
+    public static void Encode(StorageMirrorCells m, NetWriter w)
+    {
+        w.UInt32(m.View).UInt32(m.Seq).Byte((byte)m.Cells.Length);
+        foreach (var c in m.Cells) w.Byte(c.EquipmentSlot).UInt64(c.Slot).UInt32(c.Item);
+    }
+
+    /// <summary>The equipment slots whose item the game selects where it lies (EquipLocationKind 4).</summary>
+    public static bool InPlaceSlot(byte slot) => slot is 12 or 14 or 15 or 16;
+
+    public static StorageMirrorCells Decode(ref NetReader r)
+    {
+        var view = r.UInt32();
+        var seq = r.UInt32();
+        if (view == 0 || seq == 0) throw new NetFormatException("kiln:storage cells without a view or number");
+        int n = r.Byte();
+        if (n > MaxCells) throw new NetFormatException($"kiln:storage cells: {n} cells (limit {MaxCells})");
+        var cells = new StorageMirrorCell[n];
+        for (var i = 0; i < n; i++)
+        {
+            var c = new StorageMirrorCell(r.Byte(), r.UInt64(), r.UInt32());
+            if (!InPlaceSlot(c.EquipmentSlot) || (uint)c.Slot == 0 || (byte)(c.Slot >> 32) > 7 || c.Item == 0)
+                throw new NetFormatException("kiln:storage cells: a bad cell");
+            for (var j = 0; j < i; j++)
+                if (cells[j].EquipmentSlot == c.EquipmentSlot) throw new NetFormatException("kiln:storage cells: one equipment slot twice");
+            cells[i] = c;
+        }
+        StorageMirrorUpdate.Padding(ref r);
+        return new StorageMirrorCells(view, seq, cells);
+    }
+}
+
 // ---- the copy on the player's game ----
 
 /// <summary>What a game holds of its player's storages: the rows of the last update it applied, by key. Any thread.</summary>
@@ -214,6 +263,9 @@ internal interface IStorageMirrorLink
     bool CanSend(EntityId player);
     /// <summary>Server: sends an update to a player's game; false when it has no Kiln with this channel.</summary>
     bool Send(EntityId player, StorageMirrorUpdate update);
+    /// <summary>Server: sends a player's game the storage cells its equipment slots select; false when it has no Kiln with
+    /// this channel.</summary>
+    bool SendCells(EntityId player, StorageMirrorCells cells) => false;
     /// <summary>Client: sends a pick to the server; false without a Kiln server that has this channel.</summary>
     bool SendPick(StorageAmmoPick pick);
     /// <summary>Client: this game hosts the world it plays in.</summary>
@@ -250,6 +302,10 @@ internal sealed class NetStorageMirrorLink(NetChannel channel) : IStorageMirrorL
     public bool Send(EntityId player, StorageMirrorUpdate update) =>
         Network.PeerOf(player) is { State: NetPeerState.Ready } peer && peer.HasChannel(PlayerStorageMirror.ChannelName) &&
         channel.SendTo(peer, update);
+
+    public bool SendCells(EntityId player, StorageMirrorCells cells) =>
+        Network.PeerOf(player) is { State: NetPeerState.Ready } peer && peer.HasChannel(PlayerStorageMirror.ChannelName) &&
+        channel.SendTo(peer, cells);
 
     public bool SendPick(StorageAmmoPick pick) => channel.SendToServer(pick);
 
@@ -322,6 +378,11 @@ internal static class PlayerStorageMirror
         public bool Local, Acked = true;
         public long SentMs, WaitMs = FirstWaitMs;
         public StorageMirrorEntry[] Built = [];
+        public uint CellSeq;
+        public long CellsSentMs;
+        public StorageMirrorCell[] Cells = [];
+        public bool CellsClearAgain;  // the set just went empty: sent once more after CellsRefreshMs (kiln.net may lose it)
+        public bool LocalPushed = true;  // a hosting game's own cells reached its lookup
     }
 
     // a player's pick rate (a token bucket), by player entity (a slot + 1: bounded), kept apart from the views so that a
@@ -386,7 +447,9 @@ internal static class PlayerStorageMirror
                 .Register<StorageMirrorAck>(StorageMirrorAck.Id, static (m, w) => StorageMirrorAck.Encode(m, w),
                     static (ref NetReader r) => StorageMirrorAck.Decode(ref r), static (m, c) => OnAck(c.Player, m), NetDirection.ToServer)
                 .Register<StorageAmmoPick>(StorageAmmoPick.Id, static (m, w) => StorageAmmoPick.Encode(m, w),
-                    static (ref NetReader r) => StorageAmmoPick.Decode(ref r), static (m, c) => OnPick(c.Player, m), NetDirection.ToServer);
+                    static (ref NetReader r) => StorageAmmoPick.Decode(ref r), static (m, c) => OnPick(c.Player, m), NetDirection.ToServer)
+                .Register<StorageMirrorCells>(StorageMirrorCells.Id, static (m, w) => StorageMirrorCells.Encode(m, w),
+                    static (ref NetReader r) => StorageMirrorCells.Decode(ref r), static (m, _) => OnCells(m), NetDirection.ToClient);
             Network.Disconnected += static _ => ClientGone();
             lock (Gate)
             {
@@ -431,8 +494,103 @@ internal static class PlayerStorageMirror
         if (changed is not null) Changed(changed);
     }
 
+    // ---- the game's storage cells (GitHub #186) ----
+
+    private static readonly object CellsGate = new();
+    private static uint _cellView, _cellSeq;
+    private static StorageMirrorCell[] _clientCells = [];
+    private static bool _pushed = true;  // _clientCells reached the lookup (false: kiln.items said UNAVAILABLE; tried again)
+    private static int _cellsWarned;
+
+    /// <summary>Test hook: what goes to kiln.items.client's storage_cells (null: the native table).</summary>
+    internal static Func<StorageMirrorCell[], int>? PushCellsHook;
+
+    /// <summary>The cells this game's lookup is filled from now.</summary>
+    internal static StorageMirrorCell[] ClientCells
+    {
+        get { lock (CellsGate) return _clientCells; }
+    }
+
+    private static void OnCells(StorageMirrorCells m)
+    {
+        try
+        {
+            if (_link is { Hosting: true }) return;  // a hosting game fills its lookup itself
+        }
+        catch (Exception)
+        {
+        }
+        ApplyCells(m);
+    }
+
+    /// <summary>The game: the server's cells. Dropped when older than the last applied of its view.</summary>
+    internal static bool ApplyCells(StorageMirrorCells m)
+    {
+        lock (CellsGate)
+        {
+            if (m.View == _cellView && m.Seq <= _cellSeq) return false;
+            _cellView = m.View;
+            _cellSeq = m.Seq;
+            if (_pushed && m.Cells.AsSpan().SequenceEqual(_clientCells)) return true;
+            _clientCells = m.Cells;
+            _pushed = PushCells(m.Cells);
+        }
+        return true;
+    }
+
+    // A hosting game's own player: straight from its server tick. False while kiln.items could not take them yet.
+    private static bool SetLocalCells(StorageMirrorCell[] cells)
+    {
+        lock (CellsGate)
+        {
+            if (_pushed && cells.AsSpan().SequenceEqual(_clientCells)) return true;
+            _clientCells = cells;
+            return _pushed = PushCells(cells);
+        }
+    }
+
+    internal static void ClearClientCells()
+    {
+        lock (CellsGate)
+        {
+            _cellView = 0;
+            _cellSeq = 0;
+            if (_clientCells.Length == 0 && _pushed) return;
+            _clientCells = [];
+            _pushed = PushCells([]);
+        }
+    }
+
+    // Under CellsGate. False only for UNAVAILABLE (kiln.items may take them later: kiln.types not loaded yet); a refusal
+    // that cannot change, or no v3 table, is not tried again.
+    private static unsafe bool PushCells(StorageMirrorCell[] cells)
+    {
+        int rc;
+        if (PushCellsHook is { } hook) rc = hook(cells);
+        else
+        {
+            var t = ClientItemsNative.T3;
+            if (t == null)
+            {
+                if (cells.Length > 0 && Interlocked.Exchange(ref _cellsWarned, 1) == 0)
+                    Backend.Current.Log(0, LogLevel.Warn, "kiln.items: this kiln-items.dll has no storage_cells (kiln.items.client v3): " +
+                                                          "arrows and spells selected in a player storage take no charge time on this game");
+                return true;
+            }
+            var buf = stackalloc ClientItemsNative.StorageCell[ClientItemsNative.MaxStorageCells];
+            var n = Math.Min(cells.Length, ClientItemsNative.MaxStorageCells);
+            for (var i = 0; i < n; i++) buf[i] = new ClientItemsNative.StorageCell { Slot = cells[i].Slot, Item = cells[i].Item, EquipmentSlot = cells[i].EquipmentSlot };
+            rc = t->StorageCells(buf, (uint)n);
+        }
+        // UNAVAILABLE (a build without items.storage.ammo_lookup) is logged once by kiln.items itself
+        if (rc != ClientItemsNative.Ok && rc != ClientItemsNative.Unavailable && Interlocked.Exchange(ref _cellsWarned, 1) == 0)
+            Backend.Current.Log(0, LogLevel.Warn, $"kiln.items: storage_cells refused the server's cells ({rc})");
+        return rc != ClientItemsNative.Unavailable;
+    }
+
     private static void ClientGone()
     {
+        ClearClientCells();
         try
         {
             Changed(Store.Clear());
@@ -528,16 +686,24 @@ internal static class PlayerStorageMirror
             present.Add(v.Player.Value);
             if (!Views.TryGetValue(v.Player.Value, out var view) || view.Account != v.Account || view.Local != v.Local)
             {
-                if (view is { Local: true } && !v.Local) Changed(Store.Clear());
+                if (view is { Local: true } && !v.Local)
+                {
+                    Changed(Store.Clear());
+                    ClearClientCells();
+                }
                 Views[v.Player.Value] = view = new View { Id = NewViewId(), Account = v.Account, Local = v.Local };
             }
             if (!v.Local && !link.CanSend(v.Player))
             {
                 view.Built = [];  // no Kiln game with the channel (yet): nothing is built for it; sent once it has one
                 view.Acked = true;
+                view.Cells = [];
+                view.CellsClearAgain = false;
                 continue;
             }
-            var built = Build(v.Player);
+            var storageSlots = new List<InventorySlot>();
+            var built = Build(v.Player, storageSlots);
+            SendCells(link, v, view, now, storageSlots);  // from the same reads as the rows
             var same = built.Length == view.Built.Length && built.Zip(view.Built).All(x => x.First.SameAs(x.Second));
             if (same && (view.Acked || now - view.SentMs < view.WaitMs)) continue;
             if (same) view.WaitMs = Math.Min(MaxWaitMs, view.WaitMs * 2);  // the game did not acknowledge: again, later each time
@@ -563,7 +729,11 @@ internal static class PlayerStorageMirror
         }
         foreach (var gone in Views.Keys.Where(k => !present.Contains(k)).ToList())
         {
-            if (Views[gone].Local) Changed(Store.Clear());
+            if (Views[gone].Local)
+            {
+                Changed(Store.Clear());
+                ClearClientCells();
+            }
             Views.Remove(gone);
             PlayerStorageRuntime.ForgetActivations(gone);  // the player's session ended
         }
@@ -576,8 +746,10 @@ internal static class PlayerStorageMirror
         return id;
     }
 
-    /// <summary>The rows of every ready storage of <paramref name="player"/> (tick thread), sorted by key.</summary>
-    internal static StorageMirrorEntry[] Build(EntityId player)
+    /// <summary>The rows of every ready storage of <paramref name="player"/> (tick thread), sorted by key. With
+    /// <paramref name="slotsRead"/>, also the slots of every storage of the player that has a holder (as
+    /// <see cref="Items.PlayerStorageSlots"/>), from the same reads.</summary>
+    internal static StorageMirrorEntry[] Build(EntityId player, List<InventorySlot>? slotsRead = null)
     {
         IReadOnlyList<PlayerStorageInfo> infos;
         try
@@ -590,11 +762,16 @@ internal static class PlayerStorageMirror
         }
         var list = new List<StorageMirrorEntry>();
         var total = 0;
+        var full = false;  // the rows reached StorageMirrorUpdate.MaxRows: no further storage is mirrored
         foreach (var info in infos)
         {
-            if (info.Status.State != PlayerStorageState.Ready || info.Holder.IsNone || info.Slots is < 1 or > StorageMirrorUpdate.MaxSlots) continue;
-            if (list.Count == StorageMirrorUpdate.MaxStorages || Encoding.UTF8.GetByteCount(info.FullKey) > StorageMirrorUpdate.MaxKeyBytes) continue;
+            if (info.Holder.IsNone) continue;
+            var mirrored = !full && info.Status.State == PlayerStorageState.Ready && info.Slots is >= 1 and <= StorageMirrorUpdate.MaxSlots &&
+                           list.Count < StorageMirrorUpdate.MaxStorages && Encoding.UTF8.GetByteCount(info.FullKey) <= StorageMirrorUpdate.MaxKeyBytes;
+            if (!mirrored && slotsRead is null) continue;
             if (Items.Read(info.Holder) is not { } contents) continue;
+            slotsRead?.AddRange(contents.Slots);
+            if (!mirrored) continue;
             var pages = new Dictionary<uint, int>();
             for (var i = 0; i < contents.Inventories.Count; i++) pages[contents.Inventories[i].Inventory.Value] = i;
             var rows = new List<StorageMirrorRow>();
@@ -607,12 +784,85 @@ internal static class PlayerStorageMirror
                     (uint)KindOf(s.Item)));
             }
             rows.Sort((a, b) => a.Slot.CompareTo(b.Slot));
-            if (total + rows.Count > StorageMirrorUpdate.MaxRows) break;
+            if (total + rows.Count > StorageMirrorUpdate.MaxRows)
+            {
+                full = true;
+                continue;
+            }
             total += rows.Count;
             list.Add(new StorageMirrorEntry(info.FullKey, (byte)info.Slots, [.. rows]));
         }
         list.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
         return [.. list];
+    }
+
+    // ---- the storage cells the equipment slots select (GitHub #186) ----
+
+    internal const long CellsRefreshMs = 5000;
+    private static readonly EquipmentSlot[] InPlaceSlots = [EquipmentSlot.RangedWeapon, EquipmentSlot.Arrow, EquipmentSlot.Spell, EquipmentSlot.FishingBait];
+
+    /// <summary>Test hook: the cells a player's equipment slots select (null: read from the game).</summary>
+    internal static Func<EntityId, StorageMirrorCell[]>? CellsHook;
+
+    /// <summary>The player's equipment slots that select a non-empty cell of one of their own storages, with the item
+    /// there (tick thread); empty where the selection or player storage cannot be read. <paramref name="storage"/>: the
+    /// player's storage slots when the caller has read them already (null: read them here).</summary>
+    internal static StorageMirrorCell[] CellsOf(EntityId player, IReadOnlyList<InventorySlot>? storage = null)
+    {
+        if (CellsHook is { } hook) return hook(player);
+        try
+        {
+            if (PlayerSlots.Selection(player) is not { } sel) return [];
+            var selected = new List<(EquipmentSlot, SlotId)>(InPlaceSlots.Length);
+            foreach (var slot in InPlaceSlots)
+                if (PlayerSlots.Equipment(sel, slot) is { IsNone: false } at) selected.Add((slot, at));
+            return selected.Count == 0 ? [] : CellsFrom(selected, storage ?? Items.PlayerStorageSlots(player));
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Of the selected cells, those that lie in <paramref name="storage"/> (the player's own storages' slots) and
+    /// hold something, in equipment slot order. Pure.</summary>
+    internal static StorageMirrorCell[] CellsFrom(IReadOnlyList<(EquipmentSlot Slot, SlotId At)> selected, IReadOnlyList<InventorySlot> storage)
+    {
+        var list = new List<StorageMirrorCell>();
+        foreach (var (slot, at) in selected)
+        {
+            if (at.IsNone || !StorageMirrorCells.InPlaceSlot((byte)Items.GameSlot(slot))) continue;
+            var s = storage.FirstOrDefault(x => x.Slot == at);
+            if (s is null || s.IsEmpty) continue;
+            list.Add(new StorageMirrorCell((byte)Items.GameSlot(slot), at.Value, s.Item.Value));
+        }
+        list.Sort((a, b) => a.EquipmentSlot.CompareTo(b.EquipmentSlot));
+        return [.. list.Take(StorageMirrorCells.MaxCells)];
+    }
+
+    // A player's cells: into this process's lookup for a hosting game's own player, else to the player's game on a
+    // change, again every CellsRefreshMs while there are any, and an emptied set once more after CellsRefreshMs (kiln.net
+    // may lose one; the latest set wins).
+    private static void SendCells(IStorageMirrorLink link, StorageMirrorViewer v, View view, long now, IReadOnlyList<InventorySlot> storage)
+    {
+        var cells = CellsOf(v.Player, storage);
+        var same = cells.AsSpan().SequenceEqual(view.Cells);
+        if (v.Local)
+        {
+            // again every CellsRefreshMs while kiln.items could not take them (kiln.types not loaded yet)
+            if (!same || (!view.LocalPushed && cells.Length > 0 && now - view.CellsSentMs >= CellsRefreshMs))
+            {
+                view.LocalPushed = SetLocalCells(cells);
+                view.CellsSentMs = now;
+            }
+            view.Cells = cells;
+            return;
+        }
+        if (same && ((cells.Length == 0 && !view.CellsClearAgain) || now - view.CellsSentMs < CellsRefreshMs)) return;
+        if (!link.SendCells(v.Player, new StorageMirrorCells(view.Id, ++view.CellSeq, cells))) return;
+        view.CellsClearAgain = cells.Length == 0 && !same;
+        view.Cells = cells;
+        view.CellsSentMs = now;
     }
 
     internal static void OnAck(EntityId player, StorageMirrorAck m)
@@ -789,7 +1039,11 @@ internal static class PlayerStorageMirror
         PickStates.Clear();
         PlayerStorageRuntime.ForgetActivations(null);
         _lastPass = long.MinValue;
-        if (local) Changed(Store.Clear());
+        if (local)
+        {
+            Changed(Store.Clear());
+            ClearClientCells();
+        }
     }
 
     /// <summary>Tests: how many players' pick rates are kept.</summary>
@@ -826,6 +1080,15 @@ internal static class PlayerStorageMirror
         }
         while (LocalPicks.TryDequeue(out _)) { }
         Store.Clear();
+        lock (CellsGate)
+        {
+            _cellView = _cellSeq = 0;
+            _clientCells = [];
+            _pushed = true;
+            _cellsWarned = 0;
+        }
+        CellsHook = null;
+        PushCellsHook = null;
         EquipHook = null;
         PlayerStorageActivation.MoveHook = null;
         PlayerStorageActivation.EquipHook = null;

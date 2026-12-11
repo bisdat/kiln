@@ -9,6 +9,7 @@ pub const KILN_ITEMS_CLIENT_AMOUNT_DESTROY: i32 = 4;
 pub const KILN_ITEMS_CLIENT_AMOUNT_HALF: i32 = 1;
 pub const KILN_ITEMS_CLIENT_AMOUNT_ONE: i32 = 0;
 pub const KILN_ITEMS_CLIENT_API_V1_SIZE: u32 = 72;
+pub const KILN_ITEMS_CLIENT_API_V2_SIZE: u32 = 96;
 pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_ARMS: i32 = 7;
 pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_FEET: i32 = 9;
 pub const KILN_ITEMS_CLIENT_EQUIP_ARMOUR_HEAD: i32 = 5;
@@ -42,6 +43,7 @@ pub const KILN_ITEMS_CLIENT_GAP_MS: u32 = 100;
 pub const KILN_ITEMS_CLIENT_GAP_STEPS: u32 = 2;
 pub const KILN_ITEMS_CLIENT_MAX_KEPT: u32 = 1024;
 pub const KILN_ITEMS_CLIENT_MAX_QUEUED: u32 = 256;
+pub const KILN_ITEMS_CLIENT_MAX_STORAGE_CELLS: u32 = 4;
 pub const KILN_ITEMS_CLIENT_MOVE_CANCELLED: i32 = 3;
 pub const KILN_ITEMS_CLIENT_MOVE_DROPPED: i32 = 5;
 pub const KILN_ITEMS_CLIENT_MOVE_QUEUED: i32 = 1;
@@ -50,7 +52,7 @@ pub const KILN_ITEMS_CLIENT_MOVE_TIMEOUT: i32 = 4;
 pub const KILN_ITEMS_CLIENT_MOVE_UNKNOWN: i32 = 0;
 pub const KILN_ITEMS_CLIENT_QUEUE_MS: u32 = 10000;
 pub const KILN_ITEMS_CLIENT_SERVICE: &[u8] = b"kiln.items.client\0";
-pub const KILN_ITEMS_CLIENT_VERSION: u32 = 2;
+pub const KILN_ITEMS_CLIENT_VERSION: u32 = 3;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -123,6 +125,15 @@ pub struct KilnItemsClientStatus2 {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct KilnItemsClientStorageCell {
+    pub slot: u64,
+    pub item: u32,
+    pub equipment_slot: u8,
+    pub reserved: [u8; 3],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct KilnItemsClientApi {
     pub header: KilnServiceHeader,
     pub status: Option<unsafe extern "C" fn(*mut KilnItemsClientStatus) -> KilnResult>,
@@ -136,4 +147,5 @@ pub struct KilnItemsClientApi {
     pub status2: Option<unsafe extern "C" fn(*mut KilnItemsClientStatus2) -> KilnResult>,
     pub submit_equip: Option<unsafe extern "C" fn(KilnOwner, u64, *const KilnItemsClientEquip, *mut u32) -> KilnResult>,
     pub equip_status: Option<unsafe extern "C" fn(KilnOwner, u32, *mut KilnItemsClientEquipStatus) -> KilnResult>,
+    pub storage_cells: Option<unsafe extern "C" fn(*const KilnItemsClientStorageCell, u32) -> KilnResult>,
 }
