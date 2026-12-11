@@ -6451,6 +6451,18 @@
           "gamePending": true
         },
         {
+          "title": "Aim point, teleport, leech, dig and gives for spells",
+          "text": "Mods read where a player is aiming and place spells, zones and summons there; effects can teleport, leech, dig a crater and give items; mods read a player's respawn point; Kiln's own native names can no longer be claimed by mods.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Held beams, moving zones, allied summons and multishot spells",
+          "text": "Spell mods can make held beams like the Shroud Beam, zones that follow the caster or move toward the aim or an enemy, line and ring zones, allied and restyled summons, chains that reach allies, and multishot projectiles.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
           "title": "Mods clean up their leftover impacts",
           "text": "Mods see how full the game's impact pool is and end their own impacts whose entity is gone, through the game's own end call (kiln#116, reported by Fuzen777).",
           "area": "api",
