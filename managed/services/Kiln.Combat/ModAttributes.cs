@@ -187,6 +187,13 @@ public sealed class ModAttribute
     /// <summary>True when a formula makes the effective value.</summary>
     public bool HasFormula => Options.Formula is not null;
 
+    /// <summary>True when Kiln clients get every player's value (<see cref="ModAttributeOptions.Replicated"/>).</summary>
+    public bool Replicated => Options.Replicated;
+
+    /// <summary>True when the Kiln Attributes panel beside the character screen shows it
+    /// (<see cref="ModAttributeOptions.Shown"/>).</summary>
+    public bool Shown => Options.Shown;
+
     /// <summary>The effective value's id. Data and blocks that name this attribute (a <c>Stat</c>, a perk's
     /// AttributeReference) name it by <see cref="Guid"/>; a modifier of it changes the Adder slot.</summary>
     public AttributeId Id => new(_ids[0]);

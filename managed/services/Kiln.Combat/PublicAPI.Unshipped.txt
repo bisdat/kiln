@@ -26,7 +26,9 @@ Kiln.ModAttribute.Max.get -> double
 Kiln.ModAttribute.Min.get -> double
 Kiln.ModAttribute.Mod.get -> string!
 Kiln.ModAttribute.Name.get -> string!
+Kiln.ModAttribute.Replicated.get -> bool
 Kiln.ModAttribute.Set(Kiln.EntityId entity, double value, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Base) -> double
+Kiln.ModAttribute.Shown.get -> bool
 Kiln.ModAttribute.Whole.get -> bool
 Kiln.ModAttributeChangedEvent
 Kiln.ModAttributeChangedEvent.Attribute.get -> Kiln.ModAttribute!
