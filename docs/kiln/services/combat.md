@@ -1130,14 +1130,19 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   projectile, not a fixed template), `IsProjectile`,
   `EventConsumes` (the game's own projectiles of this event spend an arrow: regular and special arrows, not eternal
   ones), `GameCount` (the game's roll).
-- **Write:** `Count` (starts at `GameCount`; 0 fires none; kept in 0..`ReleaseEvent.MaxCount` = 255, the event's own count
-  fields are 8-bit), `Spread` (degrees, starts at `ReleaseEvent.DefaultSpread` = 5; a value that is not a finite number
-  counts as 0) and `Consume` (starts false). Change nothing and the shot is the game's own.
+- **Write:** `Count` (starts at `GameCount`; 0 fires none), `Spread` (degrees, starts at `ReleaseEvent.DefaultSpread` = 5)
+  and `Consume` (starts false). Change nothing and the shot is the game's own.
+- **Safety limits** (what the game can represent, not a rule): `Count` is kept in 0..`ReleaseEvent.MaxCount` = 255, the
+  range of the event's own 8-bit count fields and so the most the game's data can ever ask of its spawn loop (each
+  projectile is a new replicated entity; the world's entity update queue holds 4096 creates per step and drops the oldest
+  past that). A `Spread` that is not a finite number counts as 0, and each extra's turn is taken modulo 360 degrees (370
+  turns like 10), so no value can give a projectile an infinite or NaN rotation.
 - **How the extras fly.** The game's own projectiles (`GameCount`) keep the aim. Extra projectile `j` (0, 1, 2, ...) turns
   about the shot's own up axis by +1, -1, +2, -2, ... times `Spread`, the axis the game's own yaw jitter uses, so a
   volley fans out evenly around the crosshair; the event's random orientation applies to each as well. The launch speed
-  turns with it. Extras are free unless `Consume` is true; then each spends one of the used item where the event itself
-  consumes (`EventConsumes`), never more than the game's own would. Fewer than `GameCount` fires fewer.
+  turns with it. Extras are free unless `Consume` is true; then each takes one of the used item through the game's own
+  removal where the event itself consumes (`EventConsumes`), exactly as the game's own projectiles do, and when none is
+  left the game refuses that projectile: no extra fires free past the last arrow. Fewer than `GameCount` fires fewer.
 - **Per weapon** ("this bow fires N more arrows"): compare `Weapon` with the bow's id and take the shot's own arrow
   (`IsOwnProjectile && !IsSkillGated`, every kind of arrow) so the Multi Shot events keep their own count; or leave
   `IsSkillGated` out to multiply every arrow of the shot. A mod attribute reads the shooter: `e.Count +=
@@ -1175,7 +1180,8 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   consume and isProjectile and the event header's size. Qualified statically on server 27235125 and client 27234833
   (`native/services/combat/tests/release_sigdb_test.py`: the sites, the slots, the register contract, no branch into a
   link, and a changed register turns only this feature off).
-- **Tests.** Host: `native/services/combat/tests/run.sh` (`release_test.cpp`: the count and its clamp, the event as the
+- **Tests.** Host: `native/services/combat/tests/run.sh` (`release_test.cpp`: the count and its clamp, 255 extras at the
+  largest finite spread all unit rotations, the event as the
   dispatcher sees it, the k-th spawn event, the extras' yaw and consume, other events and loops untouched, one shot per
   worker; ASan/UBSan and TSan). Managed: `managed/tests/Kiln.Contract.Tests/ReleaseTests.cs` (fake table: the event, a
   per-weapon rule, the clamps, the chain, a throwing handler, unload, the joined client, the capability).
@@ -1211,21 +1217,30 @@ Combat.OnRegen((ref RegenEvent e) =>
 - **`CostEvent`.** `Entity` (who pays: on a payment the payer's entity; on a check, the player whose pools are checked,
   among the world's players and the client's local player; `EntityId.None` when Kiln cannot tell, such as a creature's
   check), `Resource` (`CostResource`: `Stamina`, `Mana`, `Fuel`, `FuelCharges`, `SpecialAbility`, or `Other` with the
-  game's `ConfigId`; `.DisplayName` never null), `IsPayment`, `HasItem` / `Item` (the cost item on a payment: the spell a
-  staff casts, the wand, an ability's cost item; default when the event pays with its own cost or on a check),
-  `GameAmount` (the game's, ManaCostMod included) and `Amount` (get/set, whole points).
+  game's `ConfigId`; `.DisplayName` never null), `IsPayment` (a payment the handlers decide: one no check came before),
+  `HasItem` / `Item` (the cost item on such a payment: the spell a staff casts, the wand, an ability's cost item; default
+  when the event pays with its own cost, and on a check, which the game gives no item), `GameAmount` (the game's,
+  ManaCostMod included) and `Amount` (get/set, whole points).
 - **No Kiln-side limit.** 0 makes the action free, a negative amount gives the pool back. A handler that changes nothing
   leaves the game's number byte for byte.
-- **Pay and check alike.** One read serves both, so keep the handler a pure function of the event and the entity's
-  state. A handler that answered the check and the payment differently could let a player start an action the payment
-  then refuses, or refuse one the payment would allow.
+- **One answer for the check and the payment.** The game checks an action's costs before it starts and pays them at the
+  action's cost event (a staff's 0.65 s into the cast). Kiln keeps each check's answer per cost (the attribute view's
+  Stamina and Mana components, so the player and the world; the config; the game's amount), and the payment of that cost
+  within 5 s takes it without asking the handlers again (`status.cost_shared` counts them). So a player is never charged
+  differently from what was checked: not by a handler that rolls a chance ("20 % of casts are free"), not by one whose
+  stat changed in between, not by rounding. A payment no check came before (a creature's, a sequence that does not
+  check, a long channel's later payments) asks the handlers itself, with `IsPayment` true and the cost item in `Item`. A
+  new handler set forgets the kept answers. The check has no cost item: a per-item rule for players reads the player's
+  held item from `Entity`, which every read has, so the check and the payment agree.
 - **Where it runs, and what players see.** The server world pays (a dedicated server, or the host of a local game): the
   server's handler decides what is paid, for every player. Each client also checks costs for its own player before it
   starts an action (its prediction). A client with the mod runs the handler there too, for its local player, and agrees
   with the server. A client without it (vanilla, or Kiln without the mod) checks the game's number: with a lower cost, its
   player can start the action only once the game's own cost is affordable, and the server then charges the lower amount;
   with a higher cost, that client may start an action the server refuses. Ship the mod to clients (a both-sides mod) when
-  the difference matters. Tooltips keep showing the item's own cost (the game's text).
+  the difference matters. Tooltips keep showing the item's own cost (the game's text). (The client's check and the
+  server's payment run in two processes, so Kiln cannot share one answer across them: a client's handler answering
+  differently from the server's is the server's call.)
 - **Not seen:** the stamina drained over time (sprinting, gliding, climbing, swimming: `StaminaDepletionMod_*`) and mana a
   program changes directly; those are not usage costs. The held weapon is not part of the read: a handler that needs it
   reads the entity's equipment.
@@ -1239,9 +1254,11 @@ Combat.OnRegen((ref RegenEvent e) =>
 - **`RegenEvent`.** `Entity`, `Pool` (`RegenPool`: `Health`, `Stamina`, `Mana`, `BodyHeat`; `.DisplayName` never null),
   `GameRate` (the game's rate now, points per second, ramp included), `Rate` (get/set, points per second) and
   `DeltaSeconds`. Oxygen and fog resistance have their own code and are not seen here.
-- **No Kiln-side limit.** 0 stops regeneration, a negative rate drains the pool; NaN keeps the game's rate. The only
-  bound is what the game's accumulator can take: a rate so large that one step would move the pool by more than 2^30
-  points is kept at that.
+- **No Kiln-side rule, only what the ramp can represent** (a safety limit). 0 stops regeneration for the step; NaN
+  keeps the game's rate. The ramp only fills: each pool's program adds the gathered whole points once they reach 1 and
+  resets the gathering only when the pool drops, so a rate below 0 is 0 (a negative one would drain nothing and leave a
+  debt that holds regeneration back after the handler stops; lower a pool through an attribute or a hit instead). A rate
+  so large that one step would add more than 2^30 points is kept at that.
 - **Not called** while the delay runs, for a pool whose Recharge is 0 or less (a handler cannot start regeneration the
   game has none of: give the entity some Recharge first, a `Stat` in a status or a perk), and for a full mana pool. Every
   regenerating entity is seen, creatures included, every step: keep the handler short.
@@ -1250,7 +1267,8 @@ Combat.OnRegen((ref RegenEvent e) =>
   next Pre, where a heal handler may still change or cancel them. So `OnRegen` decides how fast, a heal handler whether
   each point lands.
 - **Where it runs.** The server world regenerates the pools and they replicate to every client, so the server's handler
-  decides and every client sees the result, with the mod or without it.
+  decides and every client sees the result, with the mod or without it. A client with the mod runs the handler too
+  wherever its own world runs a pool's program for its player (its prediction); the server's pools are what count.
 
 ### Both
 - **Several mods** chain by priority (highest first, then the order they were added); each sees what the one before left.
@@ -1268,7 +1286,7 @@ Combat.OnRegen((ref RegenEvent e) =>
 - **C table** `kiln.combat.resources` v1 (`native/core/abi/services/kiln_combat_resources.h`): `set_cost_dispatcher`,
   `set_regen_dispatcher` (tick; one dispatcher each, Kiln.Combat's) and `status` (`*_available`, `*_installed`,
   `*_dispatcher`, `regen_pools`, counters `cost_seen`, `cost_changed`, `cost_payments`, `cost_no_entity`, `regen_seen`,
-  `regen_changed`, `regen_unkeyed`, `faults`, `slow`, and `detail`). Records: `KilnCostRead` and `KilnRegenStep` (32
+  `regen_changed`, `regen_unkeyed`, `faults`, `slow`, `cost_shared`, and `detail`). Records: `KilnCostRead` and `KilnRegenStep` (32
   bytes each).
 - **Per build** (`sigdb/symbols/server.d/combat-costregen.json`): `combat.cost` = the reader, its common exit
   (`combat/CostResult`: every path sets rax to the result), its frame slots (the config id and the attribute view in the
@@ -1281,11 +1299,15 @@ Combat.OnRegen((ref RegenEvent e) =>
   27234833 (`native/services/combat/tests/costregen_sigdb_test.py`: names, constants, the register flow, no branch into
   a patch, and mutations that turn only the affected feature off).
 - **Tests.** Host: `native/services/combat/tests/run.sh` (`costregen_test.cpp`: both links over fake frames, the payer's
-  and the check's entity, the player table under concurrent publishes, ASan/UBSan and TSan). Managed:
+  and the check's entity, a payment taking its check's answer from a handler that answers differently each time (the
+  window, other players and costs, a faulted check, a new dispatcher), the kept answers and the player table under
+  concurrent writers, a negative rate kept at 0; ASan/UBSan and TSan). Managed:
   `managed/tests/Kiln.Contract.Tests/CostRegenTests.cs` (fake table: reads, writes, the chain, a throwing handler, unload,
   the capability, the names).
 - **For a lab run** (not done yet): a staff cast with a mana handler (half) on a dedicated server pays half and the
-  status counts payments with an entity; at mana between the halved and the game's cost a client with the mod casts and
+  status counts payments with an entity, and `cost_shared` counts the payments that took their check's answer (0 would
+  mean the payer's view names other components than the check's: then every payment asks the handlers itself); at mana
+  between the halved and the game's cost a client with the mod casts and
   one without does not; a stamina ability's check names the player; `regen_pools` is 0x1e and a mana handler (x2) doubles
   the regeneration a player sees; with a health handler `EntityHealEvent` (Regeneration) reports the faster points.
 

@@ -118,9 +118,10 @@ Combat.OnRelease((ref ReleaseEvent e) =>
   (`Ammo`, else `Weapon`), `SequenceId` / `IsSequence(guid)`, `EventIndex` (`SpawnEntityEvent#k` of the sequence part; -1 unknown),
   `RequiredSkill` / `IsSkillGated` (the Multi Shot events need a skill; the shot's own arrow does not), `Chance`, `IsOwnProjectile`,
   `IsProjectile`, `EventConsumes`, `GameCount`.
-- **Write:** `Count` (0..255; 0 = none), `Spread` (degrees between extras, default 5; extra j turns +1, -1, +2, -2 ... x Spread about
-  the shot's up axis; the game's own projectiles keep the aim), `Consume` (default false: extras are free; true spends one each only
-  where the event consumes). A per-weapon value or a mod attribute ("extra arrows") is one line in the handler.
+- **Write:** `Count` (0 = none; safety limit 0..255, the game event's 8-bit range), `Spread` (degrees between extras, default 5;
+  extra j turns +1, -1, +2, -2 ... x Spread about the shot's up axis, modulo 360; not finite = 0; the game's own projectiles keep the
+  aim), `Consume` (default false: extras are free; true spends one each through the game's removal only where the event consumes,
+  and an extra with no arrow left does not fire). A per-weapon value or a mod attribute ("extra arrows") is one line in the handler.
 - **Thread and side:** the handler runs on the server world's worker thread (keep it short, no tick-thread API); registering needs the
   tick thread. Extras are server entities: every client sees them, vanilla too. A joined client keeps the handler and never calls it;
   a host's client world keeps the game's count. Not seen: events whose skill/chance failed, melee and area SpawnImpact events,
@@ -140,13 +141,15 @@ Combat.OnRegen((ref RegenEvent e) =>
 });
 ```
 - **`CostEvent`:** `Entity` (`EntityId.None` when Kiln cannot tell), `Resource` (`CostResource`: `Stamina`, `Mana`, `Fuel`,
-  `FuelCharges`, `SpecialAbility`, `Other` + `ConfigId`; `.DisplayName`), `IsPayment`, `HasItem` / `Item` (the cost item, payment
-  only), `GameAmount` (ManaCostMod included), `Amount` (get/set, whole points; no limit: 0 = free, negative = refund).
-- **One read serves the payment and the can-afford check:** answer both alike (a pure function of the event and the entity). The
-  server pays; a client with the mod checks with your number, a vanilla client with the game's (a cheaper cost then works there
-  only once the game's own cost is affordable). Ship the mod to clients when that matters.
+  `FuelCharges`, `SpecialAbility`, `Other` + `ConfigId`; `.DisplayName`), `IsPayment`, `HasItem` / `Item` (the cost item, only on a
+  payment no check came before), `GameAmount` (ManaCostMod included), `Amount` (get/set, whole points; no limit: 0 = free, negative
+  = refund).
+- **One answer:** the handlers decide the can-afford check; the payment of the same cost within 5 s takes that answer without
+  asking again (a chance roll or a changed stat cannot charge more or less than was checked). Key per-item rules on the entity's held
+  item (the check has no `Item`). The server pays; a client with the mod checks with your number, a vanilla client with the game's
+  (a cheaper cost then works there only once the game's own cost is affordable). Ship the mod to clients when that matters.
 - **`RegenEvent`:** `Entity`, `Pool` (`RegenPool`: `Health`, `Stamina`, `Mana`, `BodyHeat`; `.DisplayName`), `GameRate` (points per
-  second now, ramp included), `Rate` (get/set; 0 stops, negative drains, NaN = the game's), `DeltaSeconds`. Not called during the
+  second now, ramp included), `Rate` (get/set; 0 stops, NaN = the game's; below 0 is 0: the ramp only fills), `DeltaSeconds`. Not called during the
   recharge delay or for a pool with no Recharge. Server-decided; pools replicate to every client. Health: `EntityHealEvent`
   (`HealCause.Regeneration`) still reports and may cancel the points the new rate makes.
 - **Thread:** the game's job worker of the pool's or the payer's program, every step and every entity (creatures too): keep it short,

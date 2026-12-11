@@ -295,6 +295,19 @@ Dev.28 later reproduced a carried mortal player's lethal 25.50 m fall and a comb
   reports them after the fact and corrects the health if a handler changed or canceled the heal. Which game effects
   use it (potions, food, skills) and whether the record gives clients a heal number: client checklist.
 
+## Releases: the spawn loop's bounds (kiln.combat.release, 0.2.0-dev.32.37; server 27235125) [dis]
+- **The loop** after `RollCount` (S `0x471d7`): `mov esi, eax` ... `sub rsi, 1; jne` (S `0x472a1`): any 32-bit count
+  runs, one `spawn/ActorSpawnEntity` per iteration (each builds a ~90 KiB command on its own stack and returns). The
+  event's own min/maxSpawnCount (`+0x12c`, `+0x12d`) are bytes, so the game's data never asks more than 255.
+- **Each projectile is a new replicated entity.** The world's entity update queue (S `0x5fd870`, "Entity Update Queue is
+  full for create") is a 4096-entry ring (`and eax, 0xfff`); full, it drops its oldest entry. kiln.combat.release keeps a
+  handler's count in 0..255 (the event's range) and takes each extra's yaw modulo 360 (a NaN rotation would replicate).
+- **Consume.** ActorSpawnEntity removes the used item when its params' consume byte (`+0xe0`) is set (the removal
+  `0x1b3fc0` returns at `rules/AmmoConsumed` S `0x4348d`); a failed removal (none left) jumps to the cleanup
+  (S `0x4371c`) and the call returns false: no projectile. So an extra with consume never fires past the last arrow.
+- **Skipped iterations.** An iteration whose parameter build (S `0x404d0`) returns false skips its spawn call; Kiln's
+  spawn link counts calls, so on such a shot the extras' yaw and consume shift by one (the game spawns one fewer anyway).
+
 ## Usage costs (kiln.combat.resources, 0.2.0-dev.32.37; server 27235125 / client 27234833) [dis]
 - **The reader** S `0x1bdb10` / C `0x41f8e0` (`Result<s32>* read(Result* out, configs* item, holder* event, u32 configId,
   AttrView* view)`): prologue saves rbx/rsi in the homes, stores r9d (the config id) in its home, pushes rbp rdi r12 r14
@@ -322,6 +335,11 @@ Dev.28 later reproduced a carried mortal player's lethal 25.50 m fall and a comb
   function (S `0xb5f20` / C `0x2cc020`).
 - **ManaCost and the tooltip.** The item row shows the raw cost; ManaCostMod applies in the reader only.
 
+- **Check, then pay.** The check (S `0x1bd5f0`) keeps the item configs in r14 (`mov r14, rdx`), the payer in rbx; the
+  reader itself overwrites rbx and r14 (S `0x1bdc2e`, `0x1bde7a`, ...), so the exit has no item for a check.
+  kiln.combat.resources keys each check's answer by the view's Stamina and Mana component pointers (view `+8`, `+0x10`,
+  the same AttrView type on both paths), the config and the game's amount, and the payment within 5 s reuses it.
+
 ## Regeneration rate (kiln.combat.resources, 0.2.0-dev.32.37; server 27235125 / client 27234833) [dis]
 - **The ramp** S `0x545d0` / C `0x238f50` (`void ramp(ctx, int timeoutMs, int rampupMs, int recharge, State* st,
   Balancing*, float mod)`): `if recharge <= 0 return`; pushes rsi rdi r14 after saving rbp, `sub rsp, 0x40`; `now - st->lastLoss`
@@ -336,7 +354,12 @@ Dev.28 later reproduced a carried mortal player's lethal 25.50 m fall and a comb
   `0x23ddc0`, `bodyheat_recharge` S `0x55640` / C `0x239f50`; each program's prologue loads its root attribute first
   (`mov edx, Health 0x8EB84995 / Stamina 0x04B6AA8B / Mana 0x6AA2574E / BodyHeat 0xC7AEAF1D`), which scopes the call
   patterns. `oxygen_update` and `fog_resistance_update` do not call the ramp.
-- **After it**, each program adds `floor(acc)` to the pool (health: `combat/RegenAdd`, Kiln's regeneration hold).
+- **After it**, each program adds `floor(acc)` to the pool (health: `combat/RegenAdd`, Kiln's regeneration hold), only
+  once `acc >= 1.0` (`comiss acc, xmm7 (1.0); jb`, the same in all four programs: stamina S `0x5c097`, health `0x58515`,
+  mana `0x59a66`, body heat `0x55a96`), then `acc -= floor(acc)`; `acc` is reset to 0 only on the branch that stamps
+  the pool's last loss (stamina S `0x5be95`). So the ramp only fills: a negative rate would leave a negative `acc` that
+  adds nothing and holds regeneration back until the pool next drops. kiln.combat.resources keeps a handler's rate at 0
+  or above.
 
 ## Open questions
 - What exactly sets actor state 12 (death sequence end?) and how long after the dead bit it comes for a simulated
