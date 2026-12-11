@@ -85,6 +85,21 @@ public sealed class AimEffectsTestMod : Mod
         {
             Name = "Blink, 20 m", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, AimRange = 20, OnFail = failMark, Teleport = new TeleportBlock() }] },
         });
+        Blocks.Define("dig-bore", new AbilityBlock
+        {
+            Name = "Bore at the aim", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, At = PlaceAt.Aim, AimRange = 40,
+                Dig = new DigBlock { Radius = 1.5f, Strength = DigStrength.Tnt, Along = true, Depth = 4 } }] },
+        });
+        Blocks.Define("dig-natural", new AbilityBlock
+        {
+            Name = "Natural dig at the aim", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, At = PlaceAt.Aim, AimRange = 40, OnFail = failMark,
+                Dig = new DigBlock { Radius = 1.5f, Strength = DigStrength.Tnt, Natural = true } }] },
+        });
+        Blocks.Define("dig-any", new AbilityBlock
+        {
+            Name = "Any dig at the aim", Delivery = new SelfBlock { Effects = [new EffectBlock { On = EffectOn.Caster, At = PlaceAt.Aim, AimRange = 40,
+                Dig = new DigBlock { Radius = 1.5f, Strength = DigStrength.Tnt } }] },
+        });
         Blocks.Define("fire-weakness", new StatusBlock { Name = "Fire Weakness", Seconds = 120, Modifies = { [Stat.ResistFire] = -0.5 } });
         Blocks.Define("kill-gift", new PerkBlock
         {
@@ -178,6 +193,8 @@ public sealed class AimEffectsTestMod : Mod
                 Info($"logs taken out of the bag: {await Items.Take(bot.Entity, logItem.Id, held)}");
             await TestDoorBlink(bot);
             await TestNoFooting(bot);
+            await TestBore(bot);
+            await TestNaturalDig(bot);
             await TestResist(bot);
             await TestZoneKill(bot);
         }
@@ -578,5 +595,69 @@ public sealed class AimEffectsTestMod : Mod
         Info($"zone kill: the Vukah had {hp} health, {low1} before the zone, then {Abilities.Attributes.Get(vukah, AbilityResource.Health)}; dead {dead}; hits {seen}; scraps +{gained}");
         Check(dead && gained == 1, $"a kill by a zone's tick fires a perk's onKill for the zone's caster: dead {dead}, scraps +{gained}");
         Spawn.Destroy(perk);
+    }
+
+    private async Task TestBore(LabBotInfo bot)
+    {
+        var home = World.Position(bot.Entity)!.Value;
+        if (await Site(bot, 3.6, 12) is not { } target) { Check(false, "open ground for the bore"); return; }
+        await Look(bot, target);
+        if (await AimOf(bot) is not { Kind: AimTargetKind.Surface } want) { Check(false, "a surface aim for the bore"); return; }
+        var chest = home with { Y = home.Y + 1.5 };
+        var len = want.Position.DistanceTo(chest);
+        var deep = new WorldPosition(want.Position.X + (want.Position.X - chest.X) / len * 3.5, want.Position.Y + (want.Position.Y - chest.Y) / len * 3.5,
+            want.Position.Z + (want.Position.Z - chest.Z) / len * 3.5);
+        var mid = new WorldPosition((chest.X + want.Position.X) / 2, (chest.Y + want.Position.Y) / 2, (chest.Z + want.Position.Z) / 2);
+        await Build.Load(Build.BoxAround(deep, 3, 3, 3), TimeSpan.FromSeconds(10));
+        var (deep0, mid0) = (Matter(deep, 1), Matter(mid, 1));
+        if (!Check(await Cast(bot, "dig-bore", 60), "the bore is cast")) return;
+        var (deep1, mid1) = (Matter(deep, 1), Matter(mid, 1));
+        Info($"bore at {want.Position}: 3.5 m in at {deep}: matter {deep0} -> {deep1}; the flown path's middle {mid}: {mid0} -> {mid1}");
+        Check(deep0 > 0 && deep1 >= 0 && deep0 - deep1 > 255 * 3, $"dig along bores into the surface past the place: matter 3.5 m in {deep0} -> {deep1}");
+    }
+
+    private async Task TestNaturalDig(LabBotInfo bot)
+    {
+        var home = World.Position(bot.Entity)!.Value;
+        if (await Site(bot, 5.0, 10) is not { } ground) { Check(false, "ground for the player's block"); return; }
+        var under = Build.BlockAt(ground with { Y = ground.Y - 0.4 });
+        var material = under.Info is { Kind: BuildBlockKind.Terrain } t ? t.Material : (byte)1;
+        var lump = ground with { Y = ground.Y + 2.2 };
+        await Build.Load(Build.BoxAround(lump, 4, 4, 4), TimeSpan.FromSeconds(10));
+        var added = await Build.Add(BuildShape.Sphere(lump, 1.2), material);
+        await Steps(10);
+        var info = Build.BlockAt(lump);
+        Info($"a player's lump of terrain {material} at {lump}: {added}; its centre: {info.Info?.Kind} {info.Info?.Provenance} ({info.Refusal})");
+        var m0 = Matter(lump, 1);
+        await Look(bot, lump);
+        var aim = await AimOf(bot);
+        var (b, a, twig, failed) = await CastBlinkLike(bot, "dig-natural", 50);
+        var m1 = Matter(lump, 1);
+        Info($"natural dig at {aim?.Position}: lump matter {m0} -> {m1}; twigs +{twig}; failures {string.Join("; ", failed)}");
+        Check(info.Info?.Provenance == BlockProvenance.PlayerPlaced && m0 > 0 && m1 == m0 && twig == 1 && failed.Any(f => f.Failure == EffectFailure.Blocked),
+            $"dig natural: true leaves a player's terrain alone and runs onFail: matter {m0} -> {m1}, twigs +{twig}, {failed.FirstOrDefault()}");
+        await Look(bot, lump);
+        await Cast(bot, "dig-any", 50);
+        var m2 = Matter(lump, 1);
+        Check(m1 - m2 > 255 * 3, $"the same dig without natural takes the player's terrain: matter {m1} -> {m2}");
+        // natural ground: dug
+        if (await Site(bot, 0.6, 11) is not { } plain) { Check(false, "natural ground for the natural dig"); return; }
+        await Look(bot, plain);
+        if (await AimOf(bot) is not { OnGround: true } pa) { Check(false, "an aim at natural ground"); return; }
+        await Build.Load(Build.BoxAround(pa.Position, 3, 3, 3), TimeSpan.FromSeconds(10));
+        var p0 = Matter(pa.Position, 1);
+        var (_, _, twig2, failed2) = await CastBlinkLike(bot, "dig-natural", 50);
+        var p1 = Matter(pa.Position, 1);
+        Info($"natural dig at natural ground {pa.Position}: {p0} -> {p1}; twigs +{twig2}; {string.Join("; ", failed2)}");
+        Check(p0 - p1 > 255 * 3 && twig2 == 0, $"dig natural: true digs natural ground: matter {p0} -> {p1}");
+    }
+
+    private async Task<(WorldPosition Before, WorldPosition After, int Twigs, List<EffectFailedEvent> Failed)> CastBlinkLike(LabBotInfo bot, string block, int steps)
+    {
+        var twigs = Count(bot, Twigs);
+        var failed = FailedCount();
+        var before = World.Position(bot.Entity)!.Value;
+        await Cast(bot, block, steps);
+        return (before, World.Position(bot.Entity)!.Value, Count(bot, Twigs) - twigs, FailedSince(failed));
     }
 }

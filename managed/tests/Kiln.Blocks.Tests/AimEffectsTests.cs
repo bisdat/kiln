@@ -226,15 +226,20 @@ public sealed class AimEffectsTests
 
 
     [Fact]
-    public void A_dig_along_the_line_blasts_every_radius_and_ends_at_the_place()
+    public void A_dig_along_bores_from_the_place_into_the_surface()
     {
+        // teleport-blink lane (More Spells): along dug the flown path from the caster (air); now it bores from the place on
         var chest = new WorldPosition(0, 0, 0);
         var place = new WorldPosition(0, 0, 10);
         Assert.Equal([place], EffectActions.Centres(new DigBlock(), chest, place));
-        var along = EffectActions.Centres(new DigBlock { Radius = 2.5f, Along = true }, chest, place);
-        Assert.Equal([2.5, 5, 7.5, 10], along.Select(p => p.Z));
-        Assert.Equal(16, EffectActions.Centres(new DigBlock { Radius = 0.25f, Along = true }, chest, new WorldPosition(0, 0, 100)).Count);
+        var bore = EffectActions.Centres(new DigBlock { Radius = 2, Along = true, Depth = 4 }, chest, place);
+        Assert.Equal([10.0, 12, 14], bore.Select(p => p.Z));                      // the place, then 2 m apart down to 4 m past it
+        Assert.All(bore, p => Assert.True(p.Z >= place.Z));                     // never the flown path
+        var deep = EffectActions.Centres(new DigBlock { Radius = 0.25f, Along = true, Depth = 32 }, chest, place);
+        Assert.Equal(DigBlock.MaxBlasts, deep.Count);                          // a mod starts 8 blasts a step
+        Assert.Equal(42, deep[^1].Z, 3);                                       // the last at the depth
         Assert.Equal([place], EffectActions.Centres(new DigBlock { Along = true }, null, place));
+        Assert.Equal([place], EffectActions.Centres(new DigBlock { Along = true, Depth = 0 }, chest, place));
         Assert.Equal(TerrainStrength.TntT4, EffectActions.StrengthOf(DigStrength.TntT4));
         Assert.Equal(TerrainStrength.Meteor, EffectActions.StrengthOf(DigStrength.Meteor));
     }

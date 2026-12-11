@@ -180,9 +180,21 @@ public sealed record DigBlock
     public float Radius { get; init; } = 2.5f;
     /// <summary>How hard it digs.</summary>
     public DigStrength Strength { get; init; } = DigStrength.Meteor;
-    /// <summary>True: along the line from the caster's chest to the place, a blast every <see cref="Radius"/> metres (at most
-    /// 16), a tunnel. False (the default): one blast at the place.</summary>
+    /// <summary>True: a bore into the surface: from the place on, along the line from the caster's chest through it, blasts
+    /// <see cref="Radius"/> metres apart down to <see cref="Depth"/> metres past the place (at most
+    /// <see cref="MaxBlasts"/>: a mod starts 8 blasts a server step, more wait their turn). False (the default): one blast at
+    /// the place. Since the teleport-blink lane of 0.2.0-dev.32.37 it digs from where a projectile stopped on into what it hit;
+    /// before, it dug the flown path from the caster, which is air.</summary>
     public bool Along { get; init; }
+    /// <summary>With <see cref="Along"/>: how far past the place the bore reaches, in metres (0 to 32, default 4). Since
+    /// 0.2.0-dev.32.37 (teleport-blink).</summary>
+    public float Depth { get; init; } = 4;
+    /// <summary>True: natural ground only. A blast whose sphere holds a voxel a player placed (a building block of another
+    /// material than the shipped world's, terrain where the shipped world had none: farm soil, a roof, a wall) or one whose
+    /// origin Kiln cannot tell is not dug at all (the game's terraforming spares no single cells), and with none dug
+    /// <see cref="EffectBlock.OnFail"/> runs. <c>Build.BlockAt</c>'s provenance, read per cell: <see cref="Radius"/> at most 4.
+    /// False (the default): everything the strength breaks, as before. Since 0.2.0-dev.32.37 (teleport-blink).</summary>
+    public bool Natural { get; init; }
     /// <summary>True (the default): the crater stays after a restart outside a base, as a player's digging does.</summary>
     public bool Keep { get; init; } = true;
 
@@ -192,6 +204,11 @@ public sealed record DigBlock
     /// <see cref="EffectBlock.OnFail"/> runs. Since 0.2.0-dev.32.37 (teleport-blink).</summary>
     [JsonConverter(typeof(SightJson))]
     public LineOfSight? Sight { get; init; }
+
+    /// <summary>The most blasts one <see cref="Along"/> dig makes (a mod starts 8 a server step).</summary>
+    public const int MaxBlasts = 8;
+    /// <summary>The largest <see cref="Radius"/> with <see cref="Natural"/> (its per-cell provenance read).</summary>
+    public const float MaxNaturalRadius = 4;
 }
 
 /// <summary>Why an effect did not happen (<see cref="EffectFailedEvent"/>, <see cref="EffectBlock.OnFail"/>). Since 0.2.0-dev.32.37.</summary>
@@ -529,15 +546,64 @@ internal static class EffectActions
         if (!d.Along || chest is not { } start) return [place];
         double dx = place.X - start.X, dy = place.Y - start.Y, dz = place.Z - start.Z;
         var length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        var n = (int)Math.Clamp(Math.Ceiling(length / Math.Max(0.25, d.Radius)), 1, 16);
+        if (length < 1e-6) return [place];
+        (dx, dy, dz) = (dx / length, dy / length, dz / length);
+        // from the place (the surface hit) on into it: a blast every radius, the last at the depth, at most MaxBlasts
+        var depth = Math.Max(0, d.Depth);
+        var n = (int)Math.Clamp(Math.Ceiling(depth / Math.Max(0.25, d.Radius)) + 1, 1, DigBlock.MaxBlasts);
+        var step = n > 1 ? depth / (n - 1) : 0;
         var list = new List<WorldPosition>(n);
-        for (var i = 1; i <= n; i++)
+        for (var i = 0; i < n; i++) list.Add(new WorldPosition(place.X + dx * step * i, place.Y + dy * step * i, place.Z + dz * step * i));
+        return list;
+    }
+
+    /// <summary>Whether a blast at <paramref name="at"/> of <paramref name="radius"/> reaches only natural ground
+    /// (<see cref="DigBlock.Natural"/>): null when it does, else why not. Pure but for <paramref name="cells"/> (the occupied
+    /// cells' centres within the sphere, or null when they cannot be read) and <paramref name="provenance"/>.</summary>
+    internal static string? NaturalOnly(WorldPosition at, double radius, Func<WorldPosition, double, IReadOnlyList<WorldPosition>?> cells,
+        Func<WorldPosition, BlockProvenance?> provenance)
+    {
+        if (cells(at, radius) is not { } list) return "the ground there is not loaded";
+        foreach (var c in list)
+            switch (provenance(c))
+            {
+                case BlockProvenance.Natural: continue;
+                case BlockProvenance.PlayerPlaced: return $"a player-placed voxel at {c}";
+                default: return $"a voxel whose origin is not known at {c}";
+            }
+        return null;
+    }
+
+    /// <summary>Tests: the occupied cells within a sphere, and a cell's provenance.</summary>
+    internal static Func<WorldPosition, double, IReadOnlyList<WorldPosition>?>? CellsOverride;
+    internal static Func<WorldPosition, BlockProvenance?>? ProvenanceOverride;
+
+    private static IReadOnlyList<WorldPosition>? OccupiedCells(WorldPosition at, double radius)
+    {
+        var box = Build.BoxAround(at, radius, radius, radius);
+        if (!Build.TryRead(box, out var cells)) return null;
+        var list = new List<WorldPosition>();
+        var i = 0;
+        for (var z = 0; z < box.SizeZ; z++)
+        for (var y = 0; y < box.SizeY; y++)
+        for (var x = 0; x < box.SizeX; x++, i++)
         {
-            var t = (double)i / n;
-            list.Add(new WorldPosition(start.X + dx * t, start.Y + dy * t, start.Z + dz * t));
+            var v = cells[i];
+            if (v.Material == 0 || (v.Material < 128 && v.Fill == 0)) continue;  // air: no material, or terrain with no fill
+            var c = Build.CenterOf(new CellPos(box.X + x, box.Y + y, box.Z + z));
+            if (c.DistanceTo(at) <= radius) list.Add(c);
         }
         return list;
     }
+
+    private static BlockProvenance? ProvenanceAt(WorldPosition c)
+    {
+        var q = Build.BlockAt(c);
+        return q.Info?.Provenance;
+    }
+
+    /// <summary>Tests: where a dig blasts (after the mod check).</summary>
+    internal static Action<List<WorldPosition>>? DigOverride;
 
     /// <summary>Tests: the line of sight a dig checks with.</summary>
     internal static Func<WorldPosition, WorldPosition, LineOfSight, VoxelSightResult>? SightOverride;
@@ -560,20 +626,51 @@ internal static class EffectActions
                 return;
             }
         }
+        WorldPosition? chest = null;  // the bore's direction (Along only)
+        if (d.Along && !caster.IsNone && World.Position(caster) is { } stands) chest = stands with { Y = stands.Y + 1.5 };
+        var options = new TerrainDamageOptions { Owner = caster, Keep = d.Keep };
+        var strength = StrengthOf(d.Strength);
+        var centres = Centres(d, chest, place);
+        if (d.Natural)
+        {
+            // natural ground only: a blast that would reach a player-placed voxel (or one of unknown origin) is left out
+            string? why = null;
+            centres = centres.Where(c =>
+            {
+                try
+                {
+                    var no = NaturalOnly(c, d.Radius, CellsOverride ?? OccupiedCells, ProvenanceOverride ?? ProvenanceAt);
+                    why ??= no;
+                    return no is null;
+                }
+                catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException or BuildException)
+                {
+                    why ??= e.Message;
+                    return false;
+                }
+            }).ToList();
+            if (centres.Count == 0)
+            {
+                Fail(spec, caster, caster, why?.StartsWith("the ground", StringComparison.Ordinal) == true ? EffectFailure.NotKnown : EffectFailure.Blocked,
+                    $"natural ground only: {why}", null);
+                return;
+            }
+        }
+        if (DigOverride is { } f)
+        {
+            f(centres);
+            return;
+        }
         var mod = Kiln.Mods.Get(spec.Mod)?.Info is { } info ? ModContext.FindLive(info) : null;
         if (mod is null)
         {
             Note(spec, "dig: the mod is not loaded now");
             return;
         }
-        WorldPosition? chest = null;  // the tunnel's start (Along only)
-        if (d.Along && !caster.IsNone && World.Position(caster) is { } stands) chest = stands with { Y = stands.Y + 1.5 };
-        var options = new TerrainDamageOptions { Owner = caster, Keep = d.Keep };
-        var strength = StrengthOf(d.Strength);
         // as the block's mod (its budget of blasts) and on its scheduler: the blast's awaits come back to the tick thread
         ModInvoke.Run(mod, () =>
         {
-            foreach (var at in Centres(d, chest, place)) _ = Report(spec, at, Explosions.Damage(at, d.Radius, strength, options));
+            foreach (var at in centres) _ = Report(spec, at, Explosions.Damage(at, d.Radius, strength, options));
         }, $"blocks dig of {spec.Mod}");
     }
 
@@ -740,6 +837,9 @@ internal sealed partial class EffectEmitter
         if (!(d.Radius >= 0.25f && d.Radius <= 8f)) throw new BlockError(_ctx.Block, $"{path}.dig.radius", $"{d.Radius} must be 0.25 to 8 metres");
         if (!Enum.IsDefined(d.Strength)) throw new BlockError(_ctx.Block, $"{path}.dig.strength", $"{(int)d.Strength} is not a strength");
         if (d.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.dig.sight", $"{(int)sight} is no sight: voxels, solid or off");
+        if (!(d.Depth >= 0 && d.Depth <= 32)) throw new BlockError(_ctx.Block, $"{path}.dig.depth", $"{d.Depth} must be 0 to 32 metres");
+        if (d.Natural && d.Radius > DigBlock.MaxNaturalRadius)
+            throw new BlockError(_ctx.Block, $"{path}.dig.radius", $"{d.Radius} m: natural reads every cell's origin, so its radius is at most {DigBlock.MaxNaturalRadius} m");
         SignalBy(e, path, id, "dig");
         Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.Dig, dig: d)), place, $"dig{id}");
     }

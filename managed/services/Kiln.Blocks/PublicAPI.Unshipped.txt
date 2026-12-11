@@ -571,3 +571,9 @@ Kiln.TeleportBlock.StopShort.init -> void
 Kiln.ZoneBlock.OnFail.get -> System.Collections.Generic.IReadOnlyList<Kiln.EffectRef!>?
 Kiln.ZoneBlock.OnFail.init -> void
 override Kiln.EffectFailedEvent.ToString() -> string!
+Kiln.DigBlock.Depth.get -> float
+Kiln.DigBlock.Depth.init -> void
+Kiln.DigBlock.Natural.get -> bool
+Kiln.DigBlock.Natural.init -> void
+const Kiln.DigBlock.MaxBlasts = 8 -> int
+const Kiln.DigBlock.MaxNaturalRadius = 4 -> float

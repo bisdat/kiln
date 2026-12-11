@@ -684,7 +684,9 @@
           "properties": {
             "radius": { "type": "number", "minimum": 0.25, "maximum": 8, "description": "Metres (default 2.5)." },
             "strength": { "enum": ["meteor", "soft", "tnt", "tntT3", "tntT4", "mine", "barrel"], "description": "How hard: the game's own blasts (default meteor)." },
-            "along": { "type": "boolean", "description": "True: a blast every radius metres along the line from the caster's chest to the place (at most 16): a tunnel." },
+            "along": { "type": "boolean", "description": "True: a bore from the place on into the surface (along the line from the caster's chest through it), blasts radius metres apart down to depth metres past the place, at most 8 (a mod starts 8 blasts a server step). Before 0.2.0-dev.32.37's teleport-blink lane it dug the flown path (air)." },
+            "depth": { "type": "number", "minimum": 0, "maximum": 32, "description": "With along: metres past the place the bore reaches (default 4)." },
+            "natural": { "type": "boolean", "description": "True: natural ground only: a blast whose sphere holds a player-placed voxel (or one of unknown origin) is not dug, and with none dug onFail runs. Radius at most 4. Default false." },
             "keep": { "type": "boolean", "description": "True (default): the crater stays after a restart outside a base." },
             "sight": { "$ref": "#/$defs/sight", "description": "off (default): no check. voxels or solid: the line from the caster's chest to the place (with along, the first blast) has to be clear up to 0.5 m short of it, or nothing is dug and onFail runs: a modified client's camera can't dig behind a wall." }
           },

@@ -79,9 +79,11 @@ dev.32.37+ effect parts (generic, server side):
 - `Teleport = new TeleportBlock { To = TeleportTo.Respawn }` is a recall: the player goes to their respawn point.
 - `Gives = new GiveBlock { Item, Count }` gives items to the target (`On = Caster`: the caster). What does not fit
   drops at their feet (`Items.GiveOrDrop`).
-- `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Keep, Sight }` blasts the ground, owned by the
-  caster (zones and build rights apply). It cannot raise ground. `Sight` (default off; `"voxels"`/`"solid"`) refuses a
-  dig behind a wall (`OnFail`). A dig at the aim with no aim fails, never digs at the caster.
+- `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Depth = 4, Natural, Keep, Sight }` blasts the
+  ground, owned by the caster (zones and build rights apply). It cannot raise ground. `Along` bores from the place into
+  the surface (`Depth` m, at most 8 blasts; a mod starts 8 blasts/step, more wait). `Natural` skips any blast reaching a
+  player-placed (or unknown-origin) voxel, radius <= 4. `Sight` (default off; `"voxels"`/`"solid"`) refuses a dig
+  behind a wall (`OnFail`). A dig at the aim with no aim fails, never digs at the caster.
 - Damage `stone` (also `wood`, `metal`) hurts terrain and structures only, not creatures: earth spells that hurt
   creatures deal `blunt`. `ExplosionSpec.DebuffId = GameBuffs.Ids.X` names a game buff by id (no GUID needed).
 - Page: `docs/kiln/modding/blocks.md` "Effects".

@@ -192,6 +192,61 @@ public sealed class EffectFailTests
     }
 
     [Fact]
+    public void A_natural_dig_leaves_out_blasts_that_reach_player_placed_voxels()
+    {
+        var at = new WorldPosition(0, 0, 0);
+        WorldPosition Cell(double x) => new(x, 0, 0);
+        IReadOnlyList<WorldPosition> Two(WorldPosition c, double r) => [c with { X = c.X - 0.5 }, c with { X = c.X + 0.5 }];
+        Assert.Null(EffectActions.NaturalOnly(at, 2, Two, _ => BlockProvenance.Natural));
+        Assert.Contains("player-placed", EffectActions.NaturalOnly(at, 2, Two, c => c.X > 0 ? BlockProvenance.PlayerPlaced : BlockProvenance.Natural));
+        Assert.Contains("not known", EffectActions.NaturalOnly(at, 2, Two, c => c.X > 0 ? BlockProvenance.Unknown : BlockProvenance.Natural));
+        Assert.Contains("not known", EffectActions.NaturalOnly(at, 2, Two, _ => null));      // fail closed
+        Assert.Contains("not loaded", EffectActions.NaturalOnly(at, 2, (_, _) => null, _ => BlockProvenance.Natural));
+        Assert.Null(EffectActions.NaturalOnly(at, 2, (_, _) => [], _ => null));               // all air: nothing to spare
+
+        // the server: a blast that reaches a player's block is left out; none left fails (onFail, Blocked)
+        const string mod = "dig-natural";
+        var program = Guid.NewGuid();
+        var dig = new DigBlock { Radius = 1, Natural = true };
+        var by = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.By, 0, null, null) { FailProgram = program });
+        var tag = EffectActions.Tag(new EffectActions.Spec(mod, EffectActions.Kind.Dig, 50, null, dig) { FailProgram = program });
+        var dug = new List<List<WorldPosition>>();
+        var ran = new List<(Guid, EntityId, EntityId)>();
+        var posted = new List<EffectFailedEvent>();
+        EffectActions.DigOverride = dug.Add;
+        EffectActions.FailRunOverride = (g, r, t) => ran.Add((g, r, t));
+        EffectActions.PostOverride = posted.Add;
+        EffectActions.CellsOverride = (c, _) => [c];
+        try
+        {
+            // natural ground: dug
+            EffectActions.ProvenanceOverride = _ => BlockProvenance.Natural;
+            EffectActions.OnSignal(Signal(31, by, BitConverter.GetBytes(7u), 3));
+            EffectActions.OnSignal(Signal(31, tag, Place(new WorldPosition(0, 0, 0)), 3));
+            Assert.Equal([new WorldPosition(0, 0, 0)], Assert.Single(dug).Select(p => new WorldPosition(Math.Round(p.X, 6), Math.Round(p.Y, 6), Math.Round(p.Z, 6))));
+            Assert.Empty(ran);
+            // all of it a player's: nothing dug, onFail on the caster
+            dug.Clear();
+            EffectActions.ProvenanceOverride = _ => BlockProvenance.PlayerPlaced;
+            EffectActions.OnSignal(Signal(32, by, BitConverter.GetBytes(7u), 4));
+            EffectActions.OnSignal(Signal(32, tag, Place(new WorldPosition(0, 0, 0)), 4));
+            Assert.Empty(dug);
+            Assert.Equal([(program, new EntityId(7), new EntityId(7))], ran);
+            Assert.Equal(EffectFailure.Blocked, Assert.Single(posted).Failure);
+        }
+        finally
+        {
+            EffectActions.DigOverride = null;
+            EffectActions.FailRunOverride = null;
+            EffectActions.PostOverride = null;
+            EffectActions.CellsOverride = null;
+            EffectActions.ProvenanceOverride = null;
+        }
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { Dig = new DigBlock { Natural = true, Radius = 5 } }], "dig-bad"));
+        Assert.Throws<BlockError>(() => Point([new EffectBlock { Dig = new DigBlock { Depth = 40 } }], "dig-bad"));
+    }
+
+    [Fact]
     public void A_dig_with_sight_is_refused_behind_a_wall_but_not_at_its_own_surface()
     {
         var chest = new WorldPosition(0, 1.5, 0);
