@@ -131,7 +131,7 @@ namespace DocSnippets.docs_services_attributes_6
     {
         public async Task Run()
         {
-#line 386 "docs/kiln/services/attributes.md"
+#line 387 "docs/kiln/services/attributes.md"
 var ward = Attributes.Define("ward", new()
 {
     Format = AttributeFormat.Points, Min = 0,
@@ -148,7 +148,7 @@ namespace DocSnippets.docs_services_attributes_7
     {
         public async Task Run()
         {
-#line 413 "docs/kiln/services/attributes.md"
+#line 414 "docs/kiln/services/attributes.md"
 var haste = Attributes.Define("haste", new() { Format = AttributeFormat.Share, Min = -0.5, Max = 2 });
 Events.On<ModAttributeChangedEvent>(e =>
 {
