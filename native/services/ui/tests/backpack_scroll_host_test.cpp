@@ -1792,6 +1792,16 @@ int main() {
             trigger_chest_container_return(rc);
             CHECK(cells.draw(150) == 1);  // after the pane: nothing
             backpack_scroll_after_frame();
+            // backpack scrolling turned off while the pane is open: the cells draw as the game's own again
+            trigger_chest_container_call(rc);
+            trigger_chest_grid_begin(rg);
+            CHECK(g_bp.pair.open && cells.draw(150) == 0);
+            g_bp.on.store(false);
+            CHECK(cells.draw(150) == 1 && cells.draw(151) == 1);
+            g_bp.on.store(true);
+            trigger_chest_grid_after(rg);
+            trigger_chest_container_return(rc);
+            backpack_scroll_after_frame();
             // gamepad mode: the same placeholders, global focus kept for focus-follow
             g_gamepad_active = true;
             chest_frame(fg, cells, 152, &d, nullptr, nullptr);
@@ -1859,6 +1869,34 @@ int main() {
             chest_frame(fg, cells, 56, nullptr, nullptr, &storage_axis);
             chest_frame(fg, cells, 56, nullptr, nullptr, &storage_axis);
             CHECK(!g_bp.selector_in_backpack && storage_axis == 1.0f);
+            // not a transfer window: the standalone Backpack tab's view (Kiln-wrapped, 152 slots) keeps the stick, even
+            // right after a chest frame whose selector was in the chest
+            cells.select(5000, 2);
+            chest_frame(fg, cells, 152, nullptr, nullptr, &storage_axis);
+            CHECK(!g_bp.selector_in_backpack);
+            {
+                g_test_screen.hud_screen = 9;
+                FakeFrameAndGroup sfg;
+                sfg.init(152, 0, 8);
+                KilnRegisters r{};
+                r.rbp = reinterpret_cast<uintptr_t>(sfg.frame);
+                r.r14 = reinterpret_cast<uintptr_t>(sfg.group);
+                r.r15 = reinterpret_cast<uintptr_t>(sfg.model);
+                g_eval_calls.clear();
+                trigger_grid_begin(r);
+                CHECK(g_bp.pair.open);
+                for (uint64_t i = 0; i < 152; ++i) CHECK(cells.draw(i) == 1);
+                trigger_grid_after(r);
+                backpack_scroll_after_frame();
+                bool seen = false;
+                for (const EvalCall& c : g_eval_calls)
+                    if (c.outer_node == &g_view_node) {
+                        seen = true;
+                        CHECK((c.hot_key_mask & 0x18) == 0x18 && c.returned == 1.0f);
+                    }
+                CHECK(seen);
+                g_test_screen.hud_screen = 22;
+            }
             // mouse mode: the stick routing stays out of the way (the wheel isolation of 16a decides)
             g_gamepad_active = false;
             cells.select(5000, 2);

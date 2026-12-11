@@ -16,6 +16,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../sort_workspace.h"
@@ -321,6 +322,47 @@ int main() {
         CHECK(held.size() == ba::kMaxLiveBlocks);
         for (void* q : held) free_fn(&g_obj, q, 0);
         CHECK(g_stats.live_blocks.load() == 0);
+    }
+
+    // ---- an interrupted sort: the links grew, then the stacks' grow is refused (Kiln's live-buffer bound) ----
+    // The sort takes its own OOM branch and leaves through the same cleanup, so the buffer it already had goes back.
+    {
+        const uint64_t frees_before = g_stats.total_frees.load();
+        std::vector<void*> held;
+        for (size_t i = 0; i + 1 < ba::kMaxLiveBlocks; ++i)
+            if (void* q = alloc_fn(&g_obj, 32, 16, 4, 0)) held.push_back(q);
+        CHECK(held.size() == ba::kMaxLiveBlocks - 1);
+        Frame f;
+        bool armed = false;
+        CHECK(!sort_once(f, l, 152, 5, &armed));  // the 17th page fits the last buffer, the 129th stack does not
+        CHECK(armed && g_stats.live_blocks.load() == held.size());
+        CHECK(g_stats.total_frees.load() == frees_before + 1);  // the links' buffer, freed by the cleanup
+        for (void* q : held) free_fn(&g_obj, q, 0);
+        CHECK(g_stats.live_blocks.load() == 0);
+        // and the next sort of the same inventory works again
+        CHECK(sort_once(f, l, 152, 5, &armed) && armed && g_stats.live_blocks.load() == 0);
+    }
+
+    // ---- sorts on several worker threads at once (the handler runs on the game's job threads) ----
+    // Each thread its own frame, all through the one allocator: no buffer lost, none refused (run under TSan too).
+    {
+        constexpr int kThreads = 4, kSorts = 200;
+        const uint64_t allocs_before = g_stats.total_allocs.load(), refused_before = g_stats.refused_allocs.load();
+        int failed[kThreads] = {};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t)
+            threads.emplace_back([&, t] {
+                Frame f;
+                for (int i = 0; i < kSorts; ++i) {
+                    bool armed = false;
+                    const uint64_t slots = (i % 3 == 0) ? 128 : (i % 3 == 1) ? 152 : 256;
+                    if (!sort_once(f, l, slots, 0, &armed) || armed != (slots > 128)) ++failed[t];
+                }
+            });
+        for (auto& th : threads) th.join();
+        for (int t = 0; t < kThreads; ++t) CHECK(failed[t] == 0);
+        CHECK(g_stats.live_blocks.load() == 0 && g_stats.refused_allocs.load() == refused_before);
+        CHECK(g_stats.total_allocs.load() > allocs_before && g_stats.refused_frees.load() == 2);
     }
 
     std::printf("sort_workspace_test: %d passed, %d failed\n", g_pass, g_fail);

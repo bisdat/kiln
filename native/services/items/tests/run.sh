@@ -166,8 +166,12 @@ fi
 # the game's sort of a backpack past 128 slots (kiln#258, sort_workspace.h): its work vectors grow through Kiln's bounded
 # allocator in a model of the game's resize (no Wine, no game), and the feature's signatures on the measured builds
 echo "== sort_workspace_test (host)"
-g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=all "$here/sort_workspace_test.cpp" \
-  -o "$KILN_OUT/sort_workspace_test" && "$KILN_OUT/sort_workspace_test" || fail=1
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=address,undefined -fno-sanitize-recover=all \
+  "$here/sort_workspace_test.cpp" -o "$KILN_OUT/sort_workspace_test" && "$KILN_OUT/sort_workspace_test" || fail=1
+# the same under TSan: sorts on several threads share the one allocator (setarch -R: TSan needs a fixed address layout)
+echo "== sort_workspace_test (host, TSan)"
+g++ -std=c++20 -O1 -g -Wall -Wextra -pthread -fsanitize=thread "$here/sort_workspace_test.cpp" \
+  -o "$KILN_OUT/sort_workspace_tsan_test" && setarch "$(uname -m)" -R "$KILN_OUT/sort_workspace_tsan_test" || fail=1
 echo "== sort_workspace_sigdb_test.py"
 if [[ -n ${KILN_SERVER_EXE:-} || -n ${KILN_CLIENT_EXE:-} ]]; then
   python3 -I "$here/sort_workspace_sigdb_test.py" ${KILN_SERVER_EXE:+--exe "$KILN_SERVER_EXE"} \

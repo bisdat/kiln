@@ -137,8 +137,8 @@ void sort_workspace_init() {
         return;
     }
     sub.detach();  // never removed: a sort in flight may hold a buffer of Kiln's allocator until it ends
-    items_log(KILN_LOG_INFO, "sort: inventories past %llu pages (%llu stacks) sort with Kiln's bounded work vectors (up to "
-              "%llu pages, %zu bytes a buffer; KILN_SORT_GROWTH=0 turns it off)",
+    items_log(KILN_LOG_INFO, "sort: inventories past %llu pages (%llu stacks) sort with Kiln's bounded work vectors (the "
+              "game's input holds %llu links in all; %zu bytes a buffer; KILN_SORT_GROWTH=0 turns it off)",
               static_cast<unsigned long long>(g_l.links.inline_cap), static_cast<unsigned long long>(g_l.stacks.inline_cap),
               static_cast<unsigned long long>(g_l.links_in.inline_cap), sort_ws::kMaxBufferBytes);
 }

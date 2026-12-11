@@ -1293,7 +1293,8 @@ Reported and bisected by sdfox945: with a 152-slot backpack and a 128-slot stora
 backpack's lower cells ignored clicks (hover and the slider still worked; 136 and 144 slots worked); taking the growth off
 `ui/BackpackChestCollectSlots` alone (the pane then holds 128 cells) brought the clicks back, `ui/EntityChestStorageCollectSlots`
 alone did not, and neither did the scroll wrapper or the input hooks. The game copes with so many slot widgets in one
-window up to a limit between 272 and 280 of them (both panes and the dialog); which of its tables runs out is not known.
+window up to a limit between 272 and 280 of them (both panes and the dialog); which of its tables runs out is not proven
+(the likely one: "The widget limit" below).
 sdfox945's prototype (revision 7) drew the backpack cells outside the viewport as ItemSlot's sized placeholders, and a
 joined run then split from slot 152 and moved stacks in both panes. **[dis] [rt: prototype]**
 - **The cell loop.** `BackpackGridDraw` (`0xc04650`; `0xc043d0` on 27093864) draws a grid through `ItemSlot`
@@ -1326,5 +1327,33 @@ joined run then split from slot 152 and moved stacks in both panes. **[dis] [rt:
   is on the window) gives the stick bits only to the pane with the selector: a backpack cell was the selected slot in the
   last frame (the backpack view evaluates before its cells are drawn) → the storage pane's evaluation (`ui/ChestStorageScrollSize`
   names its outer node) gets a copy without them; otherwise the backpack view's does. The game's own blocks are never
-  changed. Pinned by `backpack_scroll_sigdb_test.py` on both clients and `backpack_scroll_host_test.cpp`; Kiln's build not
+  changed. In the trader and crafting modes Kiln does not know the right pane's outer node (only the storage pane has
+  `ui/ChestStorageScrollSize`), so there the backpack view loses the stick while the selector is elsewhere and the right
+  pane keeps it as before. Pinned by `backpack_scroll_sigdb_test.py` on both clients and `backpack_scroll_host_test.cpp`; Kiln's build not
   run in a game yet.
+- **The widget limit (likely cause; review of kiln#258, static only) [dis] [inferred].** The UI system keeps a per-widget
+  button-state hash map at `+0x7158` (one `0x1f0`-byte record per widget id, up to 8 per-mouse-button press records,
+  count at `+0x1e8`). It is created with room for 256 entries and growth off (`0x11d18b3`: `0x11cb1d0(map, alloc, 0x100,
+  0)`; `0x11d1383` → `0x11caca0` on 27093864): 512 slots, "max entries" `+0x50` = 256, and its allocator word `+0` left
+  null. The find-or-insert (`0x11f1bc8`: `cmp [map+0x54], [map+0x50]; jae` → grow `0x12066a0`) fails at `0x12066bd`
+  with no allocator, so the lookup `0x11de270` returns null (`0x11de2b0`/`0x11de2b9`) and the click query `0x11e6090`
+  returns 0 (`0x11e60e7` → `0x11e66db`), silently. Hover does not use the map (`0x11e84d0` compares the hit-tested hover
+  id with the widget's id), so hover and tooltips keep working while clicks are lost, and entries already in the map keep
+  working (a per-frame sweep `0x1208630` drops only widgets that are gone): the split dialog's buttons and the cells
+  drawn last lose their clicks, as reported. Every full ItemSlot in a grid of mode 1 (both panes) queries buttons 1 and 2
+  on its own id (`0xc10220`, `0xc1023e` → `0x11e6090` → `0x11de270`); the placeholder path returns at `0xc0fc2d` before
+  them. Siblings built in the same block, also fixed: `+0x7100` (256, `0xc88`-byte records) and `+0x71b0` (128, the press
+  map of `0x11e5c40`). **Open:** one entry per full cell would fill 256 before 272 cells, yet 144 + 128 worked, so the
+  count per frame is not one per cell (the storage pane may register only part of its cells, or the queries insert only
+  in some states); not measured at run time. A cause fix would raise `+0x50` (for example to 448, below the 512 slots:
+  the probe loop walks the whole table, nothing moves) or give the map its own allocator (`+0x20` → `+0`, so the game's
+  4x rehash `0x12035e0`/`0x11f4b00` runs; records held across an insert would then move). Neither is done: both are game
+  writes on a hypothesis whose count does not match, with no client run to prove them; the placeholders have sdfox945's
+  joined runs behind them.
+- **Drags and dialogs over placeholders (review, static) [inferred].** A drag source registers every frame on ItemSlot's
+  full path only (`0xc10296` → `0xa48890`, a per-frame list of `0x400`), and the drag tracker `0xa42b00` reports a drag
+  (state 4, `0xa42bc1`) only for a source in that frame's list; the payload lives in the pane context (`0xd63230(r14 +
+  0x138, descriptor item)` at `0xc102bd`, `[r14+0xc80] = 1` at `0xc102f9`). So a mouse drag whose source cell scrolls more
+  than one row out of the viewport (it becomes a placeholder) may stop being reported as a drag: not run in a game. The
+  split dialog and the context menu keep their state in the pane context (`r14+0x13c/+0x144/+0x184`), not in the cell,
+  and the selected cell stays full, so they should survive.

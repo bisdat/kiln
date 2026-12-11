@@ -805,7 +805,9 @@ __declspec(noinline) bool seh_clear_draw(void* descriptor) {
 // grid Kiln wrapped (its pair is open, a chest layout is active): notes a selected cell for the stick, and past 128 slots
 // a cell outside the viewport and its margins takes the placeholder path (its descriptor's draw byte cleared).
 void on_grid_item_slot(const kiln::gate::functions::ui::backpackGridDraw::tap_itemSlotCall::Event& ev) {
-    if (!g_bp.viewport_on || !g_bp.pair.open || !g_bp.active_chest_layout || g_bp.broken) return;
+    if (!g_bp.viewport_on || !g_bp.on.load(std::memory_order_acquire) || !g_bp.pair.open || !g_bp.active_chest_layout ||
+        g_bp.broken)
+        return;
     const uintptr_t desc = reinterpret_cast<uintptr_t>(ev.descriptor);
     if (!desc || desc != reinterpret_cast<uintptr_t>(ev.frameBase) + g_bp.viewport_layout.descriptor) return;
     bool selected = false;

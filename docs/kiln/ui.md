@@ -764,12 +764,18 @@ feature `ui.backpack_scroll` resolves (contributed by sdfox945; `native/services
 - **Chests with an expanded backpack (kiln#258, 0.2.0-dev.32.37; based on sdfox945's prototype).** In a transfer window
   (storage chest, trader, crafting station) whose backpack pane holds more than 128 slots, the cells outside the visible
   part of the pane draw as the game's own empty, sized placeholders (the cell you have selected always stays a full slot),
-  so a 152-slot backpack beside a 128-slot chest keeps the split dialog and every cell clickable. With a controller the
-  right stick scrolls the pane that has the selector, not both. Feature `ui.backpack_chest_viewport` (capability row of
-  the same name); off on a build where it does not resolve, and with backpack scrolling off.
-- **Sorting an expanded backpack (kiln#258).** The game's own sort (G) of an inventory past 128 slots works: kiln.items
-  gives the sort's work vectors its bounded allocator (`items.sort_workspace_growth`, `native/services/items/sort_workspace.cpp`;
-  `KILN_SORT_GROWTH=0` turns it off). Vanilla inventories never allocate. On the server, or the host of a co-op game.
+  so a 152-slot backpack beside a 128-slot chest keeps the split dialog and every cell clickable. With a controller, in a
+  storage chest the right stick scrolls only the pane that has the selector; at a trader or crafting station it no longer
+  scrolls the backpack while the selector is in the other pane (that pane is not routed by Kiln, so with the selector in
+  the backpack it may still scroll too, as before). Feature `ui.backpack_chest_viewport` (capability row of the same
+  name); off on a build where it does not resolve, and with backpack scrolling off. A storage pane past the same limit
+  (a modded chest far above 128 slots) is not covered.
+- **Sorting an expanded backpack (kiln#258).** The game's own sort (G) of an inventory past 128 slots works. The game's
+  sort reads at most 32 inventory links in all (a backpack's rows of 8 plus 5 more of the player's, as measured), so a
+  backpack up to 216 slots (27 rows) sorts whole; past that the game's own input list is full and the rows past it are
+  not sorted (not tested in a game). kiln.items gives the sort's work vectors its bounded allocator (`items.sort_workspace_growth`,
+  `native/services/items/sort_workspace.cpp`; `KILN_SORT_GROWTH=0` turns it off). Vanilla inventories never allocate. On
+  the server, or the host of a co-op game.
 
 ## The HUD's ammunition and spell lists (0.2.0-dev.30.6)
 
