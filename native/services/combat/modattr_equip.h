@@ -32,7 +32,7 @@
 
 namespace kc::modattr::equip {
 
-constexpr uint32_t kSlots = 11;  // keen::ImpactEquippedItems::Count
+constexpr uint32_t kSlots = 11;  // keen::ImpactEquippedItems::Count; kiln-game-value: kept: KILN_MODATTR_SLOTS, the ABI array length (the build's own count is reflected: Layout.count, the first 11 are read)
 
 // Where Equipment.equipmentImpacts keeps each slot's item and impact entity: reflected per build at on_ready (modattr.cpp,
 // kiln.types: Equipment.equipmentImpacts, ItemImpact.itemInstance.itemId, ItemImpact.entityId). These defaults are the host

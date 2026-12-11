@@ -495,7 +495,8 @@ A data pack names the bonus as the item's `configs` key of the attribute's id (`
   sent on `kiln:attributes` and kept for its tooltips, never its own registry's); `Attributes.BonusItems(entity)` the 11
   items Kiln last applied for an entity (server, host).
 - A whole (`Points`) attribute takes whole numbers. An id no loaded mod defines grants nothing until one does (its value is
-  kept: a mod that defines the attribute later gets it at once).
+  kept: a mod that defines the attribute later gets it at once). The registry keeps the number as a float32, as the game's own
+  configs (0.1 is 0.10000000149); a gear block's keeps it as written.
 - **Before 0.2.0-dev.32.37's item bonuses** (attr-custom), a gear block's mod attribute bonus ran a small program for the
   wearer; it is data now, the same API: `EquipBonus.Of` on blocks needs no change.
 
@@ -535,5 +536,9 @@ reach mod attributes; code reads and writes work either way.
   registry_live_test.cpp` `item_mod_bonuses`: the registry's side (Kiln's value, adds stack, no game config added).
 - `managed/tests/Kiln.Contract.Tests/ModAttributeTests.cs`, `ModAttributeItemTests.cs`,
   `managed/tests/Kiln.Blocks.Tests/ModAttributeBlockTests.cs`, `managed/tests/Kiln.Ui.Tests/ModAttributePanelTests.cs`.
-- Not yet seen in a running game: a gear perk and a status granting a mod attribute on a dedicated server (the lab check:
-  define one, equip, read `Get`, unequip, read again), the panel and the tooltip line on a client.
+- Lab (lane modattr-equip, server 27235125, a signed-in lab bot; `mods/tests/modattr-equip-edits`, `-more`, `-test`,
+  `/dev32/out/modattr-equip/lab-run.sh`): the game's T1 sword with Focus from two mods' adds (3 + 2) gives 5 only while it is in
+  hand, a gear block's sword 4, 60 swaps leave exactly 5 or 0; the game's shield adds 1 with the sword and is left out with a
+  two-handed greataxe in hand (the game's own rule); the game's chest Echo 10% and Focus Base 2 only while worn; 100 rounds of
+  wearing, holding and taking off end bit for bit where they began; the mods' unloads take their bonuses back with the gear
+  still worn. Not seen: the tooltip line and the panel on a client (no client in a lab).
