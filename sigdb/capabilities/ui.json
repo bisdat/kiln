@@ -1405,7 +1405,7 @@
         {
           "symbol": "ui/CraftingMenu",
           "mode": "steer",
-          "at": "native/services/ui/game.cpp:750"
+          "at": "native/services/ui/game.cpp:752"
         }
       ],
       "writes": [
@@ -1414,12 +1414,12 @@
           "via": [
             "ui/CraftingMenu"
           ],
-          "at": "native/services/ui/game.cpp:750"
+          "at": "native/services/ui/game.cpp:752"
         }
       ],
       "evidence": [
-        "native/services/ui/game.cpp:712",
-        "native/services/ui/game.cpp:750"
+        "native/services/ui/game.cpp:714",
+        "native/services/ui/game.cpp:752"
       ],
       "confidence": "guess",
       "note": "the crafting menu hooked (Kiln's crafting extensions); the handler was not read"
@@ -1849,7 +1849,7 @@
         "Ui.Language"
       ],
       "evidence": [
-        "native/services/ui/game.cpp:653"
+        "native/services/ui/game.cpp:655"
       ],
       "confidence": "checked",
       "note": "the UI's current language read from the loca pool"
@@ -1865,7 +1865,7 @@
         {
           "symbol": "ui/MainMenuEntry",
           "mode": "steer",
-          "at": "native/services/ui/game.cpp:698"
+          "at": "native/services/ui/game.cpp:700"
         }
       ],
       "writes": [
@@ -1876,15 +1876,15 @@
             "ui/MainMenuSettingsA",
             "ui/MainMenuSettingsB"
           ],
-          "at": "native/services/ui/game.cpp:698"
+          "at": "native/services/ui/game.cpp:700"
         }
       ],
       "api": [
         "PageTools"
       ],
       "evidence": [
-        "native/services/ui/game.cpp:654-655",
-        "native/services/ui/game.cpp:698"
+        "native/services/ui/game.cpp:656-657",
+        "native/services/ui/game.cpp:700"
       ],
       "confidence": "guess",
       "note": "Kiln's entry inserted into the game's main menu (the hook on MainMenuEntry steers the menu build)"
@@ -2012,7 +2012,7 @@
       "evidence": [
         "native/services/ui/native_images.cpp:354-366",
         "native/services/ui/character_preview.cpp:900-908",
-        "native/services/ui/game.cpp:679"
+        "native/services/ui/game.cpp:681"
       ],
       "confidence": "guess",
       "note": "kiln.ui.native_image v1 (kiln#184, Kiln-internal): keyed RGBA8 tiles kiln.map's layers supply, uploaded into the game's own GPU images at a pace the game's upload heap takes, handed out as the game's UI image ids, recycled only once the GPU frame clock is past their last use; a fault in a game call turns it off for the session and kiln-ui lowers this row. Not run in a game yet (the lab check and bisdat's roads test cover it)"

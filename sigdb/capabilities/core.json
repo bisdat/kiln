@@ -3827,15 +3827,15 @@
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/services/ui/game.cpp:672"
+          "at": "native/services/ui/game.cpp:674"
         }
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui.json:637",
-        "native/services/ui/game.cpp:636-646",
-        "native/services/ui/game.cpp:590-591",
+        "native/services/ui/game.cpp:638-648",
+        "native/services/ui/game.cpp:592-593",
         "native/services/ui/game.cpp:493-527",
-        "native/services/ui/game.cpp:670-676",
+        "native/services/ui/game.cpp:672-678",
         "managed/services/Kiln.Ui/HudScreenNames.cs:46"
       ],
       "confidence": "checked",
@@ -3869,7 +3869,7 @@
         "sigdb/symbols/client.d/ui-hooks.json:8",
         "native/core/src/services/ui_values_inventory.cpp:55-65",
         "native/core/src/services/ui_values_inventory.cpp:376-412",
-        "native/services/ui/input.cpp:1020-1041"
+        "native/services/ui/input.cpp:1022-1043"
       ],
       "confidence": "checked",
       "note": "no hook of its own: rides ui.slots.inspect's three observe hooks (ensure_installed(kListSlots)) and kiln.ui's window-input path (subscribe_pointer_press); the steer is on window messages, not game memory"
@@ -4022,7 +4022,7 @@
         {
           "symbol": "ui/SystemMenuEntry",
           "mode": "steer",
-          "at": "native/services/ui/game.cpp:748"
+          "at": "native/services/ui/game.cpp:750"
         }
       ],
       "writes": [
@@ -4038,8 +4038,8 @@
       "evidence": [
         "sigdb/symbols/client.d/ui.json:660",
         "native/services/ui/game.cpp:439-464",
-        "native/services/ui/game.cpp:656",
-        "native/services/ui/game.cpp:747-750"
+        "native/services/ui/game.cpp:658",
+        "native/services/ui/game.cpp:749-752"
       ],
       "confidence": "checked"
     },

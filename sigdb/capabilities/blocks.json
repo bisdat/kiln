@@ -885,9 +885,9 @@
         "BaseMembers.Remove"
       ],
       "evidence": [
-        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:404-426",
+        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:427-449",
         "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:148",
-        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:445"
+        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:468"
       ],
       "confidence": "checked",
       "note": "Kiln's own record of a base's owner and members (no game value; the game keeps no base owner): on where the bases are read (stations.read) and Kiln's file kiln/data/kiln-bases/members.json was read; faulted while that file cannot be read. Reads and writes also need a server world's bases here (Bases.Available; a joined client has none). Reported by Kiln.Blocks (BaseMembersCore)."
@@ -912,9 +912,9 @@
         "Bases.MayBuild"
       ],
       "evidence": [
-        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:404-426",
+        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:427-449",
         "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:298",
-        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:469"
+        "managed/services/Kiln.Blocks/World/Stations/BaseMembers.cs:492"
       ],
       "confidence": "checked",
       "note": "answers from bases.members and the player's user group rights (players.records, PlayerPermissions.EditBase); the base at a point is Bases.At (stations.read). Decides nothing in the game by itself. Reported by Kiln.Blocks (BaseMembersCore)."
