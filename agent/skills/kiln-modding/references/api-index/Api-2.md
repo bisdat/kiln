@@ -1,5 +1,16 @@
 # Api (Kiln.Api): part 2 of 2
 
+## `IGameComponent<TSelf>` `0.2.2` — A generated struct that is an ECS component of the game (the dump's component list).
+
+## `IGameEvent<TSelf>` `0.2.2` — A generated struct that is an ECS event of the game (the dump's event list).
+
+## `IGameStruct<TSelf>` `0.2.2` — A struct generated from the game's reflection table (every nested type of `Kiln.Ecs` that is a struct).
+- `Hash { get; } -> uint` — The engine's type hash: FNV-1a-32 of `IGameStruct.QualifiedName`.
+- `Layout { get; } -> ulong` — The layout hash: FNV-1a-64 over the type's canonical layout text, which covers every type inside it...
+- `Name { get; } -> string` — The game's short name (for an ECS component, the name kiln.world uses).
+- `QualifiedName { get; } -> string` — The game's qualified name, such as `keen::ecs::Health`.
+- `Size { get; } -> int` — The size in bytes, the engine's and the C# struct's.
+
 ## IKilnResult — The shape of a result by Kiln's error rule: `IKilnResult.Ok` false with a `IKilnResult.Reason` when the game refused.
 - `Ok { get; } -> bool` — True when the action happened.
 - `Reason { get; } -> string?` — Why it did not happen; null when `IKilnResult.Ok`.

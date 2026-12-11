@@ -1,1 +1,37 @@
 #nullable enable
+Kiln.BuffId
+Kiln.BuffId.BuffId() -> void
+Kiln.BuffId.BuffId(uint Value) -> void
+Kiln.BuffId.Deconstruct(out uint Value) -> void
+Kiln.BuffId.DisplayName.get -> string!
+Kiln.BuffId.DisplayNameIn(string? language) -> string!
+Kiln.BuffId.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.BuffId.Equals(Kiln.BuffId other) -> bool
+Kiln.BuffId.IsNone.get -> bool
+Kiln.BuffId.Value.get -> uint
+Kiln.BuffId.Value.init -> void
+Kiln.BuffSlots
+Kiln.BuffSlots.All = Kiln.BuffSlots.Food | Kiln.BuffSlots.Buff | Kiln.BuffSlots.Debuff | Kiln.BuffSlots.Rested | Kiln.BuffSlots.TerrainDebuff -> Kiln.BuffSlots
+Kiln.BuffSlots.Buff = 2 -> Kiln.BuffSlots
+Kiln.BuffSlots.Debuff = 4 -> Kiln.BuffSlots
+Kiln.BuffSlots.Food = 1 -> Kiln.BuffSlots
+Kiln.BuffSlots.None = 0 -> Kiln.BuffSlots
+Kiln.BuffSlots.Rested = 8 -> Kiln.BuffSlots
+Kiln.BuffSlots.TerrainDebuff = 16 -> Kiln.BuffSlots
+override Kiln.BuffId.GetHashCode() -> int
+override Kiln.BuffId.ToString() -> string!
+static Kiln.BuffId.FromGuidBytes(System.ReadOnlySpan<byte> guid) -> Kiln.BuffId
+static Kiln.BuffId.Of(System.Guid buff) -> Kiln.BuffId
+static Kiln.BuffId.Parse(string! text) -> Kiln.BuffId
+static Kiln.BuffId.TryParse(string? text, out Kiln.BuffId id) -> bool
+static Kiln.BuffId.implicit operator Kiln.BuffId(System.Guid buff) -> Kiln.BuffId
+static Kiln.BuffId.implicit operator Kiln.BuffId(uint id) -> Kiln.BuffId
+static Kiln.BuffId.implicit operator uint(Kiln.BuffId id) -> uint
+static Kiln.BuffId.operator !=(Kiln.BuffId a, uint b) -> bool
+static Kiln.BuffId.operator !=(Kiln.BuffId left, Kiln.BuffId right) -> bool
+static Kiln.BuffId.operator !=(uint a, Kiln.BuffId b) -> bool
+static Kiln.BuffId.operator ==(Kiln.BuffId a, uint b) -> bool
+static Kiln.BuffId.operator ==(Kiln.BuffId left, Kiln.BuffId right) -> bool
+static Kiln.BuffId.operator ==(uint a, Kiln.BuffId b) -> bool
+static readonly Kiln.BuffId.None -> Kiln.BuffId
+~override Kiln.BuffId.Equals(object obj) -> bool

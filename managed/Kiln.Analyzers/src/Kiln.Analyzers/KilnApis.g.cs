@@ -21,6 +21,8 @@ internal static partial class KilnApis
         "M:Kiln.Abilities.Crit(Kiln.EntityId)", // Abilities.Crit(EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.GrantBuff(Kiln.EntityId,System.UInt32,System.TimeSpan,Kiln.EntityId)", // Abilities.GrantBuff(EntityId, uint, TimeSpan, EntityId): via Abilities.StartGrant(EntityId, uint, TimeSpan, EntityId, bool)
         "M:Kiln.Abilities.GrantBuffWith(Kiln.EntityId,System.UInt32,System.TimeSpan,Kiln.GrantOptions)", // Abilities.GrantBuffWith(EntityId, uint, TimeSpan, GrantOptions): via Abilities.StartGrant(EntityId, uint, TimeSpan, EntityId, bool)
+        "M:Kiln.Abilities.GrantImmunity(Kiln.EntityId,Kiln.BuffId)", // Abilities.GrantImmunity(EntityId, BuffId): Game.AssertTickThread
+        "M:Kiln.Abilities.GrantImmunityForAll(Kiln.BuffId)", // Abilities.GrantImmunityForAll(BuffId): Game.AssertTickThread
         "M:Kiln.Abilities.GrantsOf(Kiln.EntityId)", // Abilities.GrantsOf(EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.Instance(System.UInt32)", // Abilities.Instance(uint): Game.AssertTickThread
         "M:Kiln.Abilities.IsBuffSaved(System.UInt32)", // Abilities.IsBuffSaved(uint): Game.AssertTickThread
@@ -36,12 +38,14 @@ internal static partial class KilnApis
         "M:Kiln.Abilities.Programs.Register(System.Byte[],System.Boolean@)", // Abilities.Programs.Register(byte[], out bool): via Abilities.Programs.RegisterCore(byte[], out bool)
         "M:Kiln.Abilities.RemoveBuff(Kiln.EntityId,System.Guid)", // Abilities.RemoveBuff(EntityId, Guid): via Abilities.Remove(EntityId, Guid, uint)
         "M:Kiln.Abilities.RemoveBuff(Kiln.EntityId,System.UInt32)", // Abilities.RemoveBuff(EntityId, uint): via Abilities.Remove(EntityId, Guid, uint)
+        "M:Kiln.Abilities.RemoveBuffs(Kiln.EntityId,Kiln.BuffSlots)", // Abilities.RemoveBuffs(EntityId, BuffSlots): Game.AssertTickThread
         "M:Kiln.Abilities.RenewBuff(Kiln.EntityId,System.UInt32,System.TimeSpan,Kiln.EntityId)", // Abilities.RenewBuff(EntityId, uint, TimeSpan, EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.RunImpact(System.Guid,Kiln.WorldPosition,Kiln.ImpactOptions)", // Abilities.RunImpact(Guid, WorldPosition, ImpactOptions?): Game.AssertTickThread
         "M:Kiln.Abilities.RunImpact(System.String,Kiln.WorldPosition,Kiln.ImpactOptions)", // Abilities.RunImpact(string, WorldPosition, ImpactOptions?): via Abilities.RunImpact(Guid, WorldPosition, ImpactOptions?)
         "M:Kiln.Abilities.RunProgram(System.Guid,Kiln.WorldPosition,Kiln.ImpactOptions)", // Abilities.RunProgram(Guid, WorldPosition, ImpactOptions?): Game.AssertTickThread
         "M:Kiln.Abilities.SequenceOf(Kiln.EntityId)", // Abilities.SequenceOf(EntityId): Game.AssertTickThread
         "M:Kiln.Abilities.UseItem(Kiln.EntityId,Kiln.SlotId)", // Abilities.UseItem(EntityId, SlotId): Game.AssertTickThread
+        "M:Kiln.Abilities.WatchBuffs(Kiln.EntityId)", // Abilities.WatchBuffs(EntityId): Game.AssertTickThread
         "M:Kiln.AbilityCast.Impact(System.String,System.Nullable{Kiln.WorldPosition},Kiln.ImpactConfigs)", // AbilityCast.Impact(string, WorldPosition?, ImpactConfigs?): via Abilities.RunImpact(string, WorldPosition, ImpactOptions?)
         "M:Kiln.AbilityCast.PlaySequence(System.Guid,System.Boolean)", // AbilityCast.PlaySequence(Guid, bool): via Abilities.PlaySequence(EntityId, Guid, bool)
         "M:Kiln.ActionSpeed.Clear(Kiln.EntityId)", // ActionSpeed.Clear(EntityId): via ActionSpeedState.ClearPlayer(EntityId)

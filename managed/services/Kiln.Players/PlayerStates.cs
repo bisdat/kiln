@@ -115,6 +115,12 @@ public sealed record PlayerBuff(uint Id, string Slot, TimeSpan? Remaining = null
         uint.TryParse(idText.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var v) && v == Id;
     /// <summary>True for this id.</summary>
     public bool Is(uint id) => Id == id;
+    /// <summary>The buff as a typed handle (<see cref="BuffId"/>: its <see cref="BuffId.DisplayName"/>, the same id as
+    /// <see cref="Id"/>). Since 0.2.0-dev.32.37.</summary>
+    public BuffId Buff => new(Id);
+    /// <summary>True when the buff sits in one of <paramref name="slots"/> (<c>IsIn(BuffSlots.Debuff)</c>). Since
+    /// 0.2.0-dev.32.37.</summary>
+    public bool IsIn(BuffSlots slots) => (BuffSlotNames.Of(Slot) & slots) != 0;
 }
 
 /// <summary>The action a player runs: the game's action sequence and what started it.</summary>
@@ -686,6 +692,34 @@ public static unsafe partial class PlayerStates
         for (var i = 0; i < Math.Min(n, 40u); i++)
             if (buf[i].Id == buffId && buf[i].Entity != 0) return new EntityId(buf[i].Entity);
         return EntityId.None;
+    }
+
+    /// <summary>An entity's buff slots into <paramref name="into"/>, with no allocation (Kiln.Abilities' buff watch,
+    /// every step): how many it holds (at most <c>into.Length</c>), -1 when the entity has no buff slots (gone, or not an
+    /// entity of a server world), -2 when kiln.playerstate cannot read them (missing, not the world's thread). Since
+    /// 0.2.0-dev.32.37.</summary>
+    internal static int ReadBuffSlots(EntityId entity, Span<Native.Buff> into)
+    {
+        var t = T;
+        if (t == null || entity.IsNone) return entity.IsNone ? -1 : -2;
+        uint n = 0;
+        int rc;
+        fixed (Native.Buff* p = into) rc = t->GetBuffs(entity.Value, p, (uint)into.Length, &n);
+        if (rc == Native.NotFound) return -1;
+        if (rc != Native.Ok && rc != Native.BufferTooSmall) return -2;
+        return (int)Math.Min(n, (uint)into.Length);
+    }
+
+    /// <summary>The server world's program time in nanoseconds (the clock a buff's end is on), read through
+    /// <paramref name="entity"/>'s scan; 0 when it cannot be read. World's thread. Since 0.2.0-dev.32.37.</summary>
+    internal static long ServerTimeNs(EntityId entity)
+    {
+        var t = T;
+        if (t == null) return 0;
+        Native.Snapshot s = default;
+        s.Size = (uint)sizeof(Native.Snapshot);
+        var e = entity.Value;
+        return t->Scan(&e, 1, 0, &s) == Native.Ok && s.World == 0 ? s.ServerTime : 0;  // KILN_PLAYERSTATE_SERVER
     }
 
     /// <summary>What the player has equipped and holds. Null when unreadable. World's thread.</summary>
