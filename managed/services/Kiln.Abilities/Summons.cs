@@ -179,12 +179,13 @@ internal sealed class SummonTable(ISummonWorld world)
     /// FNV-1a-32 collision of two groups), which this one replaces.</summary>
     internal uint AddRule(SummonRule r, out SummonRule? clash)
     {
-        clash = null;
+        SummonRule? seen = null;
         _rules.AddOrUpdate(r.Key, r, (_, old) =>
         {
-            if (old.Group != r.Group) clash = old;
+            seen = old.Group != r.Group ? old : null;
             return r;
         });
+        clash = seen;
         return r.Key;
     }
 
