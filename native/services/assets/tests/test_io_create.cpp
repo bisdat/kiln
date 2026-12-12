@@ -38,6 +38,12 @@ namespace gf = kiln::gate::functions;
 KilnOwner g_self = 1;
 uint16_t g_container_index = 0xFFFF;
 std::atomic<HANDLE> g_port{nullptr};
+bool g_hidden = true;  // the start's I/O ring decision (assets.cpp's ioring_hidden): hidden = Kiln serves files
+int g_decisions = 0;
+bool ioring_hidden() {
+    ++g_decisions;
+    return g_hidden;
+}
 #include "io_create.inc"
 }  // namespace ka
 
@@ -273,6 +279,36 @@ int main() {
         check(q == game.ok_queue && game.orig_calls == 1 && cfg.paths == p && cfg.count == 1 &&
                   ka::g_container_index == 0xFFFF,
               "io_create.null_path_ptr: passes through safely without UB");
+    }
+
+    // 8. mel-1211b: nothing for Kiln to serve this start: the game's queue as the game makes it (its own containers only,
+    //    on the I/O ring where it has one), Kiln's container left out, and no ring warning.
+    {
+        g_logs.clear();
+        game.orig_calls = game.cont_calls = game.reentries = 0;
+        game.seen_paths.clear();
+        game.fail_with_kiln_container = false;
+        game.fail_all = false;
+        game.fault_initial_with_stale_rax = false;
+        ka::g_container_index = 0xFFFF;
+        ka::g_port.store(nullptr);
+        ka::g_hidden = false;
+        ka::g_decisions = 0;
+        ka::IoPath p[2] = {{"enshrouded_000.dat", 18}, {"enshrouded_001.dat", 18}};
+        ka::IoCfg cfg{p, 2};
+        void* q = invoke_live(reinterpret_cast<void*>(1), &cfg);
+        check(q == game.ok_queue && game.orig_calls == 1 && game.cont_calls == 0 && cfg.paths == p && cfg.count == 2 &&
+                  ka::g_container_index == 0xFFFF && game.seen_paths.size() == 1 && game.seen_paths[0].size() == 2 &&
+                  game.seen_paths[0][1] == "enshrouded_001.dat" && ka::g_decisions == 1 && !log_has('W', "I/O ring") &&
+                  log_has('I', "Kiln's left out") && ka::g_game_containers.size() == 2,
+              "io_create.nothing_to_serve: the game's own queue, Kiln's container left out, no ring warning");
+        // a queue of another kind (not the kfc containers) never asks for the decision
+        ka::g_decisions = 0;
+        ka::IoPath o[1] = {{"audio_bank.dat", 14}};
+        ka::IoCfg ocfg{o, 1};
+        (void)invoke_live(reinterpret_cast<void*>(1), &ocfg);
+        check(ka::g_decisions == 0, "io_create.nothing_to_serve: another queue does not decide");
+        ka::g_hidden = true;
     }
 
     sub.reset();

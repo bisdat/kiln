@@ -132,6 +132,19 @@ bool install_content_hooks(std::string* why);
 bool install_ui_hooks(std::string* why);
 bool verify_content_map(std::string* why);  // the game's map reads the way hooks.cpp assumes
 bool ioring_gate_on();  // the game's I/O ring lookups are refused, so it reads through the queue Kiln serves (ioring_gate.h)
+// The start's I/O ring decision (assets.cpp, ioring_gate.h), made once at the first call (the game making its async IO):
+// true = Kiln serves files this start, so the game's I/O ring is hidden and Kiln's container joins its queue.
+bool ioring_hidden();
+int ioring_decided();  // -1 not yet, 0 the game keeps its own file loading (Kiln's container left out), 1 hidden
+// A registration of files Kiln serves (a blob, an icon, a texture): remembered for the next start's decision
+// (kiln/state/ioring-mods.json), and said once per mod when this start can no longer serve it. `mod`: the registration's
+// mod, empty to take the owner's. icon: an icon's pixels; Kiln's own icons (no mod) are neither remembered nor said, as
+// an icon that is not served keeps its item's base icon (icons_after_populate).
+void ioring_note_files(KilnOwner owner, const std::string& mod, bool icon = false);
+// store.cpp: who has blobs registered now (a mod id, else the owner's name), and an owner's mod id: "" for Kiln's own (a
+// service, acting for itself or for a mod: then the registration's own mod names it), an unnamed owner's hint otherwise.
+std::vector<std::string> blob_owners_now();
+std::string owner_mod(KilnOwner owner, std::string* label = nullptr);
 bool resources_on();
 bool content_hooks_on();  // blobs may be registered (served once the container opens)
 bool content_on();        // the container is live too
@@ -335,6 +348,9 @@ struct OwnerNameRec {
     uint32_t generation = 0;
     bool known = false;
     bool service = false;  // Kiln acting for itself or for a mod (kiln.vfx's cook): its layers take the mod's generation, else 0
+    // An owner no rule names ("skills:<mod>", kiln.skills' owner of a mod's talent icons): the part after its prefix when it
+    // reads as a mod id, for the I/O ring decision only (owner_mod); the registry still names such a layer by its own mod.
+    std::string hint;
 };
 using OwnerNameFn = OwnerNameRec (*)(KilnOwner owner);
 void set_owner_names(OwnerNameFn fn);

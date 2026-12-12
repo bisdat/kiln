@@ -20,7 +20,8 @@ static_assert(offsetof(KilnWorldTablesApi,material_budget)==144);
 static_assert(offsetof(KilnWorldTablesApi,pool_budget)==152);
 static_assert(offsetof(KilnWorldTablesApi,define_pool_result)==160);
 static_assert(offsetof(KilnWorldTablesApi,pool_registration)==168);
-static_assert(sizeof(KilnWorldTablesApi)==176);
+static_assert(offsetof(KilnWorldTablesApi,defined_count)==176);
+static_assert(sizeof(KilnWorldTablesApi)==184);
 
 using namespace kwt;
 

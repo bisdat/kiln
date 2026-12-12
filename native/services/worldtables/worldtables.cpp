@@ -1931,6 +1931,12 @@ KilnResult KILN_CALL t_forget(const uint8_t guid[16]) {
 
 bool merged_locked() { return g_merge_started && g_state.load() != KILN_WT_OFF && g_state.load() != KILN_WT_WAITING; }
 
+// The mods' materials and tweaks as read, merged or not (kiln_worldtables.h defined_count).
+uint32_t KILN_CALL t_defined_count() {
+    std::lock_guard lock(g_mu);
+    return static_cast<uint32_t>(g_live.size() + g_tweaks.size());
+}
+
 uint32_t KILN_CALL t_tweak_count() {
     std::lock_guard lock(g_mu);
     return merged_locked() ? static_cast<uint32_t>(g_tweaks.size()) : 0;
@@ -2121,6 +2127,7 @@ const KilnWorldTablesApi kTable = {
     &t_pool_budget,
     &t_define_pool,
     &t_pool_registration,
+    &t_defined_count,
 };
 const KilnWorldTablesApi* table() { return &kTable; }
 

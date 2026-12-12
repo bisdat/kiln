@@ -79,4 +79,5 @@ pub struct KilnWorldTablesApi {
     pub pool_budget: Option<unsafe extern "C" fn(KilnStr, *mut KilnCapacityInfo) -> KilnResult>,
     pub define_pool_result: Option<unsafe extern "C" fn(KilnOwner, KilnStr, KilnStr, u32, *mut KilnDefinitionReply, *mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
     pub pool_registration: Option<unsafe extern "C" fn(KilnOwner, *const u8, *mut KilnDefinitionReply, *mut core::ffi::c_char, usize, *mut usize) -> KilnResult>,
+    pub defined_count: Option<unsafe extern "C" fn() -> u32>,
 }

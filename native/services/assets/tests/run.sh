@@ -36,7 +36,7 @@ gate_line=$(grep -n 'patch_iat("KERNEL32.dll", "GetProcAddress"' <<<"$content_bo
 [ -n "$hooks_line" ] && [ -n "$gate_line" ] && [ "$gate_line" -gt "$hooks_line" ] ||
   { echo "FAIL ioring.content-off: install_content_hooks patches GetProcAddress (line ${gate_line:-none}) before the content hooks are in (line ${hooks_line:-none})"; exit 1; }
 echo "PASS ioring.content-off: the GetProcAddress patch only follows the KfcContentMap and AsyncIoCreate hooks (content off keeps the I/O ring)"
-g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$here/.." -I"$out" \
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$here/.." -I"$here/../../../third_party" -I"$out" \
   "$here/test_ioring_gate.cpp" -o "$out/test_ioring_gate"
 "$out/test_ioring_gate"
 

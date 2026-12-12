@@ -452,6 +452,15 @@ void on_io_create_override(gf::assets::asyncIoCreate::OverrideEvent& ev) {
         if (cfg->paths[i].ptr) g_game_containers.emplace_back(cfg->paths[i].ptr, cfg->paths[i].len);
         else g_game_containers.emplace_back();
     }
+    // Nothing for Kiln to serve this start (ioring_hidden, decided here at the latest): the game's queue as the game makes it,
+    // on the I/O ring where Windows has one. Kiln's container stays out (g_container_index 0xFFFF): no content map lists a
+    // blob of Kiln's, so the game never asks for one.
+    if (!ioring_hidden()) {
+        (void)ev.call_original();
+        LOGI("assets: async IO queue: %llu game container(s), Kiln's left out: nothing for Kiln to serve this start",
+             static_cast<unsigned long long>(cfg->count));
+        return;
+    }
     std::vector<IoPath> paths(cfg->paths, cfg->paths + cfg->count);
     paths.push_back({g_container_utf8.c_str(), g_container_utf8.size()});
     IoPath* const old_paths = cfg->paths;
@@ -516,10 +525,11 @@ std::atomic<HANDLE> g_port{nullptr};
 std::atomic<ULONG_PTR> g_port_key{0};
 std::atomic<uint64_t> g_reads{0}, g_read_bytes{0}, g_read_misses{0};
 
-// The game's lookups of the I/O ring API (ioring_gate.h): not found, so its async IO takes the ReadFile + IOCP queue that
-// Kiln's container is answered on. Every other name, and an ordinal, passes through to the import as it was.
+// The game's lookups of the I/O ring API (ioring_gate.h): not found while Kiln serves files this start (ioring_hidden, decided
+// once), so its async IO takes the ReadFile + IOCP queue that Kiln's container is answered on. Otherwise, and for every
+// other name and an ordinal, the import answers as it was.
 FARPROC WINAPI hk_GetProcAddress(HMODULE module, LPCSTR name) {
-    if (!ioring_api_name(name)) return g_GetProcAddress(module, name);
+    if (!ioring_api_name(name) || !ioring_hidden()) return g_GetProcAddress(module, name);
     if (g_ioring_refused.fetch_add(1, std::memory_order_relaxed) == 0)
         LOGI("assets: the game asked for the I/O ring API (%s): not found, so it reads its containers, Kiln's among them, "
              "through ReadFile and its completion port, as with its --disable-ioring launch option", name);
@@ -979,14 +989,15 @@ std::string hooks_status_json() {
                   "{\"resources\":%s,\"resourcesWhy\":\"%s\",\"content\":%s,\"contentWhy\":\"%s\",\"container\":%d,"
                   "\"containerOpen\":%s,\"port\":%s,\"reads\":%llu,\"readBytes\":%llu,\"readMisses\":%llu,"
                   "\"uiIcons\":%s,\"uiWhy\":\"%s\",\"uiCache\":%s,\"populates\":%llu,\"service\":\"%p\","
-                  "\"resourceHooks\":\"%s\"}",
+                  "\"resourceHooks\":\"%s\",\"ioRing\":\"%s\"}",
                   g_res_on ? "true" : "false", g_res_why.c_str(), g_content_on ? "true" : "false", g_content_why.c_str(),
                   g_container_index == 0xFFFF ? -1 : g_container_index, g_file.load() ? "true" : "false",
                   g_port.load() ? "true" : "false", static_cast<unsigned long long>(g_reads.load()),
                   static_cast<unsigned long long>(g_read_bytes.load()), static_cast<unsigned long long>(g_read_misses.load()),
                   g_ui_on ? "true" : "false", g_ui_why.c_str(), g_ui_cache.load() ? "true" : "false",
                   static_cast<unsigned long long>(g_populates.load()), reinterpret_cast<void*>(g_S.load()),
-                  g_res_hooks_note.load(std::memory_order_acquire));
+                  g_res_hooks_note.load(std::memory_order_acquire),
+                  ioring_decided() < 0 ? "undecided" : ioring_decided() ? "hidden" : "game");
     return b;
 }
 

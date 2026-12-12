@@ -14900,6 +14900,7 @@
             "crafting_prop_index": 136,
             "define_json": 64,
             "define_pool_result": 160,
+            "defined_count": 176,
             "first_new_id": 48,
             "forget": 88,
             "game_material_id": 112,
@@ -14917,7 +14918,7 @@
             "tweak_at": 104,
             "tweak_count": 96
           },
-          "size": 176
+          "size": 184
         },
         "KilnWtCraftingProp": {
           "align": 8,
@@ -14964,7 +14965,7 @@
           "size": 72
         }
       },
-      "sha256": "727417e30997532c0fa5d94231b943779a25e786af643bbd0e2d62f146276ca6"
+      "sha256": "0f51aa262553ce635801744de2b16b84f4b8fa4086a807ea2360e72bd830e4c3"
     }
   },
   "name_collisions": {
@@ -15250,7 +15251,7 @@
   },
   "outputs": {
     "src/bindings.rs": "2e02272c81ca9711cd2b3e90ce3d23c5f88aa8ec30b7c8adb460fc61b44f316f",
-    "src/layout.rs": "d3a0345d1428faa8e8dfa47c330a655ea8b148e24777e20f778fd35a29ae9181",
+    "src/layout.rs": "01b671c2fe404ab998f27fa0d7a7549b26338fd973d089f7d0b49053b3abe555",
     "src/services/kiln_abilities.rs": "9e878cf91fa289ccdb410f7656e22bc5ed392c1013b07fe20d58e15aff5c3f0a",
     "src/services/kiln_action_speed.rs": "763c6710b9833cf5263cce42a2850af11b73d46c27cd10ecd7f819218a4d45ce",
     "src/services/kiln_assets.rs": "4bdaf9fca201118cf90cf8b8c93d0db7f7e46e855bf2ee08829c28057e3ea426",
@@ -15387,7 +15388,7 @@
     "src/services/kiln_world.rs": "320641b9898417e32464aa8cb2e2941a654cf0677c6627c766dcf17af93d259d",
     "src/services/kiln_world_area.rs": "dd53fafd521a4c1e9e8de84f1c1c9e4e5c724c10de8c32772911aa5dc8697f30",
     "src/services/kiln_world_budget.rs": "b196426492d0525df1317c08e4927f3f3ff35817990bed8f2b58c02d174bab98",
-    "src/services/kiln_worldtables.rs": "3d423bb8cfd5235f82230a1942bbc334d86b55d343e5e5880c671a57d1469fce",
+    "src/services/kiln_worldtables.rs": "71deaafe8bee9c6daee605c8bcf85bf06c3af797424ffe2edce9e3e893d029bf",
     "src/services/mod.rs": "3ff5eee7216e32319666637167d287c7524cfa2b048c43cf440ee8ed45d0e972"
   },
   "schema": 1,

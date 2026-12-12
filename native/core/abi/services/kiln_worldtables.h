@@ -153,6 +153,11 @@ typedef struct KilnWorldTablesApi {
      * Buffer probes never adopt. The record shape is the shared buff/VFX KilnDefinitionReply. */
     KilnResult(KILN_CALL* pool_registration)(KilnOwner owner, const uint8_t registration_id[16], KilnDefinitionReply* out,
         char* report, size_t capacity, size_t* out_len);
+    /* 0.2.0-dev.32.37 append (check header.size through this member). The materials and material tweaks the mods define this
+     * start, as read at the boot generation (or on_ready), before the merge too: what kiln.surfaces will serve tables and blobs
+     * for once the game's resource service is up. kiln.assets reads it when the game makes its async IO (ioring_gate.h). Any
+     * thread. */
+    uint32_t(KILN_CALL* defined_count)(void);
 } KilnWorldTablesApi;
 
 #ifdef __cplusplus

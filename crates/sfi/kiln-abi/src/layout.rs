@@ -10532,7 +10532,7 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWtTweak, block) == 24);
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWtTweak, mod_dir) == 40);
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWtTweak, definition) == 56);
-    assert!(core::mem::size_of::<crate::services::kiln_worldtables::KilnWorldTablesApi>() == 176);
+    assert!(core::mem::size_of::<crate::services::kiln_worldtables::KilnWorldTablesApi>() == 184);
     assert!(core::mem::align_of::<crate::services::kiln_worldtables::KilnWorldTablesApi>() == 8);
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWorldTablesApi, header) == 0);
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWorldTablesApi, state) == 8);
@@ -10556,4 +10556,5 @@ const _: () = {
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWorldTablesApi, pool_budget) == 152);
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWorldTablesApi, define_pool_result) == 160);
     assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWorldTablesApi, pool_registration) == 168);
+    assert!(core::mem::offset_of!(crate::services::kiln_worldtables::KilnWorldTablesApi, defined_count) == 176);
 };

@@ -502,6 +502,7 @@ KilnResult add_blob_locked(KilnOwner owner, const void* data, size_t len, const 
     if (!copy && len) return KILN_ERR_INTERNAL;
     const uint32_t origin = current_origin();
     RegCtx ctx = ctx_now("blob");
+    ioring_note_files(owner, ctx.mod, ctx.via == "icon");  // remembered for the next start's I/O ring decision (ioring_gate.h)
     touch();
     for (auto& b : g_blobs)
         if (b.owner == owner && b.hash == h) {
@@ -798,11 +799,18 @@ KilnResult op_when_resources_ready(void(KILN_CALL* fn)(void*), void* user) {
 // hooks.cpp tells us the UI cache has taken in the key set of generation `gen_used`.
 void icons_after_populate(uint64_t gen_used) {
     g_icon_served.store(gen_used);
+    // Kiln's container is not in the game's queue this start (the game kept its own file loading, ioring_gate.h): an icon's
+    // pixels cannot be read, so every icon stays unusable (FAILED) and the callers keep aliasing (kiln.content: the base
+    // item's icon) instead of drawing a texture whose blob no content map has.
+    const bool served = ioring_decided() != 0;
     // set every icon of that generation (and earlier) to SERVED, unless it failed
     StoreLock lock;
     for (auto& i : g_iconv)
-        if (i.ok && i.state->load() == KILN_ICON_PENDING) i.state->store(KILN_ICON_SERVED);
-    LOGI("assets: the UI texture cache refilled; %zu icon(s) now served", g_iconv.size());
+        if (i.ok && i.state->load() == KILN_ICON_PENDING) i.state->store(served ? KILN_ICON_SERVED : KILN_ICON_FAILED);
+    if (served) LOGI("assets: the UI texture cache refilled; %zu icon(s) now served", g_iconv.size());
+    else
+        LOGI("assets: the UI texture cache refilled; %zu icon(s) not served this start (the game keeps its own file loading)",
+             g_iconv.size());
 }
 
 // ---- public operations (called by the service table and the manifest loader) -----------------------------------
@@ -1409,6 +1417,27 @@ std::shared_ptr<const reg::Snapshot> snapshot() {
     return built;
 }
 }  // namespace
+
+// The I/O ring decision's view of the store (assets.cpp, ioring_gate.h).
+std::string owner_mod(KilnOwner owner, std::string* label) {
+    OwnerNameRec r = g_owner_names ? g_owner_names(owner) : OwnerNameRec{};
+    if (owner == g_self && r.label.empty()) r.label = "kiln.assets";
+    if (label) *label = !r.label.empty() ? r.label : r.hint;
+    if (r.service) return {};  // Kiln's own owner ("kiln.content" for the null item's icon, kiln.vfx's for a cook)
+    return !r.mod.empty() ? r.mod : r.hint;
+}
+std::vector<std::string> blob_owners_now() {
+    std::vector<std::string> out;
+    StoreLock lock;
+    for (const BlobItem& b : g_blobs) {
+        std::string label;
+        const std::string mod = !b.ctx.mod.empty() ? b.ctx.mod : owner_mod(b.owner, &label);
+        // Kiln's own icons (the null item's "Missing mod item") need no serving: unserved, their items keep the base icon
+        if (mod.empty() && b.ctx.via == "icon") continue;
+        out.push_back(!mod.empty() ? mod : !label.empty() ? label : "owner " + std::to_string(static_cast<unsigned long long>(b.owner)));
+    }
+    return out;
+}
 
 void set_owner_names(OwnerNameFn fn) {
     g_owner_names = fn;
