@@ -1006,7 +1006,7 @@ internal static unsafe partial class StationsCore
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or NotSupportedException) { }
         return new StationInfo(station, s.Workshop, new WorldPosition(s.Position.X, s.Position.Y, s.Position.Z),
             new BaseId(StationsNative.GuidOf(s.Base)), s.BaseIndex, (StationState)s.State, s.StoppedByPlayer != 0, s.UseAllOptions != 0,
-            (StationNeeds)s.Needs, s.RunningRecipe, s.SelectedRecipe, choices, (int)s.CraftsLoaded, TimeSpan.FromTicks(s.DurationNs / 100),
+            (StationNeeds)s.Needs, s.RunningRecipe, s.SelectedRecipe, choices, (int)s.CraftsLoaded, TimeSpan.FromTicks(Math.Max(0, s.DurationNs) / 100),
             s.Progress, hasWater ? s.Water : null, hasWater ? s.WaterMax : null, slots, outputs, leftovers,
             (s.Flags & StationsNative.FlagStopPending) != 0, template)
         {

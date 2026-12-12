@@ -78,6 +78,20 @@ public sealed unsafe class TimeLeftTests : IDisposable
     }
 
     [Fact]
+    public void A_cycle_whose_scaled_duration_overflows_has_no_known_end()
+    {
+        using var h = Kit();
+        var s = new StationsNative.Station
+        {
+            Size = (uint)sizeof(StationsNative.Station), Entity = 3301, Workshop = 0x51, BaseIndex = -1,
+            DurationNs = long.MinValue, // the game's result for an out-of-range conversion
+        };
+        var info = h.Run(() => StationsCore.InfoOf(s));
+        Assert.Equal(TimeSpan.Zero, info.Duration);
+        Assert.Null(info.TimeLeft);
+    }
+
+    [Fact]
     public void A_cycle_start_record_becomes_an_event_with_the_time_left()
     {
         using var h = Kit();

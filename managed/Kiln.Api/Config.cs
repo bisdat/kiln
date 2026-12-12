@@ -1225,7 +1225,7 @@ public static partial class Config
     }
 
     /// <summary>A config a mod's OnBoot registered: its id and kind, the settings type (assembly simple name, full name) and the
-    /// effective values OnBoot read (<see cref="ConfigFile.ValuesJson"/>: the file's values, validated and clamped, else the defaults).</summary>
+    /// effective values OnBoot read (<see cref="ConfigFile.ValuesJson(bool)"/>: the file's values, validated and clamped, else the defaults).</summary>
     internal sealed record BootValues(string Id, ConfigKind Kind, string Assembly, string Type, string Values);
 
     private static readonly Dictionary<string, List<BootValues>> BootValueReads = new(StringComparer.Ordinal);

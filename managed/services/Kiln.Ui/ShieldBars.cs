@@ -105,6 +105,7 @@ internal static unsafe class ShieldBarsRuntime
     private const ushort MsgShields = 1;
     private const byte FlagSnapshot = 1;
     internal const int MaxEntities = 4096;
+    internal const int MaxDrawn = 512; // KILN_UI_PLAYERBARS_MAX_SHIELDS in kiln_ui_playerbars.h
     private const int HeaderBytes = 4, EntryBytes = 12;
     /// <summary>Steps between full pushes to kiln-core (it drops its table when a client world starts).</summary>
     internal const int RepushSteps = 60;
@@ -115,11 +116,10 @@ internal static unsafe class ShieldBarsRuntime
     {
         public int Amount;
         public uint Rgba;
-        public ModContext? Owner;
     }
 
     private static readonly object Lock = new();
-    // Lock: source -> entity -> value. A mod's source is "mod:<id>", a status's "status:<tag>".
+    // Lock: source -> entity -> value. A mod's source is "mod:<id>:<owner>", a status's "status:<tag>".
     private static readonly Dictionary<string, Dictionary<uint, Entry>> Sources = new(StringComparer.Ordinal);
     private static readonly Dictionary<uint, (int Amount, uint Rgba)> Remote = new();   // a joined client: its server's
     private static readonly Dictionary<uint, (int Amount, uint Rgba)> Sent = new();     // a server: what its clients have
@@ -140,7 +140,7 @@ internal static unsafe class ShieldBarsRuntime
     internal static Func<EntityId> LocalPlayer = static () => Client.LocalPlayer;
     internal static Func<uint> ClientSession = static () => Client.ClientWorldSession;
 
-    internal static string SourceOf(ModContext? mod) => mod is null ? "kiln" : "mod:" + mod.Info.Id;
+    internal static string SourceOf(ModContext? mod) => mod is null ? "kiln" : $"mod:{mod.Info.Id}:{mod.Owner}";
 
     internal static string StatusSource(uint tag) => $"status:{tag:x8}";
 
@@ -201,6 +201,8 @@ internal static unsafe class ShieldBarsRuntime
                 }
                 return;
             }
+            // Retirement can run between the public call's first alive check and this write.
+            UiModCalls.RequireAlive(owner);
             if (!Sources.TryGetValue(source, out var map)) Sources[source] = map = new Dictionary<uint, Entry>();
             if (map.TryGetValue(entity, out var e))
             {
@@ -211,7 +213,7 @@ internal static unsafe class ShieldBarsRuntime
             else
             {
                 if (map.Count >= MaxEntities) return;
-                map[entity] = new Entry { Amount = amount, Rgba = rgba, Owner = owner };
+                map[entity] = new Entry { Amount = amount, Rgba = rgba };
             }
             Changed();
         }
@@ -262,7 +264,7 @@ internal static unsafe class ShieldBarsRuntime
     }
 
     // Lock held: the sum per entity of the local sources (and on a joined client its server's), the colour of the largest.
-    private static Dictionary<uint, (int Amount, uint Rgba)> Totals(bool withRemote)
+    private static Dictionary<uint, (int Amount, uint Rgba)> Totals(bool withRemote, int limit = int.MaxValue)
     {
         var sum = new Dictionary<uint, (int Amount, uint Rgba, int Largest)>();
         void Add(uint entity, int amount, uint rgba)
@@ -270,7 +272,7 @@ internal static unsafe class ShieldBarsRuntime
             if (amount <= 0) return;
             if (sum.TryGetValue(entity, out var t))
                 sum[entity] = ((int)Math.Min((long)t.Amount + amount, int.MaxValue), amount > t.Largest ? rgba : t.Rgba, Math.Max(t.Largest, amount));
-            else
+            else if (sum.Count < limit)
                 sum[entity] = (amount, rgba, amount);
         }
         foreach (var map in Sources.Values)
@@ -381,6 +383,18 @@ internal static unsafe class ShieldBarsRuntime
 
     // ---- the server ----
 
+    // Both receivers have a fixed capacity. Free the departing entities' slots before sending any new ones.
+    internal static List<(uint Entity, int Amount, uint Rgba)> Changes(
+        Dictionary<uint, (int Amount, uint Rgba)> previous, Dictionary<uint, (int Amount, uint Rgba)> now, bool full)
+    {
+        List<(uint, int, uint)> changes = [];
+        foreach (var entity in previous.Keys)
+            if (!now.ContainsKey(entity)) changes.Add((entity, 0, 0));
+        foreach (var (entity, v) in now)
+            if (full || !previous.TryGetValue(entity, out var had) || had != v) changes.Add((entity, v.Amount, v.Rgba));
+        return changes;
+    }
+
     private static void ServerTick(NetChannel ch, ulong step)
     {
         if (step % 25 == 11) ServeNewPeers(ch);
@@ -390,25 +404,27 @@ internal static unsafe class ShieldBarsRuntime
         {
             if (!_dirtyServer && step % 300 != 0) return;
             _dirtyServer = false;
-            var now = Totals(withRemote: false);
-            changes = [];
-            foreach (var (entity, v) in now)
-                if (!Sent.TryGetValue(entity, out var had) || had != v)
-                    changes.Add((entity, v.Amount, v.Rgba));
-            foreach (var entity in Sent.Keys)
-                if (!now.ContainsKey(entity))
-                    changes.Add((entity, 0, 0));
+            var now = Totals(withRemote: false, limit: MaxEntities);
+            changes = Changes(Sent, now, full: false);
             if (changes.Count == 0) return;
             Sent.Clear();
-            foreach (var (entity, v) in now)
-                if (Sent.Count < MaxEntities) Sent[entity] = v;
+            foreach (var (entity, v) in now) Sent[entity] = v;
         }
         try
         {
-            foreach (var part in MessagesFor(changes.ToArray(), 0, ch.MaxMessageBytes)) ch.SendToAll(part);
+            var expected = Network.Peers.Count(p => p.State == NetPeerState.Ready && p.HasChannel(ChannelName));
+            if (expected == 0) return;
+            foreach (var part in MessagesFor(changes.ToArray(), 0, ch.MaxMessageBytes))
+                if (ch.SendToAll(part) < expected)
+                {
+                    // At least one client missed an update. Send a fresh snapshot at the next peer check.
+                    lock (Lock) Served.Clear();
+                    break;
+                }
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or NetFormatException)
         {
+            lock (Lock) Served.Clear();
             UiEngine.Log(LogLevel.Warn, $"{ChannelName}: sending shields failed: {e.Message}");
         }
     }
@@ -432,13 +448,13 @@ internal static unsafe class ShieldBarsRuntime
             foreach (var p in peers)
                 if (p.State == NetPeerState.Ready && p.HasChannel(ChannelName) && !Served.Contains(p.Id)) due.Add(p);
             if (due.Count == 0) return;
-            foreach (var p in due) Served.Add(p.Id);
             all = Sent.Select(x => (x.Key, x.Value.Amount, x.Value.Rgba)).ToArray();
         }
         foreach (var peer in due)
             try
             {
-                foreach (var part in MessagesFor(all, FlagSnapshot, ch.MaxMessageBytes)) ch.SendTo(peer, part);
+                if (MessagesFor(all, FlagSnapshot, ch.MaxMessageBytes).All(part => ch.SendTo(peer, part)))
+                    lock (Lock) Served.Add(peer.Id);
             }
             catch (Exception e) when (e is InvalidOperationException or ArgumentException or NetFormatException)
             {
@@ -492,6 +508,7 @@ internal static unsafe class ShieldBarsRuntime
     internal static void OnShields(ShieldsMsg m)
     {
         if (!SafeJoined()) return;  // a host's own copy: it shows its own values
+        WatchSession(); // the network pump can deliver the first snapshot before the new world's first UI tick
         lock (Lock)
         {
             if ((m.Flags & FlagSnapshot) != 0) Remote.Clear();
@@ -521,22 +538,21 @@ internal static unsafe class ShieldBarsRuntime
         {
             me = 0;
         }
+        Push(step, me, t);
+    }
+
+    internal static void Push(ulong step, uint me, PlayerBarsNative.Table* t)
+    {
         var full = step % RepushSteps == 0;
-        List<(uint Entity, int Amount, uint Rgba)> sets = [];
+        List<(uint Entity, int Amount, uint Rgba)> sets;
         (int Amount, uint Rgba) own;
         lock (Lock)
         {
             if (!_dirtyClient && !full && me == _pushedOwnEntity) return;
             _dirtyClient = false;
             var shown = ShownNow();
-            foreach (var (entity, v) in shown)
-                if (full || !Pushed.TryGetValue(entity, out var had) || had != v)
-                    sets.Add((entity, v.Amount, v.Rgba));
-            foreach (var entity in Pushed.Keys)
-                if (!shown.ContainsKey(entity))
-                    sets.Add((entity, 0, 0));
-            Pushed.Clear();
-            foreach (var (entity, v) in shown) Pushed[entity] = v;
+            var overhead = shown.Count <= MaxDrawn ? shown : shown.Take(MaxDrawn).ToDictionary();
+            sets = Changes(Pushed, overhead, full);
             own = me != 0 && shown.TryGetValue(me, out var mine) ? mine : default;
             if (!full && own == _pushedOwn && me == _pushedOwnEntity) own = (-1, 0);  // unchanged
             else
@@ -545,7 +561,25 @@ internal static unsafe class ShieldBarsRuntime
                 _pushedOwnEntity = me;
             }
         }
-        foreach (var (entity, amount, rgba) in sets) t->SetShield(entity, amount, rgba);
+        if (sets.Count != 0)
+        {
+            // Only acknowledge accepted writes. A failed write must be retried even without another source change.
+            var failed = false;
+            for (var i = 0; i < sets.Count; i++)
+            {
+                var (entity, amount, rgba) = sets[i];
+                if (t->SetShield(entity, amount, rgba) == PlayerBarsNative.Ok) continue;
+                sets[i] = default;
+                failed = true;
+            }
+            lock (Lock)
+            {
+                _dirtyClient |= failed;
+                foreach (var (entity, amount, rgba) in sets)
+                    if (amount > 0) Pushed[entity] = (amount, rgba);
+                    else if (entity != 0) Pushed.Remove(entity);
+            }
+        }
         if (own.Amount >= 0) t->SetOwnShield(own.Amount, own.Rgba);
     }
 

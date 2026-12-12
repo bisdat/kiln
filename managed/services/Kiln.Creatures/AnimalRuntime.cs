@@ -55,7 +55,7 @@ internal static class AnimalRuntime
     // ---- the service tick ----
 
     private static readonly object TickGate = new();
-    private static IDisposable? _tick;
+    private static IDisposable? _tick, _stopping;
     private static int _tickGeneration = -1;
 
     /// <summary>Puts <see cref="Pump"/> on Kiln's service tick (again after a host reload). Any thread.</summary>
@@ -64,18 +64,32 @@ internal static class AnimalRuntime
         lock (TickGate)
         {
             if (_tick is not null && _tickGeneration == ServiceTick.Generation) return;
-            _tickGeneration = ServiceTick.Generation;
-            _tick = ServiceTick.Add("kiln animals", static (in TickInfo _) => Pump());
+            var owner = ModContext.CurrentMod;
+            ModContext.CurrentMod = null;  // the service owns the hook even if a mod asks first
+            try
+            {
+                _stopping?.Dispose();
+                _stopping = Events.On<ServerStoppingEvent>(static _ => WorldEnded(), EventPriority.Monitor);
+                _tickGeneration = ServiceTick.Generation;
+                _tick = ServiceTick.Add("kiln animals", static (in TickInfo _) => Pump());
+            }
+            finally { ModContext.CurrentMod = owner; }
         }
+    }
+
+    // A host can open another world with the same animal and query ids. Only the mods' repair settings carry over.
+    private static void WorldEnded()
+    {
+        foreach (var job in Jobs.ToArray()) Finish(job, "the world closed during the reset");
+        Watch.Clear();
+        _lookedMs = long.MinValue / 2;
     }
 
     /// <summary>Tests: forget every job, the watch and every AutoRepair.</summary>
     internal static void Clear()
     {
-        Jobs.Clear();
-        Watch.Clear();
+        WorldEnded();
         lock (RepairGate) Repairs.Clear();
-        _lookedMs = long.MinValue / 2;
     }
 
     internal static int Running => Jobs.Count;
@@ -85,6 +99,11 @@ internal static class AnimalRuntime
     {
         var now = NowMs();
         var look = now - _lookedMs >= WatchMs;
+        if (look)
+        {
+            _lookedMs = now;
+            look = Watching || AutoRepairAfter is not null;
+        }
         if (Jobs.Count == 0 && !look) return;
         var g = AnimalCaps.Game;
         var l = g.Layout(out _);
@@ -98,11 +117,7 @@ internal static class AnimalRuntime
             try { Step(g, l, j); }
             catch (Exception e) { Finish(j, e.Message); }
         }
-        if (look && (Watching || AutoRepairAfter is not null))
-        {
-            _lookedMs = now;
-            Look(g, l);
-        }
+        if (look) Look(g, l);
     }
 
     // ---- Reset ----
