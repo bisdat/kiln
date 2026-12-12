@@ -524,7 +524,7 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_world_budget.h `KilnWorldBudgetApi.program_reservation` @16 `0.2.4` — Since dev.29: immutable boot declaration for (mod id, key), independent of any live world or binding.
 
 ## services/kiln_worldtables.h — service `kiln.worldtables`
-### KilnWorldTablesApi — 176 bytes
+### KilnWorldTablesApi — 184 bytes
 - kiln_worldtables.h `KilnWorldTablesApi.state` @8 — KILN_WT_*
 - kiln_worldtables.h `KilnWorldTablesApi.table_hash` @16 — What client and server have to agree on: materials, crafting props and optional custom pools/bindings.
 - kiln_worldtables.h `KilnWorldTablesApi.material_count` @24 — Every material in the tables: the building materials, then the terrain ones (cell_id \< 128), live ones...
@@ -546,3 +546,4 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_worldtables.h `KilnWorldTablesApi.pool_budget` @152 `0.2.4`
 - kiln_worldtables.h `KilnWorldTablesApi.define_pool_result` @160 `0.2.4` — Same writer document as define_json, with one buildingMaterialPools entry named by name.
 - kiln_worldtables.h `KilnWorldTablesApi.pool_registration` @168 `0.2.4` — owner=0 is a pure any-thread query.
+- kiln_worldtables.h `KilnWorldTablesApi.defined_count` @176 `0.2.56` — 0.2.0-dev.32.37 append (check header.size through this member).
