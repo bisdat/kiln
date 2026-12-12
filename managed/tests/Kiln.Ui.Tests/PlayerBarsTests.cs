@@ -11,9 +11,11 @@ public sealed unsafe class PlayerBarsTests
     [Fact]
     public void AbiStructLayoutsMatchC11()
     {
-        Assert.Equal(72, sizeof(PlayerBarsNative.NativeSnapshot));
-        Assert.Equal(24 + PlayerBarsNative.ReasonMax, sizeof(PlayerBarsNative.NativeStatus));
-        Assert.Equal(8 + 6 * 8, sizeof(PlayerBarsNative.Table));
+        // kiln_ui_playerbars.h's static_asserts (0.2.0-dev.32.37 absorb-bars: the snapshot's shield, the status's shields count, the
+        // table's set_own_shield/set_shield/clear_shields)
+        Assert.Equal(80, sizeof(PlayerBarsNative.NativeSnapshot));
+        Assert.Equal(32 + PlayerBarsNative.ReasonMax, sizeof(PlayerBarsNative.NativeStatus));
+        Assert.Equal(8 + 9 * 8, sizeof(PlayerBarsNative.Table));
     }
 
     [Fact]
