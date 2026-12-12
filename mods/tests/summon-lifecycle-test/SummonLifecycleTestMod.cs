@@ -126,6 +126,8 @@ public sealed class SummonLifecycleTestMod : Mod
         var byFoe = ally.IsNone ? (-1, "", double.NaN, -1) : await Death(bot, ally, foe, "allied summon killed by an enemy Vukah");
         Check(!ally.IsNone && Summons.OwnerOf(ally) == EntityId.None && !Summons.Of(bot, Group("ally")).Contains(ally),
             $"a killed summon is no longer tracked (its body stays the game's): {ally}");
+        Spawn.Destroy(foe);  // lab 3: the invulnerable foe killed the second ally before the caster could
+        await Steps(10);
         Check(await Cast(bot, "ally"), "ally cast 2");
         var ally2 = Summons.Of(bot, Group("ally")).LastOrDefault(e => World.Exists(e));
         if (!ally2.IsNone)
@@ -143,7 +145,6 @@ public sealed class SummonLifecycleTestMod : Mod
             $"no experience from an allied summon's death, by an enemy ({byFoe.Item3}) or by its caster ({byBot.Item3}); a plain Vukah gives {control.Xp}");
         Check(byFoe.Item4 <= 0 && byBot.Item4 <= 0 && control.Looted > 0,
             $"no loot from an allied summon's body ({byFoe.Item4}, {byBot.Item4} items); a plain Vukah's body gives {control.Looted}");
-        Spawn.Destroy(foe);
     }
 
     // A second bot casts, then is killed: what is linked to it goes with its death (the sweep, about every 0.2 s), the never one stays.
