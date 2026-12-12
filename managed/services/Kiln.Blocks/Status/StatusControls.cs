@@ -72,7 +72,9 @@ internal static class StatusControls
     private static readonly object Gate = new();
     private static readonly Dictionary<string, uint> Tags = new(StringComparer.Ordinal);
     private static readonly Dictionary<uint, Spec> Specs = new();
-    private static readonly Dictionary<(uint Entity, uint Tag), Held> Holders = new();
+    /// <summary>Who holds which status, by holder (0.2.0-dev.32.37: per holder, so a hit, a death and a holder's check look at that holder's
+    /// statuses only; a list of (entity, status) pairs made every one of them a walk over every holder of every status).</summary>
+    private static readonly Dictionary<uint, Dictionary<uint, Held>> Holders = new();
     /// <summary>One Kiln.CreatureControl hold per stunned creature, whichever of its stuns took it.</summary>
     private static readonly Dictionary<uint, ControlLeaseId> Holds = new();
     /// <summary>When each creature's recent stuns with diminishing returns started (milliseconds of <see cref="Now"/>), oldest first.</summary>
@@ -150,12 +152,15 @@ internal static class StatusControls
             var gone = Specs.Where(x => x.Value.Mod == mod).ToDictionary(x => x.Key, x => x.Value);
             foreach (var t in gone.Keys) Specs.Remove(t);
             var entities = new HashSet<uint>();
-            foreach (var k in Holders.Keys.Where(k => gone.ContainsKey(k.Tag)).ToList())
-            {
-                Holders.Remove(k);
-                entities.Add(k.Entity);
-                ends.Add((k.Entity, k.Tag, gone[k.Tag]));
-            }
+            foreach (var (entity, mine) in Holders)
+                foreach (var (t, spec) in gone)
+                    if (mine.Remove(t))
+                    {
+                        entities.Add(entity);
+                        ends.Add((entity, t, spec));
+                    }
+            foreach (var e in entities)
+                if (Holders.TryGetValue(e, out var left) && left.Count == 0) Holders.Remove(e);
             foreach (var k in Ends.Keys.Where(k => gone.ContainsKey(k.Tag)).ToList()) Ends.Remove(k);
             release = Unwanted(entities);
             foreach (var t in gone.Keys) ShieldBarsRuntime.RemoveSource(ShieldBarsRuntime.StatusSource(t));
@@ -167,7 +172,7 @@ internal static class StatusControls
     /// <summary>For tests: what the runtime holds for an entity's status.</summary>
     internal static Held? HeldOf(EntityId entity, uint tag)
     {
-        lock (Gate) return Holders.GetValueOrDefault((entity.Value, tag));
+        lock (Gate) return Holders.TryGetValue(entity.Value, out var mine) ? mine.GetValueOrDefault(tag) : null;
     }
 
     /// <summary>For tests: how many creatures' recent stuns and pending diminished ends are remembered.</summary>
@@ -248,7 +253,7 @@ internal static class StatusControls
             {
                 if (at > now) continue;
                 Ends.Remove(key);
-                if (!Holders.Remove(key) || !Specs.TryGetValue(key.Tag, out var spec)) continue;
+                if (!RemoveHeld(key.Entity, key.Tag) || !Specs.TryGetValue(key.Tag, out var spec)) continue;
                 (due ??= []).Add((new EntityId(key.Entity), spec));
                 (release ??= []).AddRange(Unwanted([key.Entity]));
             }
@@ -272,7 +277,7 @@ internal static class StatusControls
     internal static void Prune()
     {
         uint[] entities;
-        lock (Gate) entities = Holders.Keys.Select(k => k.Entity).Distinct().ToArray();
+        lock (Gate) entities = [.. Holders.Keys];
         foreach (var e in entities)
             if (!InWorld(new EntityId(e))) Drop(new EntityId(e));
     }
@@ -285,12 +290,12 @@ internal static class StatusControls
         List<(uint Entity, uint Tag, Spec Spec)> ends = [];
         lock (Gate)
         {
-            foreach (var k in Holders.Keys.Where(k => k.Entity == entity.Value).ToList())
-            {
-                Holders.Remove(k);
-                if (Specs.TryGetValue(k.Tag, out var spec)) ends.Add((k.Entity, k.Tag, spec));
-                ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(k.Tag), null, entity.Value, 0, 0);
-            }
+            if (Holders.Remove(entity.Value, out var mine))
+                foreach (var tag in mine.Keys)
+                {
+                    if (Specs.TryGetValue(tag, out var spec)) ends.Add((entity.Value, tag, spec));
+                    ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, entity.Value, 0, 0);
+                }
             foreach (var k in Ends.Keys.Where(k => k.Entity == entity.Value).ToList()) Ends.Remove(k);
             Stuns.Remove(entity.Value);
             if (Holds.Remove(entity.Value, out var l)) release = l;
@@ -322,8 +327,25 @@ internal static class StatusControls
     }
 
     // Under Gate: a stun status of this entity still runs.
-    private static bool WantsHold(uint entity) =>
-        Holders.Keys.Any(k => k.Entity == entity && Specs.TryGetValue(k.Tag, out var s) && s.Stun);
+    private static bool WantsHold(uint entity)
+    {
+        if (!Holders.TryGetValue(entity, out var mine)) return false;
+        foreach (var tag in mine.Keys)
+            if (Specs.TryGetValue(tag, out var s) && s.Stun)
+                return true;
+        return false;
+    }
+
+    // Under Gate: takes a holder's status off the index (and the holder, with its last one). False when it was not held.
+    private static bool RemoveHeld(uint entity, uint tag)
+    {
+        if (!Holders.TryGetValue(entity, out var mine) || !mine.Remove(tag)) return false;
+        if (mine.Count == 0) Holders.Remove(entity);
+        return true;
+    }
+
+    // Under Gate: the holder has the status.
+    private static bool IsHeld(uint entity, uint tag) => Holders.TryGetValue(entity, out var mine) && mine.ContainsKey(tag);
 
     internal static void OnSignal(ImpactSignalEvent e)
     {
@@ -339,7 +361,7 @@ internal static class StatusControls
             if (!Specs.TryGetValue(tag, out spec)) return;
             if (ended)
             {
-                Holders.Remove((holder.Value, tag));
+                RemoveHeld(holder.Value, tag);
                 Ends.Remove((holder.Value, tag));
                 // one stun of several ending leaves the hold to the others
                 release = Unwanted([holder.Value]);
@@ -348,8 +370,9 @@ internal static class StatusControls
             else
             {
                 // a start while it runs (the game replaced it): the pool is full again, a hold stays
-                if (!Holders.TryGetValue((holder.Value, tag), out var held))
-                    Holders[(holder.Value, tag)] = held = new Held { Order = ++_order };
+                if (!Holders.TryGetValue(holder.Value, out var mine)) Holders[holder.Value] = mine = [];
+                if (!mine.TryGetValue(tag, out var held))
+                    mine[tag] = held = new Held { Order = ++_order };
                 held.Pool = spec.Absorb ?? 0;
                 held.Since = ServiceTick.Step;
                 held.Breaking = false;
@@ -389,7 +412,7 @@ internal static class StatusControls
         lock (Gate)
         {
             // the status may have ended while the hold was taken
-            keep = Holders.ContainsKey((holder.Value, tag)) && !Shelters.ContainsKey((holder.Value, tag));
+            keep = IsHeld(holder.Value, tag) && !Shelters.ContainsKey((holder.Value, tag));
             if (keep) Shelters[(holder.Value, tag)] = hold;
         }
         if (!keep) hold.Dispose();
@@ -437,13 +460,14 @@ internal static class StatusControls
         lock (Gate)
         {
             var now = ServiceTick.Step;
-            foreach (var (key, held) in Holders)
-            {
-                if (key.Entity != holder.Value || held.Breaking || now < held.Since + BreakGraceSteps) continue;
-                if (!Specs.TryGetValue(key.Tag, out var spec) || !spec.BreakOnAction) continue;
-                held.Breaking = true;
-                (off ??= []).Add(spec);
-            }
+            if (Holders.TryGetValue(holder.Value, out var mine))
+                foreach (var (tag, held) in mine)
+                {
+                    if (held.Breaking || now < held.Since + BreakGraceSteps) continue;
+                    if (!Specs.TryGetValue(tag, out var spec) || !spec.BreakOnAction) continue;
+                    held.Breaking = true;
+                    (off ??= []).Add(spec);
+                }
         }
         if (off != null) foreach (var spec in off) TakeOff(holder, spec);
     }
@@ -457,7 +481,7 @@ internal static class StatusControls
         // a boss or an elite that shrugs it off, or a stun diminished to nothing: the status comes off as it starts (since 0.2.0-dev.32.37)
         if (Immune(spec.Immune, holder) || Diminished(holder, spec, tag) is <= 0)
         {
-            lock (Gate) Holders.Remove((holder.Value, tag));
+            lock (Gate) RemoveHeld(holder.Value, tag);
             TakeOff(holder, spec);
             return;
         }
@@ -604,19 +628,19 @@ internal static class StatusControls
         List<(Spec Spec, int Absorbed)>? done = null;
         lock (Gate)
         {
-            if (Holders.Count == 0) return;
             var target = e.Target.Value;
-            var mine = Holders.Where(x => x.Key.Entity == target && x.Value.Pool > 0).OrderBy(x => x.Value.Order).ToList();
-            foreach (var (key, held) in mine)
+            if (!Holders.TryGetValue(target, out var statuses)) return;
+            var mine = statuses.Where(x => x.Value.Pool > 0).OrderBy(x => x.Value.Order).ToList();
+            foreach (var (tag, held) in mine)
             {
-                if (!Specs.TryGetValue(key.Tag, out var spec) || spec.Absorb == null) continue;
+                if (!Specs.TryGetValue(tag, out var spec) || spec.Absorb == null) continue;
                 var absorbed = Math.Min(held.Pool, Takes(e.DamageByType, e.Amount, spec.Types));
                 if (absorbed <= 0) continue;
                 held.Pool -= absorbed;
                 e.Amount -= absorbed;
                 (done ??= []).Add((spec, absorbed));
                 // the bar shows what is left (0: the shield is used up and leaves the bar; the status may run on)
-                ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(key.Tag), null, target, held.Pool, spec.BarColor);
+                ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, target, held.Pool, spec.BarColor);
                 if (e.Amount <= 0) break;
             }
         }

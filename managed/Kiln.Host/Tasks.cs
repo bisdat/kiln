@@ -222,6 +222,9 @@ internal sealed unsafe class HostTasks : TaskBackend
     private LeaseDispatch? _dispatch;
     private string? _unavailable;
 
+    /// <summary>The core's and Kiln.Host's build stamps when they differ (the start's warning names both); null otherwise.</summary>
+    private (string Core, string Host)? _mismatch;
+
     private HostTasks(HostTasksEnvironment env, KilnTasksHostApi* host, KilnTasksApi* tasks, string? unavailable)
     {
         _env = env;
@@ -241,7 +244,12 @@ internal sealed unsafe class HostTasks : TaskBackend
         var backend = Create(env);
         Volatile.Write(ref s_bound, backend);
         TaskBackend.Install(backend);  // binds the dispatcher (Bind below)
-        if (backend._unavailable is { } why) env.Log(LogLevel.Warn, $"tasks: C# tasks are off: {why}");
+        if (backend._mismatch is var (core, host))
+            // 0.2.0-dev.32.37 (the owner's hosted world): one line that says what is wrong and what to do, not only that tasks are off
+            env.Log(LogLevel.Warn, $"tasks: C# tasks are off: Kiln's core and Kiln.Host are from different builds (the core is build {core}, " +
+                                   $"Kiln.Host is build {host}): part of Kiln was not updated. Reinstall or update Kiln so both are the same build. " +
+                                   "Until then Kiln.Saves writes on a thread of its own and a mod's Tasks calls fail with tasks.pool");
+        else if (backend._unavailable is { } why) env.Log(LogLevel.Warn, $"tasks: C# tasks are off: {why}");
         else env.Log(LogLevel.Info, "tasks: C# tasks run on Kiln's task pool");
         return backend;
     }
@@ -261,7 +269,10 @@ internal sealed unsafe class HostTasks : TaskBackend
         if (env.BuildStamp is not { Length: > 0 } own)
             return Off("Kiln.Api was built without a build stamp, so Kiln.Host cannot tell that the core is the same build");
         if (!string.Equals(stamp, own, StringComparison.Ordinal))
-            return Off($"the core is build {stamp}, Kiln.Host is build {own}: the task table is only used within one build");
+            return new HostTasks(env, null, null, $"the core is build {stamp}, Kiln.Host is build {own}: the task table is only used within one build")
+            {
+                _mismatch = (stamp, own),
+            };
         // Members through server_session (index 15) must all be there; the five diagnostics members
         // appended after them are checked where the crash supplier uses them (a table built before
         // them is already refused by the size check above when it is shorter).

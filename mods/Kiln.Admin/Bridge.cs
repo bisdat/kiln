@@ -9,7 +9,9 @@ namespace Kiln.Admin;
 /// <summary>The op table and its two transports' shared entry point, <see cref="Execute"/>.
 /// <para>The file bridge for external admin tools: the tool writes
 /// <c>requests/&lt;id&gt;.json</c> ({"op": ...}); each request runs once on the tick thread, is deleted, and
-/// <c>results/&lt;id&gt;.json</c> gets {ok, op, ms, data | error}; <c>state.json</c> is refreshed about once a second.
+/// <c>results/&lt;id&gt;.json</c> gets {ok, op, ms, data | error}; <c>state.json</c> is refreshed about once a second (on a
+/// client's hosted world every 8 s while no tool used the bridge in the last 90 s, and up to 3 s later on a slow disk:
+/// AdminMod.IdleHostedStateEveryMs, StatePace).
 /// Writes go through a temp file + rename so the dashboard never reads half a file.</para>
 /// <para>KAP/1 (<see cref="TcpAdmin"/>) calls <see cref="Execute"/> with the same request objects, so every op answers
 /// the same over both transports (docs/kiln/launcher/admin-protocol.md).</para>
@@ -156,7 +158,7 @@ internal sealed partial class Bridge(string directory, Logger log) : IDisposable
             try
             {
                 if (stopping) AnswerUnrun();
-                WriteOut();
+                WriteOut(stopping);
                 if (stopping) return;
                 // a stop that came while this thread waited for the disk: take no more requests (their files would be
                 // deleted, and nothing would run them)
@@ -189,14 +191,39 @@ internal sealed partial class Bridge(string directory, Logger log) : IDisposable
         }
     }
 
-    /// <summary>I/O thread: the results waiting, then the newest state.</summary>
-    private void WriteOut()
+    /// <summary>I/O thread: the results waiting, then the newest state (paced on a slow disk: <see cref="StatePace"/>; at the
+    /// stop it goes whatever the pace).</summary>
+    private void WriteOut(bool stopping = false)
     {
         while (_out.TryDequeue(out var r)) Write(r.Path, r.Text);
-        if (Interlocked.Exchange(ref _state, null) is { } state) Write(Path.Combine(directory, "state.json"), state);
+        if (!stopping && Environment.TickCount64 < Interlocked.Read(ref _stateNotBefore)) return;  // the newest text waits; newer ones replace it
+        if (Interlocked.Exchange(ref _state, null) is { } state)
+        {
+            var ms = Write(Path.Combine(directory, "state.json"), state);
+            Interlocked.Exchange(ref _stateNotBefore, Environment.TickCount64 + StatePace(ms));
+        }
     }
 
-    private void Write(string path, string text)
+    /// <summary>How long after a state.json write that took <paramref name="ms"/> the next one may start (0.2.0-dev.32.37): at
+    /// once after a quick write, four times its time after one of <see cref="SlowStateMs"/> or more, at most
+    /// <see cref="MaxStatePaceMs"/>. A busy disk gets fewer creates and renames (under Wine each one holds wineserver, which
+    /// the world's tick waits for).</summary>
+    internal static long StatePace(long ms) => ms < SlowStateMs ? 0 : Math.Min(ms * 4, MaxStatePaceMs);
+
+    /// <summary>The longest pace (review 32.37): the file bridge's readers take a state.json older than a few seconds for a
+    /// server that stopped (Emberwatch: 6 s; the Kiln Launcher: 10 s to connect, 15 s to drop the link). A write of 2 s
+    /// then 3 s of pace and the next state's second keep it at about 6 s on a disk that slow; a quick disk is never paced.</summary>
+    internal const long MaxStatePaceMs = 3_000;
+
+    internal const long SlowStateMs = 250;
+    private long _stateNotBefore;  // Environment.TickCount64 (Interlocked)
+
+    /// <summary>When the I/O thread last read a request file (Environment.TickCount64; long.MinValue / 2: never): a tool uses
+    /// the file bridge.</summary>
+    public long LastRequestAt => Interlocked.Read(ref _lastRequestAt);
+    private long _lastRequestAt = long.MinValue / 2;
+
+    private long Write(string path, string text)
     {
         var started = Environment.TickCount64;
         try
@@ -211,8 +238,10 @@ internal sealed partial class Bridge(string directory, Logger log) : IDisposable
         if (ms >= SlowWriteMs && Environment.TickCount64 - Interlocked.Read(ref _lastSlowLog) > 60_000)
         {
             Interlocked.Exchange(ref _lastSlowLog, Environment.TickCount64);
-            log.Info($"file bridge: writing {Path.GetFileName(path)} took {ms} ms (the disk is busy); the server's steps did not wait for it");
+            log.Info($"file bridge: writing {Path.GetFileName(path)} took {ms} ms (the disk is busy); the server's steps did not wait for it" +
+                     (path.EndsWith("state.json", StringComparison.Ordinal) ? $"; the next state.json comes no sooner than {StatePace(ms) / 1000.0:0.#} s from now" : ""));
         }
+        return ms;
     }
 
     /// <summary>I/O thread: reads (and deletes) up to 16 request files, oldest first.</summary>
@@ -238,6 +267,7 @@ internal sealed partial class Bridge(string directory, Logger log) : IDisposable
         {
             return;  // still being written; next scan
         }
+        Interlocked.Exchange(ref _lastRequestAt, Environment.TickCount64);
         var resultPath = Path.Combine(_results, id + ".json");
         try
         {

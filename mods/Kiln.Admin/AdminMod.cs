@@ -11,7 +11,21 @@ namespace Kiln.Admin;
 public sealed class AdminMod : Mod
 {
     private const int PollEverySteps = 2;    // ~80 ms
-    private const int StateEverySteps = 25;  // ~1 s
+    private const long StateEveryMs = 1000;  // the state (state.json, KAP's "state" topic), by the clock: a hosted world steps ~47 times a second
+
+    /// <summary>state.json on a client's hosted world while no tool used the file bridge in the last
+    /// <see cref="BridgeActiveMs"/> (0.2.0-dev.32.37): the owner's hosted world under Wine. Each state.json write is a new
+    /// file and a rename over the old one; on a busy disk that took 1 to 2.3 s, and every tick hitch over 0.8 s of the session
+    /// ("kiln gc pacing took 1341 ms", "kiln blocks statuses took 1510 ms") ended within 20 ms of one: under Wine
+    /// wineserver does a file's create and rename, one request at a time, and the world's tick waited for it at its next
+    /// request (a GC's thread suspension). The Kiln Launcher reads the state over KAP, which still gets it every second, and
+    /// takes a file bridge as served while its state.json is at most 10 s old (crates/kiln-manage admin/bridge.rs alive) and
+    /// drops a file link after 15 s without a new one: 8 s keeps both. A tool that asks something at least every
+    /// <see cref="BridgeActiveMs"/> (Emberwatch's status once a minute) gets one a second. A dedicated server's state.json
+    /// stays at one a second.</summary>
+    internal const long IdleHostedStateEveryMs = 8_000, BridgeActiveMs = 90_000;
+
+    private long _nextState, _lastFileState = long.MinValue / 2;
     private Bridge _bridge = null!;
     private TcpAdmin? _tcp;
     private ulong _step;
@@ -111,15 +125,26 @@ public sealed class AdminMod : Mod
         Ops.GodCheck();
         _tcp?.Drain();
         if (tick.Step % PollEverySteps == 0) _bridge.Poll();
-        if (tick.Step % StateEverySteps == 0)
+        var now = Environment.TickCount64;
+        if (now >= _nextState)
         {
+            _nextState = now + StateEveryMs;
             var text = Bridge.Serialize(State());
-            _bridge.WriteStateText(text);
+            if (StateFileDue(Mods.Side == ModSide.Client, now, _lastFileState, _bridge.LastRequestAt))
+            {
+                _bridge.WriteStateText(text);
+                _lastFileState = now;
+            }
             _tcp?.PushState(text);
         }
     }
 
     private void OnPost(in TickInfo tick) => _metrics.Post(Stopwatch.GetTimestamp());
+
+    /// <summary>Whether this second's state also goes to state.json: always on a dedicated server; on a client's hosted world
+    /// while a tool used the file bridge in the last <see cref="BridgeActiveMs"/>, else every <see cref="IdleHostedStateEveryMs"/>.</summary>
+    internal static bool StateFileDue(bool hosted, long now, long lastFileState, long lastRequest) =>
+        !hosted || now - lastRequest < BridgeActiveMs || now - lastFileState >= IdleHostedStateEveryMs;
 
     private static int PlayerCount() => Players.Available ? Players.All.Count(p => p.InGame) : -1;
 

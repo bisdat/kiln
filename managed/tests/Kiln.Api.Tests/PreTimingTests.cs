@@ -17,7 +17,10 @@ public sealed class PreTimingTests : KilnTest
         PreTiming.ResetForTests();
         PreTiming.Clock = () => _now;
         PreTiming.Warn = _warned.Add;
+        PreTiming.Pause = () => _pause;
     }
+
+    private TimeSpan _pause = TimeSpan.FromSeconds(10);
 
     public override void Dispose()
     {
@@ -47,6 +50,26 @@ public sealed class PreTimingTests : KilnTest
         Step();
         Assert.Equal(2, _warned.Count);
         Assert.Equal("kiln craft stock took 300 ms in Pre", _warned[1]);
+    }
+
+    [Fact]
+    public void A_slow_handler_whose_step_waited_for_a_GC_says_so()
+    {
+        // 0.2.0-dev.32.37, the owner's hosted world under Wine: "kiln gc pacing took 1341 ms in Pre", and the stats line's GC
+        // "pause +1369.59 ms": the collection waited for the runtime to stop the threads, the handler itself did nothing slow
+        ServiceTick.Add("kiln quick part", (in TickInfo _) => Spend(1));
+        ServiceTick.Add("kiln gc-held part", (in TickInfo _) =>
+        {
+            Spend(1341);
+            _pause += TimeSpan.FromMilliseconds(1330);
+        });
+        PreTiming.BeginStep();
+        Step();
+        var line = Assert.Single(_warned);
+        Assert.StartsWith("kiln gc-held part took 1341 ms in Pre (1330 ms of this step were GC pauses", line);
+        Assert.Contains("wineserver", line);
+        // a step's GC pauses under 50 ms are no part of the line
+        Assert.Equal("x took 300 ms in Pre", PreTiming.WarnText("x", 300, 49));
     }
 
     [Fact]

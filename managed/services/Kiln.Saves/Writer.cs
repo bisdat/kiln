@@ -26,12 +26,17 @@ namespace Kiln;
 /// at a time is <see cref="_running"/>, whoever runs it. When its cancellation is asked (the process exit seals every
 /// owner; a stop) the runner still writes every job already queued, each one whole, and only then returns: the token
 /// never cuts a file job in half.</para>
-/// <para><b>Without the pool.</b> When Kiln's task pool is not available here (safe idle, C# tasks off, the test kit, the
-/// process exiting, <c>KILN_SAVES_WRITER=inline</c>) a job runs on the calling thread, after everything queued before it,
-/// as before 0.2.0-dev.29.3 (logged once per reason). A runner that was admitted but has not started after
-/// <see cref="StartGrace"/> (the pool's LongRunning threads all busy, the pool parked at the exit) does not hold the queue:
-/// Kiln.Saves' start check (a timer) writes what is queued, in order, and the next jobs take the synchronous path, which
-/// also writes what is queued before its own job, until the runner starts. A runner that never starts delays a staging by
+/// <para><b>Without the pool.</b> When the host bound a pool that is off for the session (C# tasks off: a core and a
+/// Kiln.Host of two builds, a core without the task table) the writer runs the same loop on a thread of its own, off the
+/// tick (since 0.2.0-dev.32.37; logged once). That thread has no exit of its own to wait for it (the pool's exit seals its
+/// runner and waits for it; a background thread just ends with the process), so from a shutdown save or a world close
+/// (<see cref="Release"/>) until the next save's staging every job runs on the calling thread, as before: the exit never
+/// cuts off the shutdown save, the world close's late files or anything after them (review 32.37). Where no host bound a
+/// pool (the test kit, a lone service), at the process exit and with <c>KILN_SAVES_WRITER=inline</c> a job runs on the
+/// calling thread, after everything queued before it, as before 0.2.0-dev.29.3 (logged once per reason). A runner that
+/// was admitted but has not started after <see cref="StartGrace"/> (the pool's LongRunning threads all busy, the pool
+/// parked at the exit) does not hold the queue: Kiln.Saves' start check (a timer) writes what is queued, in order, and the
+/// next jobs take the synchronous path, which also writes what is queued before its own job, until the runner starts. A runner that never starts delays a staging by
 /// at most <see cref="StartGrace"/>, well inside the world write's 6 s wait: it never strands a job.</para>
 /// </remarks>
 /// <remarks>
@@ -150,6 +155,9 @@ internal sealed unsafe class SaveWriter
     /// waits for jobs: the pool's exit waits 500 ms for running bodies.</summary>
     private static readonly TimeSpan Poll = TimeSpan.FromMilliseconds(50);
 
+    /// <summary>The own thread's wait between jobs (<see cref="StartOwnThread"/>): a job, a stop and a release pulse it.</summary>
+    private static readonly TimeSpan OwnThreadIdleWait = TimeSpan.FromSeconds(1);
+
     /// <summary>The runner's owner and name on Kiln's pool (kiln.log, tick-stats, crash reports: <c>kiln.saves/SaveWriter</c>).</summary>
     internal const string Component = "kiln.saves", TaskName = "SaveWriter";
 
@@ -173,6 +181,7 @@ internal sealed unsafe class SaveWriter
     private bool _graceLogged;     // the "has not started" line of this admission
     private Timer? _startCheck;    // armed at each admission until the runner is in its loop (StartCheck)
     private bool _stopping;        // Stop / the shutdown save: the runner returns as soon as nothing is queued
+    private bool _exitWindow;      // a shutdown save or a world close until the next save's staging (StartOwnThread's limit)
     private readonly HashSet<string> _fallbacks = new(StringComparer.Ordinal);  // reasons already logged (once each)
 
     private readonly SidecarFiles _files;
@@ -299,6 +308,9 @@ internal sealed unsafe class SaveWriter
         (LogLevel, string)? note;
         lock (_lock)
         {
+            // a shutdown save opens the exit's window; the next save's own staging ends a world close's (a late one, staged at
+            // its confirmation, may be the closed world's: it leaves the window as it is)
+            _exitWindow = job.Reason == SaveReason.Shutdown || (job.Late && _exitWindow);
             job.Ticket = NextTicket();
             for (var i = _stages.Count - 1; i >= 0; i--)
                 if (_stages[i].Epoch == job.Epoch && _stages[i].Gen == job.Gen && _stages[i].Root == job.Root)
@@ -333,6 +345,7 @@ internal sealed unsafe class SaveWriter
         (LogLevel, string)? note;
         lock (_lock)
         {
+            if (job.Reason == SaveReason.Shutdown) _exitWindow = true;
             inline = EnsureRunner(out note);
             if (inline == null) Enqueue(job);
         }
@@ -351,6 +364,15 @@ internal sealed unsafe class SaveWriter
     {
         note = null;
         if (ForceInline) return Fallback("KILN_SAVES_WRITER=inline", LogLevel.Info, out note);
+        // the pool is off and the game is exiting or the world closing: no own thread (nothing would wait for it at the exit)
+        if (_exitWindow && TaskBackend.Current?.UnavailableReason is { } poolOff)
+        {
+            const string exit = "the shutdown save or a world close while Kiln's task pool is off";
+            if (_fallbacks.Count < 16 && _fallbacks.Add(exit))
+                note = (LogLevel.Info, $"Kiln.Saves: {exit} ({poolOff}): until the next save, a save's files are written on the calling " +
+                                       "thread, so the process exit never cuts one off (logged once)");
+            return $"Kiln's task pool is off ({poolOff}) and the writer's own thread would not outlive the process exit";
+        }
         if (_admitted)
         {
             if (_runner is { IsTerminal: true })
@@ -374,7 +396,7 @@ internal sealed unsafe class SaveWriter
         try
         {
             var gen = ++_runnerGen;
-            var task = ComponentTask.Create(Component, TaskName, ctx => RunnerBody(ctx, gen)).Start();
+            var task = ComponentTask.Create(Component, TaskName, ctx => RunnerBody(() => ctx.CancellationAsked, gen, ownThread: false)).Start();
             _admitted = true;
             _inLoop = false;
             _admittedAt = Stopwatch.GetTimestamp();
@@ -390,8 +412,52 @@ internal sealed unsafe class SaveWriter
             // KilnUnavailableException (no pool here, the exit's SHUTDOWN, CAPABILITY), a sealed or full owner, or anything
             // else: the job is never lost for it, it is written on the calling thread
             var exiting = e is KilnUnavailableException && e.Message == "the game is exiting";
+            // 0.2.0-dev.32.37 (the owner's hosted world, a core and a Kiln.Host of two builds): a host is bound and says its
+            // pool is off (C# tasks off for the whole session). Every autosave then held the tick 0.3 to 3.7 s for its files
+            // on a busy disk. The writer runs on a thread of its own instead, as 0.2.0-dev.29.3 did, off the tick.
+            if (e is KilnUnavailableException && !exiting && TaskBackend.Current?.UnavailableReason is { } off)
+            {
+                if (StartOwnThread(off, out note, out var noThread)) return null;
+                return Fallback($"{e.Message}; and no thread of its own could be made ({noThread})", LogLevel.Warn, out note);
+            }
             return Fallback(e is KilnUnavailableException ? e.Message : $"{e.GetType().Name}: {e.Message}", exiting ? LogLevel.Info : LogLevel.Warn, out note);
         }
+    }
+
+    /// <summary>The thread's name while Kiln's task pool is off (<see cref="StartOwnThread"/>).</summary>
+    internal const string OwnThreadName = "Kiln.Saves writer";
+
+    /// <summary>Under <see cref="_lock"/>: Kiln's task pool is off in this process (<paramref name="why"/>), so the writer runs on
+    /// a background thread of its own, the runner's loop as on the pool: the same queue, one job at a time, the same order,
+    /// each file to a temp name and renamed. It stays (no thread is made per save: a thread's start is a call the tick would
+    /// wait for) until <see cref="Stop"/> or <see cref="Release"/>; the next save makes it again. Logged once per reason.
+    /// False when no thread could be made (<paramref name="failed"/>; the job is written on the calling thread).</summary>
+    private bool StartOwnThread(string why, out (LogLevel, string)? note, out string? failed)
+    {
+        note = null;
+        failed = null;
+        var gen = ++_runnerGen;
+        try
+        {
+            new Thread(() => RunnerBody(static () => false, gen, ownThread: true)) { IsBackground = true, Name = OwnThreadName }.Start();
+        }
+        catch (Exception e) when (e is OutOfMemoryException or ThreadStartException)
+        {
+            failed = $"{e.GetType().Name}: {e.Message}";
+            return false;
+        }
+        _admitted = true;
+        _inLoop = false;
+        _admittedAt = Stopwatch.GetTimestamp();
+        _runner = null;
+        _graceLogged = false;
+        DisarmStartCheck();
+        _startCheck = new Timer(static s => ((SaveWriter)((object[])s!)[0]).StartCheck((int)((object[])s!)[1]), new object[] { this, gen },
+                                StartGrace, Timeout.InfiniteTimeSpan);
+        if (_fallbacks.Count < 16 && _fallbacks.Add("own thread: " + why))
+            note = (LogLevel.Warn, $"Kiln.Saves: Kiln's task pool is off here ({why}); the writer runs on a thread of its own instead, " +
+                                   "off the tick, as before 0.2.0-dev.30 (logged once)");
+        return true;
     }
 
     private string Fallback(string why, LogLevel level, out (LogLevel, string)? note)
@@ -730,11 +796,13 @@ internal sealed unsafe class SaveWriter
     }
 
     /// <summary>Lets the runner give its pool thread back as soon as nothing is queued, without waiting for it (any
-    /// thread): the shutdown save and a world close, after their drain.</summary>
+    /// thread): the shutdown save and a world close, after their drain. While Kiln's task pool is off, the jobs until the
+    /// next save's staging run on the calling thread (<see cref="_exitWindow"/>).</summary>
     public void Release()
     {
         lock (_lock)
         {
+            _exitWindow = true;
             if (!_admitted) return;
             _stopping = true;
             Monitor.PulseAll(_lock);
@@ -747,7 +815,7 @@ internal sealed unsafe class SaveWriter
         lock (_lock) _fallbacks.Clear();
     }
 
-    /// <summary>A runner is admitted on the pool now (tests).</summary>
+    /// <summary>A runner is admitted now: on the pool, or the writer's own thread while the pool is off (tests).</summary>
     internal bool Started
     {
         get
@@ -765,9 +833,13 @@ internal sealed unsafe class SaveWriter
         }
     }
 
-    // ---- the runner (a pool task) ----
+    // ---- the runner (a pool task, or the writer's own thread while the pool is off) ----
 
-    private void RunnerBody(KilnTaskContext ctx, int gen)
+    /// <param name="cancellationAsked">The pool's own cancellation (the exit seals every owner); never for the own thread.</param>
+    /// <param name="gen">The admission it runs for.</param>
+    /// <param name="ownThread">The writer's own thread (<see cref="StartOwnThread"/>): it waits for the next job instead of
+    /// returning when nothing is queued.</param>
+    private void RunnerBody(Func<bool> cancellationAsked, int gen, bool ownThread)
     {
         var mine = false;
         long cancelledAt = 0, idleSince = 0;
@@ -786,7 +858,7 @@ internal sealed unsafe class SaveWriter
             {
                 // the pool's own cancellation (the exit's seal) reaches a running segment only through this poll; a native
                 // call, made outside the lock (review 13)
-                var cancelled = ctx.CancellationAsked;
+                var cancelled = cancellationAsked();
                 Job? job = null;
                 string? notice = null;
                 lock (_lock)
@@ -808,7 +880,7 @@ internal sealed unsafe class SaveWriter
                     else if (_running == null)
                     {
                         if (idleSince == 0) idleSince = Stopwatch.GetTimestamp();
-                        if (cancelled || _stopping || Stopwatch.GetElapsedTime(idleSince) >= IdleLinger)
+                        if (cancelled || _stopping || (!ownThread && Stopwatch.GetElapsedTime(idleSince) >= IdleLinger))
                         {
                             // nothing queued, nothing running: the pool thread goes back; the next job admits a runner again
                             _admitted = false;
@@ -819,7 +891,7 @@ internal sealed unsafe class SaveWriter
                             Monitor.PulseAll(_lock);
                             return;
                         }
-                        Monitor.Wait(_lock, Poll);
+                        Monitor.Wait(_lock, ownThread ? OwnThreadIdleWait : Poll);  // a new job, a stop or a release pulses
                     }
                     else
                     {

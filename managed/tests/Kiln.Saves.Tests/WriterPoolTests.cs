@@ -283,6 +283,320 @@ public sealed class WriterPoolTests : IDisposable
     }
 
     [Fact]
+    public void WhenTheHostsPoolIsOffTheWriterRunsOnAThreadOfItsOwnNotOnTheTick()
+    {
+        // 0.2.0-dev.32.37, the owner's hosted world: a core and a Kiln.Host of two builds leave C# tasks off; every autosave held
+        // the tick (0.3 to 3.7 s on a busy disk). A bound pool that is off now gets the writer's own thread.
+        const string why = "the core is build 0.2.0-dev+1.aaaaaaa, Kiln.Host is build 0.2.0-dev+1.bbbbbbb: the task table is only used within one build";
+        TestPool.Pool.Unavailable = why;
+        try
+        {
+            using var native = new FakeSavesTable();
+            var seen = new List<(int Thread, string? Name)>();
+            WorldStore.IoHook = _ =>
+            {
+                lock (seen) seen.Add((Environment.CurrentManagedThreadId, Thread.CurrentThread.Name));
+            };
+            var before = TestPool.WriterAdmissions();
+            Bundles(1);
+            Save(1);
+            Bundles(10);
+            Save(2);
+            Written();
+            Assert.True(File.Exists(Confirmed(2, 1002)));
+            Assert.False(File.Exists(Pending(2)));
+            Assert.Equal(before, TestPool.WriterAdmissions());  // nothing was admitted on the pool that is off
+            lock (seen)
+            {
+                Assert.NotEmpty(seen);
+                Assert.All(seen, t => Assert.NotEqual(Environment.CurrentManagedThreadId, t.Thread));
+                Assert.All(seen, t => Assert.Equal(SaveWriter.OwnThreadName, t.Name));
+            }
+            var line = _log.Single("Kiln.Saves: Kiln's task pool is off here");
+            Assert.Contains(why, line.Text);
+            Assert.Contains("a thread of its own", line.Text);
+            Assert.DoesNotContain(_log.Lines, l => l.Text.Contains("cannot run on Kiln's task pool") || l.Text.Contains("all of it ("));
+            // the thread stays between saves (one thread, no new one per save), and goes at a stop
+            Assert.True(Store.Writer.Started);
+            Assert.True(Store.Writer.Stop("test"), "the own thread did not stop");
+            Assert.False(Store.Writer.Started);
+            Assert.Equal(DataMatch.Exact, _h.Restart(2, new FakeInstanceWorld()));
+        }
+        finally
+        {
+            TestPool.Pool.Unavailable = null;
+        }
+    }
+
+    // ---- the own thread while the pool is off (review 32.37: save integrity) ----
+
+    private const string PoolOff = "the core is build 0.2.0-dev+1.aaaaaaa, Kiln.Host is build 0.2.0-dev+1.bbbbbbb: the task table is only used within one build";
+
+    /// <summary>A file job as CharacterSync hands one over (a hosted player's sidecar): the thread it ran on.</summary>
+    private static int FileJobThread(string root)
+    {
+        var ran = -1;
+        Store.Writer.Background(new SaveWriter.FileJob
+        {
+            Epoch = 0, Root = root, WorldId = null, What = "a test sidecar",
+            Work = () =>
+            {
+                Volatile.Write(ref ran, Environment.CurrentManagedThreadId);
+                return default;
+            },
+        });
+        return ran;  // -1: queued, not run yet
+    }
+
+    /// <summary>The next start on a folder (a crash's copy, or a closed world's), with the world file of <paramref name="revision"/>.</summary>
+    private static WorldStore StartOn(string folder, string worldId, uint revision)
+    {
+        const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+        var store = new WorldStore();
+        typeof(WorldStore).GetProperty("Root")!.SetValue(store, folder);
+        typeof(WorldStore).GetProperty("WorldId")!.SetValue(store, worldId);
+        typeof(WorldStore).GetField("_opened", hidden)!.SetValue(store, true);
+        typeof(WorldStore).GetMethod("Load", hidden)!.Invoke(store, [revision, 1000 + revision]);
+        return store;
+    }
+
+    private static int ValueIn(WorldStore store, int mod) =>
+        int.Parse(store.FindBundle($"world/mod-{mod}")!.Keys["state"].Json!.Split(':')[1].TrimEnd('}'));
+
+    [Fact]
+    public void WithThePoolOffSavesBackToBackReadersAndSidecarsNeverOverlapAndKeepTheirOrder()
+    {
+        TestPool.Pool.Unavailable = PoolOff;
+        try
+        {
+            using var native = new FakeSavesTable();
+            var tick = Environment.CurrentManagedThreadId;
+            var inside = 0;
+            var overlaps = 0;
+            var offTick = new List<string?>();
+            WorldStore.IoHook = _ =>
+            {
+                if (Interlocked.Increment(ref inside) > 1) Interlocked.Increment(ref overlaps);
+                if (Environment.CurrentManagedThreadId != tick) lock (offTick) offTick.Add(Thread.CurrentThread.Name);
+                Thread.Sleep(2);  // a slow disk: the next save comes while this one is still being written
+                Interlocked.Decrement(ref inside);
+            };
+            // another thread reads the folder as a backup does, and hands sidecars over, the whole time
+            using var stop = new CancellationTokenSource();
+            var reads = 0;
+            var other = Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    if (Store.Writer.TryExclusive("test reader", TimeSpan.FromSeconds(5), () =>
+                        {
+                            if (Interlocked.Increment(ref inside) > 1) Interlocked.Increment(ref overlaps);
+                            Thread.Sleep(1);
+                            Interlocked.Decrement(ref inside);
+                            return 0;
+                        }, out _))
+                        Interlocked.Increment(ref reads);
+                    FileJobThread(_h.Root);
+                    Thread.Sleep(3);
+                }
+            });
+            for (uint gen = 1; gen <= 8; gen++)
+            {
+                Bundles((int)gen * 10);
+                Save(gen);
+            }
+            Written();
+            stop.Cancel();
+            Assert.True(other.Wait(Long));
+            Written();
+            Assert.Equal(0, Volatile.Read(ref overlaps));             // one job (or reader) at a time, whoever runs it
+            Assert.True(Volatile.Read(ref reads) > 0);
+            Assert.Equal(FakeSavesTable.Issued, FakeSavesTable.Done);
+            lock (offTick)
+            {
+                Assert.NotEmpty(offTick);
+                Assert.All(offTick, n => Assert.Equal(SaveWriter.OwnThreadName, n));  // never a pool worker: the pool is off
+            }
+            for (uint gen = 1; gen <= 8; gen++)
+            {
+                Assert.True(File.Exists(Confirmed(gen, 1000 + gen)), $"generation {gen} confirmed");
+                Assert.False(File.Exists(Pending(gen)), $"generation {gen}'s pending manifest deleted");
+            }
+            List<uint> staged;
+            lock (_log.Lines)
+                staged = _log.Lines.Select(l => l.Text).Where(t => t.StartsWith("Kiln.Saves: staged mod data generation ", StringComparison.Ordinal))
+                    .Select(t => uint.Parse(t["Kiln.Saves: staged mod data generation ".Length..].Split(' ')[0])).ToList();
+            Assert.Equal(staged.Order().ToList(), staged);           // written in the order they were handed over
+            Assert.Empty(Directory.EnumerateFiles(_h.Root, "*.tmp-*", SearchOption.AllDirectories));
+            WorldStore.IoHook = _hook;
+            Assert.Equal(DataMatch.Exact, _h.Restart(8, new FakeInstanceWorld()));
+            Assert.Equal(84, ValueIn(Store, 4));
+        }
+        finally
+        {
+            TestPool.Pool.Unavailable = null;
+        }
+    }
+
+    [Fact]
+    public void WithThePoolOffTheShutdownSaveIsWrittenBeforeTheExitEvenWhileTheOwnThreadIsMidWrite()
+    {
+        TestPool.Pool.Unavailable = PoolOff;
+        try
+        {
+            using var native = new FakeSavesTable();
+            Bundles(1);
+            Save(1);
+            Written();
+            Assert.True(Store.Writer.Started);                       // the own thread waits for the next save
+            // an autosave's staging is half written on the own thread (frozen before its rename) when the server stops
+            var gate = FreezeAt("rename", out var reached);
+            Bundles(20);
+            Dispatch(SavesNative.EvSaving, 200, 2);
+            Assert.True(reached.Wait(Long), "the own thread never got there");
+            // a crash now (kill -9) leaves revision 1's data: no torn file, the half-written staging is a temp file (copied
+            // now, loaded at the end)
+            var crash = Path.Combine(AppContext.BaseDirectory, "instance-tests", "own-crash-" + Guid.NewGuid().ToString("N"));
+            _copies.Add(crash);
+            foreach (var f in Directory.EnumerateFiles(_h.Root, "*", SearchOption.AllDirectories))
+            {
+                var to = Path.Combine(crash, Path.GetRelativePath(_h.Root, f));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(f, to);
+            }
+            // the shutdown save: the tick thread writes it itself, after the frozen job (nothing would wait for the own
+            // thread at the exit); the freeze ends while it waits
+            var tick = Environment.CurrentManagedThreadId;
+            var shutdownThreads = new List<int>();
+            var clock = Stopwatch.StartNew();
+            var thaw = Task.Run(() =>
+            {
+                Thread.Sleep(300);
+                gate.Set();
+            });
+            Bundles(30);
+            Dispatch(SavesNative.EvSaving, 300, 3, reason: SaveReason.Shutdown);
+            Assert.True(clock.ElapsedMilliseconds >= 250, "the shutdown save's staging did not wait for the job before it");
+            Assert.True(File.Exists(Pending(3)));                    // on disk before the pump returned
+            WorldStore.IoHook = _ => { lock (shutdownThreads) shutdownThreads.Add(Environment.CurrentManagedThreadId); };
+            Dispatch(SavesNative.EvSnapshot, 301, 3, saveSeq: 300, reason: SaveReason.Shutdown);
+            FakeSavesTable.WaitLikeTheWorldWrite(Long);
+            Dispatch(SavesNative.EvWritten, 302, 3, saveSeq: 300, unix: 1003, reason: SaveReason.Shutdown);
+            Assert.True(thaw.Wait(Long));
+            // when the pump returns (the process may end now) everything is on disk and the own thread is going
+            Assert.True(Store.Writer.Idle);
+            Assert.True(File.Exists(Confirmed(3, 1003)));
+            Assert.False(File.Exists(Pending(3)));
+            Assert.Empty(Directory.EnumerateFiles(_h.Root, "*.tmp-*", SearchOption.AllDirectories));
+            lock (shutdownThreads) Assert.All(shutdownThreads, t => Assert.Equal(tick, t));
+            foreach (var what in new[] { "Kiln.Saves: staged mod data generation 3 ", "Kiln.Saves: confirmed mod data generation 3 " })
+                Assert.Contains(_log.Lines, l => l.Text.StartsWith(what, StringComparison.Ordinal) && l.Text.Contains("all of it (") &&
+                                                 l.Text.Contains("the writer's own thread would not outlive the process exit"));
+            Until(() => !Store.Writer.Started, "the own thread ended after the shutdown save");
+            // a file job after it (a closing event's late sidecar) is written before the call returns, not on a thread
+            // the exit would cut off
+            Assert.Equal(tick, FileJobThread(_h.Root));
+            Assert.False(Store.Writer.Started);
+            _log.Single("Kiln.Saves: the shutdown save or a world close while Kiln's task pool is off");
+            WorldStore.IoHook = _hook;
+            Assert.Equal(DataMatch.Exact, _h.Restart(3, new FakeInstanceWorld()));
+            Assert.Equal(34, ValueIn(Store, 4));
+            // the crash copy is loaded only now: a load reads the folder only while the writer writes nothing (TryExclusive,
+            // the shared writer), and while it was frozen that load would have been deferred, not read
+            var afterCrash = StartOn(crash, "instances-unit", 1);
+            Assert.Equal(DataMatch.Exact, afterCrash.Match);
+            Assert.Equal(5, ValueIn(afterCrash, 4));
+        }
+        finally
+        {
+            TestPool.Pool.Unavailable = null;
+        }
+    }
+
+    [Fact]
+    public void WithThePoolOffAWorldSwitchWaitsForTheClosedWorldsFilesAndTheNextWorldWritesOnlyItsOwn()
+    {
+        TestPool.Pool.Unavailable = PoolOff;
+        using var next = new TempFolder();
+        try
+        {
+            using var native = new FakeSavesTable();
+            var tick = Environment.CurrentManagedThreadId;
+            var worldA = _h.Root;
+            Bundles(1);
+            Save(1);
+            Written();
+            // world A's last autosave is still being written on the own thread (slow renames) when the game closes it
+            var aOps = new List<(int Thread, string Op)>();
+            WorldStore.IoHook = op =>
+            {
+                lock (aOps) aOps.Add((Environment.CurrentManagedThreadId, op));
+                if (op == "rename" && Environment.CurrentManagedThreadId != tick) Thread.Sleep(60);
+            };
+            Bundles(10);
+            Save(2);
+            Assert.False(Store.Writer.Idle);                       // its confirmation (and pruning) are still going
+            Store.CloseWorld();                                    // the hosted world closes: it waits for them
+            Assert.True(Store.Writer.Idle);
+            Assert.True(File.Exists(Confirmed(2, 1002)));
+            Assert.False(File.Exists(Pending(2)));
+            int aCount;
+            lock (aOps) aCount = aOps.Count;
+            // between the worlds (closing events, the next world's first steps): written on the calling thread
+            Assert.Equal(tick, FileJobThread(worldA));
+            // world B opens in its own folder and saves; its files go there only, on the own thread again
+            Store.Reopenable();
+            OpenFolder(next.Path, "world-b");
+            for (var i = 0; i < 5; i++) Store.GetBundleRaw($"world/mod-{i}", $"mod-{i}").Keys.Clear();
+            Bundles(500);
+            Save(1);
+            Written();
+            lock (aOps)
+            {
+                Assert.Contains(aOps.Skip(aCount), t => t.Thread != tick);  // B's save ran on the own thread
+            }
+            Assert.True(File.Exists(Path.Combine(next.Path, "manifests", "0000000001-1001.json")));
+            Assert.False(File.Exists(Path.Combine(worldA, "manifests", "0000000001.pending.json")));
+            Assert.Empty(Directory.EnumerateFiles(worldA, "*.tmp-*", SearchOption.AllDirectories));
+            Assert.Empty(Directory.EnumerateFiles(next.Path, "*.tmp-*", SearchOption.AllDirectories));
+            WorldStore.IoHook = _hook;
+            var a = StartOn(worldA, "instances-unit", 2);
+            Assert.Equal(DataMatch.Exact, a.Match);
+            Assert.Equal(14, ValueIn(a, 4));                          // world A's own last save, untouched by B
+            var b = StartOn(next.Path, "world-b", 1);
+            Assert.Equal(DataMatch.Exact, b.Match);
+            Assert.Equal(504, ValueIn(b, 4));
+        }
+        finally
+        {
+            Store.CloseWorld();
+            TestPool.Pool.Unavailable = null;
+        }
+    }
+
+    private sealed class TempFolder : IDisposable
+    {
+        public readonly string Path = System.IO.Path.Combine(AppContext.BaseDirectory, "instance-tests", "switch-" + Guid.NewGuid().ToString("N"));
+
+        public TempFolder()
+        {
+            Directory.CreateDirectory(System.IO.Path.Combine(Path, "manifests"));
+            Directory.CreateDirectory(System.IO.Path.Combine(Path, "blobs"));
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Path, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
+    [Fact]
     public void ARunnerThatDoesNotStartNeverStrandsAJob()
     {
         SetKnob("StartGrace", TimeSpan.FromMilliseconds(500));

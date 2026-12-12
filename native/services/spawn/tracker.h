@@ -47,11 +47,17 @@ bool at(size_t i, Record* out);
 
 // Replaces the records with `list` (after refresh/cleanup on the tick thread) and saves if `dirty`.
 void replace(std::vector<Record>&& list, bool dirty);
-void save_now();
+void save_now();  // not paced (a world's close): written as soon as the disk thread is free
 
 // The sidecar goes to disk on the tracker's own thread (0.2.0-dev.29.17): every call above returns without waiting for
 // the disk. flush waits (at most timeout_ms) until every queued write is on disk; false on timeout.
 bool flush(uint64_t timeout_ms);
+// The sidecar's writes are paced (0.2.0-dev.32.37): the next write comes no sooner than this after the last one ended
+// (four times the last write's time when that is longer, at most 30 s); waiting texts are replaced by newer ones. 2000
+// by default; flush, save_now and rekey end a wait at once. A crash or a kill (no on_unload) loses at most the records of
+// that last gap (tracker.cpp, DiskState).
+void set_write_gap_ms(uint64_t ms);
+uint64_t write_gap_ms();
 // Told (on the disk thread) when one write or removal took over 1 s.
 using SlowDiskFn = void (*)(const char* what, double ms);
 void on_slow_disk(SlowDiskFn fn);

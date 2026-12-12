@@ -86,10 +86,75 @@ public sealed class BridgeTests : AdminTest
         // the disk answers: the request runs, its result and the newest state are written; most states never were
         var ran = 0;
         Assert.True(Eventually(() => (ran += b.Poll()) == 1));
-        Assert.True(Eventually(() => ReadJson(Path.Combine(Dir, "state.json"))?["n"]?.GetValue<int>() == 99));
+        // (the newest state once the pace after that slow write is over: Bridge.StatePace)
+        Assert.True(Eventually(() => ReadJson(Path.Combine(Dir, "state.json"))?["n"]?.GetValue<int>() == 99, 12_000));
         Assert.True(Eventually(() => ReadJson(Path.Combine(Results, "r1.json")) is not null));
         lock (written) Assert.True(written.Count(w => w.StartsWith("state.json", StringComparison.Ordinal)) <= 3, string.Join("\n", written));
         Assert.True(b.StatesSkipped > 90);
+    }
+
+    // ---- 0.2.0-dev.32.37: fewer state.json writes on a slow disk and on a hosted world nobody's tool reads ----
+
+    [Fact]
+    public void The_pace_after_a_state_write_grows_with_a_slow_disk()
+    {
+        Assert.Equal(0, Bridge.StatePace(0));
+        Assert.Equal(0, Bridge.StatePace(Bridge.SlowStateMs - 1));
+        Assert.Equal(4 * Bridge.SlowStateMs, Bridge.StatePace(Bridge.SlowStateMs));
+        Assert.Equal(2000, Bridge.StatePace(500));
+        Assert.Equal(3000, Bridge.StatePace(1360));  // the owner's "writing state.json took 1359 ms": at most 3 s, so Emberwatch (6 s) and
+        Assert.Equal(3000, Bridge.StatePace(2265));  // the launcher (10 s) still take the bridge as served
+    }
+
+    [Fact]
+    public void A_hosted_world_writes_state_json_every_8_s_unless_a_tool_uses_the_bridge()
+    {
+        const long now = 1_000_000;
+        Assert.True(AdminMod.StateFileDue(hosted: false, now, lastFileState: now - 1000, lastRequest: long.MinValue / 2), "a dedicated server: every second");
+        Assert.False(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: long.MinValue / 2), "hosted, no tool: not after 1 s");
+        Assert.False(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 7999, lastRequest: long.MinValue / 2));
+        Assert.True(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 8000, lastRequest: long.MinValue / 2), "hosted, no tool: every 8 s");
+        Assert.True(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: now - 89_000), "a tool sent a request within 90 s (Emberwatch: once a minute): every second");
+        Assert.False(AdminMod.StateFileDue(hosted: true, now, lastFileState: now - 1000, lastRequest: now - 91_000));
+        Assert.True(AdminMod.StateFileDue(hosted: true, now, lastFileState: long.MinValue / 2, lastRequest: long.MinValue / 2), "the first state is written at once");
+    }
+
+    [Fact]
+    public void A_slow_state_write_spaces_the_next_and_a_request_s_result_is_not_held()
+    {
+        using var b = NewBridge();
+        var states = new List<(long At, string Text)>();
+        var slow = 300;
+        b.WriteFile = (path, text) =>
+        {
+            if (Path.GetFileName(path) == "state.json")
+            {
+                Thread.Sleep(Volatile.Read(ref slow));
+                lock (states) states.Add((Environment.TickCount64, text));
+            }
+            Bridge.WriteAtomic(path, text);
+        };
+        Assert.True(b.LastRequestAt < 0, "no request yet");
+        b.WriteStateText("{\"n\":1}");
+        Assert.True(Eventually(() => { lock (states) return states.Count == 1; }), "the first state");
+        long first;
+        lock (states) first = states[0].At;
+        Volatile.Write(ref slow, 0);
+        b.WriteStateText("{\"n\":2}");
+        b.WriteStateText("{\"n\":3}");
+        // a request during the pace: its result goes at once, and the bridge knows a tool uses it
+        File.WriteAllText(Path.Combine(Requests, "p1.json"), "{\"op\":\"echo\",\"x\":1}");
+        var ran = 0;
+        Assert.True(Eventually(() => (ran += b.Poll()) == 1));
+        Assert.True(Eventually(() => ReadJson(Path.Combine(Results, "p1.json")) is not null, 1000), "the result waited for the state's pace");
+        Assert.True(Environment.TickCount64 - b.LastRequestAt < 5000);
+        lock (states) Assert.Single(states);  // 4 x 300 ms after the slow write ended: not yet
+        Assert.True(Eventually(() => { lock (states) return states.Count == 2; }, 5000), "the paced state");
+        lock (states)
+        {
+            Assert.Equal("{\"n\":3}", states[1].Text);  // the newest; n 2 was replaced while it waited
+            Assert.True(states[1].At - first >= 1100, $"the next state came {states[1].At - first} ms after the slow one");
+        }
     }
 
     [Fact]
