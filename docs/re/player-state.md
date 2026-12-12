@@ -323,17 +323,30 @@ writes it (the server's writers of `Hide`: `actor_hide`, `server_cursor_no_predi
 the tracked path (replicated: every client, vanilla too) under kiln.players' declared name, every step while the hold
 lasts (a weapon drawn, sheathed or swapped is a new entity), and 0 again at the end for the ones it hid.
 
-**Entities linked through another one (owner's live test of the invisible-2 build, merge f9441ef5, 2026-12-11).** Not every entity drawn on a player
-links to the player directly: each dagger of a pair has a `DespawnLink` to the pair's entity (the one in
-`equipmentVisuals`), and a mod's copy of a weapon (Dressed to Kill's hotbar weapons, `ExtrasServer`) links to the player
-while the visuals the game spawns under it link to the copy. Kiln.Players also reads every entity with `VisualEquipment`,
-`DespawnLink` and `Hide` (`World.Query`, at a hold's first step and every 8 steps) and hides the ones whose `DespawnLink`
-chain reaches a held player within 4 links (`InvisibleOwners.OwnerOf`: the first player id, 1 to 1023, up the chain
-decides). At the end it writes 0 only to the entities it hid that still lead to that player (an id may name another entity
-by then). Dressed to Kill spawns its copies with `isHidden` 1 on the server and shows them **in each client's own world**
-from its client program `dressed_look` (`kiln.programs.json`: `with VisualEquipment`, `writeOptional Hide`;
+**Entities linked through another one (owner's live test of the invisible-2 build, merge f9441ef5, 2026-12-11).** Not
+every entity drawn on a player links to the player directly: each dagger of a pair has a `DespawnLink` to the pair's entity
+(the one in `equipmentVisuals`), and a mod's copy of a weapon (Dressed to Kill's hotbar weapons, `ExtrasServer`) links to
+the player while the visuals the game spawns under it link to the copy. The vanilla pair is a template of its own,
+`Visuals_DualWield_Daggers_*` (`DoNotSave`, `Hide`, `SubEntities`, `VisualEquipment`: it has `VisualEquipment` itself),
+whose `SubEntities` (server-only, so spawned by the server) are the two `Visuals_Daggers_*_L` / `_R` (`Hide`,
+`ModelResource`, `SlotAttachment`, `VisualEquipment`, ...) **[data]** (`tools/kfc/kfc.py find-templates Dagger
+--components`, game data of client 27234833).
+
+`VisualEquipment` is a client-only component (size 1, no `is_dynamic`; the game's component flags as EMF lists them,
+`components.txt`), like `ModelResource`, which a server world does not have on its entities **[rt]**
+(`docs/re/creatures.md` 1.3): a server query on `VisualEquipment` finds nothing **[inf]**. So Kiln.Players reads every
+entity with a `DespawnLink` and a `Hide` and no `Actor` (`World.Query`, at a hold's first step and every 8 steps; a
+creature's `Hide` is its own `actor_hide`'s) and hides the ones whose `DespawnLink` chain goes through one of the held
+player's own `equipmentVisuals` entities within 4 links of the player (`InvisibleOwners.UnderRoot`): a pair's daggers.
+Nothing else linked to a player is touched on the server (a mount, a build preview, a mod's own entity: the server can't
+tell what is drawn on a character). At the end it writes 0 only to the entities it hid that still lead to that player
+(`InvisibleOwners.OwnerOf`, the first player id up the chain; an id may name another entity by then).
+
+Dressed to Kill spawns its copies with `isHidden` 1 on the server and shows them **in each client's own world** from its
+client program `dressed_look` (`kiln.programs.json`: `with VisualEquipment`, `writeOptional Hide`;
 `src/Client/LookPart.cs` writes `isHidden` 0 when it wants the copy shown, without looking at the owner's state), so no
-server write can hide those: only the client can (below).
+server write can hide those: only the client can (below). A client without Kiln has no `dressed_look` and never shows
+them.
 
 **Not hidden: the name plate.** The plates are drawn by the UI from `G38UiPlayData`'s player list (+0x467890, 0x240 B per
 player; `player_ui` 663 fills it from `BasicPlayerInfos`) in the plate loop (`rules/client.PlayerNameplates`, client
@@ -375,15 +388,24 @@ invisible (only those: what the server, the game or a mod hid stays hidden). Who
 `render_equipment_models_ag2` reads each player character's `ClientActor.currentState` (its READ slot) every step, from the
 client world's first steps, and notes the ones with the Invisible bit; the local player also counts from the Pre's own read.
 The owner is the entity's `DespawnLink` parent when that is a player id, else the owner the stage noted for the parent (an
-entity it found owned: a pair's entity, a mod's copy), one link further per step (`self_invisible_logic.h`).
+entity it found owned: a pair's entity, a mod's copy), one link further per step, at most 4 links from the player as on
+the server (`self_invisible_logic.h`, `kMaxDepth`). Kiln's note of what it hid keeps the owner it hid it for: an id that
+names another player's entity by then (the first one despawned and its id was taken) is forgotten, not shown. The stage
+is made at the client world's first steps and is idle (one atomic read per slice) while no player is invisible.
 
 Why it wins over a mod's client program: kiln.world registers mods' client programs after the game's
 (`docs/kiln/services/world.md`, "Each client world anew"), and a program that writes `Hide` conflicts with
 `dynamic_render_model` (reads `Hide`), so it runs after the draw and its write reaches the next step. There
 `local_visual_equipment_hide` (registration 627, before `dynamic_render_model` 634: it writes what that one reads) runs
 first, with Kiln's stage as its last After (priority `INT32_MAX`, the outermost of kiln.world's onion; another After of the
-same priority made earlier would still come after it). So in every step Kiln's write is the last one on those entities'
-`Hide` before the draw. Dressed to Kill's `dressed_look` writes 0 again after each draw (it writes only when the value
+same priority made earlier would still come after it, which is why the stage is made at the client world's first steps).
+No program of the game between the two writes `Hide` (client 27234833, registration order of `RegisterAllPrograms`: the
+other writers are `client_player_spawning` 71, `server_cursor_no_prediction` 119, `actor_hide` 266 and
+`client_cursor_entity` 622, all before; `render_equipment_models_ag2` 628 and `static_render_model` 633 only read it or
+exclude it), and a stage on those programs can't write it (their `Hide` is a READ slot or absent). So in every step Kiln's
+write is the last one on those entities' `Hide` before the draw, and before `update_vfx` and `play_audio_component` (705,
+702), which read it too (a write from a tick between steps lands before the stage). The one case left: a mod's After on
+`local_visual_equipment_hide` at `INT32_MAX` made before the client world's first steps runs after Kiln's. Dressed to Kill's `dressed_look` writes 0 again after each draw (it writes only when the value
 differs from what it wants), Kiln writes 1 again before the next: hidden in every frame.
 
 The renderer's per-instance setters (client 27234833; each `Instance(renderer, handle, 1)`, write when changed, mark the
@@ -428,5 +450,6 @@ Used from other files when present: `GetComponent`, `GetEntityTransform`, `items
   the model's origin, so the pattern may not be even); whether the server's tracked write of the weapon entities' `Hide`
   replicates (expected: `Hide` has the replication bit); what writes the local player's `isHidden` back to 1 each step on
   the client (the network copy or the prediction's `actor_hide`), and whether it ever lands between `local_player_hide`
-  and `render_equipment_models_ag2` (a blink left after the thread fix); whether a vanilla dagger pair's own entity has
-  `VisualEquipment` (if not, a Kiln client hides its daggers only through the server's write); the name plate (above).
+  and `render_equipment_models_ag2` (a blink left after the thread fix; no program of the game between them writes it);
+  whether a server world's entities really lack `VisualEquipment` (inferred from its client-only flag; the server's pass
+  over a pair's daggers does not need it); the name plate (above).

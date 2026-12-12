@@ -65,6 +65,49 @@ public sealed class InvisibleOwnersTests
         Assert.Equal(0u, InvisibleOwners.OwnerOf(7, Links((7, 8)), _ => true));                           // a player itself
     }
 
+    // The server's walk: the roots are the held players' equipment entities (entity -> player).
+    private static Func<uint, uint> Roots(params (uint Entity, uint Player)[] roots)
+    {
+        var map = roots.ToDictionary(r => r.Entity, r => r.Player);
+        return e => map.TryGetValue(e, out var p) ? p : 0;
+    }
+
+    [Fact]
+    public void On_the_server_a_pairs_daggers_are_found_under_the_players_equipment()
+    {
+        // pair 3002 is in player 7's equipmentVisuals; its daggers 3003 and 3004 link to it, an effect 3005 under a dagger
+        var links = Links((3002, 7), (3003, 3002), (3004, 3002), (3005, 3003));
+        var roots = Roots((3002, 7));
+        Assert.Equal(7u, InvisibleOwners.UnderRoot(3003, links, roots));
+        Assert.Equal(7u, InvisibleOwners.UnderRoot(3004, links, roots));
+        Assert.Equal(7u, InvisibleOwners.UnderRoot(3005, links, roots));
+    }
+
+    [Fact]
+    public void On_the_server_nothing_else_linked_to_a_player_is_touched()
+    {
+        // linked to the player directly, not in its equipment: a mount, a build preview, a mod's copy (left to Kiln clients)
+        Assert.Equal(0u, InvisibleOwners.UnderRoot(4001, Links((4001, 7)), Roots((3002, 7))));
+        // a saddle on a mount linked to the player: the chain reaches the player without an equipment entity
+        Assert.Equal(0u, InvisibleOwners.UnderRoot(4002, Links((4002, 4001), (4001, 7)), Roots((3002, 7))));
+        // another player's dagger: its pair is no held player's root
+        Assert.Equal(0u, InvisibleOwners.UnderRoot(3013, Links((3013, 3012), (3012, 9)), Roots((3002, 7))));
+        // no link, a loop, a player itself
+        Assert.Equal(0u, InvisibleOwners.UnderRoot(3003, Links(), Roots((3002, 7))));
+        Assert.Equal(0u, InvisibleOwners.UnderRoot(3003, Links((3003, 3006), (3006, 3003)), Roots((3002, 7))));
+        Assert.Equal(0u, InvisibleOwners.UnderRoot(7, Links((7, 3002)), Roots((3002, 7))));
+    }
+
+    [Fact]
+    public void On_the_server_the_walk_stops_at_the_same_depth()
+    {
+        // root 6001 is one link from player 7: entities up to three links under it are four from the player
+        var links = Links((6004, 6003), (6003, 6002), (6002, 6001), (6001, 7), (6005, 6004));
+        var roots = Roots((6001, 7));
+        Assert.Equal(7u, InvisibleOwners.UnderRoot(6004, links, roots));
+        Assert.Equal(0u, InvisibleOwners.UnderRoot(6005, links, roots));
+    }
+
     [Fact]
     public void At_the_end_only_entities_still_on_that_player_are_shown()
     {

@@ -199,6 +199,69 @@ static void local_player() {
     CHECK(inv::attach_entity(small, 4101, 5, 5, 1, 3, [&]() -> uint8_t* { return &b; }) == inv::Done::Full && b == 0);
 }
 
+// The walk stops at kMaxDepth links (as Kiln.Players' InvisibleOwners on the server): a chain of entities under player 7,
+// each one link deeper, is found one level per step down to depth 4; the fifth is never hidden.
+static void depth_limit() {
+    static inv::Shared<8, 16, 16> t;
+    t.clear();
+    CHECK(inv::note_owner(inv::link_note(7, 3)) == 7 && inv::note_depth(inv::link_note(7, 3)) == 3);
+    CHECK(inv::note_owner(inv::link_note(1023, inv::kMaxDepth)) == 1023);
+    // 6001 -> 7, 6002 -> 6001, 6003 -> 6002, 6004 -> 6003, 6005 -> 6004
+    uint32_t parent[] = {7, 6001, 6002, 6003, 6004};
+    uint8_t hidden[5] = {};
+    for (uint64_t step = 1; step <= 10; ++step) {
+        t.detect(7, 1ull << 47, 47, step);
+        for (uint32_t i = 0; i < 5; ++i)
+            inv::attach_entity(t, 6001 + i, parent[i], 0, step, 3, [&]() -> uint8_t* { return &hidden[i]; });
+    }
+    CHECK(hidden[0] == 1 && hidden[1] == 1 && hidden[2] == 1 && hidden[3] == 1);  // depths 1 to 4
+    CHECK(hidden[4] == 0);                                                          // depth 5: no owner
+    uint32_t note = 0;
+    CHECK(t.link.get(6004, 10, 3, &note) && inv::note_depth(note) == 4 && inv::note_owner(note) == 7);
+    CHECK(t.link.find(6005) < 0);
+}
+
+// An id Kiln hid that names another entity by now (the first one despawned, its id taken within kKeep steps) is not
+// shown: the note keeps the owner it was hidden for.
+static void id_reuse() {
+    static inv::Shared<8, 16, 16> t;
+    t.clear();
+    uint8_t hidden = 0;
+    t.detect(7, 1ull << 47, 47, 1);
+    CHECK(inv::attach_entity(t, 5000, 7, 0, 1, 3, [&]() -> uint8_t* { return &hidden; }) == inv::Done::Hid && hidden == 1);
+    // step 2: 5000 is gone; step 3: a new 5000, another (visible) player's weapon, spawned hidden by its mod
+    uint8_t other = 1;
+    t.detect(7, 1ull << 47, 47, 3);
+    CHECK(inv::attach_entity(t, 5000, 9, 0, 3, 3, [&]() -> uint8_t* { return &other; }) == inv::Done::Forgot);
+    CHECK(other == 1 && t.hid.count() == 0);  // left as its mod wants it
+    // an owner not known at the end (a dagger whose pair was not seen lately): shown, never left hidden for good
+    uint8_t dagger = 0;
+    t.detect(7, 1ull << 47, 47, 4);
+    t.link.put(5002, inv::link_note(7, 1), 4);
+    CHECK(inv::attach_entity(t, 5003, 5002, 0, 4, 3, [&]() -> uint8_t* { return &dagger; }) == inv::Done::Hid);
+    CHECK(inv::attach_entity(t, 5003, 5002, 0, 30, 3, [&]() -> uint8_t* { return &dagger; }) == inv::Done::Shown && dagger == 0);
+    // the same player's entity under a reused id is the same case as a kept note: shown again when it ends
+    uint8_t mine = 0;
+    CHECK(inv::attach_entity(t, 5001, 7, 0, 3, 3, [&]() -> uint8_t* { return &mine; }) == inv::Done::Hid);
+    CHECK(inv::attach_entity(t, 5001, 7, 0, 20, 3, [&]() -> uint8_t* { return &mine; }) == inv::Done::Shown && mine == 0);
+}
+
+// Two invisible players; one ends: only that one's entities come back.
+static void two_players() {
+    static inv::Shared<8, 16, 16> t;
+    t.clear();
+    uint8_t a = 0, b = 0;
+    for (uint64_t step = 1; step <= 12; ++step) {
+        t.detect(7, 1ull << 47, 47, step);
+        t.detect(8, step <= 5 ? 1ull << 47 : 0, 47, step);
+        inv::attach_entity(t, 5100, 7, 0, step, 3, [&]() -> uint8_t* { return &a; });
+        inv::attach_entity(t, 5200, 8, 0, step, 3, [&]() -> uint8_t* { return &b; });
+        if (step == 4) CHECK(a == 1 && b == 1);
+    }
+    CHECK(a == 1 && b == 0);
+    CHECK(t.hid.find(5100) >= 0 && t.hid.find(5200) < 0);
+}
+
 int main() {
     thread_rule();
     owners();
@@ -207,6 +270,9 @@ int main() {
     tables_concurrent();
     steps();
     local_player();
+    depth_limit();
+    id_reuse();
+    two_players();
     if (g_failed) {
         std::fprintf(stderr, "self_invisible_test: %d FAILED\n", g_failed);
         return 1;

@@ -28,13 +28,16 @@
 //    (descriptor flags 0x1, not pinned) on its task workers as well as the world's thread, so a stage that skipped worker
 //    slices drew the body on some steps only (the blink of the first 32.37 builds);
 //  - an After stage on local_visual_equipment_hide (DespawnLink READ, Hide WRITE, with VisualEquipment; workers too),
-//    once anyone is invisible: isHidden 1 for the entities of an invisible player, and back to 0 for the ones Kiln hid
-//    once their player is no longer invisible (only those: what the game, the server or a mod hid stays hidden).
+//    made with the first one (so it is made before any later stage of the same priority) and idle (one atomic read per
+//    slice) until anyone is invisible: isHidden 1 for the entities of an invisible player, and back to 0 for the ones Kiln
+//    hid once their player is no longer invisible (only those, and not once the id names another player's entity: what
+//    the game, the server or a mod hid stays hidden).
 // Why that stage wins over a mod: kiln.world registers a mod's client programs after the game's own, so one that writes
 // Hide runs after dynamic_render_model (which reads Hide) and its write reaches the next step, where this stage writes
 // again before dynamic_render_model draws (local_visual_equipment_hide runs before it: it writes what that one reads).
 // The stage is an After at the highest priority, so it also runs after every other After stage on that program (one of
-// the same priority made earlier aside). The thread rule and the per-entity logic: self_invisible_logic.h.
+// the same priority made earlier aside: it is made at the client world's first steps for that). The thread rule and the
+// per-entity logic: self_invisible_logic.h.
 // The setters write only what changed, so a stage every step costs a compare per model.
 // Off (a log line and the row ui.self_invisible) without feature ui.self_invisible, kiln.world's client-world wraps or
 // ECS reads, or kiln.types' layouts: the invisible player then sees nothing of themselves, as on a client without Kiln,
@@ -78,10 +81,11 @@ constexpr uint64_t kEpoch = 1;
 // kiln-game-value: not a game value: Kiln's own restore window, in steps
 constexpr uint32_t kRestoreSteps = 30;
 // The tables the stages share: the invisible players this client has, the entities linked to them (for the entities
-// under those), the entities Kiln hid. A full table refuses a new entry (nothing evicted): an entity Kiln could not note
-// is left shown rather than hidden for good.
+// under those; every entity of an invisible player is noted there, so it is as large as the next), the entities Kiln hid.
+// A full table refuses a new entry (nothing evicted): an entity Kiln could not note is left shown rather than hidden for
+// good.
 // kiln-game-value: not a game value: Kiln's own table sizes (players in one client world, entities drawn on them)
-constexpr uint32_t kInvMax = 64, kLinkMax = 256, kHidMax = 512;
+constexpr uint32_t kInvMax = 64, kLinkMax = 512, kHidMax = 512;
 // An entry is put every step while it holds; it counts for kFresh steps and goes after kKeep steps (its entity is gone).
 // kiln-game-value: not a game value: Kiln's own windows, in client steps
 constexpr uint64_t kFresh = 3, kKeep = 8;
@@ -411,8 +415,9 @@ bool wrap_body() {
     return wrap_one("local_player_hide", &stage_hide, 0, &g_wrap_hide);
 }
 
-// local_visual_equipment_hide, once anyone is invisible: their weapons and back items hidden here. Off for good, with a
-// line, on a build whose program or reflection is not as Kiln knows it (the body's stages go on without it).
+// local_visual_equipment_hide, from the client world's first steps (idle until anyone is invisible): their weapons and back
+// items hidden here. Made early so that an After of the same priority made later still runs before it. Off for good, with
+// a line, on a build whose program or reflection is not as Kiln knows it (the body's stages go on without it).
 bool wrap_attach() {
     if (g_wrap_att) return true;
     if (g_att_off) return false;
@@ -496,13 +501,15 @@ void KILN_CALL on_client_pre(const KilnTickInfo* tick, void*) {
         return;
     }
     if (!wrap_equip()) return;  // the finder of invisible players: on from the first steps
+    const bool attach = wrap_attach();  // made early, idle while no one is invisible
+    if (g_phase.load() == kFailed) return;
     g_t.purge(step, kKeep);  // between steps: the entries of entities no longer stepped go
     KilnClientState st{};
     st.size = sizeof st;
     const KilnEntity local = g_client->state(&st) == KILN_OK ? st.local_player : 0;
     const bool invisible = local && local_invisible(local, g_local.load() == local);
     // the attachment stage: while anyone is invisible, and until what Kiln hid is shown again
-    g_attach_on.store(g_t.attach_wanted(invisible, step, kFresh) && wrap_attach());
+    g_attach_on.store(attach && g_t.attach_wanted(invisible, step, kFresh));
     if (invisible) {
         if (!wrap_body()) return;
         if (!g_said_on) {
@@ -543,8 +550,9 @@ void KILN_CALL on_client_pre(const KilnTickInfo* tick, void*) {
 
 namespace kui {
 
-// Plugin main: what sigdb found; the client world's Pre does the rest (render_equipment_models_ag2's stage from the
-// first steps, to find invisible players; the others only while someone is invisible).
+// Plugin main: what sigdb found; the client world's Pre does the rest (render_equipment_models_ag2's stage, to find
+// invisible players, and local_visual_equipment_hide's, idle until then, from the first steps; local_player_hide's only
+// once the local player is invisible).
 bool self_invisible_init() {
     if (g_api->side() != KILN_SIDE_CLIENT) return false;
     const KilnGateFunctionsApi* gf = gf_api();

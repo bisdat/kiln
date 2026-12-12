@@ -2402,7 +2402,7 @@
       "writes": [
         {
           "what": "the local player's client-world Hide.isHidden back to 0 while the server holds them invisible (a stage on local_player_hide, on any thread)",
-          "at": "native/services/ui/self_invisible.cpp:171"
+          "at": "native/services/ui/self_invisible.cpp:175"
         },
         {
           "what": "the dissolve amount and edge of the local player's 24 equipment model instances (the game's SetDissolve and SetDissolveEdge)",
@@ -2410,16 +2410,16 @@
             "outline/SetDissolve",
             "outline/SetDissolveEdge"
           ],
-          "at": "native/services/ui/self_invisible.cpp:202"
+          "at": "native/services/ui/self_invisible.cpp:206"
         },
         {
           "what": "the client-world Hide.isHidden of every entity drawn on an invisible player (VisualEquipment linked to them, a mod's copies too): 1 while invisible, 0 again for the ones Kiln hid (the last After stage on local_visual_equipment_hide)",
-          "at": "native/services/ui/self_invisible_logic.h:217"
+          "at": "native/services/ui/self_invisible_logic.h:235"
         }
       ],
       "evidence": [
-        "native/services/ui/self_invisible.cpp:135",
-        "native/services/ui/self_invisible.cpp:551"
+        "native/services/ui/self_invisible.cpp:139",
+        "native/services/ui/self_invisible.cpp:559"
       ],
       "confidence": "guess",
       "note": "an invisible player's own Kiln client draws their body faintly with the game's dissolve and hides every invisible player's weapons and back items (Players.SetInvisible); owner's live tests of earlier 32.37 builds, not this one yet"

@@ -40,6 +40,15 @@ constexpr uint32_t owner_of(uint32_t self, uint32_t parent, uint32_t noted_owner
     return is_player(noted_owner_of_parent) ? noted_owner_of_parent : 0;
 }
 
+// Links followed at most from an entity up to its player, as on the server (Kiln.Players InvisibleOwners.MaxDepth): a
+// weapon (1), a dagger of a pair or a visual under a mod's copy (2), and room for a mod's deeper attachments.
+// kiln-game-value: not a game value: Kiln's own limit, the same as Kiln.Players' InvisibleOwners.MaxDepth
+constexpr uint32_t kMaxDepth = 4;
+// A link note's value: the owner (a player id, below 1024) and the entity's depth under it (1: linked to the player).
+constexpr uint32_t link_note(uint32_t owner, uint32_t depth) { return owner | (depth << 16); }
+constexpr uint32_t note_owner(uint32_t note) { return note & 0xffffu; }
+constexpr uint32_t note_depth(uint32_t note) { return note >> 16; }
+
 // ---- what the attachment stage does with one entity ----
 enum class Act {
     Keep,    // nothing to write
@@ -167,7 +176,7 @@ struct StepTable {
 template <uint32_t NInv, uint32_t NLink, uint32_t NHid>
 struct Shared {
     StepTable<NInv> inv;    // player -> itself: seen invisible (render_equipment_models_ag2's stage)
-    StepTable<NLink> link;  // entity -> its invisible owner: put by the attachment stage, for the entities under it
+    StepTable<NLink> link;  // entity -> link_note(its invisible owner, its depth): for the entities under it
     StepTable<NHid> hid;    // entity -> its owner: Kiln set its Hide.isHidden, to show it again when the owner is visible
 
     // render_equipment_models_ag2's stage, one entity: a player whose ClientActor.currentState has the Invisible bit.
@@ -202,13 +211,22 @@ enum class Done { Nothing, Hid, Shown, Forgot, Full };
 template <uint32_t NInv, uint32_t NLink, uint32_t NHid, class HideByte>
 Done attach_entity(Shared<NInv, NLink, NHid>& t, uint32_t e, uint32_t parent, uint32_t local, uint64_t step, uint64_t fresh,
                    HideByte&& hide_byte) {
-    uint32_t noted = 0;
-    if (parent && !is_player(parent)) t.link.get(parent, step, fresh, &noted);
-    const uint32_t owner = owner_of(e, parent, noted);
+    uint32_t note = 0, depth = 1;
+    if (parent && !is_player(parent) && t.link.get(parent, step, fresh, &note)) depth = note_depth(note) + 1;
+    const uint32_t owner = depth <= kMaxDepth ? owner_of(e, parent, note_owner(note)) : 0;
     const bool invisible = owner && (owner == local || t.inv.get(owner, step, fresh));
-    const bool kiln_hid = t.hid.count() > 0 && t.hid.find(e) >= 0;
-    if (!invisible && !kiln_hid) return Done::Nothing;  // the common case: nothing of Kiln's
-    if (invisible) t.link.put(e, owner, step);          // the entities under this one find their owner through it
+    // Kiln's note that it hid this entity, with the owner it had then: an id that names another player's entity by now
+    // (the one Kiln hid is gone, another took its id) is not Kiln's to show. An owner not known now (0: a dagger whose
+    // pair was not seen in the last steps) does not count against the note: better shown than hidden for good.
+    uint32_t hid_owner = 0;
+    const bool noted = t.hid.count() > 0 && t.hid.get(e, step, UINT64_MAX, &hid_owner);
+    if (!invisible && !noted) return Done::Nothing;  // the common case: nothing of Kiln's
+    if (noted && !invisible && owner && hid_owner != owner) {
+        t.hid.erase(e);
+        return Done::Forgot;
+    }
+    const bool kiln_hid = noted;
+    if (invisible) t.link.put(e, link_note(owner, depth), step);  // the entities under this one find their owner through it
     uint8_t* hide = hide_byte();
     if (!hide) return Done::Nothing;
     switch (decide(invisible, *hide != 0, kiln_hid)) {

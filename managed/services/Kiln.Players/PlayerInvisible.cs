@@ -11,10 +11,12 @@
 // their own (Equipment.equipmentVisuals: VisualEquipment, a DespawnLink to the player, drawn by dynamic_render_model)
 // without an Actor, so actor_hide leaves them drawn: Kiln hides them with a tracked write of their Hide.isHidden
 // (replicated, so every client), under kiln.players' own declared name (native/services/players/players.cpp), every
-// step while held (a weapon drawn or swapped is a new entity). Every few steps it also hides every other entity drawn on
-// a character (VisualEquipment) whose DespawnLink chain leads to the player: the two daggers under a pair's entity, a
-// mod's copy of a weapon and the visuals under it (InvisibleOwners). At the end it shows again the ones it hid that are
-// still linked to the player. A Kiln client also hides them in its own world, after any mod's client program
+// step while held (a weapon drawn or swapped is a new entity). Every few steps it also hides the entities linked under
+// those (DespawnLink, at most InvisibleOwners.MaxDepth links from the player): the two daggers under a pair's entity.
+// VisualEquipment is a client-only component, so the server cannot tell an entity drawn on a character from anything
+// else linked to a player: one linked to the player directly that is not in its equipment (a mod's copy of a weapon) is
+// left to Kiln clients. At the end it shows again the ones it hid that are still linked to the player. A Kiln client
+// hides every entity drawn on an invisible player in its own world, after any mod's client program
 // (native/services/ui/self_invisible.cpp), so a mod that shows them there does not undo it.
 // NetworkActor carries currentState, so clients also see the flag in ClientActor. actor_collider_from_state picks
 // ColliderMode.Invisible, whose colliders are the player's Default ones on the 1_Player template (Combat, Solid +
@@ -44,8 +46,8 @@ public static partial class Players
     // kiln.players' declared name for its tracked writes (native/services/players/players.cpp declare_invisible_writes)
     private const string InvisibleWho = "kiln.players";
     private static bool _visualsSaid, _visualsOff;
-    // the entities drawn on a character, read again every LinkedScanSteps steps while a hold is applied (and at a hold's
-    // first step): the ones linked to a held player through another entity are hidden too
+    // the entities with a DespawnLink and a Hide (no Actor), read again every LinkedScanSteps steps while a hold is applied
+    // (and at a hold's first step): the ones linked under a held player's own weapon and back-item entities are hidden too
     private const ulong LinkedScanSteps = 8;
     private static EntitySet? _attached;
     private static ulong _linkedScanAt;
@@ -161,10 +163,10 @@ public static partial class Players
 
     /// <summary>Makes <paramref name="player"/> invisible to everyone, or visible again (since 0.2.0-dev.32.37): the
     /// game's own invisibility, so every client sees it, a game without Kiln included. The body, head, hair, armour,
-    /// held weapons, shield and the items on the back or hip (a mod's copies of weapons too), the VFX on the player and
-    /// their sounds are not drawn or played; the player's own Kiln client draws their body faintly (the game's dissolve)
-    /// so they can play, with their weapons and back items hidden, and a client without Kiln shows them nothing of
-    /// themselves.</summary>
+    /// held weapons, shield and the items on the back or hip (on Kiln clients a mod's copies of weapons too), the VFX on
+    /// the player and their sounds are not drawn or played; the player's own Kiln client draws their body faintly (the
+    /// game's dissolve) so they can play, with their weapons and back items hidden, and a client without Kiln shows them
+    /// nothing of themselves.</summary>
     /// <remarks>
     /// <para>Each mod has its own say: the player is invisible while any mod (or a status with <c>"invisible": true</c>)
     /// holds them so. <c>SetInvisible(player, true)</c> twice is one hold; <c>false</c> lets go of the calling mod's.
@@ -321,13 +323,13 @@ public static partial class Players
         if (LayoutForInvisible() is not { } l) return;
         if (l.Visuals is { } v && !_visualsOff)
         {
-            // the entities linked to a held player through another one (a pair's daggers, a mod's copy and what is under
-            // it): read every few steps, and at a hold's first step
+            // the entities linked under a held player's weapon and back-item entities (a pair's daggers): read every few
+            // steps, and at a hold's first step
             List<(uint Entity, uint Owner)>? linked = null;
             if (v.Parent >= 0 && !_linkedOff && held.Count > 0 && (started || tick.Step - _linkedScanAt >= LinkedScanSteps))
             {
                 _linkedScanAt = tick.Step;
-                linked = LinkedTo([.. held], v);
+                linked = LinkedTo(held, v);
             }
             // every step: a weapon drawn, sheathed or swapped is a new entity; the write is asked only for one still shown
             lock (InvisibleGate)
@@ -369,15 +371,26 @@ public static partial class Players
     // The tick thread, under InvisibleGate: the player's weapon and back-item entities still shown get Hide.isHidden 1.
     private static void HideVisuals(EntityId player, InvisibleHold h, VisualsLayout v, ulong step)
     {
-        if (World.ReadBytes(player, "Equipment") is not { } equipment) return;
+        foreach (var id in VisualsOf(player, v)) HideOne(new EntityId(id), h, v, step);
+    }
+
+    // The tick thread only (one list, used again at every call): the player's weapon and back-item entities
+    // (Equipment.equipmentVisuals[].entityId).
+    private static readonly List<uint> VisualIds = [];
+
+    private static List<uint> VisualsOf(EntityId player, VisualsLayout v)
+    {
+        var ids = VisualIds;
+        ids.Clear();
+        if (World.ReadBytes(player, "Equipment") is not { } equipment) return ids;
         for (var i = 0; i < v.Count; i++)
         {
             var at = v.Offset + i * v.Stride + v.Entity;
             if (at + sizeof(uint) > equipment.Length) break;
             var id = BinaryPrimitives.ReadUInt32LittleEndian(equipment.AsSpan(at));
-            if (id == 0 || id == player.Value) continue;
-            HideOne(new EntityId(id), h, v, step);
+            if (id != 0 && id != player.Value) ids.Add(id);
         }
+        return ids;
     }
 
     // The tick thread, under InvisibleGate: one entity drawn on a held player gets Hide.isHidden 1 when it is shown, and is
@@ -389,27 +402,36 @@ public static partial class Players
         if (WriteHidden(entity, v, 1, onlyIf: 0)) h.Visuals[entity.Value] = step;
     }
 
-    // The tick thread: the entities drawn on a character (VisualEquipment with a DespawnLink and a Hide) whose DespawnLink
-    // chain leads to one of the held players, with that player.
-    private static List<(uint Entity, uint Owner)> LinkedTo(HashSet<uint> held, VisualsLayout v)
+    // The tick thread: the entities linked under a held player's own weapon and back-item entities (a pair's daggers), with
+    // that player. The server world has no VisualEquipment (a client-only component: the visual templates' VisualEquipment
+    // is not in it), so the candidates are the entities with a DespawnLink and a Hide and no Actor (a creature's Hide is
+    // its own actor_hide's), and only a chain through one of the player's equipment entities counts: nothing else linked
+    // to a player (a mount, a build preview, a mod's own entity) is touched.
+    private static List<(uint Entity, uint Owner)> LinkedTo(List<uint> held, VisualsLayout v)
     {
         List<(uint, uint)> found = [];
+        Dictionary<uint, uint> roots = [];
+        foreach (var player in held)
+            foreach (var id in VisualsOf(new EntityId(player), v)) roots.TryAdd(id, player);
+        if (roots.Count == 0) return found;
         try
         {
-            _attached = _attached is null ? World.Query("VisualEquipment", "DespawnLink", "Hide") : _attached.Refresh();
+            _attached = _attached is null ? World.Query(["DespawnLink", "Hide"], ["Actor"]) : _attached.Refresh();
         }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
         {
             _linkedOff = true;
             Backend.Current.Log(0, LogLevel.Info, "kiln.players: an invisible player's own weapons and back items are hidden for " +
-                                                  $"everyone, the entities linked to them (a pair's daggers, a mod's copies) are not: {e.Message}");
+                                                  $"everyone, the entities linked under them (a pair's daggers) are not: {e.Message}");
             return found;
         }
         Dictionary<uint, uint> parents = new(_attached.Count);
         foreach (var e in _attached) parents[e.Value] = ParentOf(e.Value, v);
         uint Parent(uint e) => parents.TryGetValue(e, out var p) ? p : ParentOf(e, v);
+        uint RootOwner(uint e) => roots.TryGetValue(e, out var o) ? o : 0;
         foreach (var e in _attached)
-            if (InvisibleOwners.OwnerOf(e.Value, Parent, held.Contains) is var owner and not 0) found.Add((e.Value, owner));
+            if (!roots.ContainsKey(e.Value) && InvisibleOwners.UnderRoot(e.Value, Parent, RootOwner) is var owner and not 0)
+                found.Add((e.Value, owner));
         return found;
     }
 
@@ -454,8 +476,9 @@ public static partial class Players
 
 /// <summary>Whose an entity drawn on a character is (since 0.2.0-dev.32.37, <see cref="Players.SetInvisible"/>): the first
 /// player up its DespawnLink chain. A weapon or back item links to its player; each dagger of a pair to the pair's entity;
-/// a mod's copy of a weapon (Dressed to Kill's hotbar weapons) to the player and its visuals to the copy. The same walk runs
-/// on a Kiln client (native/services/ui/self_invisible_logic.h owner_of, one link per step).</summary>
+/// a mod's copy of a weapon (Dressed to Kill's hotbar weapons) to the player and its visuals to the copy. The same walk,
+/// with the same depth, runs on a Kiln client (native/services/ui/self_invisible_logic.h owner_of and kMaxDepth, one link
+/// per step).</summary>
 internal static class InvisibleOwners
 {
     /// <summary>Links followed at most: a weapon (1), a dagger of a pair or a visual under a mod's copy (2), and room for
@@ -475,6 +498,24 @@ internal static class InvisibleOwners
             var parent = parentOf(at);
             if (parent == 0 || parent == at || parent == entity) return 0;
             if (new EntityId(parent).IsPlayer) return held(parent) ? parent : 0;
+            at = parent;
+        }
+        return 0;
+    }
+
+    /// <summary>The server's walk (the server cannot tell an entity drawn on a character from others): the player whose
+    /// equipment entity (<paramref name="rootOwner"/>: the player, 0 when the entity is no root) <paramref name="entity"/>
+    /// hangs under, within <see cref="MaxDepth"/> links of that player (the root is one). 0 when the chain ends, loops,
+    /// reaches a player first or runs longer.</summary>
+    internal static uint UnderRoot(uint entity, Func<uint, uint> parentOf, Func<uint, uint> rootOwner)
+    {
+        if (new EntityId(entity).IsPlayer) return 0;
+        var at = entity;
+        for (var links = 1; links < MaxDepth; links++)
+        {
+            var parent = parentOf(at);
+            if (parent == 0 || parent == at || parent == entity || new EntityId(parent).IsPlayer) return 0;
+            if (rootOwner(parent) is var owner and not 0) return owner;
             at = parent;
         }
         return 0;
