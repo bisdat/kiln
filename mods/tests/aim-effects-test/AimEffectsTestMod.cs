@@ -555,7 +555,8 @@ public sealed class AimEffectsTestMod : Mod
         // game keeps one hit per root target and impact (the first at a tie), and a part's hit, first in the query, won and was lost. The
         // blast now skips parts without health of their own. What the game's damage code made of each hit (Combat.OnDamageCalculated)
         // says whether it landed and on what; health and stamina say what it cost. Each case gets its own fresh Vukah, so none dies mid-way.
-        var calc = new List<(EntityId Target, string Line)>();
+        // per landed hit: its target, its line, and the target's fire multiplier (susceptible / pre-target: a crit is pre-target, so it cancels)
+        var calc = new List<(EntityId Target, string Line, float FireMult)>();
         IDisposable? watch = null;
         try
         {
@@ -563,7 +564,8 @@ public sealed class AimEffectsTestMod : Mod
             {
                 var line = $"by {h.Attacker} cat 0x{h.AttackCategoryMask:x} raw {h.RawAmount} pre {h.PreTarget.Fire:F1}f/{h.PreTarget.Blunt:F1}b " +
                            $"susceptible {h.Susceptible.Fire:F1}f/{h.Susceptible.Blunt:F1}b game {h.GameAmount} blocked {h.IsBlocked} immune {h.TargetImmune}";
-                lock (calc) calc.Add((h.Target, line));
+                var mult = h.PreTarget.Fire > 0 ? h.Susceptible.Fire / h.PreTarget.Fire : 0f;
+                lock (calc) calc.Add((h.Target, line, mult));
             });
         }
         catch (KilnUnavailableException e) { Info($"resist: no damage calculation watch here: {e.Message}"); }
@@ -576,6 +578,7 @@ public sealed class AimEffectsTestMod : Mod
             await Steps(60);
             return v;
         }
+        var mults = new Dictionary<string, float>();
         async Task<int> Blast(EntityId vukah, string what, ExplosionSpec spec)
         {
             lock (calc) calc.Clear();
@@ -584,9 +587,10 @@ public sealed class AimEffectsTestMod : Mod
             var r = await Explosions.Explode(at with { Y = at.Y + 1 }, spec);
             await Steps(20);
             var (h1, s1) = (Health(vukah), Abilities.Attributes.Get(vukah, AbilityResource.Stamina) ?? 0);
-            (EntityId Target, string Line)[] seen;
+            (EntityId Target, string Line, float FireMult)[] seen;
             lock (calc) seen = calc.ToArray();
             var mine = seen.Where(c => c.Target == vukah).Select(c => c.Line).ToArray();
+            mults[what] = seen.Where(c => c.Target == vukah).Select(c => c.FireMult).DefaultIfEmpty(0f).First();
             // a hit that landed on one of the Vukah's parts instead (what the bug looked like)
             var parts = seen.Where(c => c.Target != vukah && Spawn.Inspect(c.Target) is { } i && i.Parent == vukah)
                 .Select(c => $"{Spawn.Inspect(c.Target)?.TemplateName} {c.Target}: {c.Line}").ToArray();
@@ -606,7 +610,8 @@ public sealed class AimEffectsTestMod : Mod
         if (await Fresh("exact blast") is not { } a) return;
         var fresh = Health(a);
         var plain = await Blast(a, "fire 20 by the bot on a fresh Vukah", Exact(fire, bot.Entity));
-        Check(plain == 20, $"Kiln's exact blast hits a fresh Kiln-spawned Vukah: fire 20 by the bot, health {fresh} -> {fresh - plain}");
+        // 20, or 30 on a crit of the bot's (the 12-11 lab saw one): one landed hit on the Vukah either way
+        Check(plain is 20 or 30, $"Kiln's exact blast hits a fresh Kiln-spawned Vukah: fire 20 by the bot, health {fresh} -> {fresh - plain}");
         var blunt = await Blast(a, "blunt 20 by the bot", Exact(new DamageSetup { Blunt = 20 }, bot.Entity));
         var unowned = await Blast(a, "fire 20, no owner", Exact(fire, EntityId.None));
         Info($"resist: a direct Kiln hit (Combat.Damage 5 by the bot): {await Combat.Damage(a, 5, bot.Entity)}");
@@ -636,8 +641,11 @@ public sealed class AimEffectsTestMod : Mod
         watch?.Dispose();
         Info($"resist: 20 fire took {plain} fresh, {afterOther} with another status on; with resist-fire -0.5 ({(has ? "on" : "not on")} it): {weak}, {weak2}");
         Check(afterOther > 0, $"a fire blast lands on a fresh Vukah with a status on it that does not touch fire: {plain} -> {afterOther}");
-        var baseline = Math.Max(plain, afterOther);
-        Check(has && baseline > 0 && weak > baseline, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: {baseline} -> {weak}");
+        // the Vukah's own fire multiplier, as the game's damage code applied it (a crit of the bot's is before it, so it does not count)
+        var (m0, m1, m2) = (mults.GetValueOrDefault("fire 20 by the bot on a fresh Vukah"), mults.GetValueOrDefault("fire 20 by the bot with an ice-resist status on it"),
+            mults.GetValueOrDefault("fire 20 by the bot with resist-fire -0.5 on it"));
+        Check(Math.Abs(m1 - m0) < 0.01 && m0 > 0, $"a status that does not touch fire leaves the Vukah's fire multiplier as it was: {m0:F2} -> {m1:F2}");
+        Check(has && m0 > 0 && m2 > m0 && weak > 0, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: x{m0:F2} -> x{m2:F2} ({plain} -> {weak})");
         if (Spawn.Exists(c)) Spawn.Destroy(c);
     }
 
