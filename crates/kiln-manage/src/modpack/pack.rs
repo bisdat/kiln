@@ -21,7 +21,9 @@ use super::merge::{self, Key, KeyConflict, Leaves, OverrideMode, Pick};
 use super::{ModpackSource, Scaled, err, mod_id_ok, records, valid_rel};
 use crate::game::GameInstall;
 use crate::library::LibraryRef;
-use crate::manifest::{ModKind, Side};
+use crate::manifest::ModKind;
+#[cfg(feature = "zip")]
+use crate::manifest::Side;
 use crate::paths::DataDirs;
 use crate::profile::{Profile, ProfileMod};
 use crate::task::Progress;
@@ -2005,14 +2007,25 @@ fn pack_mods(ix: &PackIndex, choices: &BTreeMap<String, bool>) -> crate::profile
 
 /// Writes the overrides of a side into a config folder (each a fresh merge onto what is there): the files written.
 fn apply_overrides(config_dir: &Path, r: &ReadPack, side_ok: &dyn Fn(PartSide) -> bool) -> Result<Vec<String>> {
-    write_overrides(&merged_overrides(config_dir, r, side_ok)?)
+    let mut written = Vec::new();
+    write_overrides(&merged_overrides(config_dir, r, side_ok)?, &mut written)?;
+    Ok(written)
 }
 
-/// (0.2.0-dev.32.25 review) The overrides of a side merged onto what the config folder holds now, nothing written: each
-/// (its path in the pack, the file, the text), in [`apply_overrides`]'s order (a file two overrides change: the second
-/// merged onto the first).
-fn merged_overrides(config_dir: &Path, r: &ReadPack, side_ok: &dyn Fn(PartSide) -> bool) -> Result<Vec<(String, PathBuf, String)>> {
-    let mut out: Vec<(String, PathBuf, String)> = Vec::new();
+struct OverrideWrite {
+    path: String,
+    target: PathBuf,
+    before: Option<Vec<u8>>,
+    text: String,
+}
+
+fn read_override(target: &Path) -> Result<Option<Vec<u8>>> {
+    crate::util::read_bytes_with_retry(target, std::time::Duration::from_millis(100))
+}
+
+/// Keep the exact bytes each edit was based on. A file two overrides change has two edits, the second based on the first.
+fn merged_overrides(config_dir: &Path, r: &ReadPack, side_ok: &dyn Fn(PartSide) -> bool) -> Result<Vec<OverrideWrite>> {
+    let mut out: Vec<OverrideWrite> = Vec::new();
     // the both-sides override first, the side's own on top of it, whatever order the index lists them in
     let mut list: Vec<&PackOverride> = r.index.overrides.iter().filter(|o| side_ok(o.side)).collect();
     list.sort_by_key(|o| o.side != PartSide::Both);
@@ -2020,37 +2033,38 @@ fn merged_overrides(config_dir: &Path, r: &ReadPack, side_ok: &dyn Fn(PartSide) 
         let text = r.override_text(o.side, &o.path).unwrap_or_default();
         let leaves = merge::leaves(o.mode, &o.path, &text)?;
         let target = config_dir.join(&o.path);
-        let live = match out.iter().rev().find(|(_, f, _)| *f == target) {
-            Some((_, _, merged)) => Some(merged.clone()),
-            None => std::fs::read(&target).ok().map(|b| crate::manifest::decode_text(&b)),
+        let before = match out.iter().rev().find(|w| w.target == target) {
+            Some(w) => Some(w.text.as_bytes().to_vec()),
+            None => read_override(&target)?,
         };
+        let live = before.as_deref().map(crate::manifest::decode_text);
         let edits: Vec<(Key, Option<Value>)> = leaves.into_iter().collect();
         let merged = merge::apply(o.mode, &o.path, live.as_deref(), &edits)?;
-        out.push((o.path.clone(), target, merged));
+        out.push(OverrideWrite { path: o.path.clone(), target, before, text: merged });
     }
     Ok(out)
 }
 
-/// Writes what [`merged_overrides`] made: the files written.
-fn write_overrides(merged: &[(String, PathBuf, String)]) -> Result<Vec<String>> {
-    let mut written = Vec::new();
-    for (path, target, text) in merged {
-        if let Some(p) = target.parent() {
-            std::fs::create_dir_all(p).map_err(crate::util::io_at(p, "creating"))?;
+/// Record only the edits that landed. A server owner may have changed a setting while the mods were being placed.
+fn write_overrides(merged: &[OverrideWrite], written: &mut Vec<String>) -> Result<()> {
+    for w in merged {
+        if read_override(&w.target)? != w.before {
+            return Err(err(ErrorCode::Conflict, format!("{} changed during the install. Try again.", w.target.display())));
         }
-        crate::util::write_atomic(target, text.as_bytes())?;
-        written.push(path.clone());
+        crate::util::write_atomic_exclusive(&w.target, w.text.as_bytes())?;
+        written.push(w.path.clone());
     }
-    Ok(written)
+    Ok(())
 }
 
-/// Settings files back as they were before a write that failed (None: there was none, so it goes).
-fn put_back(before: &[(PathBuf, Option<Vec<u8>>)]) {
-    for (path, bytes) in before {
-        let _ = match bytes {
-            Some(b) => crate::util::write_atomic(path, b),
-            None => std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(Error::from),
-        };
+/// Restore an edit only while the file still holds that edit.
+fn put_back(w: &OverrideWrite) -> Result<()> {
+    if read_override(&w.target)?.as_deref() != Some(w.text.as_bytes()) {
+        return Err(err(ErrorCode::Conflict, format!("{} changed again", w.target.display())));
+    }
+    match &w.before {
+        Some(b) => crate::util::write_atomic_exclusive(&w.target, b),
+        None => std::fs::remove_file(&w.target).map_err(crate::util::io_at(&w.target, "removing")),
     }
 }
 
@@ -3612,20 +3626,22 @@ pub fn install_server(dirs: &DataDirs, server: &crate::server::instance::ServerI
     // every ask comes before anything on the server changes (server::manage::exact)
     let placed = crate::server::manage::exact(dirs, server, &refs, &req.answers, &mut Scaled { inner: progress, from: 0.82, to: 0.92 })?;
     let mods = placed.mods;
-    // (0.2.0-dev.32.37 review) the settings files as they were, put back when a later write fails: a failed put-on never
-    // leaves the server with half the pack's settings
-    let before: Vec<(PathBuf, Option<Vec<u8>>)> = overrides.iter().map(|(_, t, _)| (t.clone(), std::fs::read(t).ok())).collect();
-    let written = (|| -> Result<Vec<String>> {
-        let overrides = write_overrides(&overrides)?;
+    let mut written = Vec::new();
+    let result = (|| -> Result<()> {
+        write_overrides(&overrides, &mut written)?;
         if let Some(s) = game_settings {
             crate::server::settings::write(server, s)?;
         }
-        Ok(overrides)
+        Ok(())
     })();
-    let overrides = match written {
-        Ok(o) => o,
-        Err(e) => {
-            put_back(&before);
+    let overrides = match result {
+        Ok(()) => written,
+        Err(mut e) => {
+            for w in overrides[..written.len()].iter().rev() {
+                if let Err(back) = put_back(w) {
+                    e.message.push_str(&format!(" Could not restore {}. {}", w.path, back.message));
+                }
+            }
             // the server's mods as they were: what came off goes back (the pack's own mods stay; putting it on again
             // finishes it)
             if let Some(b) = &placed.backup

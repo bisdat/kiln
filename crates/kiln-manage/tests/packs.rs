@@ -987,12 +987,53 @@ fn a_pack_install_that_fails_after_the_asks_leaves_the_servers_mods_where_they_w
     as_it_was(&e, "a config file the override can't merge into");
     assert!(!server.join("kiln/mods/alpha").exists(), "nothing changed: {e:?}");
     std::fs::remove_dir_all(server.join("kiln/config")).unwrap();
-    // a failure once the mods moved (the config folder can't be made): what came off goes back
-    put(&server, "kiln/config", b"not a folder");
+    // An unreadable settings path is not a missing file. Stop before placing anything.
+    std::fs::create_dir_all(server.join("kiln/config/alpha.json")).unwrap();
     let e = pack::install_server(&dirs, &inst, &sreq, &mut NoProgress).unwrap_err();
+    as_it_was(&e, "an unreadable settings file");
+    assert!(!server.join("kiln/mods/alpha").exists(), "nothing changed: {e:?}");
+    std::fs::remove_dir_all(server.join("kiln/config")).unwrap();
+    // Fail after the checks: the config folder can no longer be made. What came off goes back.
+    let mut change = |fraction: Option<f32>, _: &str| {
+        if fraction == Some(0.82) {
+            put(&server, "kiln/config", b"not a folder");
+        }
+    };
+    let e = pack::install_server(&dirs, &inst, &sreq, &mut change).unwrap_err();
     assert!(server.join("kiln/mods/alpha").is_dir(), "the pack's mods went on, so the failure came after the removals: {e:?}");
     as_it_was(&e, "a write that fails after the removals");
     assert!(std::fs::read_dir(dirs.root.join("backups/server-mods")).map_or(true, |d| d.count() == 0), "everything came back from the backup");
+}
+
+#[test]
+fn a_server_pack_rolls_back_only_the_settings_it_changed() {
+    let t = tmp("server-config-change");
+    let dirs = DataDirs::at(t.0.join("data"));
+    let pid = creator(&dirs, &t.0);
+    let mut build = request(&pid, &t.0, "1.0.0");
+    build.overrides[1].side = PartSide::Server;
+    let file = pack::build(&dirs, &build, &t.0.join("out"), &mut NoProgress).unwrap().file;
+    let server = t.0.join("server");
+    put(&server, "enshrouded_server.json", br#"{ "name": "Isles", "queryPort": 15637 }"#);
+    std::fs::create_dir_all(server.join("kiln/mods")).unwrap();
+    let inst = kiln_manage::server::instance::steam_instance("pack-change", &server, None);
+    let req = pack::ServerInstallRequest {
+        source: ModpackSource::Path { path: file, sha256: None }, consent: true, allow_http: false,
+        optional: BTreeMap::new(), settings: false, modpack_out: None, answers: Default::default(),
+    };
+    let old = br#"{ "range": 17, "hotkey": "F3" }"#;
+    put(&server, "kiln/config/alpha.json", old);
+    let new = b"[Loot]\nchance = 11\n";
+    let mut change = |fraction: Option<f32>, _: &str| {
+        if fraction == Some(0.82) {
+            put(&server, "kiln/config/beta/settings.ini", new);
+        }
+    };
+    let e = pack::install_server(&dirs, &inst, &req, &mut change).unwrap_err();
+    assert_eq!(e.code, ErrorCode::Conflict, "{e:?}");
+    assert!(e.message.contains("settings.ini"), "{e:?}");
+    assert_eq!(std::fs::read(server.join("kiln/config/alpha.json")).unwrap(), old);
+    assert_eq!(std::fs::read(server.join("kiln/config/beta/settings.ini")).unwrap(), new);
 }
 
 /// (0.2.0-dev.32.25 review) A mod made for the game client only that the pack lists for the server too is not placed
