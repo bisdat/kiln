@@ -187,7 +187,7 @@ public sealed record StationInfo(EntityId Entity, uint Workshop, WorldPosition P
     /// <summary>The time to the end of the cycle in progress as the game counts it, from its own end (the time the station's
     /// cycle started, as <see cref="Stations.SetTimeLeft"/> may have moved it, plus the recipe's duration at the world's
     /// speed): while Running the time to that end (zero when it is due: the game ends the cycle in its next step), while
-    /// Paused the time it still has to run, <see cref="StationState.OutputFull"/> zero; null when no cycle is in progress (or
+    /// Paused the time it still has to run, <see cref="StationState.MissingOutputSpace"/> zero; null when no cycle is in progress (or
     /// a kiln.stations before 0.2.0-dev.32.37). Right for every cycle, a moved one or one from before a world load too, where
     /// <see cref="Progress"/> counts the world-speed <see cref="Duration"/> only. Since 0.2.0-dev.32.37 (mod API 0.2.56).</summary>
     public TimeSpan? TimeLeft { get; init; }

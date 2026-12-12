@@ -111,7 +111,7 @@ public static partial class Ui
     /// window pixels), whether the game drew it, its value and max; per-bar tick spacing; the HUD's own focus-full cue.
     /// Client only; capability <c>ui.player_bars</c> (the cue: <c>ui.focus_full_cue</c>). Since 0.2.0-dev.32.37.</summary>
     /// <remarks>Read the anchors in a per-frame overlay to draw exactly over a bar at any resolution, UI scale or HUD
-    /// layout. The game's own "focus full" notification (weapon glow and sound) is <see cref="Abilities.SpecialAbility"/>.</remarks>
+    /// layout. The game's own "focus full" notification (weapon glow and sound) is <c>Abilities.SpecialAbility</c>.</remarks>
     [ClientOnly]
     public static class PlayerBars
     {

@@ -569,6 +569,7 @@ internal static partial class Compiler
                 : throw new BlockError(ctx.Block, "eternal.damage", $"{NoMain()}: give the twin's kinds ({{ \"fire\": 60 }})"),
             { Mul: { } factor } => eMain is { } d ? Scaled(d, factor, structure: true)
                 : throw new BlockError(ctx.Block, "eternal.damage.mul", $"{NoMain()}: give the twin's kinds ({{ \"fire\": 60 }})"),
+            _ => throw new System.Diagnostics.UnreachableException("CheckEternalDamage requires kinds, an amount or a factor"),
         };
         string NoMain() => eDelivery != null ? "the spell's delivery deals no damage" : "the spell has no main damage Kiln knows (its game spell's; give the spell's damage)";
         if (damage != null) AddDamageFields(fields, damage, level);

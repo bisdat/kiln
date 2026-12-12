@@ -293,6 +293,7 @@ public sealed class EternalOverrideTests
         Assert.Equal("eternal.delivery.count", Field(Spell(Fireball, new EternalSpell { Delivery = new Dictionary<string, EternalValue> { ["count"] = 300 } })));
         Assert.Equal("eternal.damage.mul", Field(Spell(Storm, new EternalSpell { Damage = EternalDamage.Times(-1) })));
         Assert.Equal("eternal.damage", Field(Spell(Storm, new EternalSpell { Damage = new EternalDamage { Mul = 2, Amount = 3 } })));
+        Assert.Equal("eternal.damage", Field(Spell(Storm, new EternalSpell { Damage = new EternalDamage() })));
         Assert.Equal("eternal.onImpact", Field(Spell(Storm, new EternalSpell { OnImpact = [new EffectBlock { Heal = 1 }] })));
         Assert.Equal("eternal.onStart", Field(Spell(Fireball, new EternalSpell { OnStart = [new EffectBlock { Heal = 1 }] })));
         Assert.Equal("eternal.cast.manaCost", Field(Spell(Storm, new EternalSpell { ManaCost = 3, Cast = new EternalCast { ManaCost = 4 } })));
