@@ -41,13 +41,13 @@ public static partial class Ui
         public const int MaxEntities = ShieldBarsRuntime.MaxEntities;
 
         /// <summary>True on a game client that draws shields on the local player's own HUD health bar (the bar's fields
-        /// are measured on this game build). Any thread.</summary>
-        [ClientOnly, AnyThread]
+        /// are measured on this game build; capability <c>ui.shield_bars</c>). Any thread.</summary>
+        [ClientOnly, AnyThread, CapabilityGuard("ui.shield_bars")]
         public static bool Available => ShieldBarsRuntime.Draws(PlayerBarsNative.ShieldOwn);
 
-        /// <summary>True on a game client that draws shields on over-head health bars (other players, creatures). Any
-        /// thread.</summary>
-        [ClientOnly, AnyThread]
+        /// <summary>True on a game client that draws shields on over-head health bars (other players, creatures;
+        /// capability <c>ui.shield_overhead</c>). Any thread.</summary>
+        [ClientOnly, AnyThread, CapabilityGuard("ui.shield_overhead")]
         public static bool OverheadAvailable => ShieldBarsRuntime.Draws(PlayerBarsNative.ShieldOverhead);
 
         /// <summary>Plain-word reason why <see cref="Available"/> is false; empty when it is true. Any thread.</summary>

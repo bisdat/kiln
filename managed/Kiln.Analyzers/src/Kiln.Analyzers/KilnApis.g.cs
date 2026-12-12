@@ -1355,6 +1355,8 @@ internal static partial class KilnApis
         "P:Kiln.Ui.GameHints.Available=ui.game_hints", // [CapabilityGuard("ui.game_hints")]
         "P:Kiln.Ui.ItemIconsAvailable=kiln.assets", // via Kiln.ResourceStore.HasTextureRgba
         "P:Kiln.Ui.PlayerBars.Available=ui.player_bars", // [CapabilityGuard("ui.player_bars")]
+        "P:Kiln.Ui.ShieldBars.Available=ui.shield_bars", // [CapabilityGuard("ui.shield_bars")]
+        "P:Kiln.Ui.ShieldBars.OverheadAvailable=ui.shield_overhead", // [CapabilityGuard("ui.shield_overhead")]
         "P:Kiln.Ui.World.MeshSilhouettesAvailable=ui.world_outline.mesh", // Is("ui.world_outline.mesh")
         "P:Kiln.Ui.World.OutlinesAvailable=ui.world_outline", // Is("ui.world_outline")
         "P:Kiln.Ui.World.ThroughWallsAvailable=ui.world_outline.through_walls", // Is("ui.world_outline.through_walls")
