@@ -401,10 +401,121 @@ public sealed class StatusControlsTests
     {
         var parts = new DamageVector([0.5f, 0, 0, 0.5f]);   // half cut, half fire
         var byType = DamageAmounts.Scale(parts, 40);
-        Assert.Equal(20, StatusControls.Takes(byType, 40, [DamageType.Fire]));
-        Assert.Equal(40, StatusControls.Takes(byType, 40, [DamageType.Fire, DamageType.Cut]));
-        Assert.Equal(0, StatusControls.Takes(byType, 40, [DamageType.Ice]));
-        Assert.Equal(40, StatusControls.Takes(byType, 40, null));
+        int[] Shares() => DamageTypes.All.Select(t => byType[t]).ToArray();
+        Assert.Equal(20, StatusControls.Takes(Shares(), 40, 40, [DamageType.Fire]));
+        Assert.Equal(40, StatusControls.Takes(Shares(), 40, 40, [DamageType.Fire, DamageType.Cut]));
+        Assert.Equal(0, StatusControls.Takes(Shares(), 40, 40, [DamageType.Ice]));
+        Assert.Equal(40, StatusControls.Takes(Shares(), 40, 40, null));
+        var left = Shares();
+        Assert.Equal(10, StatusControls.Takes(left, 40, 10, [DamageType.Fire, DamageType.Cut]));
+        Assert.Equal(10, StatusControls.Takes(left, 30, 10, null));
+        Assert.Equal(10, StatusControls.Takes(left, 20, 20, [DamageType.Fire]));
+    }
+
+    [Theory]
+    [InlineData(DamageType.Fire, 20, 20)]
+    [InlineData(DamageType.Cut, 0, 0)]
+    public void Stacked_shields_take_each_part_of_a_hit_only_once(DamageType secondType, int damage, int left)
+    {
+        const string mod = "controls-mixed";
+        var first = StatusControls.TagOf(mod, "fire");
+        var second = StatusControls.TagOf(mod, "other");
+        StatusControls.Add(first, new(mod, "fire", 20, [DamageType.Fire], null, false));
+        StatusControls.Add(second, new(mod, "other", 20, [secondType], null, false));
+        EntityId holder = new(6200);
+        try
+        {
+            StatusControls.OnSignal(Signal(first, holder));
+            StatusControls.OnSignal(Signal(second, holder));
+            var hit = new EntityHurtEvent(new CombatNative.Event { Target = holder.Value, Amount = 40 }, new DamageVector([1, 0, 0, 1]));
+            StatusControls.OnHurt(hit);
+            Assert.Equal(damage, hit.Amount);
+            Assert.Equal(0, StatusControls.HeldOf(holder, first)!.Pool);
+            Assert.Equal(left, StatusControls.HeldOf(holder, second)!.Pool);
+            Assert.Equal(left, Ui.ShieldBars.Get(holder));
+        }
+        finally { StatusControls.Forget(mod); }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.5)]
+    public void Ending_a_repeated_stun_also_releases_its_hold_and_bar_without_an_end_signal(double factor)
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        const string mod = "controls-stun-shield";
+        var tag = StatusControls.TagOf(mod, "ward");
+        StatusControls.Add(tag, new(mod, "ward", 50, null, null, true)
+            { Seconds = 4, Diminish = new StunDiminish { Window = 10, Factor = factor } });
+        EntityId holder = new(6201);
+        try
+        {
+            StatusControls.OnSignal(Signal(tag, holder));
+            Assert.Equal(50, Ui.ShieldBars.Get(holder));
+            w.Clock += 1000;
+            StatusControls.OnSignal(Signal(tag, holder));
+            w.Clock += 2000;
+            StatusControls.EndDiminished();
+            Assert.Single(w.TakenOff);
+            Assert.Null(StatusControls.HeldOf(holder, tag));
+            Assert.Equal(0, Ui.ShieldBars.Get(holder));
+            Assert.Equal(f.Taken, f.Let);
+        }
+        finally { StatusControls.Drop(holder); StatusControls.Forget(mod); }
+    }
+
+    [Fact]
+    public void A_short_stun_window_does_not_erase_another_status_longer_history()
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        const string mod = "controls-windows";
+        var a = StatusControls.TagOf(mod, "long");
+        var b = StatusControls.TagOf(mod, "short");
+        StatusControls.Add(a, new(mod, "long", null, null, null, true)
+            { Seconds = 4, Diminish = new StunDiminish { Window = 20, Factor = 0.5 } });
+        StatusControls.Add(b, new(mod, "short", null, null, null, true)
+            { Seconds = 1, Diminish = new StunDiminish { Window = 2, Factor = 0.5 } });
+        EntityId holder = new(6202);
+        try
+        {
+            StatusControls.OnSignal(Signal(a, holder));
+            StatusControls.OnSignal(Signal(a | StatusControls.EndBit, holder));
+            w.Clock += 5000;
+            StatusControls.OnSignal(Signal(b, holder));
+            StatusControls.OnSignal(Signal(b | StatusControls.EndBit, holder));
+            w.Clock += 3000;
+            StatusControls.OnSignal(Signal(a, holder));   // two previous stuns during its 20 s window
+            w.Clock += 1000;
+            StatusControls.EndDiminished();
+            Assert.Equal([(holder.Value, "long")], w.TakenOff);
+        }
+        finally { StatusControls.Drop(holder); StatusControls.Forget(mod); }
+    }
+
+    [Fact]
+    public void A_hosted_world_drops_holders_but_keeps_the_status_for_the_next_world()
+    {
+        using var f = new FakeHolds();
+        using var w = new FakeStunWorld();
+        const string mod = "controls-world";
+        var tag = StatusControls.TagOf(mod, "ward");
+        StatusControls.Add(tag, new(mod, "ward", 50, null, null, true)
+            { Seconds = 4, Diminish = new StunDiminish { Window = 10, Factor = 0 } });
+        EntityId holder = new(6203);
+        try
+        {
+            StatusControls.OnSignal(Signal(tag, holder));
+            StatusControls.WorldEnded();
+            Assert.Null(StatusControls.HeldOf(holder, tag));
+            Assert.Equal(0, Ui.ShieldBars.Get(holder));
+            Assert.Equal(f.Taken, f.Let);
+            StatusControls.OnSignal(Signal(tag, holder));
+            Assert.Empty(w.TakenOff);
+            Assert.Equal(50, Ui.ShieldBars.Get(holder));
+        }
+        finally { StatusControls.Drop(holder); StatusControls.Forget(mod); }
     }
 
     [Fact]

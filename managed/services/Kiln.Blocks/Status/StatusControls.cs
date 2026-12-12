@@ -83,7 +83,7 @@ internal static class StatusControls
     private static readonly Dictionary<(uint Entity, uint Tag), long> Ends = new();
     private static long _order;
     private static bool _leaseWatch;
-    private static IDisposable? _tick, _signals, _hurt, _deaths, _left, _actions, _dealt;
+    private static IDisposable? _tick, _signals, _hurt, _deaths, _left, _actions, _dealt, _stopping;
     /// <summary>The Combat.Shelter hold of each player holder of a status with <c>shelter</c>.</summary>
     private static readonly Dictionary<(uint Entity, uint Tag), IDisposable> Shelters = new();
 
@@ -204,14 +204,15 @@ internal static class StatusControls
             if (Specs.Count == 0)
             {
                 // nothing loaded asks for it: no handler stays, and no hit is held for a shield that isn't there
-                foreach (var d in new[] { _signals, _hurt, _deaths, _left, _actions, _dealt }) if (d != null) off.Add(d);
-                _signals = _hurt = _deaths = _left = _actions = _dealt = null;
+                foreach (var d in new[] { _signals, _hurt, _deaths, _left, _actions, _dealt, _stopping }) if (d != null) off.Add(d);
+                _signals = _hurt = _deaths = _left = _actions = _dealt = _stopping = null;
                 prune = false;
                 Stuns.Clear();
                 Ends.Clear();
             }
             else
             {
+                _stopping ??= Events.On<ServerStoppingEvent>(_ => WorldEnded(), EventPriority.Monitor);
                 _signals ??= Events.On<ImpactSignalEvent>(OnSignal);
                 _deaths ??= Events.On<EntityDeathEvent>(e => Drop(e.Victim), EventPriority.Monitor);
                 _left ??= Events.On<PlayerLeftEvent>(e => Drop(e.Player.Entity), EventPriority.Monitor);
@@ -270,7 +271,11 @@ internal static class StatusControls
         var window = Specs.Values.Select(s => s.Diminish?.Window ?? 0).DefaultIfEmpty(0).Max();
         var now = Now();
         var keep = (long)(window * 1000);
-        foreach (var k in Stuns.Where(x => x.Value.Count == 0 || now - x.Value[^1] >= keep).Select(x => x.Key).ToList()) Stuns.Remove(k);
+        foreach (var (entity, starts) in Stuns)
+        {
+            starts.RemoveAll(t => now - t >= keep);
+            if (starts.Count == 0) Stuns.Remove(entity);
+        }
     }
 
     /// <summary>Lets go of every holder that is no longer in the world (unloaded, despawned, destroyed): its end signal may never come.</summary>
@@ -280,6 +285,19 @@ internal static class StatusControls
         lock (Gate) entities = [.. Holders.Keys];
         foreach (var e in entities)
             if (!InWorld(new EntityId(e))) Drop(new EntityId(e));
+    }
+
+    // A hosted game keeps both-side mods loaded. Entity ids and recent stuns belong to this world only.
+    internal static void WorldEnded()
+    {
+        uint[] holders;
+        lock (Gate)
+        {
+            holders = [.. Holders.Keys];
+            Ends.Clear();
+            Stuns.Clear();
+        }
+        foreach (var id in holders) Drop(new EntityId(id));
     }
 
     /// <summary>A holder died, left or is gone: its pools and its hold end with it.</summary>
@@ -341,6 +359,8 @@ internal static class StatusControls
     {
         if (!Holders.TryGetValue(entity, out var mine) || !mine.Remove(tag)) return false;
         if (mine.Count == 0) Holders.Remove(entity);
+        if (Specs.TryGetValue(tag, out var spec) && spec.Absorb != null)
+            ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, entity, 0, 0);
         return true;
     }
 
@@ -365,7 +385,6 @@ internal static class StatusControls
                 Ends.Remove((holder.Value, tag));
                 // one stun of several ending leaves the hold to the others
                 release = Unwanted([holder.Value]);
-                if (spec.Absorb != null) ShieldBarsRuntime.SetSource(ShieldBarsRuntime.StatusSource(tag), null, holder.Value, 0, 0);
             }
             else
             {
@@ -481,7 +500,14 @@ internal static class StatusControls
         // a boss or an elite that shrugs it off, or a stun diminished to nothing: the status comes off as it starts (since 0.2.0-dev.32.37)
         if (Immune(spec.Immune, holder) || Diminished(holder, spec, tag) is <= 0)
         {
-            lock (Gate) RemoveHeld(holder.Value, tag);
+            List<ControlLeaseId> release;
+            lock (Gate)
+            {
+                RemoveHeld(holder.Value, tag);
+                Ends.Remove((holder.Value, tag));
+                release = Unwanted([holder.Value]);
+            }
+            foreach (var l in release) Release(l);
             TakeOff(holder, spec);
             return;
         }
@@ -516,11 +542,9 @@ internal static class StatusControls
             var now = Now();
             if (!Stuns.TryGetValue(holder.Value, out var starts)) Stuns[holder.Value] = starts = [];
             var window = (long)(dr.Window * 1000);
-            starts.RemoveAll(t => now - t >= window);
-            var share = Math.Pow(dr.Factor, starts.Count);
+            // Another stun can have a longer window. Only ForgetOldStuns knows which starts are safe to discard.
+            var share = Math.Pow(dr.Factor, starts.Count(t => now - t < window));
             starts.Add(now);
-            if (Stuns.Count > 4096)
-                foreach (var e in Stuns.Where(x => x.Value.Count == 0 || now - x.Value[^1] >= 600_000).Select(x => x.Key).ToList()) Stuns.Remove(e);
             if (share < 1 && share > 0) Ends[(holder.Value, tag)] = now + (long)(spec.Seconds * share * 1000);
             else Ends.Remove((holder.Value, tag));
             return share;
@@ -615,10 +639,29 @@ internal static class StatusControls
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or KilnUnavailableException) { }
     }
 
-    /// <summary>How much of a hit a shield of these types may take: all of it, or the hit's share of those types (the game's own split; damage it can't
-    /// attribute, Kiln's true damage, is no type's).</summary>
-    internal static int Takes(DamageAmounts byType, int amount, DamageType[]? types) =>
-        types is null ? amount : Math.Min(amount, types.Sum(t => byType[t]));
+    // Each shield gets only the points left by earlier shields. Reading e.DamageByType again after lowering e.Amount
+    // would split the hit in its original proportions again, giving a second fire shield some of the cut damage.
+    internal static int Takes(Span<int> left, int amount, int pool, DamageType[]? types)
+    {
+        var eligible = amount;
+        if (types != null)
+        {
+            eligible = 0;
+            foreach (var t in types) eligible += left[(int)t];
+        }
+        var taken = Math.Min(pool, eligible);
+        if (taken == 0 || taken == amount) return taken;
+        // Split a partly absorbed amount across the eligible types, carrying the remainder to the next type.
+        long carry = 0;
+        for (var i = 0; i < left.Length; i++)
+        {
+            if (left[i] == 0 || (types != null && !types.Contains((DamageType)i))) continue;
+            carry += (long)left[i] * taken;
+            left[i] -= (int)(carry / eligible);
+            carry %= eligible;
+        }
+        return taken;
+    }
 
     // A hit on a holder of a shield: as much of its damage as the pools hold (of the types each takes) is taken away, the shield that started first first.
     // At EventPriority.Lowest: what other handlers made of the hit (more, less, cancelled) is what the shield sees.
@@ -631,10 +674,18 @@ internal static class StatusControls
             var target = e.Target.Value;
             if (!Holders.TryGetValue(target, out var statuses)) return;
             var mine = statuses.Where(x => x.Value.Pool > 0).OrderBy(x => x.Value.Order).ToList();
+            Span<int> left = stackalloc int[DamageTypes.Count];
+            var split = false;
             foreach (var (tag, held) in mine)
             {
                 if (!Specs.TryGetValue(tag, out var spec) || spec.Absorb == null) continue;
-                var absorbed = Math.Min(held.Pool, Takes(e.DamageByType, e.Amount, spec.Types));
+                if (!split && spec.Types != null)
+                {
+                    var byType = e.DamageByType;
+                    for (var i = 0; i < left.Length; i++) left[i] = byType[(DamageType)i];
+                    split = true;
+                }
+                var absorbed = split ? Takes(left, e.Amount, held.Pool, spec.Types) : Math.Min(e.Amount, held.Pool);
                 if (absorbed <= 0) continue;
                 held.Pool -= absorbed;
                 e.Amount -= absorbed;
