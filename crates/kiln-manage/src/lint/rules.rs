@@ -2588,6 +2588,12 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
         })
     }
     fn walk(n: &Node, field: Option<&str>, out: &mut Vec<(String, &'static [&'static str], &'static str, Span)>) {
+        // A VFX's object form ({ "name", "slot", "offset", "tint", "parameters" ... } under a "vfx", or a placed thing's "light") names one block, its
+        // name (read at the "vfx" key below). Its slot is where the VFX attaches (the schema's enum: root, head, chest, leftHand, rightHand, feet,
+        // weapon), no armor slot block, and none of its other fields names a block. A "vfx" section (a map of VFX blocks) has no string "name".
+        if matches!(field, Some("vfx" | "light")) && n.get("name").is_some_and(|x| x.as_str().is_some()) {
+            return;
+        }
         if let Some(obj) = n.as_object() {
             for mm in obj {
                 // A delivery's look (an object with a "type": projectile, beam, zone, summon ...) is a projectile look premade and an
@@ -2635,6 +2641,11 @@ fn blocks(out: &mut Out, m: &LMod, code: &Code, cat: Option<&Catalog>) {
                     continue;
                 }
                 if mm.key == "onFail" && mm.value.as_str().is_some() {
+                    continue;
+                }
+                // a talent's game position names the game's class tree ("Warrior", "Mage", "Ranger", "Neutral"), not a weapon class block; a
+                // talent tree's menu is the label of its pause-menu entry, not a menu block (a station's menu is one)
+                if (mm.key == "class" && field == Some("game")) || (mm.key == "menu" && mm.value.as_str().is_some() && obj.iter().any(|x| x.key == "nodes")) {
                     continue;
                 }
                 // a cosmetic's slot is a vanity slot, not an armor slot block

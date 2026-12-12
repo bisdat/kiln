@@ -1,0 +1,45 @@
+{
+  "format": 1,
+  "vfx": {
+    "hand-charge": { "light": { "color": "#ff7a2a", "radius": 3, "brightness": 2 } }
+  },
+  "statuses": {
+    "cold": { "name": "Cold", "seconds": 3, "look": "frost" },
+    "ready": {
+      "name": "Ready", "kind": "buff", "seconds": 30,
+      "vfx": { "name": "hand-charge", "slot": "rightHand", "tint": "#ff7a2a" },
+      "onHitDealt": { "hits": 1, "consume": true, "effects": [ { "vfx": { "name": "hand-charge", "slot": "chest" } } ] }
+    }
+  },
+  "effects": {
+    "every_vfx_slot": { "then": [
+      { "vfx": { "name": "hand-charge", "slot": "root" } }, { "vfx": { "name": "hand-charge", "slot": "head" } },
+      { "vfx": { "name": "hand-charge", "slot": "chest" } }, { "vfx": { "name": "hand-charge", "slot": "leftHand" } },
+      { "vfx": { "name": "hand-charge", "slot": "rightHand", "offset": [0, 0.1, 0], "attach": false, "seconds": 2, "size": 1.5 } },
+      { "vfx": { "name": "hand-charge", "slot": "feet" } }, { "vfx": { "name": "hand-charge", "slot": "weapon" } } ] },
+    "wrong_kind_vfx": { "vfx": { "name": "cold", "slot": "rightHand" } },
+    "missing_vfx": { "vfx": { "name": "no-such-vfx", "slot": "rightHand" } }
+  },
+  "spells": {
+    "bolt": {
+      "name": "Bolt", "cast": { "manaCost": 5, "vfx": { "name": "hand-charge", "slot": "leftHand" } },
+      "delivery": { "type": "projectile", "look": "fireball", "onHit": [ { "damage": { "fire": 5 } } ] }
+    }
+  },
+  "props": {
+    "lamp": { "name": "Lamp", "visual": { "like": "Material_Fixture_Logs" }, "light": { "name": "hand-charge", "slot": "rightHand" } }
+  },
+  "armor": {
+    "plain": { "name": "Plain", "slot": "chest" },
+    "ring": { "name": "Ring", "slot": "ring" },
+    "wrong_kind_slot": { "name": "Wrong Kind Slot", "slot": "cold" },
+    "missing_slot": { "name": "Missing Slot", "slot": "nowhere" }
+  },
+  "talents": {
+    "warrior-node": { "name": "Warrior Node", "game": { "class": "Warrior", "from": [ "0x8efcc472" ], "offset": [ 170, 40 ] } },
+    "mage-node": { "name": "Mage Node", "game": { "class": "Mage", "position": [ 1, 2 ] } }
+  },
+  "talentTrees": {
+    "arts": { "name": "Arts", "menu": "Arts", "nodes": { "kindle": { "name": "Kindle", "modifies": { "strength": 2 } } } }
+  }
+}
