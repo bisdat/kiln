@@ -1869,6 +1869,12 @@ uint32_t gd_export(gjson& doc, uint32_t kinds) {
         if (si.follow) return;
         // a value set by its place in a copy of a list the entry no longer has (a list of rows put in place after it, a hot reload's new copy): its
         // path now leads to another value, or to none; sent, it would land there (or twice on one path). What the entry has goes with its list.
+        // A config's name in the path as the config vocabulary has it now (resolve's canonical path), not as it was when the slot was
+        // named: a slot named before the vocabulary saw the game's programs (early in boot: "configValues.0xf6a785cd") is
+        // "configValues.SpawnImpact" once it has, and a slot named again (the sync applying it) takes the new name. Keyed by the old
+        // name, one state exported two ways: the sync's round trip saw a change, and a receiver comparing its keys with the server's
+        // (ContentSync.AddResets) saw two fields where there is one and added a reset for the one under the other name.
+        std::string key = si.path;
         if (s.sub < 0 && e) {
             std::vector<Resolved> rr;
             std::string rerr;
@@ -1876,7 +1882,10 @@ uint32_t gd_export(gjson& doc, uint32_t kinds) {
             if (resolve(greg(sec).root, root_of(sec, *e), si.path, &rr, &rerr))
                 for (const Resolved& x : rr) {
                     Field lf;
-                    if (x.node.t && leaf_of(x.node.t, &lf) && x.node.addr + lf.offset == addr) here = true;
+                    if (x.node.t && leaf_of(x.node.t, &lf) && x.node.addr + lf.offset == addr) {
+                        here = true;
+                        if (x.config && !x.path.empty()) key = x.path;
+                    }
                 }
             if (!here) return;
         }
@@ -1951,7 +1960,7 @@ uint32_t gd_export(gjson& doc, uint32_t kinds) {
             }
             return;
         }
-        body[si.path] = leaf_json(si.f, s.current, true);
+        body[key] = leaf_json(si.f, s.current, true);
         ++n;
     });
     return n;

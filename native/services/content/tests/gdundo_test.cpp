@@ -14,6 +14,7 @@
 //  - another owner's rollback, and after gd_pack_unmark: nothing is journaled or touched
 //  - EMBER #3: an item config path (gd_item_path, the content sync's item values) flushes the store before it resolves only
 //    when a change that can move a path is pending (store_layout_pending), not once per value
+//  - roundtrip-config: a config value exports under the config vocabulary's name now, whatever name its slot was given
 // gdundo_test.sh builds and runs it.
 #include <windows.h>
 
@@ -187,10 +188,13 @@ std::set<std::string> g_resolves;  // dev.32 J1c: paths that resolve (to a list 
 TType g_list, sync_drop_ref, sync_bool;
 std::map<std::string, const TType*> sync_paths;
 std::map<std::string, uintptr_t> sync_addresses;
+std::map<std::string, std::string> sync_config_paths;  // a path through a config -> its canonical path (the vocabulary's name now)
 std::string entry_key(uint32_t, const GEntry& e) { return guid_text(e.guid); }
 bool resolve(Root, Node, const std::string& path, std::vector<Resolved>* out, std::string* err, bool* first_missing) {
     if (const auto it = sync_paths.find(path); it != sync_paths.end()) {
-        Resolved r; r.path = path, r.node = Node{it->second, sync_addresses.count(path) ? sync_addresses.at(path) : 0x2000}; out->push_back(r);
+        Resolved r; r.path = path, r.node = Node{it->second, sync_addresses.count(path) ? sync_addresses.at(path) : 0x2000};
+        if (const auto c = sync_config_paths.find(path); c != sync_config_paths.end()) r.path = c->second, r.config = 0x7000;
+        out->push_back(r);
         return true;
     }
     *err = "not in this test";
@@ -624,6 +628,45 @@ void drop_table_sync_export() {
     d->state = "pending"; g_none.entries.clear(); fake::sync_slots.clear(); sync_paths.clear(); sync_addresses.clear();
 }
 
+// roundtrip-config (32.37 labs: blocks-abilities' "the whole round trip is clean"): a config value's slot keeps the path it was named
+// with. Named before the config vocabulary saw the game's programs (early in boot, config_name gives the 0x id), it said
+// "configValues.0xf6a785cd"; named again (the sync applying the same state on top), "configValues.SpawnImpact". The export keys a config
+// value by the name the vocabulary gives it now, so one state exports one way whenever its slots were named.
+void config_name_sync_export() {
+    using namespace kc;
+    using namespace kc::gd;
+    GEntry e; e.id = 0x51ab0001, e.name = "mod.staff-bolt.projectile";
+    guid_parse("f90d91ca-acd3-5860-aa7e-a5910da73719", e.guid);
+    g_none.entries.push_back(e);
+    const std::string early = "ImpactConfiguration.configValues.0xf6a785cd", now = "ImpactConfiguration.configValues.SpawnImpact";
+    sync_drop_ref.name = "keen::ImpactTemplateReference";
+    const auto slot = [&](uintptr_t addr, const std::string& path) {
+        sync_paths[path] = &sync_drop_ref, sync_addresses[path] = addr, sync_config_paths[path] = now;
+        Field f; leaf_of(&sync_drop_ref, &f);
+        Slot s; s.kind = GD_KIND_BASE + KILN_GD_TEMPLATES, s.id = e.id, s.n = f.bytes;
+        guid_parse("4fa997b4-0d46-57ed-a76c-e2aac47921e2", s.current);
+        fake::sync_slots[addr] = s;
+        SlotInfo info; info.section = KILN_GD_TEMPLATES, info.id = e.id, info.name = e.name, info.path = path, info.f = f;
+        g_info[addr] = info;
+    };
+    const auto exported = [] {
+        gjson doc = {{"format", 1}};
+        doc["@fields"] = gd_export(doc, KILN_CONTENT_EXPORT_GAMEDATA);
+        return doc;
+    };
+    slot(0x3100, early);
+    const gjson before = exported();
+    const gjson& body = before["templates"]["f90d91ca-acd3-5860-aa7e-a5910da73719"];
+    check(body.contains(now) && !body.contains(early) && body[now] == "4fa997b4-0d46-57ed-a76c-e2aac47921e2",
+          "config name: a slot named with the 0x id before the vocabulary had the config's name exports under its name now: " + before.dump());
+    sync_paths[now] = &sync_drop_ref, sync_addresses[now] = 0x3100, sync_config_paths[now] = now;
+    g_info[0x3100].path = now;  // the sync applies the state on top: the slot is named again
+    const gjson after = exported();
+    check(after.dump() == before.dump(), "config name: the same state exports the same text however its slot was named: " + after.dump());
+    fake::sync_slots.clear(); sync_paths.clear(); sync_addresses.clear(); sync_config_paths.clear(); g_none.entries.clear();
+    g_info.erase(0x3100);
+}
+
 int main(int argc, char**) {
     if (argc > 1) { drop_table_sync_export(); return failures ? 1 : 0; }
     run();
@@ -634,6 +677,7 @@ int main(int argc, char**) {
     value_slot_absent();
     registry_slot_refusals();
     drop_table_sync_export();
+    config_name_sync_export();
     if (failures) std::printf("gdundo-test: %d check(s) FAILED\n", failures);
     else std::printf("gdundo-test: all checks passed\n");
     return failures ? 1 : 0;
