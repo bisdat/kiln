@@ -10,8 +10,6 @@
 // local_visual_equipment_hide runs on workers too, before dynamic_render_model draws. A mod's
 // later write is overridden before the next draw. Only entities hidden here are restored here.
 // See self_invisible_logic.h for the owner walk and the shared step tables.
-#include <windows.h>
-
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -359,7 +357,8 @@ void KILN_CALL on_client_pre(const KilnTickInfo* tick, void*) {
 
 namespace kui {
 
-// Keep the existing per-build qualification for this feature. No renderer calls are needed.
+// No renderer calls. The sigdb feature still lists the dissolve symbols: it also gates the internal gameFunctions
+// render.outlineSetDissolve*/SetTransparency (ids 588-590, locked; kept for dev.33's self-view silhouette).
 bool self_invisible_init() {
     if (g_api->side() != KILN_SIDE_CLIENT) return false;
     if (!g_api->feature(ks("ui.self_invisible"))) {

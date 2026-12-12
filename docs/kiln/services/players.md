@@ -45,7 +45,7 @@ Players.SetInvisible(player, false);  // this mod's hold ends; visible again whe
 ```
 
 Kiln sets `Actor.defaultVisibleState` to false. The game sets the `Invisible` state every step and replicates `Hide`
-to every client, including the player's **own**. The body, hair, armour, rings, shield and attached effects disappear,
+to every client, including the player's **own**. The body, head, hair, armour, rings, shield and attached effects disappear,
 and the player's sounds go quiet. The game restores body visibility when the last hold ends.
 
 Held weapons and items on the back or hip are separate entities. Kiln hides them and their linked parts (including

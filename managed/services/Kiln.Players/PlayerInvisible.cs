@@ -165,7 +165,7 @@ public static partial class Players
     /// game's own invisibility, so every client sees it, a game without Kiln included. The body, head, hair, armour,
     /// held weapons, shield and the items on the back or hip (on Kiln clients a mod's copies of weapons too), the VFX on
     /// the player and their sounds are hidden or muted even on their own client. The game controls body visibility.
-    /// Kiln also hides attached items on the local client so a mod cannot show them again during the hold.
+    /// Kiln clients keep a mod's copies hidden too, so a mod cannot show them again during the hold.
     /// </summary>
     /// <remarks>
     /// <para>Each mod has its own say: the player is invisible while any mod (or a status with <c>"invisible": true</c>)

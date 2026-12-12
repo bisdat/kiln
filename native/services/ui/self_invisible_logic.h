@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// self_invisible.cpp's plain logic (no game, no Windows): whose an
-// attached entity is, what the attachment stage does with one entity, and the small lock-free tables the stages share.
+// self_invisible.cpp's plain logic (no game, no Windows): whose an attached entity is, what the attachment stage does
+// with one entity (never a player's own Hide), and the small lock-free tables the stages share.
 // Tests: tests/self_invisible_test.cpp (self_invisible_test.sh).
 #pragma once
 

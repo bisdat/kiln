@@ -356,16 +356,17 @@ reads `Hide` or the state, so other players still see the plate. Hiding it needs
 compass and the map's player markers.
 
 **The invisible player's own view.** The replicated `Hide.isHidden` reaches the player's own client.
-Kiln leaves that byte alone. `local_player_hide` only sets `isLocallyHidden` for the camera. The game hides
+Kiln leaves that byte alone (`local_player_hide`'s update writes only `isLocallyHidden`, Hide +1). The game hides
 the 24 body and equipment slots in `render_equipment_models_ag2` and brings them back when the last hold ends.
 Weapons with a separate `visualEntity` need the attachment stage below.
 
 Earlier 32.37 builds cleared the player's `isHidden` after `local_player_hide` to draw a faint body. Skipping worker
 slices made the body blink (f9441ef5). Running on all slices exposed the solid body continuously in the owner's
-hosted playtest (cf3f436c2). The log recorded the Invisible bit before the renderer ran.
+hosted playtest (cf3f436c2): Kiln's "drawn faintly" log line only reported what it meant to do, the dissolve did not show.
 
-On client 27234833, none of the 125 distinct body-part models and 509 of the 522 armour models referenced by item
-slots use a material with `CanDissolve`. Eight armour models have mixed materials and five fully support dissolve.
+On client 27234833, none of the 125 distinct body-part models referenced by item slots uses a material with
+`CanDissolve`, nor do 509 of the 522 armour models: eight armour models have mixed materials and five fully support
+dissolve.
 The flag matches bit 0 of `PbrRfxRenderMaterial.flags` in all 3,471 PBR materials. The discard and hashed-alpha
 `Model_Visibility_*GpuCulling2*` fragment shaders in `renderer.gpc` skip the dissolve calculation when that bit
 is clear. Changing the amount cannot fade stock player bodies. Kiln no longer writes any player model parameters.

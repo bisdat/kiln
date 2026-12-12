@@ -58,8 +58,9 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$here/image_re
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$here/../../../third_party" -I"$here/../../../core/abi" \
     "$here/outline_test.cpp" -o "$out/outline_test"
 "$out/outline_test"
-# invisible players' client side (self_invisible_logic.h): body visibility, attachment ownership, the
-# attachment stage's choice per entity, the shared step tables, a mod that shows a copy again after every draw
+# invisible players' client side (self_invisible_logic.h): a player's own Hide never touched, whose an entity drawn on a
+# character is, the attachment stage's choice per entity, the shared step tables, a mod that shows a copy again after
+# every draw
 bash "$here/self_invisible_test.sh"
 # kiln.preview's pure lifetime core and NULL-backend service: Linux host only, no game/GPU/Wine.
 vkh=$here/../../../third_party/imgui/vulkan-headers/include

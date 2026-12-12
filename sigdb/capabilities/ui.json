@@ -2406,8 +2406,8 @@
         }
       ],
       "evidence": [
-        "native/services/ui/self_invisible.cpp:79",
-        "native/services/ui/self_invisible.cpp:365"
+        "native/services/ui/self_invisible.cpp:77",
+        "native/services/ui/self_invisible.cpp:364"
       ],
       "confidence": "guess",
       "note": "Kiln leaves body visibility to the game on every client. This feature hides attached items of invisible players, including a mod's copies, and restores only those items it hid."

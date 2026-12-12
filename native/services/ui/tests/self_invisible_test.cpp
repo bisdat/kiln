@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-// self_invisible_logic.h: whose an attached entity is, the
-// attachment stage's choice per entity, the shared step tables, and a few client steps of an invisible player whose
-// weapons a mod's client program shows again after the game drew them (Dressed to Kill's hotbar copies).
+// self_invisible_logic.h: whose an attached entity is, the attachment stage's choice per entity (a player's own Hide
+// never touched), the shared step tables, and a few client steps of an invisible player whose weapons a mod's client
+// program shows again after the game drew them (Dressed to Kill's hotbar copies).
 #include "../self_invisible_logic.h"
 
 #include <cstdio>
