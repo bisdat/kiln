@@ -808,7 +808,7 @@
     "count": {
       "other": "{count} 个模组已更新"
     },
-    "from_to": "{from} -> {to}",
+    "from_to": "{from} → {to}",
     "more_older": {
       "other": "另有 {count} 个旧版本：请在「模组」页查看此模组"
     },

@@ -36,6 +36,11 @@ How it works:
   fakes `kiln.types` from that layout, so `style.cpp`'s real reader runs. Never copied into the tree. Without the game (or
   with `--no-game-font`) the game look is its neutral stand-in, as on a build where the read fails.
 
+- Which characters the game's fonts can draw: `game_glyphs.py` merges the fonts `game_fonts.py` reads as kiln.ui does and writes
+  `game_glyphs.json` (`--write`; `--check` says whether it still matches the game; `--locales runtime/locales` checks the
+  Kiln texts exactly). `KilnTextKeysTests` (Kiln.Ui.Tests) reads the file, so a text with a character the font lacks (it would
+  draw as `?`) fails without the game (docs/kiln/translating-game.md "Characters the font has").
+
 - Kiln's texts in another language: `--language zh-CN --locales DIR` (a folder with `zh-CN.json`, e.g. a stub translation
   kept outside the tree) sets kiln.json's `ui.language` for every scene. Unless `--font` is given, `game_fonts.py` reads
   the game's own `keen::UiFontResource` and the font files kiln.ui takes from it (the default group's Latin source and bold,

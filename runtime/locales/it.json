@@ -1424,7 +1424,7 @@
       "one": "{count} mod aggiornata",
       "other": "{count} mod aggiornate"
     },
-    "from_to": "{from} -> {to}",
+    "from_to": "da {from} a {to}",
     "more_older": {
       "one": "e {count} versione precedente: vedi questa mod nella pagina Mod",
       "other": "e {count} versioni precedenti: vedi questa mod nella pagina Mod"

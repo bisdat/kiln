@@ -822,7 +822,7 @@
       "one": "{count} Mod aktualisiert",
       "other": "{count} Mods aktualisiert"
     },
-    "from_to": "{from} -> {to}",
+    "from_to": "von {from} auf {to}",
     "more_older": {
       "one": "und {count} ältere Version: siehe dieses Mod auf der Seite Mods",
       "other": "und {count} ältere Versionen: siehe dieses Mod auf der Seite Mods"

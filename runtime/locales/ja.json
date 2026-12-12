@@ -808,7 +808,7 @@
     "count": {
       "other": "{count} 個のモッドが更新されました"
     },
-    "from_to": "{from} -> {to}",
+    "from_to": "{from} → {to}",
     "more_older": {
       "other": "ほか {count} 件の古いバージョン：「モッド」ページでこのモッドを確認してください"
     },
