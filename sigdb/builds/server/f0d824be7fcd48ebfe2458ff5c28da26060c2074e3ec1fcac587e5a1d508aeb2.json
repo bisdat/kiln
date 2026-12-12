@@ -44,8 +44,8 @@
     }
   },
   "declared": {
-    "symbols": 1124,
-    "constants": 1150,
+    "symbols": 1126,
+    "constants": 1155,
     "features": 274
   },
   "features": {
@@ -1797,6 +1797,11 @@
     "rules/altar.outer_locals": "0x140",
     "rules/anim.actor": "0x0",
     "rules/anim.dynloco": "0x60",
+    "rules/anim.graph_input": "0xf8",
+    "rules/anim.inputs": "0x10",
+    "rules/anim.state_id": "0x22c",
+    "rules/anim.velocity": "0x70",
+    "rules/anim.xform": "0x90",
     "rules/basecount.abandoned": "0x28",
     "rules/basecount.count": "0x1c",
     "rules/basecount.highest": "0x20",
@@ -4721,6 +4726,8 @@
         "@rules/FlightMover.locomotion": "static",
         "@rules/FlightMover.rows": "static",
         "@rules/FlightPoseState.actor": "static",
+        "@rules/FlightPoseState.graph": "static",
+        "@rules/FlightPoseState.motion": "static",
         "@rules/FlyGate.actor": "lab",
         "@rules/FlyGate.entity": "lab",
         "@rules/GlideSteer.ctx": "lab",
@@ -4800,6 +4807,11 @@
         "rules/altar.zones": "unresolved",
         "rules/anim.actor": "static",
         "rules/anim.dynloco": "static",
+        "rules/anim.graph_input": "static",
+        "rules/anim.inputs": "static",
+        "rules/anim.state_id": "static",
+        "rules/anim.velocity": "static",
+        "rules/anim.xform": "static",
         "rules/collider.enabled": "lab",
         "rules/collider.ready": "static",
         "rules/collider.results_set": "lab",

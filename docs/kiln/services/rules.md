@@ -1171,9 +1171,16 @@ and the game animates it with its own clips:
 
 | `PlayerRules.FlightPose` | In the air, still | Moving |
 |---|---|---|
-| **`Superman`** (the default) | floating, body tilted forward (the game's underwater floating idle) | a level swim through the air; the body tilts up when climbing and down when sinking (the game's diving swim, faster with sprint) |
-| `Hover` | upright, treading the air (the game's swimming idle) | a swim stroke |
+| **`Superman`** (the default) | the game's sky-dive body: tilted forward, arms out (its long fall) | the same body; it banks into sideways movement |
+| `Hover` | upright, treading the air (the game's swimming idle) | a swim stroke; the body leans into sideways movement |
 | `None` | Kiln shows nothing: the game's own (no flying animation; the last action's pose stays). For a mod that plays its own animation for the flight | |
+
+The game has no sideways clips for any of these states (its strafing rows are ground walking with a weapon aimed or a
+target locked); what they have is a lean, and Kiln feeds it the sideways part of the character's movement: the
+sky-dive banks up to its full lean when the character moves straight sideways at 3 m/s or more, Hover's swim leans.
+Superman showed the game's underwater swimming (a breaststroke) in the first 32.37 builds; the owner's playtest called
+it "the swim animation", so the dive states are now swapped for the sky-dive after the game picks them (actions keep
+their own states).
 
 Whatever the pose:
 
@@ -1199,8 +1206,10 @@ How (kiln.rules `flight_pose.cpp`, features `rules.flight_pose` and `rules.fligh
 `RulesStatus.FlightRangedWeapons`; docs/re/rules.md section 10): a mid hook in `locomotion_animation` right after it
 reads the locomotion state shows it Diving (`Superman`), Swimming (`Hover`), Walking (Grounded) or Falling (a ranged
 weapon in use) for a character in Kiln's flight; a second one before the call that makes the graph's locomotion-mode
-input gives it the same state (feet IK off, the dive variants); a third, in the ranged weapon's readiness test, answers
-"on the ground". The physics stay `BuildingFlying`. The pose travels in the player's rules (`KILN_RULES_FLIGHT_POSE_*`,
+input gives it the same state (feet IK off, the dive variants) and, after the pass has written its state and its float
+inputs, swaps Superman's dive states for the sky-dive and adds the sideways lean (the pass's
+`ServerAnimationGraphInput`, `Velocity` and `CurrentTransform`; probes `@rules/FlightPoseState.graph` and `.motion`); a
+third, in the ranged weapon's readiness test, answers "on the ground". The physics stay `BuildingFlying`. The pose travels in the player's rules (`KILN_RULES_FLIGHT_POSE_*`,
 two bits of the flags both worlds get); a game without them shows `Superman`. A build where a site does not resolve
 turns that part off on its own (the flight itself stays): the log says "character flight's look (rules.flight_pose)"
 or "... ranged weapon (rules.flight_ranged)" under "off on this build". Counters: `KilnRulesCreative.flight_poses`,

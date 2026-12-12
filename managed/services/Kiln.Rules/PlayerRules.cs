@@ -252,9 +252,9 @@ public sealed record PlayerRules
     public CharacterFlightTakeoff? CharacterFlightTakeoff { get; init; }
 
     /// <summary>How the character looks while it flies (<see cref="CharacterFlight"/>, and <see cref="NoClip"/>'s flight),
-    /// from the game's own animations: <see cref="Kiln.FlightPose.Superman"/> (the default: a floating idle, and a level
-    /// swim whose body follows the flight up and down when moving), <see cref="Kiln.FlightPose.Hover"/> (upright, treading
-    /// the air) or <see cref="Kiln.FlightPose.None"/> (Kiln leaves the animation to the game, which has none for this
+    /// from the game's own animations: <see cref="Kiln.FlightPose.Superman"/> (the default: the game's sky-dive body,
+    /// banking into sideways movement), <see cref="Kiln.FlightPose.Hover"/> (upright, treading the air, leaning into
+    /// sideways movement) or <see cref="Kiln.FlightPose.None"/> (Kiln leaves the animation to the game, which has none for this
     /// flight: for a mod that animates the flight itself). Whatever the pose, actions play their own animations over it
     /// (spell casts, weapon swings, drinking), a ranged weapon in use shows the game's mid-air aim, and a character that
     /// touches the ground stands and walks. Every client sees it, a game without Kiln too (the game replicates the
@@ -1301,10 +1301,11 @@ public enum CharacterFlightMode
 [JsonConverter(typeof(JsonStringEnumConverter<FlightPose>))]
 public enum FlightPose
 {
-    /// <summary>The default: floating in place (the game's underwater floating idle); moving, a level swim through the air
-    /// whose body tilts up and down with the flight (the game's diving swim), faster with sprint.</summary>
+    /// <summary>The default: the game's sky-dive body (its long fall: tilted forward, arms out), still or moving; it banks
+    /// into sideways movement.</summary>
     Superman = 0,
-    /// <summary>Upright, treading the air (the game's swimming idle); moving, a swim stroke.</summary>
+    /// <summary>Upright, treading the air (the game's swimming idle); moving, a swim stroke that leans into sideways
+    /// movement.</summary>
     Hover = 1,
     /// <summary>Kiln shows nothing: the game's own animation, which has none for this flight (the last action's pose stays).
     /// For a mod that plays its own animation for the flight.</summary>

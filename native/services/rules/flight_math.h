@@ -92,8 +92,8 @@ inline uint8_t next_state(uint8_t cur, uint8_t game, bool ours, bool armed, bool
 //
 // KilnRulesPlayer.flags bits 26-27 (KILN_RULES_FLIGHT_POSE_*): which look.
 enum class Pose : uint8_t {
-    Superman = 0,  // the game's diving: a floating idle, a level swim with the body pitched along the flight when moving
-    Hover = 1,     // the game's swimming: upright, treading the air; a swim stroke when moving
+    Superman = 0,  // the game's sky-dive body (its long fall: tilted forward, arms out), banking with sideways movement
+    Hover = 1,     // the game's swimming: upright, treading the air; a swim stroke when moving, leaning with sideways movement
     None = 2,      // Kiln shows nothing: the game's own (no flying animation; for a mod that animates the flight itself)
 };
 constexpr uint32_t kPoseShift = 26, kPoseMask = 3u << kPoseShift;
@@ -112,6 +112,57 @@ inline uint8_t shown_state(uint8_t state, bool kiln_flight, Pose pose, bool grou
     if (grounded) return kWalking;
     if (aiming) return kFalling;
     return pose == Pose::Hover ? kSwimming : kDiving;
+}
+
+// Superman's body (since flight-anim-2, the owner's playtest of 32.37: "it plays the swim animation"). The Diving branch
+// Superman is shown animates the game's underwater swimming: Diving_Idle floats with the arms back, Diving_Move and
+// Diving_Sprint are a breaststroke. Nothing in the player's graph holds a level arms-forward pose; the game's own body
+// for flying through the air is the sky-dive (SM_Fall_FullBody's Jump_Long_Fall: tilted forward, arms out, a lean blend
+// on the lean yaw input from -45 to 45). So after the Diving branch has written its state, a dive locomotion state of a
+// character in Superman's flight becomes the sky-dive; an action's state (a cast, a drink: the branch steps aside and
+// writes nothing) stays. The ids are the FNV-1a hashes of the states' GUIDs (LocomotionWaterConfig's dive animations,
+// the long fall's), docs/re/rules.md 10.1.
+// kiln-game-value: kept: animation state ids of the player's graph and LocomotionWaterConfig (game data, GUID hashes, not code layout); checked on the 27234833 graph (docs/re/rules.md 10.1, flight-anim-2)
+constexpr uint32_t kDiveIdle = 0x196d4ca3u, kDiveSuffocating = 0x82d433afu, kDiveMove = 0x837acc99u, kDiveSprint = 0xd2627c39u;
+// kiln-game-value: kept: the long fall's (sky-dive's) state id in the player's graph (docs/re/rules.md 10.1, flight-anim-2)
+constexpr uint32_t kSkyDive = 0x8f0240abu;
+
+inline bool dive_locomotion(uint32_t id) {
+    return id == kDiveIdle || id == kDiveSuffocating || id == kDiveMove || id == kDiveSprint;
+}
+
+// The state Superman's flight shows for the state the Diving branch left: its locomotion states become the sky-dive.
+inline uint32_t superman_state(uint32_t id) { return dive_locomotion(id) ? kSkyDive : id; }
+
+// Strafing (flight-anim-2, the owner: "strafe animations for moving left and right"). The states a flight shows have no
+// sideways clips: the game's strafe rows (Move_Ranged, Walk_Run_TargetLocked, on moveDirection) are ground walking.
+// What they have is a lean on the lean yaw input (ClientLocomotion.currentLeanYawAngle, graph input 0x399d81a5): the
+// sky-dive banks over -45..45, Swimming_Move and Swimming_Sprint lean over -90..90; a negative value leans the body
+// toward its own +x side. Kiln adds the sideways part of the character's velocity to that input: full lean when it
+// moves straight sideways at kLeanSpeed or faster, none below kLeanMin, nothing for forward and backward (no clip).
+// kiln-game-value: kept: the lean yaw input's hash in the player's graph (an FNV-1a GUID hash, game data; docs/re/npc-internals.md)
+constexpr uint32_t kLeanYawInput = 0x399d81a5u;
+// kiln-game-value: kept: the blend points of the sky-dive's and the swim's lean in the player's graph (27234833, docs/re/rules.md 10.1)
+constexpr float kSkyDiveLean = 45.0f, kSwimLean = 90.0f;
+constexpr float kLeanSpeed = 3.0f;  // m/s sideways for a full lean
+constexpr float kLeanMin = 0.25f;   // m/s: slower than this is standing still
+
+// The lean (degrees, the input's unit) for a velocity (world x, z: y is up) and the body's rotation quaternion (x, y, z, w;
+// its +x axis is the body's side the negative lean leans to). `game` is the game's own lean this pass (its turn lean);
+// the sum stays within +-max.
+inline float strafe_lean(float vx, float vz, const float q[4], float game, float max) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float sx = 1.0f - 2.0f * (y * y + z * z), sz = 2.0f * (x * z - w * y);  // the body's +x axis in the world (x, z)
+    const float side = vx * sx + vz * sz;
+    float lean = 0.0f;
+    if (side > kLeanMin || side < -kLeanMin) {
+        float f = side / kLeanSpeed;
+        f = f > 1.0f ? 1.0f : f < -1.0f ? -1.0f : f;
+        lean = -f * max;
+    }
+    float v = game + lean;
+    if (!(v == v)) v = lean;  // a NaN from the game's side
+    return v > max ? max : v < -max ? -max : v;
 }
 
 // The ranged weapon's gate (server_player_ranged_weapon's "may the weapon act": the actor is Grounded, or already in

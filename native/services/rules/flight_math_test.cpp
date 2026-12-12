@@ -128,6 +128,24 @@ int main() {
     }
     check(ranged_ready(false, true) && ranged_ready(true, false) && ranged_ready(true, true) && !ranged_ready(false, false),
           "the ranged weapon's gate: Kiln's flight counts as on the ground; otherwise the game's answer");
+    // Superman's body and the sideways lean (flight-anim-2)
+    check(superman_state(kDiveIdle) == kSkyDive && superman_state(kDiveMove) == kSkyDive && superman_state(kDiveSprint) == kSkyDive &&
+              superman_state(kDiveSuffocating) == kSkyDive,
+          "Superman: the Diving branch's locomotion states (underwater swimming) become the sky-dive");
+    check(superman_state(0x14ba1e25u) == 0x14ba1e25u && superman_state(kSkyDive) == kSkyDive && superman_state(0) == 0,
+          "an action's own state (Diving_Drink_Potion), the sky-dive itself and no state stay");
+    {
+        const float id[4] = {0, 0, 0, 1};  // no rotation: the body's +x is the world's +x
+        check(strafe_lean(kLeanSpeed, 0, id, 0, kSkyDiveLean) == -kSkyDiveLean && strafe_lean(-kLeanSpeed * 2, 0, id, 0, kSkyDiveLean) == kSkyDiveLean,
+              "straight sideways at the lean speed or faster: the full lean, toward the side it moves to (negative = +x)");
+        check(strafe_lean(0, 5, id, 0, kSwimLean) == 0 && strafe_lean(0.1f, 5, id, 0, kSwimLean) == 0,
+              "forward and backward: no lean (no clip); a drift under the dead zone: none");
+        check(strafe_lean(kLeanSpeed / 2, 0, id, 10, kSwimLean) == 10 - kSwimLean / 2 && strafe_lean(-kLeanSpeed, 0, id, 80, kSwimLean) == kSwimLean,
+              "the game's own (turn) lean is added, and the sum stays within the pose's lean");
+        const float yaw90[4] = {0, 0.70710678f, 0, 0.70710678f};  // a quarter turn about y: the body's +x is the world's -z
+        const float l = strafe_lean(0, -kLeanSpeed, yaw90, 0, kSkyDiveLean);
+        check(l < -kSkyDiveLean + 0.01f, "the side is the body's: turned a quarter, moving along world -z is moving toward its +x");
+    }
 
     check(climb(true, false, false) == kClimb && climb(false, true, false) == -kClimb && climb(true, true, false) == 0,
           "jump climbs, sneak sinks, both hold");

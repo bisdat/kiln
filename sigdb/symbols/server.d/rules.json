@@ -324,6 +324,20 @@
         { "scope": { "symbol": "rules/FlightPoseState", "size": 4096 }, "pattern": "48 8B 4D {rules/anim.actor:d8} B2 07 E8 {rules/ActorStateTest:rel32} 84 C0 0F 85" }
       ]
     },
+    "@rules/FlightPoseState.graph": {
+      "comment": "since 0.2.0-dev.32.37 (flight-anim-2): the same pass's animation graph input (rules/FlightPoseMode's pose fix-up, flight_pose.cpp): the ServerAnimationGraphInput slot rbp + anim.graph_input (0xf8; the pass loads it into r14 and adds anim.inputs, AnimationGraphInputs +0x10, before it writes the float inputs) and BaseAnimationGraphInput.animationStateId (+0x22c, the compare before the pass's own state write). Server 27235125 / client 27234833: the function's tail, 0x3ac8 and 0x388c past rules/FlightPoseState",
+      "find": [
+        { "scope": { "symbol": "rules/FlightPoseState", "size": 20480 }, "pattern": "4C 8B B5 {rules/anim.graph_input:d32} 48 8B 8D ?? ?? ?? ?? 49 83 C6 {rules/anim.inputs:d8} 48 85" },
+        { "scope": { "symbol": "rules/FlightPoseState", "size": 20480 }, "pattern": "41 39 9E {rules/anim.state_id:d32} 74 ?? 4D 8B C4 8B D3 49 8B CE E8" }
+      ]
+    },
+    "@rules/FlightPoseState.motion": {
+      "comment": "since 0.2.0-dev.32.37 (flight-anim-2): the same pass's CurrentTransform local rbp + anim.xform (int8, -0x70: the iterator's CurrentTransform, copied there before the state is read and only read after; the Diving branch reads its quaternion at xform.rotation, x y z w) and Velocity slot rbp + anim.velocity (0x70; the Swimming branch's speed test). The lean of a flying character (flight_pose.cpp) is its velocity's sideways part in that rotation",
+      "find": [
+        { "scope": { "symbol": "rules/FlightPoseState", "size": 8192 }, "pattern": "83 B8 ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 48 8B 45 {rules/anim.velocity:d8} F2 0F 10 00 F3 0F 10 48 08" },
+        { "scope": { "symbol": "rules/FlightPoseState", "size": 8192 }, "pattern": "49 8D 8E ?? ?? ?? ?? EB ?? 4C 8B 6D {rules/anim.xform:d8} 48 8D 8D ?? ?? ?? ?? 48 8B 55 ?? 45 0F 28 ?? F3 41 0F 10 45 ?? F3 41 0F 10 4D ?? F3 45 0F 10 5D ?? F3 45 0F 59 5D ?? F3 45 0F 10 7D ?? F3 45 0F 59 7D {rules/xform.rotation:d8}" }
+      ]
+    },
     "rules/FlightPoseMode": {
       "comment": "character flight's look: locomotion_animation right before the call that turns DynamicLocomotion.state (cl) into its locomotion-mode id input (hash 0xd0094953: default, Flying, HangGliding, Swimming, Diving; the player's graph turns feet IK off and picks the evade and teleport variants by it). DynamicLocomotion at [rbp + anim.dynloco] (server 27235125 0x1df983, client 27234833 0x4422d3)",
       "find": [
@@ -420,6 +434,11 @@
     "rules/flight.spring_rows": { "min_votes": 1 },
     "rules/anim.dynloco": { "min_votes": 2 },
     "rules/anim.actor": { "min_votes": 1 },
+    "rules/anim.graph_input": { "min_votes": 1 },
+    "rules/anim.inputs": { "min_votes": 1 },
+    "rules/anim.state_id": { "min_votes": 1 },
+    "rules/anim.xform": { "min_votes": 1 },
+    "rules/anim.velocity": { "min_votes": 1 },
     "rules/ranged.dynloco": { "min_votes": 1 },
     "rules/resolve.collider": { "min_votes": 1 },
     "rules/resolve.dynloco": { "min_votes": 1 },
@@ -531,8 +550,10 @@
     "rules.flight_pose": {
       "comment": "since 0.2.0-dev.32.37: how a character in Kiln's flight looks (flight_pose.cpp, KILN_RULES_FLIGHT_POSE_*): locomotion_animation is shown the state whose branch animates the pose, and its locomotion-mode id follows. Needs rules.flight (its ownership of the flight)",
       "requires": ["rules.flight"],
-      "symbols": ["rules/FlightPoseState", "@rules/FlightPoseState.actor", "rules/FlightPoseMode", "rules/ActorStateTest", "rules/CurrentEntityId"],
-      "constants": ["rules/anim.dynloco", "rules/anim.actor", "rules/loco.state"]
+      "symbols": ["rules/FlightPoseState", "@rules/FlightPoseState.actor", "@rules/FlightPoseState.graph", "@rules/FlightPoseState.motion",
+                  "rules/FlightPoseMode", "rules/ActorStateTest", "rules/CurrentEntityId"],
+      "constants": ["rules/anim.dynloco", "rules/anim.actor", "rules/anim.graph_input", "rules/anim.inputs", "rules/anim.state_id",
+                    "rules/anim.xform", "rules/anim.velocity", "rules/xform.rotation", "rules/loco.state"]
     },
     "rules.flight_ranged": {
       "comment": "since 0.2.0-dev.32.37: a character in Kiln's flight counts as on the ground in the ranged weapon's readiness test (flight_pose.cpp), so staffs, bows and wands act in the air. Needs rules.flight",
