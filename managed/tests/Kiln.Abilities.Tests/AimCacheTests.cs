@@ -293,6 +293,62 @@ public sealed class AimCacheTests : IDisposable
         Assert.Null(AimCache.Answer(only, 50, _now + AimCache.MaxAgeMs + 1));
     }
 
+    // aim-entities (0.2.0-dev.32.37; owner's live test: Moonbeam and Meteor Swarm landed behind the creature under the reticle)
+    private static readonly AimBody Vukah = new(0.5, 2);
+
+    private AimEntry WithBody(AimEntry e, double distance, WorldPosition feet, bool groundSpell) => e with
+    {
+        RayStart = Chest, Direction = new Vector3(0, 0, 1), GroundSpell = groundSpell,
+        Body = new AimEntityHit(new EntityId(42), distance, new WorldPosition(feet.X, Chest.Y, feet.Z - 0.5), feet, Vukah),
+    };
+
+    [Fact]
+    public void A_creature_before_the_surface_is_the_answer_its_body_for_a_view_aim_and_its_feet_for_a_ground_spell()
+    {
+        var feet = new WorldPosition(0, 10, 12);
+        var view = WithBody(Entry(new WorldPosition(0, 10, 30), 30, (10f, new WorldPosition(0, 10, 10))), 11.5, feet, groundSpell: false);
+        Assert.Equal(new WorldPosition(0, 11.5, 11.5), AimCache.Answer(view, 20, _now)!.Value.Point);   // where the ray met it
+        Assert.Equal(new WorldPosition(0, 11.5, 11.5), AimCache.Answer(view, 50, _now)!.Value.Point);   // before the surface at 30 m
+        Assert.Equal(feet, AimCache.Answer(view with { GroundSpell = true }, 20, _now)!.Value.Point);   // a ground spell: its feet
+        // a range short of the creature: the ground below that range's end, as before
+        Assert.Equal(new WorldPosition(0, 10, 10), AimCache.Answer(view, 10, _now)!.Value.Point);
+        // on a creature, not in the air: a teleport's footing is not looked for from the view's end
+        AimCache.Put(5, view with { GroundAt = new Dictionary<float, WorldPosition?> { [20f] = new WorldPosition(0, 0, 20) } });
+        Assert.Null(AimCache.GroundAimEnd(5, 20));
+    }
+
+    [Fact]
+    public void A_ring_behind_a_creature_gives_way_to_its_feet_and_a_ring_on_it_stays()
+    {
+        var feet = new WorldPosition(0, 10, 12);
+        var e = WithBody(Entry(new WorldPosition(0, 10, 30), 30), 11.5, feet, groundSpell: true);
+        // the owner's case: the game's cursor went past the creature to the ground 6 m behind it
+        Assert.Equal(feet, AimCache.Answer(e with { Ring = new WorldPosition(0, 10, 18) }, 30, _now)!.Value.Point);
+        // the ring on the creature: the ring's point, unchanged
+        var on = new WorldPosition(0.4, 10, 12.3);
+        Assert.Equal(on, AimCache.Answer(e with { Ring = on }, 30, _now)!.Value.Point);
+        // the ring in front of it: the ring
+        var before = new WorldPosition(0, 10, 7);
+        Assert.Equal(before, AimCache.Answer(e with { Ring = before }, 30, _now)!.Value.Point);
+        // a creature further than the range: the ring, as before
+        Assert.Equal(new WorldPosition(0, 10, 8), AimCache.Answer(WithBody(Entry(null, double.PositiveInfinity), 25, new WorldPosition(0, 10, 25.5), true)
+            with { Ring = new WorldPosition(0, 10, 8) }, 20, _now)!.Value.Point);
+    }
+
+    [Fact]
+    public void A_template_body_is_half_its_width_round_and_its_height_tall_times_its_scales()
+    {
+        Assert.Equal(new AimBody(0.5, 2), AimBodies.FromTemplate(1, 2, null));
+        Assert.Equal(new AimBody(1.5, 6), AimBodies.FromTemplate(1, 2, 3));
+        Assert.Equal(new AimBody(0.5, 2), AimBodies.FromTemplate(1, 2, 0));  // no scale of 0
+        Assert.Null(AimBodies.FromTemplate(null, 2, 1));
+        Assert.Null(AimBodies.FromTemplate(1, 0, 1));
+        Assert.Null(AimBodies.FromTemplate(double.NaN, 2, 1));
+        Assert.Equal(new AimBody(1, 4), AimBodies.Scaled(new AimBody(0.5, 2), 2));
+        Assert.Equal(new AimBody(0.5, 2), AimBodies.Scaled(new AimBody(0.5, 2), 0));
+        Assert.Equal(new AimBody(0.5, 2), AimBodies.Scaled(new AimBody(0.5, 2), double.NaN));
+    }
+
     [Fact]
     public void The_native_writes_the_ring_point()
     {

@@ -259,6 +259,12 @@ internal sealed partial class EffectEmitter
         if (e.Teleport is { } teleport)
         {
             if (!Enum.IsDefined(teleport.To)) throw new BlockError(_ctx.Block, $"{path}.teleport.to", $"{(int)teleport.To} is not a destination");
+            if (teleport.To == TeleportTo.Point && teleport.Point is null)
+                throw new BlockError(_ctx.Block, $"{path}.teleport.to", "a teleport to a point needs the point: Point = new WorldPosition(x, y, z) (JSON \"to\": {\"x\": .., \"y\": .., \"z\": ..})");
+            if (teleport.Point is not null && teleport.To != TeleportTo.Point)
+                throw new BlockError(_ctx.Block, $"{path}.teleport.point", $"a point is only for To = TeleportTo.Point (this teleport goes to {teleport.To.ToString().ToLowerInvariant()})");
+            if (teleport.Point is { } p2 && !(double.IsFinite(p2.X) && double.IsFinite(p2.Y) && double.IsFinite(p2.Z)))
+                throw new BlockError(_ctx.Block, $"{path}.teleport.to", $"{p2} is not a point: x, y and z are finite numbers of metres");
             Teleport(e, teleport, target, teleport.To == TeleportTo.Place ? hereOrigin ?? TransformOf(hereTarget ?? Caster, $"teleportAt{id}") : 0, id, path);
         }
         if (e.Leech is { } leech) Leech(leech, id, path);

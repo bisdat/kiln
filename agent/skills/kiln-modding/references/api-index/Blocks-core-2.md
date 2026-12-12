@@ -1,10 +1,5 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
-## LeechBlock `upcoming` — Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back (`EffectBlock.Leech`): 0.25 is a quarter.
-- `Health { get; init; } -> float` — Share given back as health.
-- `Mana { get; init; } -> float` — Share given back as mana.
-- `Stamina { get; init; } -> float` — Share given back as stamina.
-
 ## PlaceAt `upcoming` — Where an effect's place, a zone or a summon is (`EffectBlock.At`, `ZoneBlock.At`, `SummonBlock.At`).
 enum: Here, Aim
 
@@ -313,12 +308,13 @@ enum: None, Boss, Elite
 ## TeleportBlock `upcoming` — A teleport (`EffectBlock.Teleport`): the effect's target, or with `EffectBlock.On` = caster the caster, is moved by the game's own teleport (as fast travel moves a...
 - `FindGround { get; init; } -> GroundSearch` — How it finds its footing (since 0.2.0-dev.32.37, teleport-blink): `GroundSearch.Below` (the default; JSON `"below"`...
 - `MaxGroundOffset { get; init; } -> float` — Metres, 0 to 100 (default 10): how far below `GroundSearch.Below` looks.
+- `Point { get; init; } -> WorldPosition?` — With `TeleportBlock.To` = `TeleportTo.Point`: the world point, in metres (finite numbers).
 - `Sight { get; init; } -> LineOfSight?` — What counts as in the way from the target's chest to the destination (`Queries.LineOfSightBetween`)...
 - `StopShort { get; init; } -> bool` — True (the default): with something in the way, the move stops 0.6 m short of it (refused only when that leaves less...
-- `To { get; init; } -> TeleportTo` — Where to: the caster's aim (the default) or the effect's place.
+- `To { get; init; } -> TeleportTo` — Where to: the caster's aim (the default), the effect's place, where the target respawns, or a fixed...
 
 ## TeleportTo `upcoming` — Where a `TeleportBlock` moves its target to.
-enum: Aim, Place, Respawn
+enum: Aim, Place, Respawn, Point
 
 ## TemplateRef — Something to spawn: a `GameTemplates` constant, or a template's GUID.
 - `TemplateRef()`

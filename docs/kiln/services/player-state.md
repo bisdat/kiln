@@ -84,8 +84,22 @@ if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Ca
 - **The answer** (`AimTarget.Kind`):
   - `Surface`: the first voxel surface (terrain or a building) within the range;
   - `Ground`: the ray met nothing, so the point is the ground below the ray's end;
-  - `Air`: there is no ground within 100 m below the end either, so the point is the ray's end.
-- `OnGround` is true for the first two. `Distance` is metres from the chest, `From` is the chest, `Aim` is the camera,
+  - `Air`: there is no ground within 100 m below the end either, so the point is the ray's end;
+  - `Reticle`: the ground ring of a ground-aimed spell in hand (Blocks' `cast.aim: "ground"`), as the player's game marks it;
+  - `Entity` (since the aim-entities fix of 0.2.0-dev.32.37): the ray met a creature or another player before any surface.
+    The point is where it met their body, or, while the player holds a ground-aimed spell, where they stand, so a ground
+    spell lands on the creature, not on the ground behind it.
+- **Creatures stop the aim.** `AimTarget.Entity` is who the aim is on (`EntityId.None` when no one), `EntityHit` where the
+  ray met their body and `EntityFeet` where they stand (their origin: the feet, or a flying creature's body). A ground ring
+  that lies behind a creature the view meets first gives way to that creature (`Entity`, at its feet); a ring on a creature
+  stays the ring's point, `Kind = Reticle`, with `Entity` set. A body is a capsule on the creature's origin, sized from its
+  template's movement collider (`MovementColliderConfig` width and height, times its scale; about a Vukah's, 1 m across and
+  2 m tall, when the template cannot be read): the game's own hit shapes can be larger, so a ray that grazes a big
+  creature's edge may pass it. Weak spots and limb zones (child entities) count as their creature's body; a dead
+  creature does not stop the aim. A mount the
+  player rides (the ray starts inside it) is never the aim. This costs no ray: one pass over the world's creatures (the
+  entities with a `Faction`) a call, or a step for `kiln.AimPoint`'s cache, and at most 12 bodies looked at closely.
+- `OnGround` is true for all but `Air`. `Distance` is metres from the chest, `From` is the chest, `Aim` is the camera,
   and `YawDegrees` is the heading from the player to the point. `DisplayName` says it in words ("Surface, 12.1 m away").
 - **Null** means not known now. Either the entity is no player in game, its client sent no camera yet, or the ray
   was refused (`NotLoaded`, or the step's ray budget is spent). Ask again next step.
@@ -94,8 +108,8 @@ if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Ca
   passes nearest the chest). Where that matters, check the way yourself:
   `Queries.VoxelLineOfSightBetween(aim.From, aim.Position)` ([queries.md](queries.md)). Blocks' `teleport` does that
   by default (`sight: true`); a dig, a zone or a spawn at the aim does not.
-- **Limits.** Voxel rays see no creatures, props or players: a player who aims at a wolf gets the ground behind it.
-  The rays are the overworld's (realm 0): in a place apart from it, such as the Cinder Vault a new character starts in,
+- **Limits.** Voxel rays see no props; creatures and players are found apart from them, as above (before the
+  aim-entities fix, a player who aimed at a wolf got the ground behind it). The rays are the overworld's (realm 0): in a place apart from it, such as the Cinder Vault a new character starts in,
   they answer `NotLoaded` and the point is null (lab, 0.2.0-dev.32.37).
 - **Lab** (`mods/tests/aim-effects-test`, server 27235125, a lab bot's camera written as a client's): the point is the
   first surface on the camera's own ray (an independent ray from the camera meets the same point), 12.1 m from the

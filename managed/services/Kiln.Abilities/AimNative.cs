@@ -17,6 +17,10 @@
 //    asked for last, then the ones blocks want (most recent first), at most MaxPlayerRanges; the wanted set keeps MaxRanges.
 //  - with the ground ring of a ground-aimed spell in hand (GroundCursor, Kiln.Players), its point too: an answer within the
 //    range is the ring's, not the ray's (since 0.2.0-dev.32.37, ground-reticle).
+//  - creatures and other players stop the view (aim-entities, owner's live test: ground spells landed behind the creature under
+//    the reticle): the first body along the view ray before its surface (AimEntities, Kiln.Players) is the answer within its
+//    distance, its feet for a ground-aimed spell, else where the ray met it; a ring behind it gives way to it. No ray: one pass
+//    over the world's Faction entities a refresh, shared by every player cast in it.
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Numerics;
@@ -33,6 +37,10 @@ internal sealed record AimEntry(long Ticks, ulong Step, WorldPosition Chest, flo
     public WorldPosition? RayStart { get; init; }
     /// <summary>The view ray's direction (unit).</summary>
     public Vector3 Direction { get; init; }
+    /// <summary>The first creature or other player along the view ray before its surface (or before the ring), when there is one.</summary>
+    public AimEntityHit? Body { get; init; }
+    /// <summary>The player held a ground-aimed spell: an answer on <see cref="Body"/> is where it stands, not where the ray met it.</summary>
+    public bool GroundSpell { get; init; }
 }
 
 internal static class AimCache
@@ -140,6 +148,7 @@ internal static class AimCache
         if (EntryOf(player) is not { RayStart: { } start } e || Now - e.Ticks > MaxAgeMs) return null;
         var key = Key(range);
         if (e.Surface is not null && e.SurfaceDistance <= key) return null;
+        if (e.Body is { } b && b.Distance <= key) return null;  // on a creature, not in the air
         if (!e.GroundAt.TryGetValue(key, out var g) || g is null) return null;
         return AimMath.Along(start, e.Direction, key);
     }
@@ -161,7 +170,11 @@ internal static class AimCache
         if (e is null || now - e.Ticks > MaxAgeMs) return null;
         var key = Key(range);
         WorldPosition? at = null;
-        if (e.Ring is { } ring && GroundCursor.Within(e.Chest, ring, key)) at = ring;
+        var body = e.Body is { } b0 && b0.Distance <= key ? b0 : (AimEntityHit?)null;
+        if (e.Ring is { } ring && GroundCursor.Within(e.Chest, ring, key))
+            // the ring, unless it lies behind the creature the view met first: then the creature, where it stands
+            at = body is { } b1 && e.RayStart is { } rayStart && AimEntities.RingBeyond(b1, rayStart, e.Direction, ring) ? b1.Feet : ring;
+        else if (body is { } b2) at = e.GroundSpell ? b2.Feet : b2.Hit;
         else if (e.Surface is { } s && e.SurfaceDistance <= key) at = s;
         else if (e.GroundAt.TryGetValue(key, out var g)) at = g;
         if (at is not { } p) return null;
@@ -329,16 +342,19 @@ internal static class AimCache
         }
         // hot players in turn from where the last step's budget ran out, so the same ones are not left out every step
         var (turn, after) = Turn(hot.Count, _hot, HotRoom(RaysPerStep - rays, cold.Count));
+        // the creatures that may stop a view: read once for every player cast this step, and only when one is
+        List<(EntityId, WorldPosition)>? bodies = null;
+        List<(EntityId, WorldPosition)> Bodies() => bodies ??= AimEntities.Snapshot();
         foreach (var i in turn)
         {
-            rays += Cast(hot[i], RangesFor(hot[i].Value), now, step, next);
+            rays += Cast(hot[i], RangesFor(hot[i].Value), now, step, next, Bodies);
             cast.Add(hot[i].Value);
         }
         _hot = after;
         for (var i = 0; i < ColdPerStep && cold.Count > 0 && rays + 1 + MaxPlayerRanges <= RaysPerStep; i++)
         {
             var who = cold[_cold++ % cold.Count];
-            rays += Cast(who, RangesFor(who.Value), now, step, next);
+            rays += Cast(who, RangesFor(who.Value), now, step, next, Bodies);
             cast.Add(who.Value);
             if (cold.Count == 1) break;
         }
@@ -352,33 +368,47 @@ internal static class AimCache
         _entries = next;
     }
 
-    // One player's entry: the view ray at the longest range, then the ground below the ends the ray passes. Rays cast.
-    private static int Cast(EntityId who, float[] ranges, long now, ulong step, Dictionary<uint, AimEntry> into)
+    // One player's entry: the view ray at the longest range, the first creature before its surface, then the ground below the
+    // ends the ray passes short of both. Rays cast (the creatures cost none).
+    private static int Cast(EntityId who, float[] ranges, long now, ulong step, Dictionary<uint, AimEntry> into,
+        Func<List<(EntityId, WorldPosition)>> bodies)
     {
         if (ranges.Length == 0 || PlayerStates.AimOf(who) is not { } aim || Players.PositionOf(who) is not { } at) return 0;
         var chest = at with { Y = at.Y + Players.ChestHeight };
-        var ring = GroundCursor.PointOf(who);
+        var groundSpell = GroundCursor.Holds(who);
+        var ring = groundSpell ? GroundCursor.PointOf(who) : null;
         var start = AimMath.RayStart(aim, chest);
         var max = ranges[^1];
         var view = Queries.RaycastVoxels(start, AimMath.Along(start, aim.Direction, max));
         var rays = 1;
         if (!view.Ok)
         {
-            // the rays are refused (not loaded, the budget): the ring's point still answers
-            if (ring != null) into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, null, double.PositiveInfinity, new Dictionary<float, WorldPosition?>(), ring);
+            // the rays are refused (not loaded, the budget): the ring's point still answers, and a creature before it
+            if (ring is { } r0)
+            {
+                var length = Math.Min(max, AimEntities.Projection(start, aim.Direction, r0) + AimEntities.RingSlack);
+                into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, null, double.PositiveInfinity, new Dictionary<float, WorldPosition?>(), ring)
+                {
+                    RayStart = start, Direction = aim.Direction, GroundSpell = true,
+                    Body = AimEntities.Along(who, start, aim.Direction, length, bodies()),
+                };
+            }
             return rays;
         }
+        // the first creature before the surface (a ring past it gives way to it in Answer; one before it stays the ring)
+        var body = AimEntities.Along(who, start, aim.Direction, view.Hit?.Distance ?? max, bodies());
         var ground = new Dictionary<float, WorldPosition?>();
         foreach (var r in ranges)
         {
             if (view.Hit is { } h && h.Distance <= r) continue;
+            if (body is { } b && b.Distance <= r) continue;  // a creature answers this range
             var below = Queries.GroundBelow(AimMath.Along(start, aim.Direction, r), 100);
             rays++;
             if (below.Ok) ground[r] = below.Hit?.Position;
         }
         into[who.Value] = new AimEntry(now, step, chest, aim.YawDegrees, max, view.Hit?.Position, view.Hit?.Distance ?? double.PositiveInfinity, ground, ring)
         {
-            RayStart = start, Direction = aim.Direction,
+            RayStart = start, Direction = aim.Direction, Body = body, GroundSpell = groundSpell,
         };
         return rays;
     }

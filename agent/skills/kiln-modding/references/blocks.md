@@ -73,7 +73,7 @@ dev.32.37+ effect parts (generic, server side):
   `Spawns`, `Vfx`, `Sound`, `Dig` and a teleport to `Place` move there. `ZoneBlock.At` and `SummonBlock.At` do the
   same for a zone or a summon. With no aim, it stays where it happens; with `OnFail` set (and always for a dig or a
   teleport to the place) the effect fails instead.
-- `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place, Sight = LineOfSight.Voxels | Doors | null, StopShort,
+- `Teleport = new TeleportBlock { To = TeleportTo.Aim | Place | Respawn | Point, Point = new WorldPosition(x, y, z), Sight = LineOfSight.Voxels | Doors | null, StopShort,
   FindGround = GroundSearch.Below | Game | Off, MaxGroundOffset = 10 }` moves the target (`On = Caster`: the caster)
   after Kiln's checks (`Blink`, Kiln.Queries), then the game's teleport. A blink is `{ "on": "caster", "teleport": {} }`.
   The aim is the client's camera (a modified client can aim through walls): keep `sight` on; `"doors"` also stops at
@@ -95,6 +95,9 @@ dev.32.37+ effect parts (generic, server side):
   marked `AttackCategories.Other` and never re-trigger: blocks.md "Spell hits and triggers"), or `EntityDamagedEvent` +
   `Abilities.CauseOf(e).Item` + `Combat.Heal` (blocks.md "Leech from code").
 - `Teleport = new TeleportBlock { To = TeleportTo.Respawn }` is a recall: the player goes to their respawn point.
+- `Teleport = new TeleportBlock { To = TeleportTo.Point, Point = new WorldPosition(x, y, z), Sight = null }` (JSON
+  `"teleport": { "to": { "x": 120.5, "y": 42, "z": -310 }, "sight": "off" }`) moves the target to a fixed world point with a
+  blink's checks (footing, onFail): a portal, e.g. two zones whose on-enter effect teleports to the other's end.
 - `Gives = new GiveBlock { Item, Count }` gives items to the target (`On = Caster`: the caster). What does not fit
   drops at their feet (`Items.GiveOrDrop`).
 - `Dig = new DigBlock { Radius, Strength = DigStrength.Meteor, Along, Depth = 4, Natural, Keep, Sight }` blasts the
@@ -196,7 +199,7 @@ joined-server actions need a client check. Wiki: [UI blocks](https://frostdev.io
 
 ## Spell deliveries (0.2.0-dev.32.37)
 
-- **Ground ring** (0.2.0-dev.32.37): `Cast.Aim = CastAim.Ground` (JSON `"cast": { "aim": "ground" }`, optional `aimRadius`, `aimRange`) shows the game's Pillar of Flames ring while the staff aims; `at: "aim"`, teleport `to: "aim"` and `Players.AimPoint` (`AimTargetKind.Reticle`) then answer the ring's point. Spells only. docs/kiln/modding/spells.md "Aiming at the ground".
+- **Ground ring** (0.2.0-dev.32.37): `Cast.Aim = CastAim.Ground` (JSON `"cast": { "aim": "ground" }`, optional `aimRadius`, `aimRange`) shows the game's Pillar of Flames ring while the staff aims; `at: "aim"`, teleport `to: "aim"` and `Players.AimPoint` (`AimTargetKind.Reticle`) then answer the ring's point (a creature the view meets before the ring takes the aim: the spell lands at its feet, `AimTargetKind.Entity`). Spells only. docs/kiln/modding/spells.md "Aiming at the ground".
 - **Held spell**: `SpellBlock.Cast.Channel = new ChannelBlock { ManaPerSecond = 16 }` + a `BeamBlock`. The game's channel
   motion and Shroud Beam item; the beam is the game's follow-beam (camera aim, stops at the first wall, VFX to its end, lives
   while held), hitting what it touches once every `TickEvery`. Mana is paid twice a second (half each). Only spells, only

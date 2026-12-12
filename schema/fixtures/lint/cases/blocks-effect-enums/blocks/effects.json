@@ -12,7 +12,7 @@
     "dig_every_strength": { "then": [
       { "dig": { "strength": "meteor" } }, { "dig": { "strength": "tnt" } }, { "dig": { "strength": "tntT3" } }, { "dig": { "strength": "tntT4" } },
       { "dig": { "strength": "mine" } }, { "dig": { "strength": "barrel" } } ] },
-    "sight_as_bool": { "on": "caster", "teleport": { "sight": false }, "then": [ { "dig": { "sight": true } }, { "dig": { "sight": "off" } } ] },
+    "sight_as_bool": { "on": "caster", "teleport": { "sight": false }, "then": [ { "dig": { "sight": true } }, { "dig": { "sight": "off" } }, { "on": "caster", "teleport": { "to": { "x": 120.5, "y": 42, "z": -310 }, "sight": "off" } } ] },
     "fail_names_a_missing_effect": { "on": "caster", "at": "aim", "onFail": ["no-such-effect"] },
     "bad_sight": { "on": "caster", "teleport": { "sight": "walls" } }
   },

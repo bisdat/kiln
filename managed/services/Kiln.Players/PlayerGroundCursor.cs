@@ -39,13 +39,20 @@ internal static class GroundCursor
     internal static bool Shows(uint spell, uint ranged, uint held) =>
         Follows(spell) && (held == 0 || held == ranged || held == spell);
 
+    /// <summary>Whether <paramref name="player"/> holds a ground-aimed spell now (<see cref="Shows"/>): its aim is a point on the
+    /// ground, so a creature in the way is aimed at where it stands (aim-entities). Tick thread.</summary>
+    internal static bool Holds(EntityId player)
+    {
+        if (player.IsNone || !Any || !World.Available) return false;
+        if (PlayerStates.EquipmentOf(player) is not { } eq) return false;
+        return Shows(eq[PlayerEquipSlot.Spell].Id, eq[PlayerEquipSlot.RangedWeapon].Id, eq.Held.Id);
+    }
+
     /// <summary>The ring's point for <paramref name="player"/>, or null: no ground spell in hand, no cursor sent, or the
     /// server's verdict on it is not 0 (too far, a zone it may not be in...). Tick thread.</summary>
     internal static WorldPosition? PointOf(EntityId player)
     {
-        if (player.IsNone || !Any || !World.Available) return null;
-        if (PlayerStates.EquipmentOf(player) is not { } eq) return null;
-        if (!Shows(eq[PlayerEquipSlot.Spell].Id, eq[PlayerEquipSlot.RangedWeapon].Id, eq.Held.Id)) return null;
+        if (!Holds(player)) return null;
         if (Layout() is not { } at) return null;
         var input = World.ReadBytes(player, "PlayerInput");
         var cursor = World.ReadBytes(player, "ServerCursor");

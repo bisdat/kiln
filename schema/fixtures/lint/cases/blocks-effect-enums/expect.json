@@ -1,6 +1,6 @@
 {
   "catalog": true,
-  "description": "Effect fields of the teleport-blink lane (32.37): every enum-valued effect field (on, at, knockback, flinch, area.affects, teleport.to/sight, dig.strength/sight) is no block name (KL314 only for onFail naming a missing effect); sight takes voxels/solid/off or a boolean; modifies takes mod attribute keys (mod:name, :base/:multiplier/:adder) beside premades, game attributes and GUIDs, and still refuses malformed keys (KL105); a summon style's tint on a VFX with a model parameter is KL321 with the reason, on one without it passes.",
+  "description": "Effect fields of the teleport-blink lane (32.37): every enum-valued effect field (on, at, knockback, flinch, area.affects, teleport.to (a word or a point {x, y, z})/sight, dig.strength/sight) is no block name (KL314 only for onFail naming a missing effect); sight takes voxels/solid/off or a boolean; modifies takes mod attribute keys (mod:name, :base/:multiplier/:adder) beside premades, game attributes and GUIDs, and still refuses malformed keys (KL105); a summon style's tint on a VFX with a model parameter is KL321 with the reason, on one without it passes.",
   "diagnostics": [
     {
       "code": "KL314",

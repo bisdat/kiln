@@ -347,6 +347,9 @@ Kiln.TeleportTo
 Kiln.TeleportTo.Aim = 0 -> Kiln.TeleportTo
 Kiln.TeleportTo.Place = 1 -> Kiln.TeleportTo
 Kiln.TeleportTo.Respawn = 2 -> Kiln.TeleportTo
+Kiln.TeleportTo.Point = 3 -> Kiln.TeleportTo
+Kiln.TeleportBlock.Point.get -> Kiln.WorldPosition?
+Kiln.TeleportBlock.Point.init -> void
 Kiln.VfxRef.Loop.get -> bool
 Kiln.VfxRef.Loop.init -> void
 Kiln.VfxRef.Size.get -> float?

@@ -258,6 +258,9 @@ while the staff aims, as Pillar of Flames, Shroud Meteor and Root do, and puts t
   (reach, zones) as it does for the game's own ground spells. While a spell with `aim: ground` is in the player's spell slot
   (and the staff or the spell is in hand), `at: "aim"`, `teleport { to: "aim" }` and `Players.AimPoint` answer the ring's point
   when the server passed it and it is within the range (2 m of slack). Otherwise, as before, the view ray's point.
+- **Creatures.** A creature (or another player) the view meets before the ring takes the aim: the spell lands where it
+  stands, not on the ground behind it (the game's cursor can pass through creatures). A ring on the creature stays the
+  ring's point. Without a ring the same holds for the view ray ([Players.AimPoint](../services/player-state.md#aim-point-since-020-dev3237)).
 - A spell whose own code picks the spot (a `run` with `Players.AimPoint`) gets the ring's point too; give it `aimRadius` and
   `aimRange` so the ring matches.
 - **Without code:** a spell `like` a game ground spell (`Ammo_T2_Spell_Fire_Pillar_lvl12`) keeps the ring (it is that item's

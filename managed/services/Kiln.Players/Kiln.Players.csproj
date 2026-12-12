@@ -18,6 +18,8 @@
     <InternalsVisibleTo Include="Kiln.Contract.Tests" />
     <!-- Abilities.RenewBuff finds the buff entity (PlayerStates.BuffEntityOf, since 0.2.0-dev.31.34) -->
     <InternalsVisibleTo Include="Kiln.Abilities" />
+    <!-- kiln.AimPoint's cache tests build entries with the aim's entity stop (AimEntityHit, AimBody; aim-entities, 0.2.0-dev.32.37) -->
+    <InternalsVisibleTo Include="Kiln.Abilities.Tests" />
     <!-- a status's "invisible": true holds the player invisible under its own key (Players.SetInvisibleBy, 0.2.0-dev.32.37) -->
     <InternalsVisibleTo Include="Kiln.Blocks" />
   </ItemGroup>

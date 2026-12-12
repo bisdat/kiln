@@ -1474,7 +1474,10 @@ inside a world program). It is Kiln's own synchronous native, registered by the 
 | `args[2]` point | `WorldTransform` | out | the point, turned to face away from the player (yaw only), scale 1 |
 | `args[3]` position | `float3` | out, optional | the same point's position |
 
-- **The answer.** It pushes 1 when it wrote the point: a surface the view met, or the ground below the ray's end. It
+- **The answer.** It pushes 1 when it wrote the point: a creature or other player the view met first (where the ray met
+  its body, or where it stands while a ground-aimed spell is in hand; since the aim-entities fix of 0.2.0-dev.32.37), the
+  ground ring of a ground-aimed spell (unless it lies behind such a creature), a surface the view met, or the ground below
+  the ray's end. It
   pushes 0 and writes nothing when there is no answer: the entity is no player, nothing is on the ground within reach,
   or the point is not known yet.
 - **Fill first.** Put a fallback place in the out variables before the call; it stays when the answer is 0. Kiln's
@@ -1494,7 +1497,8 @@ inside a world program). It is Kiln's own synchronous native, registered by the 
     ranges for all mods together): the ranges its own calls asked for last, then the ranges compiled blocks place at
     (most recent first, the last twelve kept), so a player's first cast of another spell finds its range cast; one view
     ray covers the longest, plus a ground ray for each shorter range the view passes;
-  - the cache casts at most 16 rays a step, out of the step's shared 64.
+  - the cache casts at most 16 rays a step, out of the step's shared 64; the creatures that stop a view cost no ray (one
+    pass over the world's creatures a step, shared by the players cast in it; [Players.AimPoint](player-state.md#aim-point-since-020-dev3237)).
 - **The first call.** A call for a range nobody asked for before answers 0 until the next step casts it.
 - **The point is the client's camera** ([Trust](player-state.md#aim-point-since-020-dev3237)): a modified client can aim
   through a wall. A program that must not reach past one checks the way itself; Kiln's block teleports do (`sight`),

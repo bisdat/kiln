@@ -650,7 +650,18 @@
           "type": "object",
           "description": "The target (with on: caster, the caster) is moved by the game's own teleport after Kiln's checks (Blink), two or three steps later; what fails (in the way, no footing, not known now, the game's teleport gave up) runs the effect's onFail. Since 0.2.0-dev.32.37.",
           "properties": {
-            "to": { "enum": ["aim", "place", "respawn"], "description": "The caster's aim (default), the effect's place (where it happens, or the aim with at: aim), or where the target (a player) respawns: its Flame Altar or save point, else the start location." },
+            "to": {
+              "anyOf": [
+                { "enum": ["aim", "place", "respawn"] },
+                {
+                  "type": "object",
+                  "required": ["x", "y", "z"],
+                  "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" } },
+                  "additionalProperties": false
+                }
+              ],
+              "description": "The caster's aim (default), the effect's place (where it happens, or the aim with at: aim), where the target (a player) respawns: its Flame Altar or save point, else the start location; or a fixed world point {\"x\", \"y\", \"z\"} in metres (a portal's other end; since 0.2.0-dev.32.37), with the same checks (sight, footing, onFail): a far point is usually out of sight, so say sight: off."
+            },
             "sight": { "$ref": "#/$defs/sight", "description": "What counts as in the way from the target's chest to the destination: voxels (default, or true): walls, floors, the ground; doors: closed doors, gates and hatches too (not props or creatures); off (or false): no check. A way that cannot be read now is refused." },
             "stopShort": { "type": "boolean", "description": "True (default): something in the way stops the move 0.6 m short of it (refused when that leaves less than 0.5 m). False: anything in the way refuses it (onFail runs)." },
             "findGround": { "anyOf": [ { "enum": ["below", "game", "off"] }, { "type": "boolean" } ], "description": "below (default, or true): straight down from the (stopped) destination, at most maxGroundOffset, through the sight check; none there refuses it (onFail runs), so it never lands in the air (for a teleport to the aim whose view met no surface, from the view's end: aiming over a cliff or at the sky is refused). game: the game's own search, about 10 m round, never refused, in the air with none (before 0.2.0-dev.32.37's teleport-blink lane). off (or false): exactly at the (stopped) destination." },
