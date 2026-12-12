@@ -11,15 +11,21 @@
 //    that does not loop held its last frame: the character froze. A mid hook right after locomotion_animation reads the
 //    state (rules/FlightPoseState: sil the state, rax the DynamicLocomotion, r12 the ProgramContext, the Actor at
 //    [rbp + anim.actor]) shows it another state for a character in Kiln's flight (flight_math::shown_state): Diving for
-//    Superman (a floating idle; moving, a level swim whose pitch follows the flight), Swimming for Hover (upright,
-//    treading the air), Walking while the Grounded flag is set (a low hover on the ground), Falling while a ranged weapon
-//    is in use (the game's own mid-air aim and air bow overlay). The game's branch then writes the animation state, its
+//    Superman, Swimming for Hover (upright, treading the air), Walking while the Grounded flag is set (a low hover on the
+//    ground), Falling while a ranged weapon is in use (the game's own mid-air aim and air bow overlay). The game's branch then writes the animation state, its
 //    blend inputs and its ids as in water or in a fall, and steps aside while an action plays its own animation (a cast,
 //    a swing, a drink: those branches skip their write while Actor's action animation runs), so actions animate over the
 //    flight. A second mid hook before the call that makes the locomotion-mode id input (rules/FlightPoseMode, cl) gives
 //    that call the same state for the same record, so the graph's mode (feet IK off, the dive variants) matches. All of
 //    it is the server's ServerAnimationGraphInput, replicated by the game to every client (a game without Kiln too); the
 //    player's own prediction runs the same hooks with the same rules.
+//  - The body and the lean (since flight-anim-2, the owner's playtest: "Superman plays the swim animation", "strafe when
+//    moving left and right"): the Diving branch animates the game's underwater swimming (a breaststroke), so at the mode
+//    hook, after the pass has written its state and its float inputs, a dive locomotion state of Superman's flight
+//    becomes the game's sky-dive (flight_math::superman_state; an action's own state stays), and the lean yaw input gets
+//    the sideways part of the velocity (flight_math::strafe_lean: the sky-dive banks, Hover's swim leans; the states
+//    have no sideways clips). The graph input is the pass's ServerAnimationGraphInput (rbp + anim.graph_input), the
+//    velocity and the rotation its Velocity and CurrentTransform (rbp + anim.velocity, rbp + anim.xform).
 //  - The ranged weapon (feature rules.flight_ranged): server_player_ranged_weapon's readiness test answers "blocked"
 //    for an actor that is neither Grounded nor already in ranged combat, so a staff could not cast and a bow could not
 //    draw in the air. A mid hook right after its Grounded test (rules/FlightRangedGate: al, rsi the iterator) answers
@@ -74,20 +80,34 @@ struct Layout {
     int64_t anim_dyn = 0;    // locomotion_animation: the DynamicLocomotion slot, rbp + (int8)
     int64_t anim_actor = 0;  // locomotion_animation: the Actor slot, rbp + (int8)
     int64_t ranged_dyn = 0;  // the ranged weapon's iterator: DynamicLocomotion
+    // the body and the lean (flight-anim-2); `body` false: the pose stays the shown state's own
+    bool body = false;
+    int64_t graph = 0;     // locomotion_animation: the ServerAnimationGraphInput slot, rbp + (int32)
+    int64_t inputs = 0;    // ServerAnimationGraphInput: its AnimationGraphInputs (float inputs first)
+    int64_t state_id = 0;  // ServerAnimationGraphInput: animationStateId
+    int64_t xform = 0;     // locomotion_animation: the CurrentTransform local, rbp + (int8)
+    int64_t rotation = 0;  // CurrentTransform: the rotation quaternion (x, y, z, w)
+    int64_t velocity = 0;  // locomotion_animation: the Velocity slot, rbp + (int8)
 } L;
+
+// keen::AnimationGraphInputs.floatInputs: StaticArray<AnimationGraphFloatInput {hash, value}, 16>, filled from the first
+// empty (hash 0) slot by the pass's setter.
+// kiln-game-value: kept: AnimationGraphFloatInput {InputIdHash, float32} x 16 at AnimationGraphInputs +0, unchanged in the sigdb/types captures of all nine pinned builds (flight-anim-2)
+constexpr int kFloatInputs = 16, kFloatInputBytes = 8;
 
 // keen::actor::StateFlag bits (unchanged since 26430253)
 // kiln-game-value: kept: keen::actor::StateFlag's InRangeCombat bit, 25 in the sigdb/types captures of all nine pinned builds
 constexpr uint8_t kGrounded = 0, kInRangeCombat = 25;
 
 struct Stats {
-    std::atomic<uint64_t> shown{0}, modes{0}, ranged{0}, faults{0};
+    std::atomic<uint64_t> shown{0}, modes{0}, ranged{0}, faults{0}, skydive{0}, lean{0};
 } S;
 
 // The state tap's answer for the mode tap later in the same entity's pass: one program thread runs the whole pass, and
 // the record's address ties the two (an answer of another record, or none, leaves the mode the game's).
 thread_local const void* t_dyn = nullptr;
 thread_local uint8_t t_shown = 0;
+thread_local flight_math::Pose t_pose = flight_math::Pose::Superman;
 
 bool actor_flag(void* actor, uint8_t flag) {
     const auto res = gf::combat::actorStateTest::call(g_owner, actor, flag);
@@ -116,7 +136,45 @@ void state_body(StateTap::ModifyEvent& ev) {
     ev.state = shown;
     t_dyn = dyn;
     t_shown = shown;
+    t_pose = pose;
     S.shown.fetch_add(1, std::memory_order_relaxed);
+}
+
+// ---- the body and the lean, after the pass has written its state and its float inputs ----
+// Superman shows Diving: its locomotion states (underwater swimming) become the sky-dive. Superman and Hover (Swimming)
+// get the sideways part of the velocity on the lean yaw input. Walking and Falling (grounded, aiming) stay the game's.
+void body_fixup(uintptr_t fb, uint8_t shown, flight_math::Pose pose) {
+    if (shown != flight_math::kDiving && shown != flight_math::kSwimming) return;
+    auto* gi = *reinterpret_cast<uint8_t**>(fb + static_cast<int32_t>(L.graph));
+    if (!gi) return;
+    const bool superman = shown == flight_math::kDiving && pose == flight_math::Pose::Superman;
+    if (superman) {
+        auto* id = reinterpret_cast<uint32_t*>(gi + L.state_id);
+        const uint32_t want = flight_math::superman_state(*id);
+        if (want != *id) {
+            *id = want;  // the pass marked the component written when its own state write changed it
+            S.skydive.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    const auto* v = *reinterpret_cast<const float* const*>(fb + static_cast<int8_t>(L.velocity));
+    const auto* xf = *reinterpret_cast<const uint8_t* const*>(fb + static_cast<int8_t>(L.xform));
+    if (!v || !xf) return;
+    float q[4];
+    std::memcpy(q, xf + L.rotation, sizeof q);
+    auto* in = gi + L.inputs;
+    for (int i = 0; i < kFloatInputs; ++i) {
+        auto* e = in + i * kFloatInputBytes;
+        uint32_t hash;
+        std::memcpy(&hash, e, sizeof hash);
+        if (hash == 0) break;  // the setter fills from the front: the rest is empty
+        if (hash != flight_math::kLeanYawInput) continue;
+        float game;
+        std::memcpy(&game, e + sizeof hash, sizeof game);
+        const float lean = flight_math::strafe_lean(v[0], v[2], q, game, superman ? flight_math::kSkyDiveLean : flight_math::kSwimLean);
+        std::memcpy(e + sizeof hash, &lean, sizeof lean);
+        S.lean.fetch_add(1, std::memory_order_relaxed);
+        break;
+    }
 }
 
 // ---- locomotion_animation, before the locomotion-mode id is made from the state ----
@@ -128,6 +186,7 @@ void mode_body(ModeTap::ModifyEvent& ev) {
     if (dyn != want) return;
     ev.state = t_shown;
     S.modes.fetch_add(1, std::memory_order_relaxed);
+    if (L.body) body_fixup(reinterpret_cast<uintptr_t>(ev.frameBase), t_shown, t_pose);
 }
 
 // ---- the ranged weapon's readiness test, right after its Grounded test ----
@@ -187,6 +246,13 @@ uint32_t install(const KilnApi* api, KilnOwner owner, bool flight, std::string& 
     }
     const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     const uintptr_t state_site = StateTap::address(), mode_site = ModeTap::address(), ranged_site = RangedTap::address();
+    // the body and the lean: all or nothing (flight-anim-2); without them the pose is the shown state's own
+    L.body = cst("rules/anim.graph_input", &L.graph) && cst("rules/anim.inputs", &L.inputs) &&
+             cst("rules/anim.state_id", &L.state_id) && cst("rules/anim.xform", &L.xform) &&
+             cst("rules/xform.rotation", &L.rotation) && cst("rules/anim.velocity", &L.velocity) && L.graph > 0 &&
+             L.graph < 0x10000 && L.graph % 8 == 0 && L.inputs >= 0 && L.inputs < 0x100 && L.state_id > L.inputs &&
+             L.state_id < 0x1000 && L.xform >= 0 && L.xform < 0x100 && L.velocity >= 0 && L.velocity < 0x100 &&
+             L.rotation >= 0 && L.rotation < 0x100;
     if (feat("rules.flight_pose") && gf::combat::actorStateTest::is_resolved() && state_site && mode_site &&
         cst("rules/anim.dynloco", &L.anim_dyn) && cst("rules/anim.actor", &L.anim_actor)) {
         // both or neither: a mode that follows no state, or a state whose mode stays the default, is not the pose
@@ -194,8 +260,9 @@ uint32_t install(const KilnApi* api, KilnOwner owner, bool flight, std::string& 
         if (g_subs.mode) g_subs.state = StateTap::modify<&hk_state>(owner, 0, 0, "rules/FlightPoseState");
         if (g_subs.state && g_subs.mode) {
             hooks |= KILN_RULES_HOOK_FLIGHT_POSE;
-            logf(KILN_LOG_INFO, "character flight's look: locomotion_animation's state rva 0x%llx and mode rva 0x%llx",
-                 (unsigned long long)(state_site - base), (unsigned long long)(mode_site - base));
+            logf(KILN_LOG_INFO, "character flight's look: locomotion_animation's state rva 0x%llx and mode rva 0x%llx%s",
+                 (unsigned long long)(state_site - base), (unsigned long long)(mode_site - base),
+                 L.body ? "; Superman's sky-dive body and the sideways lean on" : "; Superman's sky-dive body and the sideways lean off (not resolved)");
         } else {
             logf(KILN_LOG_ERROR, "character flight's look: hooking failed (state %d, mode %d); the flight keeps the game's look",
                  bool(g_subs.state), bool(g_subs.mode));

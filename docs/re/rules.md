@@ -763,6 +763,41 @@ evaluator was not found). Sub-sequence actor-state requirements are empty in 2,1
 Older builds (client 26430625 / 27054636 / 27063612 / 27093864, server 26430253 / 27054986 / 27094742) match at the
 addresses in their build records with the same constants.
 
+### 10.1 Superman's body and the sideways lean (flight-anim-2, owner's playtest of 3d3bf85f) **[dis] [data]**
+"In the air the character plays the swim animation." The ids were right: the Diving branch (`0x43e509`) writes
+`LocomotionWaterConfig`'s dive animations, `r14 + 0x208..0x238` = its `diveIdleAnimation`, `diveIdleSuffocateAnimation`
+(actor state 0x2d), `diveMoveAnimation`, `diveSprintAnimation` (+52..+100 in the type; `r14` = the config's holder
++0x1d4), hashed by `0x2259f0` (FNV-1a over the GUID's 16 bytes): Diving_Idle `0x196d4ca3`, Diving_Suffocating
+`0x82d433af`, Diving_Move `0x837acc99`, Diving_Sprint `0xd2627c39`. Those clips are the game's underwater swimming:
+forward kinematics on Diving_Move's level clip `f103a19a-…` puts the hands at the hips (z -0.86) and in front of the
+head (z +0.45) in turn, a breaststroke; Diving_Sprint `44c2b39a-…` the same at a faster beat; Diving_Idle `ec5b220a-…`
+floats with the arms back. No clip of the player's graph holds a level arms-forward body: the head dive
+(`0fde83cb-…`) has the arms over the head but the body head-down, the hookshot pull is upright on a rope, the glider
+hangs from its handles. The game's own body for flying through the air is the sky-dive: `SM_Fall_FullBody`'s
+`Jump_Long_Fall` (state `0x8f0240ab`, the Falling branch's write while `PlayerState.playerStateMask & 0x100`; a lean
+blend on `0x399d81a5` over -45 `d2b38533-…`, 0 `43a91ee4-…` (body 60 degrees forward, arms out), +45 `7029ce77-…`).
+
+**Where Kiln changes it.** After the switch, `locomotion_animation` writes the float inputs (setter `0x91e790` →
+`0x91e7d0`: the first empty `{hash, value}` of `AnimationGraphInputs.floatInputs[16]`, no search by hash; lean yaw at
+`0x4420bf` = `ClientLocomotion.currentLeanYawAngle` (+0x44) x a scale), then reaches `rules/FlightPoseMode`. There
+the pass's `ServerAnimationGraphInput` is `[rbp + 0xf8]` (the pass loads it into r14 and adds 0x10 for the inputs at
+`0x441197`), `animationStateId` its +0x22c (`0x43cbb0` compares and writes it, marking the component written when it
+changes; no retrigger count), `Velocity` `[rbp + 0x70]` (the Swimming branch's speed), the `CurrentTransform` local
+`[rbp - 0x70]` (copied from the iterator at `0x43d4a5` before the state is read; the Diving branch reads its quaternion
+x y z w at +0x18). For Superman (shown Diving) a dive locomotion id becomes `0x8f0240ab`; an action's own state (the
+branch skips its write while `Actor+0xd24`) stays. For Superman and Hover the lean yaw float gets the velocity's part
+along the body's +x axis: a negative lean leans the body toward +x (the -45 and -90 clips: body and lower arm on +x).
+
+**Strafing.** The game's sideways clips are ground locomotion only: `Move_Ranged_FullBody` and
+`Walk_Run_TargetLocked_FullBody` blend on `0x28bb2ff6` (move direction, -180..180), set at `0x441590` from a value
+each branch leaves in xmm13 (the Diving branch leaves its speed there, so the input means nothing in a flight).
+Diving_Move and Diving_Sprint (level) blend on lean yaw at -260/0/+260, Swimming_Move and _Sprint at -90/0/90, the
+sky-dive at -45/0/45. The mover's "strafing rows" (8.1) are acceleration, not animation.
+
+Probes (all nine pinned exes, one match each): `@rules/FlightPoseState.graph` (`anim.graph_input` 0xf8, `anim.inputs`
+0x10, `anim.state_id` 0x22c) and `@rules/FlightPoseState.motion` (`anim.velocity` 0x70, `anim.xform` 0x90 = -0x70,
+`xform.rotation` 0x18, the glider's capture agreeing), part of `rules.flight_pose`.
+
 **Not proven statically:** that the local player's drawn pose on a joined client follows its prediction's
 `ServerAnimationGraphInput` (the prediction runs `locomotion_animation`, docs/re/world.md; the server's state reaches
 everyone else either way), and which heavy-attack variant a flying character gets.

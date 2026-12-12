@@ -139,8 +139,8 @@ enum {
      * and the client's prediction world; the server's choice replicates to every client through the game's animation
      * state. 0 (no bit) = SUPERMAN, also what a game without the bits shows. */
     KILN_RULES_FLIGHT_POSE_MASK = 0xC000000u,
-    KILN_RULES_FLIGHT_POSE_SUPERMAN = 0x0u,       /* the game's diving: a floating idle; moving, a level swim pitched along the flight */
-    KILN_RULES_FLIGHT_POSE_HOVER = 0x4000000u,    /* the game's swimming: upright, treading the air; a swim stroke when moving */
+    KILN_RULES_FLIGHT_POSE_SUPERMAN = 0x0u,       /* the game's sky-dive body (its long fall), banking into sideways movement */
+    KILN_RULES_FLIGHT_POSE_HOVER = 0x4000000u,    /* the game's swimming: upright, treading the air; a swim stroke leaning into sideways movement */
     KILN_RULES_FLIGHT_POSE_NONE = 0x8000000u,     /* Kiln leaves the animation to the game (it has none for this state) */
 };
 
