@@ -17,7 +17,8 @@ Signatures are the common ones; the XML docs and the generated API reference ([d
 - Summons (dev.32.37+, Kiln.Abilities, server): `Summons.Track(summon, caster, new SummonOptions { Group, DespawnWith =
   SummonDespawn.Caster|Never, Lifetime })` makes Kiln take it away when the caster dies or leaves, the mod unloads, the
   world ends or the lifetime is over; `Summons.MakeRoom(caster, group, max, incoming, SummonOverflow.ReplaceOldest|Refuse)`
-  is a per-caster cap; `Count`, `Of` (oldest first), `OwnerOf`, `Release`, `Despawn`. A SummonBlock's summons are in
+  is a per-caster cap; `Count`, `Of` (oldest first), `OwnerOf`, `Release`, `Despawn`. A summon that dies is forgotten (no
+  longer counted). A SummonBlock's summons are in
   group `"<mod>:<block>"`. A summon a mod spawns itself can also carry the game's own link, `DespawnLink`
   `{parentEntityId, despawnOnDeath}`, through `SpawnOptions.Components`. Guide: `docs/kiln/services/abilities.md` "Summons".
 - World: positions are `WorldPosition` in metres; teleport and entity reads (`Teleport.To` moves without the game's travel spell or cast animation: play a show first if wanted); dev.27+ `World.Query` gives entity sets.

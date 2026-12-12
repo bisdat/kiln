@@ -432,7 +432,8 @@ Since 0.2.0-dev.32.37 Kiln keeps a summon's link to its caster and counts it (th
   ends. `never` leaves them in the world as creatures of their own, as every summon was before 0.2.0-dev.32.37.
 - **`Max`** (`"max"`, at least `Count`): the most a caster has of this block's summons at once. **`OnMax`**
   (`SummonOverflow`): `replaceOldest` (the default) takes the oldest away to make room; `refuse` summons none at that
-  cast (no spawn, no VFX: the rest of the ability runs). A cast of `Count` 3 counts 3. Each block (each summon in it)
+  cast (no spawn, no VFX: the rest of the ability runs). A cast of `Count` 3 counts 3; a summon that dies no longer counts
+  (its body is the game's), so a refusing cap has room again. Each block (each summon in it)
   counts on its own, as the group `"<mod>:<block>"` (`Summons.Count(caster, "my-mod:raise-dead")`).
 - **`NoLoot`** (`"noLoot"`, since 0.2.0-dev.32.37): a kill of them gives no experience and their bodies no loot (Kiln sets
   each summon's creature XP factor to 0 and turns its random loot off as it is summoned). The default is `true` for a
@@ -440,8 +441,9 @@ Since 0.2.0-dev.32.37 Kiln keeps a summon's link to its caster and counts it (th
   `mods/tests/summon-lifecycle-test`) before it: an allied `Enemy_Vukah_Melee` summon killed by an enemy gave its caster no
   experience; killed by its own caster it gave the full +100 a plain Vukah gives, and its body kept the Vukah's loot table:
   a farm. No drop entities appeared near either body (a plain Vukah's either): its loot is on the body.
-- **`Seconds`** is the summons' lifetime. A tracked summon's (`despawnWith: caster`, or a `max`) is Kiln's, checked about
-  every 0.2 s; the delivery ends at once. With `despawnWith: never` and no `max` the delivery waits and takes them, as before.
+- **`Seconds`** is the summons' lifetime. A tracked summon's (`despawnWith: caster`, a `max`, or `noLoot`) is Kiln's,
+  checked about every 0.2 s; the delivery ends at once. With `despawnWith: never`, no `max` and `noLoot` false (a summon not
+  on `playerAlly`'s side, or `"noLoot": false`) the delivery waits and takes them, as before.
 
 ```json
 "delivery": { "type": "summon", "template": "Enemy_Vukah_Melee", "side": "playerAlly", "max": 3, "onMax": "replaceOldest", "seconds": 120 }

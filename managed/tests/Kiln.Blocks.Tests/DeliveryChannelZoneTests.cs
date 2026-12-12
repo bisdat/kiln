@@ -487,6 +487,18 @@ public sealed class DeliveryChannelZoneTests
     }
 
     [Fact]
+    public void A_refusing_cap_at_the_aim_is_asked_after_the_aim_whose_onFail_ends_the_program()
+    {
+        // review: asked before the aim, a failed aim's halt left the room reserved (SummonTable.ReservationMs) and a quick recast refused
+        var block = new SummonBlock { Template = Imp, Max = 1, OnMax = SummonOverflow.Refuse, At = PlaceAt.Aim, OnFail = [] };
+        var lines = Summoned(block, "ability aimed").Listing.Split('\n', StringSplitOptions.TrimEntries);
+        var aim = Array.FindIndex(lines, l => l.StartsWith("kiln.AimPoint(", StringComparison.Ordinal));
+        var room = Array.FindIndex(lines, l => l.StartsWith("kiln.Summon(summonOpRoom,", StringComparison.Ordinal));
+        var spawn = Array.FindIndex(lines, l => l.StartsWith("spawnEntity(", StringComparison.Ordinal));
+        Assert.True(aim >= 0 && room > aim && spawn > room, string.Join("\n", lines));
+    }
+
+    [Fact]
     public void A_cap_that_replaces_the_oldest_always_summons_and_a_summon_elsewhere_than_the_delivery_has_a_group_of_its_own()
     {
         var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Max = 2 }, room: false);

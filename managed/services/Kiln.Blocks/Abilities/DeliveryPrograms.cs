@@ -724,18 +724,7 @@ internal sealed partial class EffectEmitter
         // Kiln's link to the caster and the cap (since 0.2.0-dev.32.37; Kiln.Abilities Summons): the game's DespawnLink cannot name the
         // caster from a delivery (docs/re/abilities.md, "A summon's link to its caster"). kiln.Summon asks a refusing cap first and is handed each summon.
         var rule = SummonRuleOf(s, path);
-        int? ruleVar = null;
-        ProgramBuilder.Label? refused = null;
-        if (rule != null)
-        {
-            ruleVar = _b.V($"summonRule{id}", ImpactType.Uint32, BitConverter.GetBytes(rule.Key));
-            if (rule is { Max: not null, OnMax: SummonOverflow.Refuse })  // replacing the oldest always summons: Kiln makes the room after
-            {
-                refused = _b.NewLabel();
-                SummonCall(SummonRuntime.OpRoom, null, ruleVar.Value, $"summonRoom{id}");
-                _b.IfFalse(refused);
-            }
-        }
+        int? ruleVar = rule != null ? _b.V($"summonRule{id}", ImpactType.Uint32, BitConverter.GetBytes(rule.Key)) : null;
         if (s.At == PlaceAt.Aim)
         {
             // from the caster's aim, side by side across it; in front of the caster when there is none (since 0.2.0-dev.32.37)
@@ -744,6 +733,15 @@ internal sealed partial class EffectEmitter
             _b.Pop();
             AimInto(from, s.AimRange, $"{path}.aimRange", onFail: s.OnFail, failPath: path);
             ahead = 0;
+        }
+        // a refusing cap is asked last before the spawns (after the aim, whose onFail ends the program: a room it reserved would stay
+        // held for SummonTable.ReservationMs); replacing the oldest always summons: Kiln makes the room after
+        ProgramBuilder.Label? refused = null;
+        if (rule is { Max: not null, OnMax: SummonOverflow.Refuse })
+        {
+            refused = _b.NewLabel();
+            SummonCall(SummonRuntime.OpRoom, null, ruleVar!.Value, $"summonRoom{id}");
+            _b.IfFalse(refused);
         }
         for (var i = 0; i < s.Count; i++)
         {
