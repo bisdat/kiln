@@ -419,3 +419,8 @@ enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming
 
 ## Knockback — How far a hit pushes its target: the game's push-back strength, by its number.
 enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
+
+## LeechBlock `upcoming` — Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back (`EffectBlock.Leech`): 0.25 is a quarter.
+- `Health { get; init; } -> float` — Share given back as health.
+- `Mana { get; init; } -> float` — Share given back as mana.
+- `Stamina { get; init; } -> float` — Share given back as stamina.

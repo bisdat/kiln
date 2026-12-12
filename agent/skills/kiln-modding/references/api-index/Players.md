@@ -5,14 +5,17 @@
 - `Aim { get; init; } -> PlayerAim` — The camera the point was found from (`PlayerStates.AimOf`).
 - `DisplayName { get; } -> string` — The point in words, never null or empty: what it is and how far, e.g. "Surface, 12.1 m away".
 - `Distance { get; init; } -> double` — Metres from the player's chest (1.5 m above where the player stands) to `Position`.
+- `Entity { get; init; } -> EntityId` — The creature or other player the aim is on (`AimTargetKind.Entity`, or a `AimTargetKind.Reticle` ring on one)...
+- `EntityFeet { get; init; } -> WorldPosition?` — Where `AimTarget.Entity` stands (its origin: its feet, or for a flying creature its body); null without one.
+- `EntityHit { get; init; } -> WorldPosition?` — Where the view ray met `AimTarget.Entity`'s body (its hit shape, about); null without one.
 - `From { get; init; } -> WorldPosition` — The player's chest: where the ray was measured from.
 - `Kind { get; init; } -> AimTargetKind` — What it is: on a surface the view ray met, the ground below the ray's end, or the ray's end in the air.
-- `OnGround { get; } -> bool` — True when the point is on something: a surface the ray met, the ground below its end or the ground ring...
+- `OnGround { get; } -> bool` — True when the point is on something: a surface the ray met, the ground below its end, the ground ring or a creature...
 - `Position { get; init; } -> WorldPosition` — The point, in world metres.
 - `YawDegrees { get; } -> float` — The heading from the player to the point, in degrees about +Y (0 = +Z, 90 = +X, 0..360), counted as...
 
 ## AimTargetKind `upcoming` — What `Players.AimPoint` found along a player's view.
-enum: Surface, Ground, Air, Reticle
+enum: Surface, Ground, Air, Reticle, Entity
 
 ## AttributeRow `upcoming` — One row of the game's Attributes screen (`PlayerAttributeSheet`).
 - `AttributeRow()`
