@@ -39,6 +39,19 @@ public sealed partial class BlocksAbilitiesTestMod
         return r.Ok;
     }
 
+    /// <summary>Waits on the clock until no entity named <paramref name="name"/> is left. A step is no fixed time (lab servers step from under
+    /// 10 to 60 times a second), so a delivery's Seconds can't be counted in steps. Gives the seconds on <paramref name="clock"/> when it was gone,
+    /// or null when one is still there after <paramref name="atMost"/> seconds and at least <paramref name="minSteps"/> steps (a leak).</summary>
+    private async Task<double?> GoneBy(string name, System.Diagnostics.Stopwatch clock, double atMost, int minSteps = 120)
+    {
+        for (var steps = 0; ; steps++)
+        {
+            if (Spawn.FindByName(name, max: 5).Count == 0) return clock.Elapsed.TotalSeconds;
+            if (clock.Elapsed.TotalSeconds > atMost && steps >= minSteps) return null;
+            await Steps(1);
+        }
+    }
+
     // ---- perks: the game's rule ---------------------------------------------------------------------------------
 
     private async Task Perks()
@@ -229,11 +242,18 @@ public sealed partial class BlocksAbilitiesTestMod
         var ticks = Struck(27).Count(e => e == line);
         Check(ticks is >= 2 and <= 4, $"a lasting beam keeps hitting: {ticks} hits in 1.5 s, every 0.5 s");
         Check(!Struck(27).Contains(side), "and only on its line");
-        Check(await Cast(caster, "zone", 80), "Zone casts");
+        // a zone lives its Seconds (2) on the game's clock: watched on the clock until it is gone, then its hits counted. 80 steps were 1.4 s on
+        // a lab stepping 60 times a second: the zone was still alive (3 hits so far) and "gone at its end" failed though nothing leaked.
+        var zoneClock = System.Diagnostics.Stopwatch.StartNew();
+        Check(await Cast(caster, "zone", 1), "Zone casts");
+        var zoneSeen = false;
+        for (var i = 0; i < 30 && !(zoneSeen = Spawn.FindByName($"{Me}.zone.delivery", max: 5).Count > 0); i++) await Steps(1);
+        var zoneGone = await GoneBy($"{Me}.zone.delivery", zoneClock, 6);
+        Info($"the zone: seen {zoneSeen}, gone {zoneGone?.ToString("0.00") ?? "never"} s after its cast");
         var zoned = Struck(24);
         Check(zoned.Count(e => e == front) is >= 3 and <= 5, $"Zone, 6 m ahead: it keeps hitting what stands in it: {zoned.Count(e => e == front)} hits in 2 s, every 0.5 s");
         Check(!zoned.Contains(side) && !zoned.Contains(back) && !zoned.Contains(line), $"and nothing out of its 4 m: {Names(zoned.Distinct())}");
-        Check(Spawn.FindByName($"{Me}.zone.delivery", max: 5).Count == 0, "it is gone at its end");
+        Check(zoneSeen && zoneGone is >= 1.5, $"it is gone at its end (2 s), not before and not left behind: {zoneGone?.ToString("0.00") ?? "still there after 6 s"} s");
 
         // ---- a chain: one after another, never the same twice
         var one = await Enemy(30, 8);
