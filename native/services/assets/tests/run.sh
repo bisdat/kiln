@@ -40,6 +40,17 @@ g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-r
   "$here/test_ioring_gate.cpp" -o "$out/test_ioring_gate"
 "$out/test_ioring_gate"
 
+# mel-1211b: only the open of Kiln's container that joins the completion port is answered, and a handle the game closes is
+# forgotten (the production IAT hooks over a fake KERNEL32), and install_content_hooks puts hk_CloseHandle in the import.
+sed -n '/^bool same_path(/,/^\/\/ Same technique as kiln.ui/p' "$here/../hooks.cpp" | sed '$d' > "$out/container_handle.inc"
+grep -q '^BOOL WINAPI hk_CloseHandle(' "$out/container_handle.inc" || { echo "FAIL container.hook: hooks.cpp has no hk_CloseHandle"; exit 1; }
+grep -qF 'patch_iat("KERNEL32.dll", "CloseHandle", reinterpret_cast<void*>(&hk_CloseHandle))' "$here/../hooks.cpp" ||
+  { echo "FAIL container.install: install_content_hooks does not patch the game's CloseHandle import"; exit 1; }
+echo "PASS container.install: install_content_hooks patches the game's CloseHandle import"
+g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$out" \
+  "$here/test_container_handle.cpp" -o "$out/test_container_handle"
+"$out/test_container_handle"
+
 # AsyncIoCreate override: appends Kiln's container, restores cfg->paths/count, and retries downstream of it if refused.
 sed -n '/^struct IoPath {/,/^\/\/ IAT hooks:/p' "$here/../hooks.cpp" | sed '$d' > "$out/io_create.inc"
 g++ -std=c++20 -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined \

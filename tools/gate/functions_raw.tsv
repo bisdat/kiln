@@ -14,7 +14,7 @@ native/plugins/set/src/hooks.cpp	raw_hook 1
 native/plugins/set/src/plugin.cpp	symbol_lookup 1
 native/plugins/shroudforge/src/host_hooks.cpp	fn_cast 3, raw_hook 1
 native/plugins/shroudtopia/src/context.cpp	raw_hook 5
-native/services/assets/hooks.cpp	fn_cast 4, symbol_lookup 2
+native/services/assets/hooks.cpp	fn_cast 5, symbol_lookup 2
 native/services/build/build.cpp	symbol_lookup 2
 native/services/build/regions.cpp	symbol_lookup 1
 native/services/chat/chat.cpp	symbol_lookup 1

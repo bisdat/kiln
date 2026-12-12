@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: MIT
+// mel-1211b (2026-12-11): which handle kiln.assets answers as its container. The production IAT hooks from hooks.cpp
+// (container_handle.inc, cut out by run.sh: hk_CreateFileW, hk_CreateIoCompletionPort, hk_CloseHandle, hk_ReadFile and
+// what they use) run over a fake KERNEL32 that hands out handle values the way the player's log shows (client 27234833):
+// the game opens Kiln's container once (flags 0x2000080) and closes it, the queue's completion port gets that value back,
+// then the game opens it again (0x60000080) and joins it to the port. Only the handle that joined is answered, and a
+// handle the game closes is forgotten, so a later file that gets the same value reads its own bytes.
+#include <algorithm>
+#include <atomic>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <cwchar>
+#include <cwctype>
+#include <deque>
+#include <iostream>
+#include <map>
+#include <string>
+#include <vector>
+
+using HANDLE = void*;
+using LPCWSTR = const wchar_t*;
+using DWORD = uint32_t;
+using BOOL = int;
+using LPVOID = void*;
+using LPDWORD = DWORD*;
+using ULONG_PTR = uintptr_t;
+using LPSECURITY_ATTRIBUTES = void*;
+struct OVERLAPPED {
+    ULONG_PTR Internal;
+    ULONG_PTR InternalHigh;
+    DWORD Offset;
+    DWORD OffsetHigh;
+    HANDLE hEvent;
+};
+using LPOVERLAPPED = OVERLAPPED*;
+#define WINAPI
+#define TRUE 1
+#define FALSE 0
+#define __declspec(x)
+#undef __try
+#define __try if (true)
+#define __except(x) else
+#define EXCEPTION_EXECUTE_HANDLER 1
+static HANDLE const INVALID_HANDLE_VALUE = reinterpret_cast<HANDLE>(~uintptr_t{0});
+constexpr DWORD ERROR_INVALID_USER_BUFFER = 1784;
+
+namespace {
+HANDLE H(uintptr_t v) { return reinterpret_cast<HANDLE>(v); }
+DWORD last_error = 0;
+std::vector<std::string> logged;
+std::deque<HANDLE> next_handles;            // the values the fake CreateFileW / CreateIoCompletionPort hand out, in order
+std::vector<HANDLE> real_reads, real_closes;  // what reached the fake imports
+struct Packet {
+    HANDLE port;
+    DWORD n;
+    ULONG_PTR key;
+    OVERLAPPED* ov;
+};
+std::vector<Packet> posted;
+HANDLE next() {
+    HANDLE h = next_handles.front();
+    next_handles.pop_front();
+    return h;
+}
+}  // namespace
+
+void SetLastError(DWORD e) { last_error = e; }
+BOOL PostQueuedCompletionStatus(HANDLE port, DWORD n, ULONG_PTR key, OVERLAPPED* ov) {
+    posted.push_back({port, n, key, ov});
+    return TRUE;
+}
+BOOL SetEvent(HANDLE) { return TRUE; }
+
+namespace ka {
+void log_line(const char* fmt, ...) {
+    char b[512];
+    va_list a;
+    va_start(a, fmt);
+    std::vsnprintf(b, sizeof b, fmt, a);
+    va_end(a);
+    logged.emplace_back(b);
+}
+#define LOGI(...) ::ka::log_line(__VA_ARGS__)
+
+struct ReadGuard {};
+struct Extent {
+    uint64_t offset;
+    uint64_t size;
+    const uint8_t* data;
+};
+struct ContentSnap {
+    std::vector<Extent> extents;
+};
+std::atomic<const ContentSnap*> g_content{nullptr};
+std::wstring g_container_path = L"C:\\Game\\kiln\\data\\assets\\kiln-content.dat";
+
+HANDLE WINAPI fake_CreateFileW(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE) { return next(); }
+HANDLE WINAPI fake_CreateIoCompletionPort(HANDLE file, HANDLE port, ULONG_PTR, DWORD) {
+    return file == INVALID_HANDLE_VALUE ? next() : port;
+}
+BOOL WINAPI fake_ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD, LPOVERLAPPED) {
+    real_reads.push_back(h);
+    std::memset(buf, 0xAB, n);  // the file's own bytes
+    return TRUE;
+}
+BOOL WINAPI fake_CloseHandle(HANDLE h) {
+    real_closes.push_back(h);
+    return TRUE;
+}
+HANDLE(WINAPI* g_CreateFileW)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE) = &fake_CreateFileW;
+HANDLE(WINAPI* g_CreateIoCompletionPort)(HANDLE, HANDLE, ULONG_PTR, DWORD) = &fake_CreateIoCompletionPort;
+BOOL(WINAPI* g_ReadFile)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED) = &fake_ReadFile;
+BOOL(WINAPI* g_CloseHandle)(HANDLE) = &fake_CloseHandle;
+std::atomic<HANDLE> g_file{nullptr};
+std::atomic<HANDLE> g_port{nullptr};
+std::atomic<ULONG_PTR> g_port_key{0};
+std::atomic<uint64_t> g_reads{0}, g_read_bytes{0}, g_read_misses{0};
+
+#include "container_handle.inc"
+}  // namespace ka
+
+static int failures = 0;
+static void check(bool ok, const std::string& what) {
+    std::cout << (ok ? "PASS " : "FAIL ") << what << "\n";
+    if (!ok) ++failures;
+}
+
+static const wchar_t* kKiln = L"C:/Game/kiln/data/assets/KILN-content.dat";  // the game's spelling: other case, forward slashes
+static const wchar_t* kGame = L"C:\\Game\\enshrouded_000.dat";
+static const wchar_t* kSave = L"C:\\Users\\p\\Saved Games\\Enshrouded\\3ad85aea_1";
+
+// A read the way the game's IOCP worker issues it (no bytes-read pointer, the command's OVERLAPPED).
+static bool read(HANDLE h, uint64_t off, uint8_t* buf, DWORD n, OVERLAPPED* ov) {
+    std::memset(ov, 0, sizeof *ov);
+    ov->Offset = static_cast<DWORD>(off);
+    ov->OffsetHigh = static_cast<DWORD>(off >> 32);
+    return ka::hk_ReadFile(h, buf, n, nullptr, ov) == TRUE;
+}
+
+int main() {
+    static const uint8_t blob[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    static const ka::ContentSnap snap{{{4096, sizeof blob, blob}}};
+    ka::g_content.store(&snap);
+    uint8_t buf[16];
+    OVERLAPPED ov{};
+
+    // 1. The game's first open of Kiln's container (client 27234833: handle 0x1584, flags 0x2000080) is never answered.
+    next_handles = {H(0x1584)};
+    HANDLE first = ka::hk_CreateFileW(kKiln, 0x80000000u, 1, nullptr, 3, 0x2000080, nullptr);
+    check(first == H(0x1584) && ka::g_file.load() == nullptr && logged.size() == 1 &&
+              logged[0].find("opened Kiln's container") != std::string::npos,
+          "container.open: an open of the path is said in kiln.log, and is not Kiln's container yet");
+    check(read(first, 0, buf, sizeof buf, &ov) && real_reads.size() == 1 && real_reads[0] == first && posted.empty() && buf[0] == 0xAB,
+          "container.open: a read of a handle that never joined the port is the file's own (before: Kiln answered it)");
+    ka::hk_CloseHandle(first);
+    check(real_closes.size() == 1 && real_closes[0] == first, "container.close: the close reaches the import");
+
+    // 2. The queue's completion port gets the value back (the log: "joined the IO completion port 0000000000001584").
+    next_handles = {H(0x1584)};
+    HANDLE port = ka::hk_CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 0);
+    check(port == H(0x1584) && ka::g_file.load() == nullptr && ka::g_port.load() == nullptr,
+          "container.port: the new port with the closed handle's value is not Kiln's container");
+
+    // 3. A game container joins with its index: passed through.
+    next_handles = {H(0x2000)};
+    HANDLE game = ka::hk_CreateFileW(kGame, 0x80000000u, 1, nullptr, 3, 0x60000080, nullptr);
+    ka::hk_CreateIoCompletionPort(game, port, 0, 0);
+    check(ka::g_file.load() == nullptr && ka::g_port.load() == nullptr, "container.join: a game container that joins is not Kiln's");
+
+    // 4. Kiln's container (#56 after 56 game containers) opens overlapped and joins: from now on it is answered.
+    next_handles = {H(0x164C)};
+    HANDLE kiln = ka::hk_CreateFileW(kKiln, 0x80000000u, 1, nullptr, 3, 0x60000080, nullptr);
+    check(ka::hk_CreateIoCompletionPort(kiln, port, 56, 0) == port && ka::g_file.load() == kiln && ka::g_port.load() == port &&
+              ka::g_port_key.load() == 56 && logged.back().find("joined the IO completion port") != std::string::npos,
+          "container.join: Kiln's container that joins the port is answered (port and key kept)");
+    real_reads.clear();
+    std::memset(buf, 0xEE, sizeof buf);
+    check(read(kiln, 4096 - 4, buf, sizeof buf, &ov) && real_reads.empty(), "container.read: a read of the joined handle is Kiln's");
+    const uint8_t want[16] = {0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0};
+    check(std::memcmp(buf, want, sizeof want) == 0 && ov.Internal == 0 && ov.InternalHigh == sizeof buf,
+          "container.read: the bytes at the offset the OVERLAPPED names, zeros around them");
+    check(posted.size() == 1 && posted[0].port == port && posted[0].key == 56 && posted[0].ov == &ov && posted[0].n == sizeof buf,
+          "container.read: one completion on the queue's port with the container's key and the game's OVERLAPPED");
+    check(read(game, 0, buf, sizeof buf, &ov) && real_reads.size() == 1 && real_reads[0] == game && posted.size() == 1,
+          "container.read: a game container's read reaches the import");
+
+    // 5. The game closes Kiln's container; a later file that gets the same value reads its own bytes.
+    ka::hk_CloseHandle(kiln);
+    check(ka::g_file.load() == nullptr && logged.back().find("closed Kiln's container") != std::string::npos &&
+              real_closes.back() == kiln,
+          "container.close: a closed container handle is forgotten before the import closes it");
+    next_handles = {H(0x164C)};
+    HANDLE save = ka::hk_CreateFileW(kSave, 0x80000000u, 1, nullptr, 3, 0x80, nullptr);
+    real_reads.clear();
+    check(save == kiln && read(save, 0, buf, sizeof buf, &ov) && real_reads.size() == 1 && buf[0] == 0xAB && posted.size() == 1,
+          "container.reuse: a later file with the closed container's value reads its own bytes (before: Kiln's zeros + a packet)");
+
+    // 6. A closed candidate's value that another file gets and joins to a port is not adopted.
+    next_handles = {H(0x3000)};
+    HANDLE cand = ka::hk_CreateFileW(kKiln, 0x80000000u, 1, nullptr, 3, 0x60000080, nullptr);
+    ka::hk_CloseHandle(cand);
+    next_handles = {H(0x3000)};
+    HANDLE other = ka::hk_CreateFileW(kGame, 0x80000000u, 1, nullptr, 3, 0x60000080, nullptr);
+    ka::hk_CreateIoCompletionPort(other, port, 7, 0);
+    check(other == cand && ka::g_file.load() == nullptr, "container.reuse: a closed open's value joined by another file is not Kiln's");
+
+    // 7. The port closing forgets it; a null or invalid handle closes as before.
+    ka::g_port.store(port);
+    ka::hk_CloseHandle(port);
+    check(ka::g_port.load() == nullptr, "container.close: a closed port is forgotten");
+    const size_t closes = real_closes.size();
+    ka::hk_CloseHandle(nullptr);
+    ka::hk_CloseHandle(INVALID_HANDLE_VALUE);
+    check(real_closes.size() == closes + 2, "container.close: null and INVALID_HANDLE_VALUE reach the import");
+    return failures ? 1 : 0;
+}
