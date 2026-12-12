@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The bodies the aim stops at (aim-entities, 0.2.0-dev.32.37): Kiln.Players' AimEntities asks here what an entity's body is.
-// A creature or character is an entity with Health and Faction, not dead, and no parent (a weak spot or limb zone is a child
-// entity: its creature's own body stands for it); its capsule is its template's MovementColliderConfig (width across, height), times the
-// larger of its template's ScaleComponent.uniformScale and its transform's scale. A template Kiln cannot read: the default
-// body. Templates are read once each (kiln.gamedata), entities' templates kept a few seconds.
+// A creature or character has Health and Faction, is alive and has no parent. Its own body covers child weak spots and limbs.
+// Scale the template's MovementColliderConfig width and height by ScaleComponent.uniformScale, then by the largest
+// transform scale. Use the default body when Kiln cannot read the template. Read each template once (kiln.gamedata)
+// and keep each entity's template for a few seconds.
 using System.Collections.Concurrent;
 
 namespace Kiln;
