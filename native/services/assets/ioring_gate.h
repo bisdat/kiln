@@ -27,6 +27,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "nlohmann/json.hpp"
@@ -130,7 +131,7 @@ struct IoRingInputs {
     // This start's mods (their manifest ids; an EMF mod also as "emf:<id>"). A remembered mod counts only when it is one of
     // them (or is hosted by another loader: ioring_hosted_unlisted).
     std::vector<std::string> active;
-    // This start's mods that no earlier start had in its load order at this version (ioring_fresh): what they register when
+    // This start's mods with no current record of this version (ioring_fresh): what they register when
     // they load is not known yet, so their first start serves files as Kiln always did, and remembers what they register.
     std::vector<std::string> fresh;
 };
@@ -158,16 +159,12 @@ inline IoRingDecision decide_ioring(const IoRingInputs& in) {
     ioring_sort_unique(&d.needers);
     d.fresh = in.fresh;
     ioring_sort_unique(&d.fresh);
-    switch (in.mode) {
-        case IoRingMode::Off: d.hide = true, d.why = IoRingWhy::Off; break;
-        case IoRingMode::On: d.hide = false, d.why = IoRingWhy::On; break;
-        case IoRingMode::Auto:
-            if (!in.client) d.hide = true, d.why = IoRingWhy::Server;
-            else if (!in.ring) d.hide = true, d.why = IoRingWhy::NoRing;
-            else if (!d.needers.empty() || !d.fresh.empty()) d.hide = true, d.why = IoRingWhy::Serving;
-            else d.hide = false, d.why = IoRingWhy::Nothing;
-            break;
-    }
+    // A shared setting cannot turn on a ring the game does not have. Its queue still needs Kiln's container.
+    if (!in.client) d.hide = true, d.why = IoRingWhy::Server;
+    else if (!in.ring) d.hide = true, d.why = IoRingWhy::NoRing;
+    else if (in.mode == IoRingMode::Off) d.hide = true, d.why = IoRingWhy::Off;
+    else if (in.mode == IoRingMode::On) d.why = IoRingWhy::On;
+    else if (!d.needers.empty() || !d.fresh.empty()) d.hide = true, d.why = IoRingWhy::Serving;
     return d;
 }
 
@@ -184,7 +181,7 @@ inline std::string ioring_names(const std::vector<std::string>& names, size_t ma
 }
 
 // kiln/state/ioring-mods.json: {"format": 1, "mods": ["id", ...], "seen": ["id@version", ...]}. "mods": the mods that had
-// files for Kiln to serve; "seen": the load orders of earlier starts. Anything else (a missing, unreadable or other-format
+// files for Kiln to serve; "seen": the last version learned per mod. Anything else (a missing, unreadable or other-format
 // file, an odd entry) reads as nothing, which is safe: every mod is then new, and the start serves files as Kiln always did.
 constexpr size_t kIoRingRememberMax = 512;
 constexpr size_t kIoRingSeenMax = 2048;
@@ -208,16 +205,28 @@ inline IoRingState parse_ioring_state(const std::string& text) {
     list("seen", kIoRingSeenMax, &st.seen);
     return st;
 }
+// File registrations are remembered by id. When an id is learned again or falls out of the cache, its old versions
+// can no longer say that they need no files. An older profile may still have one of those versions.
+inline void ioring_forget_versions(std::vector<std::string>& seen, const std::vector<std::string>& ids, size_t first = 0) {
+    if (first >= ids.size()) return;
+    std::erase_if(seen, [&](const std::string& key) {
+        const auto id = std::string_view(key).substr(0, key.rfind('@'));
+        return std::find(ids.begin() + first, ids.end(), id) != ids.end();
+    });
+}
 inline std::string ioring_state_json(IoRingState st) {
     ioring_sort_unique(&st.mods);
     ioring_sort_unique(&st.seen);
-    if (st.mods.size() > kIoRingRememberMax) st.mods.resize(kIoRingRememberMax);
+    if (st.mods.size() > kIoRingRememberMax) {
+        ioring_forget_versions(st.seen, st.mods, kIoRingRememberMax);
+        st.mods.resize(kIoRingRememberMax);
+    }
     if (st.seen.size() > kIoRingSeenMax) st.seen.resize(kIoRingSeenMax);
     nlohmann::json doc = {{"format", 1}, {"mods", st.mods}, {"seen", st.seen}};
     return doc.dump(2) + "\n";
 }
 
-// This start's mods whose "id@version" no earlier start had (their ids, sorted, once each).
+// This start's mods whose "id@version" needs learning (their ids, sorted, once each).
 inline std::vector<std::string> ioring_fresh(const std::vector<IoRingMod>& active, const std::vector<std::string>& seen) {
     std::vector<std::string> out;
     for (const IoRingMod& m : active)
@@ -239,10 +248,10 @@ inline IoRingState ioring_state_after(IoRingState st, const std::vector<std::str
     for (const IoRingMod& m : active)
         if (!m.id.empty()) keys.push_back(m.key);
     ioring_sort_unique(&keys);
-    std::vector<std::string> all = st.seen;
-    all.insert(all.end(), keys.begin(), keys.end());
-    ioring_sort_unique(&all);
-    st.seen = all.size() > kIoRingSeenMax ? keys : all;
+    ioring_forget_versions(st.seen, fresh);
+    st.seen.insert(st.seen.end(), keys.begin(), keys.end());
+    ioring_sort_unique(&st.seen);
+    if (st.seen.size() > kIoRingSeenMax) st.seen = std::move(keys);
     return st;
 }
 

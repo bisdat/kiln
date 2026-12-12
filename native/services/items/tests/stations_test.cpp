@@ -1317,6 +1317,13 @@ int main() {
         CycleSeen moved = s;
         moved.start = w.value;
         CHECK(cycle_time_left(moved) == 12'000'000'000);  // read back as written
+        // A world younger than the craft can put its adjusted start before the clock's zero.
+        CycleSeen early = s;
+        early.now = D / 4;
+        early.start = time_left_write(early, D / 2).value;
+        CHECK(early.start < 0 && cycle_time_left(early) == D / 2 && cycle_progress(early) == 0.5f);
+        early.start = time_left_write(early, 3 * D / 4).value;
+        CHECK(early.start == 0 && cycle_progress(early) == 0.25f);
         // slower than the game: the start lies ahead of now, the game's signed sums handle it
         TimeLeftWrite slow = time_left_write(s, 4 * D);
         CHECK(slow.ok && slow.value > s.now && game_end(slow.value) - s.now == 4 * D);
@@ -1325,12 +1332,23 @@ int main() {
         CHECK(game_end(time_left_write(s, INT64_MAX).value) - s.now == kMaxTimeLeft);
         // a write of exactly D would read as a game start (start == now): moved by 1 ns
         TimeLeftWrite full = time_left_write(s, D);
-        CHECK(full.ok && full.value == s.now - 1 && !cycle_started(s.state, s.running, s.start, full.value, s.now));
+        Snap before{};
+        before.state = s.state;
+        before.running = s.running;
+        before.start = s.start;
+        Snap after = before;
+        after.start = full.value;
+        CHECK(full.ok && full.value == s.now - 1 && !cycle_started(before, after, s.now));
         // paused: the time it has run is the field (pause = D - left); the game's resume carries it
         CycleSeen p = s;
         p.state = KILN_STATION_STATE_PAUSED;
         p.pause = 25'000'000'000;
         CHECK(cycle_time_left(p) == D - 25'000'000'000);
+        CycleSeen extended = p;
+        extended.pause = time_left_write(p, kMaxTimeLeft).value;
+        CHECK(cycle_time_left(extended) == kMaxTimeLeft && cycle_progress(extended) == 0.0f);
+        extended.duration = INT64_MAX - D;  // a changed recipe or speed makes the old delay too long to represent
+        CHECK(cycle_time_left(extended) == -1);
         TimeLeftWrite pw = time_left_write(p, 5'000'000'000);
         CHECK(pw.ok && pw.pause && D - pw.value == 5'000'000'000);
         const int64_t resumed_start = (s.now + 99'000'000'000) - pw.value;  // the game's resume: start = now - pause
@@ -1355,12 +1373,24 @@ int main() {
         due.start = s.now - D - 1;
         CHECK(cycle_time_left(due) == 0);  // the game's end passed: it ends in its next step
         // the cycle-start test (Pre after the step: now = that step's time)
-        CHECK(cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, s.now - 70'000'000'000, s.now, s.now));   // a new start
-        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, s.now, s.now, s.now));                    // seen already
-        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, 0, s.now - 3'000'000'000, s.now));       // a resume
-        CHECK(!cycle_started(KILN_STATION_STATE_PAUSED, 0x1234, 0, s.now, s.now));
-        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0, 0, s.now, s.now));
-        CHECK(!cycle_started(KILN_STATION_STATE_RUNNING, 0x1234, 0, 0, 0));                                // no clock
+        after.start = s.now;
+        CHECK(cycle_started(before, after, s.now));    // a new start
+        CHECK(!cycle_started(after, after, s.now));    // seen already
+        before.state = KILN_STATION_STATE_PAUSED;
+        after.start = s.now - 3'000'000'000;
+        CHECK(!cycle_started(before, after, s.now));   // a resume
+        after.start = s.now - time_left_write(p, D).value;
+        CHECK(after.start == s.now && !cycle_started(before, after, s.now));  // a resume after a full reset
+        before.running = s.running + 1;
+        CHECK(cycle_started(before, after, s.now));    // a different recipe
+        after.state = KILN_STATION_STATE_PAUSED;
+        CHECK(!cycle_started(before, after, s.now));
+        after.state = KILN_STATION_STATE_RUNNING;
+        after.running = 0;
+        CHECK(!cycle_started(before, after, s.now));
+        after.running = s.running;
+        after.start = 0;
+        CHECK(!cycle_started(before, after, 0));       // no clock
         // the request: SET_TIME_LEFT takes a time left and nothing else; no other action takes one
         KilnStationRequest r{};
         r.size = sizeof r;

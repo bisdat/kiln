@@ -180,6 +180,14 @@ int main() {
         in.mode = IoRingMode::On;
         d = ka::decide_ioring(in);
         check(!d.hide && d.needers.size() == 1 && d.why == ka::IoRingWhy::On, "ioring.decide: \"on\" keeps the ring, and still names who needs Kiln");
+        in.client = false;
+        d = ka::decide_ioring(in);
+        check(d.hide && d.why == ka::IoRingWhy::Server, "ioring.decide: a shared on setting never drops the server's files");
+        in.client = true;
+        in.ring = false;
+        d = ka::decide_ioring(in);
+        check(d.hide && d.why == ka::IoRingWhy::NoRing, "ioring.decide: on cannot drop files when the game has no ring");
+        in.ring = true;
         in.mode = IoRingMode::Off;
         in.serving.clear();
         check(ka::decide_ioring(in).hide && ka::decide_ioring(in).why == ka::IoRingWhy::Off,
@@ -207,7 +215,10 @@ int main() {
         for (int i = 0; i < 600; ++i) many.push_back("m" + std::to_string(1000 + i));
         ka::IoRingState big;
         big.mods = many;
+        big.seen = {"m1000@1", "m1599@1"};
         check(ka::parse_ioring_state(ka::ioring_state_json(big)).mods.size() == ka::kIoRingRememberMax, "ioring.state: at most 512 mods");
+        check(ka::parse_ioring_state(ka::ioring_state_json(big)).seen == std::vector<std::string>{"m1000@1"},
+              "ioring.state: a mod whose files fell out of the list is learned again");
 
         // which mods are new or changed since an earlier start
         const std::vector<ka::IoRingMod> active = {{"a", "a@1.0"}, {"b", "b@2.0"}, {"c", "c@"}, {"", "@"}};
@@ -223,8 +234,14 @@ int main() {
         const auto after = ka::ioring_state_after(was, {"b", "c"}, {"c"}, active);
         check(after.mods == (std::vector<std::string>{"a", "c", "gone"}),
               "ioring.after: a fresh mod's old entry goes; what registered this start stays; others (a removed mod) are kept");
-        check(after.seen == (std::vector<std::string>{"a@1.0", "b@1.0", "b@2.0", "c@", "gone@1"}),
-              "ioring.after: this load order joins the seen versions");
+        check(after.seen == (std::vector<std::string>{"a@1.0", "b@2.0", "c@", "gone@1"}),
+              "ioring.after: only the last learned version of an updated mod counts");
+        ka::IoRingInputs rollback;
+        rollback.active = {"b"};
+        rollback.remembered = after.mods;
+        rollback.fresh = ka::ioring_fresh({{"b", "b@1.0"}}, after.seen);
+        check(ka::decide_ioring(rollback).hide,
+              "ioring.after: a profile switching back to a version with late files serves them on its first start");
         // the next start with the same mods: nothing fresh, and only what registered counts
         check(ka::ioring_fresh(active, after.seen).empty(), "ioring.after: the next start finds no fresh mod");
         ka::IoRingInputs next;

@@ -755,9 +755,9 @@ int64_t scaled(int64_t dur_ns) {
     float f;
     std::memcpy(&f, &bits, 4);
     if (!(f > 0.0f)) f = 1.0f;
-    // as factory_station: double(ns) * 1e-9 -> float, times the factor, -> double * 1e9 -> int
     const float sec = static_cast<float>(static_cast<double>(dur_ns) * 1e-9);
-    return static_cast<int64_t>(static_cast<double>(sec * f) * 1e9);
+    const double ns = static_cast<double>(sec * f) * 1e9;  // factory_station's cvttsd2si returns INT64_MIN out of range
+    return ns >= static_cast<double>(INT64_MIN) && ns < -static_cast<double>(INT64_MIN) ? static_cast<int64_t>(ns) : INT64_MIN;
 }
 
 // ---- station outputs as crafting stock (GitHub #68) ----
@@ -4200,7 +4200,7 @@ void watch_pre(uint64_t step) {
         if (!factory_of(e, &fs)) continue;  // gone: the next scan reports it
         Snap s = snap_of(fs, k.snap.workshop, k.snap.base, k.snap.pos);
         // 0.2.0-dev.32.37: the game started a cycle in the last step (Running, recipeStart == that step's time)
-        if (cycle_started(s.state, s.running, k.snap.start, s.start, g_now.load(std::memory_order_relaxed))) {
+        if (cycle_started(k.snap, s, g_now.load(std::memory_order_relaxed))) {
             KilnStationEvent ev = state_event(e, k.snap, s);
             ev.kind = KILN_STATION_EV_CYCLE_STARTED;
             ev.base = base_id_of(s.base);
@@ -4431,11 +4431,6 @@ KilnResult KILN_CALL t_station_read(KilnEntity e, KilnStation* out) {
     const uint32_t shown = out->running_recipe ? out->running_recipe : out->selected_recipe;
     if (const void* recipe = shown ? find_recipe(shown, reg) : nullptr) out->duration_ns = scaled(rd<int64_t>(recipe, G.recipe_duration));
     if (cycle_in_progress(out->state, out->running_recipe) && out->duration_ns > 0) {
-        double f = 0.0;
-        if (out->state == KILN_STATION_STATE_PAUSED) f = static_cast<double>(out->pause_ns) / static_cast<double>(out->duration_ns);
-        else if (out->now_ns > 0 && out->recipe_start_ns > 0)
-            f = static_cast<double>(out->now_ns - out->recipe_start_ns) / static_cast<double>(out->duration_ns);
-        out->progress = static_cast<float>(std::clamp(f, 0.0, 1.0));
         // 0.2.0-dev.32.37: the time left as the game counts it (its own end; a SET_TIME_LEFT write or an earlier session's too)
         CycleSeen seen;
         seen.state = out->state;
@@ -4444,6 +4439,11 @@ KilnResult KILN_CALL t_station_read(KilnEntity e, KilnStation* out) {
         seen.pause = out->pause_ns;
         seen.now = out->now_ns;
         seen.duration = out->duration_ns;
+
+        // Count progress against the world-speed duration, as the client does. A shorter cycle can move
+        // recipeStart before time zero, and a longer one can put it in the future.
+        out->progress = cycle_progress(seen);
+
         if (const int64_t left = cycle_time_left(seen); left >= 0) {
             out->left_ns = left;
             out->flags |= KILN_STATION_FLAG_TIME_LEFT;

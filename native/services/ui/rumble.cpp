@@ -226,12 +226,13 @@ KilnResult rumble_play(KilnOwner owner, const KilnUiRumble* r, KilnHandle* out) 
     if (!std::isfinite(r->low) || !std::isfinite(r->high)) return KILN_ERR_INVALID_ARGUMENT;
     if (r->flags & ~static_cast<uint32_t>(KILN_UI_RUMBLE_FADE)) return KILN_ERR_INVALID_ARGUMENT;
     if ((r->flags & KILN_UI_RUMBLE_FADE) && r->duration_ms == 0) return KILN_ERR_INVALID_ARGUMENT;
-    if (owner_gone(owner)) return KILN_ERR_REVOKED;
-    if (!set_state_fn()) return KILN_ERR_UNAVAILABLE;
+    const bool xinput = set_state_fn() != nullptr;
     const uint32_t c = r->controller == KILN_UI_PAD_ACTIVE ? input_rumble_active_pad() : r->controller;
     {
         std::lock_guard lk(g_mu);
-        if (g_exited) return KILN_ERR_UNAVAILABLE;
+        // A mod can unload during the lookups. Check under the lock that also removes its effects.
+        if (owner_gone(owner)) return KILN_ERR_REVOKED;
+        if (!xinput || g_exited) return KILN_ERR_UNAVAILABLE;
         *out = g_mix.play(owner, c, r->low, r->high, GetTickCount64(), r->duration_ms, r->flags);
     }
     kick();

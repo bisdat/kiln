@@ -23,6 +23,9 @@ uint64_t g_post_type = 0;
 bool g_draw_mana = true;
 bool g_throw_focus = false;  // the game's widget throws while it draws the focus bar
 int g_frame_calls = 0;
+float g_health_fill = 0, g_health_trail = 0;
+uint32_t g_health_colour = 0;
+uint8_t g_health_falling = 0, g_health_rising = 0;
 
 using FrameFn = void (*)(void*, void*);
 using BarFn = void* (*)(void*, void*, const void*);
@@ -36,9 +39,16 @@ void set_bar(int i, int32_t value, int32_t max, float tick) {
 }
 
 // The game's ResourceBar: notes the tick fraction it draws with and lays the bar out at a fixed place per bar.
-void* fake_bar(void* out, void* bar, const void*) {
+void* fake_bar(void* out, void* bar, const void* style) {
     const int i = static_cast<int>((static_cast<uint8_t*>(bar) - &g_bars[0][0]) / 0xd8);
     std::memcpy(&g_tick_seen[i], static_cast<uint8_t*>(bar) + kTick, 4);
+    if (i == 0) {
+        std::memcpy(&g_health_fill, g_bars[0] + 0x34, 4);
+        std::memcpy(&g_health_trail, g_bars[0] + 0x7c, 4);
+        std::memcpy(&g_health_colour, static_cast<const uint8_t*>(style) + 0x28, 4);
+        g_health_falling = g_bars[0][0x50];
+        g_health_rising = g_bars[0][0xd5];
+    }
     if (g_throw_focus && i == 3) throw 7;
     const float rect[4] = {100.0f, 600.0f + 10.0f * i, 260.0f, 6.0f};
     std::memcpy(out, rect, sizeof rect);
@@ -319,6 +329,79 @@ void native_playerbars_tests() {
     g_frame_calls = 0;
     if (half) half(sys10, nullptr);
     CHECK(half && g_frame_calls == 1, "playerbars: the installed GameUiFrame hook still calls the game's frame");
+    playerbars_reset_for_tests();
+
+    // 12. A mod can unload while its first tick override is still installing the hooks.
+    fake::reset();
+    install_sigdb();
+    static const KilnOwner late = fake::owner("unload_during_prepare");
+    env().feature_open = [](const char* name) {
+        if (std::strcmp(name, "ui.player_bars") != 0) return false;
+        fake::revoke(late);
+        return true;
+    };
+    CHECK(T->set_tick_spacing(late, 0, 10) == KILN_ERR_REVOKED && T->get_tick_spacing(0, &s, &set) == KILN_OK && !set,
+          "playerbars: a tick override cannot outlive an owner retired during prepare");
+
+    // 13. Match the shield fields even on a client without a verified layout.
+    fake::reset();
+    playerbars_reset_for_tests();
+    install_sigdb();
+    g_features = {"ui.player_bars", "ui.shield_bars", "ui.shield_overhead"};
+    env().feature_open = [](const char* name) { return name && g_features.count(name) != 0; };
+    fake::constants["ui/pb.bar_scale"] = 4;
+    fake::constants["ui/pb.bar_fill"] = 0x34;
+    fake::constants["ui/pb.bar_trail"] = 0x7c;
+    fake::constants["ui/pb.bar_falling"] = 0x50;
+    fake::constants["ui/pb.bar_rising"] = 0xd5;
+    fake::constants["ui/pb.style_rising"] = 0x28;
+    fake::symbols["ui/DrawCachedHealthWidget"] = 0xb130;
+    fake::symbols["ui/OverheadBarFill"] = 0xb140;
+    fake::constants["ui/eb.w_entity"] = 0;
+    fake::constants["ui/eb.w_max_health"] = 0x84;
+    fake::constants["ui/ohb.trail_colour"] = 0x20;
+    fake::layout_supported = false;
+    KilnUiPlayerBarsStatus st{};
+    st.size = sizeof st;
+    CHECK(T->prepare(&st) == KILN_OK && st.shields == 0 && fake::raws.size() == 2,
+          "playerbars: matching symbols alone never enable shield writes or overhead hooks");
+    playerbars_reset_for_tests();
+    fake::raws.clear();
+    fake::layout_supported = true;
+    CHECK(T->prepare(&st) == KILN_OK && st.shields == (KILN_UI_PLAYERBARS_SHIELD_OWN | KILN_UI_PLAYERBARS_SHIELD_OVERHEAD),
+          "playerbars: both shield paths are available on the measured build");
+
+    // 14. A full bar makes room for the shield. A failed write must leave the original trail intact during the draw.
+    hk_frame = wire();
+    if (!hk_frame || !g_bar_hook) return;
+    set_bar(0, 400, 400, 0);
+    const float scale = 1, trail = 0.875f;
+    std::memcpy(g_bars[0] + 4, &scale, 4);
+    std::memcpy(g_bars[0] + 0x34, &scale, 4);
+    std::memcpy(g_bars[0] + 0x7c, &trail, 4);
+    g_bars[0][0x50] = 1;
+    uint8_t original[sizeof g_bars[0]]{};
+    std::memcpy(original, g_bars[0], sizeof original);
+    CHECK(T->set_own_shield(100, 0xaaddffff) == KILN_OK, "playerbars: shield accepted");
+    hk_frame(sys10, nullptr);
+    T->copy(rows, 4, &n, &frame);
+    CHECK(g_health_fill == 0.75f && g_health_trail == 1 && g_health_colour == 0xffffddaa &&
+              !g_health_falling && g_health_rising && rows[0].shield == 100 && (rows[0].flags & KILN_UI_PLAYERBAR_SNAP_SHIELD),
+          "playerbars: shield covers the last quarter of a full bar");
+    CHECK(!std::memcmp(original, g_bars[0], sizeof original) && !g_bundle[kStyle[0] + 0x28],
+          "playerbars: shield restores the health bar and style after the draw");
+    const auto write = env().write;
+    env().write = [](uintptr_t dst, const void* src, size_t size) {
+        if (dst == reinterpret_cast<uintptr_t>(g_bundle + kStyle[0] + 0x28)) return false;
+        std::memcpy(reinterpret_cast<void*>(dst), src, size);
+        return true;
+    };
+    hk_frame(sys10, nullptr);
+    env().write = write;
+    T->copy(rows, 4, &n, &frame);
+    CHECK(g_health_fill == 1 && g_health_trail == trail && g_health_falling && !g_health_rising &&
+              !g_health_colour && !rows[0].shield && !(rows[0].flags & KILN_UI_PLAYERBAR_SNAP_SHIELD),
+          "playerbars: a failed colour write rolls back before the widget draws");
     playerbars_reset_for_tests();
 }
 

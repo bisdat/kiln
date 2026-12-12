@@ -1365,13 +1365,24 @@ struct CycleSeen {
     int64_t duration = 0;  // D: the running recipe's duration at the world's speed, as factory_station computes it
 };
 inline bool cycle_time_ok(int64_t t) { return t != INT64_MAX && t != INT64_MIN; }
+inline float cycle_progress(const CycleSeen& s) {
+    if (!cycle_in_progress(s.state, s.running) || s.duration <= 0) return 0.0f;
+    double f = 0.0;
+    if (s.state == KILN_STATION_STATE_PAUSED) f = static_cast<double>(s.pause) / static_cast<double>(s.duration);
+    else if (s.now > 0 && cycle_time_ok(s.start) && s.now > s.start)
+        f = static_cast<double>(static_cast<uint64_t>(s.now) - static_cast<uint64_t>(s.start)) / static_cast<double>(s.duration);
+    return static_cast<float>(std::clamp(f, 0.0, 1.0));
+}
 // The time to the end of the cycle in progress as the game counts it, for station_read's left_ns: Running start + D - now (at
 // least 0: the game ends it in its next step), Paused D - pause, OutputFull 0; -1 when it cannot be told (no cycle, no clock
 // yet, a saturated time).
 inline int64_t cycle_time_left(const CycleSeen& s) {
     if (s.running == 0 || s.duration <= 0 || !cycle_time_ok(s.start) || !cycle_time_ok(s.pause)) return -1;
     if (s.state == KILN_STATION_STATE_OUTPUT_FULL) return 0;
-    if (s.state == KILN_STATION_STATE_PAUSED) return std::max<int64_t>(0, s.duration - s.pause);
+    if (s.state == KILN_STATION_STATE_PAUSED) {
+        if (s.pause < s.duration - INT64_MAX) return -1;  // an extended cycle and a changed recipe can overflow the difference
+        return std::max<int64_t>(0, s.duration - s.pause);
+    }
     if (s.state != KILN_STATION_STATE_RUNNING || s.now <= 0 || !cycle_time_ok(s.now)) return -1;
     if (s.start > INT64_MAX - s.duration) return -1;
     const int64_t end = s.start + s.duration;
@@ -1402,10 +1413,11 @@ inline TimeLeftWrite time_left_write(const CycleSeen& s, int64_t left) {
     return w;
 }
 // KILN_STATION_EV_CYCLE_STARTED, seen in the Pre after the step (now = that step's program time): Running with recipeStart ==
-// now, a start the last look did not see. A resume sets recipeStart = now - recipePauseDuration (not now, unless it had not
-// run at all); a SET_TIME_LEFT write is never the step's time (time_left_write moves it 1 ns).
-inline bool cycle_started(uint8_t state, uint32_t running, int64_t start_before, int64_t start, int64_t now) {
-    return state == KILN_STATION_STATE_RUNNING && running != 0 && now > 0 && start == now && start != start_before;
+// now, a start the last look did not see. A resume also sets recipeStart to now if SET_TIME_LEFT gave the paused
+// cycle its full duration. A direct write while running moves the start off the step's time by 1 ns.
+inline bool cycle_started(const Snap& before, const Snap& s, int64_t now) {
+    if (before.state == KILN_STATION_STATE_PAUSED && before.running == s.running) return false;
+    return s.state == KILN_STATION_STATE_RUNNING && s.running != 0 && now > 0 && s.start == now && s.start != before.start;
 }
 
 }  // namespace kitems::stations

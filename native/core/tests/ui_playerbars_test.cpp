@@ -48,6 +48,14 @@ static void layout_tests() {
     pb::Layout missing = l;
     missing.style[KILN_UI_PLAYERBAR_MANA] = -1;
     CHECK(!pb::layout_fits(missing), "a missing style is refused");
+    pb::ShieldLayout shield{4, 0x34, 0x7c, 0x50, 0xd5, 0x28};
+    CHECK(pb::shield_layout_fits(shield), "the measured shield layout fits");
+    shield.bar_rising = shield.bar_fill + 3;
+    CHECK(!pb::shield_layout_fits(shield), "a rising flag inside the fill is refused");
+    shield.bar_rising = 0xd5;
+    shield.bar_falling = shield.bar_trail;
+    CHECK(!pb::shield_layout_fits(shield), "a falling flag on the trail is refused");
+    CHECK(!pb::overhead_layout_fits({0, 0x84, INT64_MAX}), "a trail colour offset out of range is refused");
 
     const uintptr_t bundle = 0x10000000;
     CHECK(pb::bar_of_style(l, bundle, bundle + 0xe1c8) == KILN_UI_PLAYERBAR_HEALTH, "health style");
