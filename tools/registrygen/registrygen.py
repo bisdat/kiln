@@ -2325,10 +2325,11 @@ def render_doc(model, lock, reg):
         out += [f"| {code(k)} | {v} |" for k, v in traits.items()]
         out.append("")
     if templates:  # EMBER #10 (0.2.0-dev.32.1): a template entry's components, by their kind in the template view
+        selector = code('"has": ["component:inventoryCraftingStock"]')
         out += ["## Components", "",
                 f"Each entry is a template, so a selector's {code('has')} / {code('hasNot')} also name the components its template holds or "
                 f"lacks, as {code('component:<kind>')} with the kind's Kiln name from the {code('template')} view ([views](views.md)): "
-                f"{code('"has": ["component:inventoryCraftingStock"]')}. A kind no template holds selects nothing (since 0.2.0-dev.32.1).", ""]
+                f"{selector}. A kind no template holds selects nothing (since 0.2.0-dev.32.1).", ""]
     e = d["entry"]
     out += ["## Entries", ""]
     out.append(f"- Add (stage add, id {code('<your mod id>:<name>')}): {'yes' if e.get('add') else 'no'}." +
