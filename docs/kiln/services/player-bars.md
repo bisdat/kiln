@@ -16,8 +16,11 @@ health bars: the player's own and the over-head bars of other players and creatu
 | gameFunctions | `ui.resourceBar` (before/after), `ui.hudEventPost` (call), both internal |
 | Tests | `native/core/tests/test-ui-playerbars.sh`; `native/core/tests/test-ui-values.sh` (`ui_native_playerbars_test.inc`); `native/services/ui/tests/game_functions_pilot_test.cpp` (`test_playerbars_gf`); `native/services/ui/tests/ui_playerbars_sigdb_test.py`; `managed/tests/Kiln.Ui.Tests/PlayerBarsTests.cs`; `managed/tests/Kiln.TestKit.Tests/UiPlayerBarsFakeTests.cs` |
 
-Capability rows: `ui.player_bars` (`Ui.PlayerBars.Available`, reason in `Ui.PlayerBars.UnavailableReason`) and
-`ui.focus_full_cue` (`Ui.PlayerBars.PlayFocusFullCue`). Measured on clients 26430625, 27054636, 27063612, 27093864
+Capability rows: `ui.player_bars` (`Ui.PlayerBars.Available`, reason in `Ui.PlayerBars.UnavailableReason`),
+`ui.focus_full_cue` (`Ui.PlayerBars.PlayFocusFullCue`), and the shields' `ui.shield_bars` (`Ui.ShieldBars.Available`,
+reason in `Ui.ShieldBars.UnavailableReason`) and `ui.shield_overhead` (`Ui.ShieldBars.OverheadAvailable`): sigdb features
+the core reports on a game client (unavailable: `symbol-missing` naming the symbol), so `Capabilities.Is` answers them
+and KILN121 takes each `Available` as the guard of its row. Measured on clients 26430625, 27054636, 27063612, 27093864
 and 27234833 by static analysis; not yet seen in a running game.
 
 ## How the game draws the bars
