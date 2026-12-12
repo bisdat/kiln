@@ -21,7 +21,7 @@ use super::instance::{ServerInstance, ServerRunner};
 use crate::task::Progress;
 use crate::{Error, ErrorCode, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What [`reset_world`] did.
@@ -57,7 +57,7 @@ pub fn reset_world(instance: &ServerInstance, progress: &mut dyn Progress) -> Re
     }
     let server = instance.local_dir()?.to_path_buf();
     running(instance)?;
-    let save = super::run::save_dir(instance)?;
+    let save = save_dir(instance)?;
     let backups = instance.backups().ok_or_else(|| Error::new(ErrorCode::Unsupported, "this server has no backup folder"))?;
     check_save_dir(&server, &save, &backups)?;
     let dirs = crate::saves::server_backup_dirs(&server, &save);
@@ -65,10 +65,7 @@ pub fn reset_world(instance: &ServerInstance, progress: &mut dyn Progress) -> Re
     std::fs::create_dir_all(&backups).map_err(crate::util::io_at(&backups, "creating"))?;
     let _lock = crate::saves::server_lock(&backups, super::backup::mods_off_id(instance))?;
     clear_leftovers(&backups, progress);
-    let mut files: Vec<(String, Vec<PathBuf>)> = Vec::new();
-    for d in &dirs {
-        files.push((d.label.clone(), walk(&d.path)));
-    }
+    let files = snapshot(&dirs)?;
     let entries = |label: &str| files.iter().find(|(l, _)| l == label).map(|(_, f)| f.len()).unwrap_or(0);
     let has = |p: &Path| p.read_dir().is_ok_and(|mut r| r.next().is_some());
     if !dirs.iter().any(|d| has(&d.path)) {
@@ -81,25 +78,28 @@ pub fn reset_world(instance: &ServerInstance, progress: &mut dyn Progress) -> Re
     }
     progress.report(Some(0.05), &format!("backing up the world first ({} save files, {} files of Kiln's world records)",
                                          entries("savegame"), files.iter().filter(|(l, _)| l != "savegame").map(|(_, f)| f.len()).sum::<usize>()));
-    let backup = super::backup::tarball(instance, progress)?;
+    let backup = super::backup::tarball(instance, &save, true, progress)?;
     let file = backups.join(&backup.name);
     check_backup(&file, &server, &save, &files)?;
     progress.report(Some(0.7), &format!("backup {} checked: it holds the whole world", backup.name));
-    // the server may have been started meanwhile (another window, a supervisor): never delete under a running game
+    // Another window or a supervisor can change the world while tar runs. Recheck all folders before moving any.
+    check_links(&server, &dirs)?;
+    if save_dir(instance)? != save || snapshot(&dirs)? != files {
+        return Err(Error::new(ErrorCode::Conflict, "the world changed during the backup. Nothing was deleted. Try the reset again."));
+    }
     running(instance)?;
     let in_backup = |e: Error| Error::new(e.code, format!("{}; the world is backed up in {} (restore it from the Backups tab)", e.message, backup.name));
     // first every folder out of the server's way (a rename each: Kiln's records first, the save last, so a crash between
     // two leaves the old world without some of Kiln's records rather than a new world with the old one's), then deleted
     let trash = backups.join(format!("{TRASH_PREFIX}{}", crate::util::stamp(std::time::SystemTime::now())));
     let mut removed = Vec::new();
-    let mut count = 0u64;
+    let count = files.iter().map(|(_, f)| f.len() as u64).sum();
     let mut moved: Vec<PathBuf> = Vec::new();
     for d in dirs.iter().rev() {
         if !has(&d.path) {
             continue;
         }
         progress.report(None, &format!("deleting {} ({})", d.label, d.path.display()));
-        count += walk(&d.path).len() as u64;
         match move_aside(&d.path, &trash.join(&d.label)) {
             Ok(to) => moved.push(to),
             Err(_) => {
@@ -152,6 +152,20 @@ fn running(instance: &ServerInstance) -> Result<()> {
     match super::run::pid(instance) {
         Some(p) => Err(Error::new(ErrorCode::Conflict, format!("stop the server to reset its world (it runs, pid {p})"))),
         None => Ok(()),
+    }
+}
+
+/// Unlike a status read, a reset must never guess a save folder when an existing config cannot be read.
+fn save_dir(instance: &ServerInstance) -> Result<PathBuf> {
+    let server = instance.local_dir()?;
+    let config = server.join(super::game::CONFIG);
+    match std::fs::symlink_metadata(&config) {
+        Ok(_) => {
+            let cfg = super::game::read_config(&config)?;
+            Ok(super::game::host_path(server, instance.prefix.as_deref().unwrap_or(Path::new("")), &cfg.save_dir))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(server.join("savegame")),
+        Err(e) => Err(crate::util::io_at(&config, "reading")(e)),
     }
 }
 
@@ -218,17 +232,43 @@ fn check_links(server: &Path, dirs: &[crate::saves::SaveDir]) -> Result<()> {
     Ok(())
 }
 
-/// Every file (and symlink) under `dir`, not following links; nothing when it is missing.
-fn walk(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = e.path();
-        match e.file_type() {
-            Ok(t) if t.is_dir() => out.extend(walk(&p)),
-            _ => out.push(p),
+#[derive(PartialEq, Eq)]
+enum Contents {
+    File(String),
+    Link(PathBuf),
+}
+
+type Files = BTreeMap<PathBuf, Contents>;
+
+/// Check bytes, even if a save was replaced under the same name with the same length and timestamp.
+fn snapshot(dirs: &[crate::saves::SaveDir]) -> Result<Vec<(String, Files)>> {
+    dirs.iter().map(|d| {
+        let mut files = Files::new();
+        if d.path.try_exists().map_err(crate::util::io_at(&d.path, "checking"))? {
+            walk(&d.path, &mut files)?;
         }
+        Ok((d.label.clone(), files))
+    }).collect()
+}
+
+fn walk(dir: &Path, out: &mut Files) -> Result<()> {
+    for e in std::fs::read_dir(dir).map_err(crate::util::io_at(dir, "reading"))? {
+        let e = e.map_err(crate::util::io_at(dir, "reading"))?;
+        let p = e.path();
+        let kind = e.file_type().map_err(crate::util::io_at(&p, "reading"))?;
+        let contents = if kind.is_dir() {
+            walk(&p, out)?;
+            continue;
+        } else if kind.is_symlink() {
+            Contents::Link(std::fs::read_link(&p).map_err(crate::util::io_at(&p, "reading"))?)
+        } else if kind.is_file() {
+            Contents::File(crate::hash::sha256_file_io(&p).map_err(crate::util::io_at(&p, "reading"))?.0)
+        } else {
+            return Err(Error::invalid(format!("cannot back up {} as a save file", p.display())));
+        };
+        out.insert(p, contents);
     }
-    out
+    Ok(())
 }
 
 /// A file's name in the tarball: `<savegame folder name>/...` or `kiln/data/...` (tar's own form, '/').
@@ -249,8 +289,8 @@ fn archive_name(server: &Path, save: &Path, label: &str, file: &Path) -> Option<
     }
 }
 
-/// The tarball is there, not empty, and lists every file about to be deleted (but tar's own `*.tmp-*` exclusion).
-fn check_backup(file: &Path, server: &Path, save: &Path, files: &[(String, Vec<PathBuf>)]) -> Result<()> {
+/// The tarball is there, not empty, and lists every file about to be deleted.
+fn check_backup(file: &Path, server: &Path, save: &Path, files: &[(String, Files)]) -> Result<()> {
     let bad = |why: String| Err(Error::new(ErrorCode::Io, format!("the backup {} {why}, so nothing was deleted", file.display())));
     match std::fs::metadata(file) {
         Ok(m) if m.len() > 0 => {}
@@ -265,11 +305,8 @@ fn check_backup(file: &Path, server: &Path, save: &Path, files: &[(String, Vec<P
     let listed: HashSet<String> = String::from_utf8_lossy(&out.stdout).lines()
         .map(|l| l.trim_end().replace('\\', "/").trim_start_matches("./").trim_end_matches('/').to_string()).collect();
     for (label, list) in files {
-        for f in list {
-            if f.file_name().is_some_and(|n| n.to_string_lossy().contains(".tmp-")) {
-                continue;
-            }
-            let Some(name) = archive_name(server, save, label, f) else { continue };
+        for f in list.keys() {
+            let Some(name) = archive_name(server, save, label, f) else { return bad(format!("cannot account for {}", f.display())) };
             if !listed.contains(&name) {
                 return bad(format!("does not hold {name}"));
             }
@@ -278,19 +315,17 @@ fn check_backup(file: &Path, server: &Path, save: &Path, files: &[(String, Vec<P
     Ok(())
 }
 
-/// Deletes what is in `dir` (the folder stays); the number of files deleted.
-fn empty_dir(dir: &Path) -> Result<u64> {
-    let mut n = 0u64;
-    for e in std::fs::read_dir(dir).map_err(crate::util::io_at(dir, "reading"))?.flatten() {
+/// Deletes what is in `dir` (the folder stays).
+fn empty_dir(dir: &Path) -> Result<()> {
+    for e in std::fs::read_dir(dir).map_err(crate::util::io_at(dir, "reading"))? {
+        let e = e.map_err(crate::util::io_at(dir, "reading"))?;
         let p = e.path();
-        if e.file_type().is_ok_and(|t| t.is_dir()) {
-            n += walk(&p).len() as u64;
+        if e.file_type().map_err(crate::util::io_at(&p, "reading"))?.is_dir() {
             std::fs::remove_dir_all(&p).map_err(crate::util::io_at(&p, "deleting"))?;
         } else {
             // a link to a folder is a folder to Windows' remove calls
             std::fs::remove_file(&p).or_else(|e| std::fs::remove_dir(&p).map_err(|_| e)).map_err(crate::util::io_at(&p, "deleting"))?;
-            n += 1;
         }
     }
-    Ok(n)
+    Ok(())
 }

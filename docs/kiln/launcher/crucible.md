@@ -329,9 +329,10 @@ a Crucible code" ([servers.md](servers.md)) takes a code, a share link or a kiln
   without the player modpack: the server's mods become the pack's server part, the launcher's others go into its
   backups with Undo, the overrides into `kiln/config`, the game settings into enshrouded_server.json. Refused while the
   server runs (the page runs it as a flow: stop, put on, start again, after asking); the asks (skill costs, characters,
-  copies put there by hand) are `ExactOptions` as for Pack Studio. When writing the settings files or the game
-  settings fails, the settings files are put back as they were (review: never half the pack's settings) and the mods
-  that came off go back; the pack's own mods stay (putting it on again finishes it).
+  copies put there by hand) are `ExactOptions` as for Pack Studio. Kiln checks that it can read the settings before
+  moving mods. If a file changes before Kiln writes it, the install stops. On a failed write, Kiln puts back the
+  settings it wrote and the mods it took off. It keeps later edits and tells you if a file could not be restored.
+  The pack's own mods stay on the server. You can try the install again.
 - The dialog waits (Put on the server disabled) until "I trust {creator}'s pack" is ticked, while Crucible's checks
   found problems, and (review) when the pack needs a newer Kiln than this one, as Got a code?'s Install does.
 `install_server` reads only what it uses (`read_partial`), so the server pack without client-only mods passes every

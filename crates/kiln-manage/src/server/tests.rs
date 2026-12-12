@@ -797,6 +797,57 @@ fn a_world_reset_backs_up_first_then_deletes_only_the_world() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn a_world_reset_does_not_guess_the_save_folder_when_the_config_is_broken() {
+    let root = scratch("server-reset-config");
+    let instance = reset_instance(&root);
+    let dir = instance.dir.as_ref().unwrap();
+    let before = world_files(dir);
+    // A config being written, or with a bad port, must not send the reset to an older world in ./savegame.
+    for text in [r#"{"saveDirectory":"another","queryPort":"bad"}"#, "{"] {
+        std::fs::write(dir.join(super::game::CONFIG), text).unwrap();
+        let err = super::reset::reset_world(&instance, &mut Lines::default()).unwrap_err();
+        assert!(err.message.contains(super::game::CONFIG), "{err:?}");
+        assert_eq!(world_files(dir), before);
+        assert!(!instance.backups().unwrap().exists());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_world_reset_keeps_every_file_it_deletes_in_the_backup() {
+    let root = scratch("server-reset-all");
+    let instance = reset_instance(&root);
+    let dir = instance.dir.as_ref().unwrap();
+    let file = dir.join("savegame/3ad85aea.tmp-recovery");
+    std::fs::write(&file, b"recovery").unwrap();
+    let r = super::reset::reset_world(&instance, &mut Lines::default()).unwrap();
+    assert!(!file.exists());
+    super::backup::restore(&instance, &r.backup.name, &mut Lines::default()).unwrap();
+    assert_eq!(std::fs::read(file).unwrap(), b"recovery");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_world_reset_stops_if_the_world_changes_during_backup() {
+    let root = scratch("server-reset-changed");
+    let instance = reset_instance(&root);
+    let dir = instance.dir.as_ref().unwrap();
+    for name in ["3ad85aea", "new-file"] {
+        let path = dir.join("savegame").join(name);
+        let mut progress = |fraction: Option<f32>, _: &str| {
+            if fraction == Some(0.7) {
+                std::fs::write(&path, b"other").unwrap(); // same length as "world"
+            }
+        };
+        let err = super::reset::reset_world(&instance, &mut progress).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Conflict, "{err:?}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"other");
+        assert!(dir.join("kiln/data/worlds/3ad85aea/7/world.json").is_file());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A savegame folder that is the server folder, holds it, or holds the server's files is refused before anything is
 /// backed up or deleted: a reset never deletes a server folder.
 #[test]

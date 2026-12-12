@@ -548,7 +548,7 @@ def check_registry(d, name):
             errs.append(f"{name}: entry.{k} is a text")
     if "texts" in e:  # 32.37 lane G: the shown texts an added entry takes
         t = e["texts"]
-        if not isinstance(t, list) or not t or len(set(t)) != len(t) or any(x not in TEXT_SLOTS for x in t):
+        if not isinstance(t, list) or not t or any(x not in TEXT_SLOTS for x in t) or len(set(t)) != len(t):
             errs.append(f"{name}: entry.texts lists the shown texts an added entry takes, each once: {', '.join(TEXT_SLOTS)}")
         elif not e.get("add"):
             errs.append(f"{name}: entry.texts is for a registry whose entries are added (entry.add true)")
@@ -2338,8 +2338,9 @@ def render_doc(model, lock, reg):
                    "Kiln retains the stable identity and pins the structural base install-wide. Use a new id for an incompatible base.")
         if e.get("texts"):
             slots = " and ".join(code(t) for t in e["texts"])
+            example = code('{"en": ..., "de": ...}')
             out.append(f"- Shown texts (since 0.2.0-dev.32.37): an add takes {slots}, a text in every language or per language "
-                       f"({code('{"en": ..., "de": ...}')}); without them the entry shows its like entry's. An alter or final edit "
+                       f"({example}); without them the entry shows its like entry's. An alter or final edit "
                        f"with {code('select')} and no field changes them on entries a mod added. "
                        f"[Names and descriptions](README.md#names-and-descriptions-of-added-entries).")
     out.append(f"- Remove ({e['remove']}): {e.get('removeDoc') or 'yes'}" if e.get("remove") else

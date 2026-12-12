@@ -354,7 +354,7 @@ class SchemaChecks(unittest.TestCase):
             self.assertNotIn("name", json.loads(rg.render_section(model, t.lock()))["$defs"]["things"]["$defs"]["edit"]["properties"])
         finally:
             t.close()
-        for bad in (["name", "name"], ["title"], [], "name"):
+        for bad in (["name", "name"], ["title"], [], "name", [{"name": "title"}], [["name"]]):
             b = copy.deepcopy(MINI)
             b["entry"] = {"add": True, "texts": bad, "remove": False}
             self.assertTrue(any("entry.texts" in e for e in self.errors_of(b)), bad)

@@ -6329,7 +6329,7 @@
         },
         {
           "title": "Reset world on a server",
-          "text": "A local server's World tab resets the world for modpack testing: Kiln backs the world up and checks the backup first, asks for the server's name, stops the server and can start it again afterwards. Requested by Pawz.",
+          "text": "Reset a local world from the server's World tab. Type the server's name to confirm. Kiln stops the server, backs up the world and checks the backup before clearing the world. You can choose to restart the server. Requested by Pawz.",
           "area": "servers",
           "gamePending": true
         },
@@ -6340,7 +6340,7 @@
         },
         {
           "title": "Update checks through Crucible packs",
-          "text": "A mod with no update source of its own can be offered a newer version found in a Crucible pack; nothing installs without a click, the download must match the pack's signed index, and different authors need a second yes. Requested by Pawz.",
+          "text": "Kiln can find updates in Crucible packs for mods with no update source. You choose what to install. Kiln checks the download against the pack's signed index and asks again for a pack you haven't installed or for different or unknown authors. Requested by Pawz.",
           "area": "launcher",
           "kind": "improved"
         },
@@ -6672,6 +6672,13 @@
           "text": "Kiln answers only its own content file's reads, even after Windows reuses a closed file handle.",
           "area": "core",
           "kind": "fix"
+        },
+        {
+          "title": "File loading on Windows 11",
+          "text": "On some PCs the older file reader draws blocks and terrain with the wrong textures. Kiln now keeps the game's I/O ring when it can. It checks what a mod needs when you add it or change its version.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
         },
         {
           "title": "No more \"?\" in the What's new window",

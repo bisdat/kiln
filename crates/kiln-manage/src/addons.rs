@@ -87,7 +87,7 @@ fn kinds_of_parent(parent: &str, grandparent: Option<&str>) -> Vec<ModKind> {
     kinds().filter(|k| folder_name(*k).is_some_and(|f| f.eq_ignore_ascii_case(parent))).collect()
 }
 
-/// The mod's id in an add-on's own Library id (`unlock-map-markers-addon-1a2b3c`: [`addon_id`]).
+/// The mod's id or the part that fit in an add-on's own Library id (`unlock-map-markers-addon-1a2b3c`: [`addon_id`]).
 fn mod_of_addon_id(id: &str) -> Option<&str> {
     let (base, h) = id.rsplit_once("-addon-")?;
     (h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) && !base.is_empty()).then_some(base)
@@ -205,10 +205,27 @@ fn unknown_target(kinds: &[ModKind], parent: &str, folder: &str, before: &str) -
 /// The Library id of an add-on for `target` with `files`: the mod's id, `-addon-` and a short hash of the file names,
 /// so the next version of the same add-on (the same files, new bytes) is the same entry, whatever its archive is called.
 fn addon_id(target: &str, files: &[String]) -> String {
-    let list = files.iter().map(|f| f.to_ascii_lowercase()).collect::<Vec<_>>().join("\n");
+    let mut names = files.iter().map(|f| f.to_ascii_lowercase()).collect::<Vec<_>>();
+    names.sort_unstable();
+    let list = names.join("\n");
     let h = crate::hash::sha256_hex(format!("{target}\n{list}").as_bytes());
     let base: String = target.chars().take(64 - "-addon-".len() - 6).collect();
     format!("{}-addon-{}", base.trim_end_matches(['-', '.', '_']), &h[..6])
+}
+
+/// The suffix hashes the full id even when it did not fit. A pack can list the mod after its add-on, or update
+/// just the add-on of a mod already in the Library. Never attach it to a different mod named like the short prefix.
+fn packed_target(dirs: &DataDirs, kinds: &[ModKind], stem: &str, folder: &str, files: &[String]) -> Option<String> {
+    if addon_id(stem, files) == folder {
+        return Some(stem.to_string());
+    }
+    let matches = |id: &str| id.starts_with(stem) && addon_id(id, files) == folder;
+    crate::library::import_hints().entries.into_iter()
+        .find(|(r, _)| kinds.contains(&r.kind) && matches(&r.id))
+        .map(|(r, _)| r.id)
+        .or_else(|| kinds.iter().flat_map(|k| crate::library::records(dirs, *k))
+            .find(|(_, r)| r.addon_for.is_none() && matches(&r.id))
+            .map(|(_, r)| r.id))
 }
 
 /// The add-on's archive (or dropped folder) name.
@@ -278,15 +295,18 @@ pub(crate) fn import(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSou
     let own_id = mod_of_addon_id(&folder).filter(|_| crate::manifest::is_mod_id(&folder) && target(dirs, &kinds, &folder).is_none());
     // the folder name of the mod it is for
     let want = own_id.unwrap_or(&folder).to_string();
-    if let Some(of) = own_id {
+    if let Some(stem) = own_id {
         let files = files_of(src).ok_or_else(|| Error::new(ErrorCode::Refused, format!("{}: links or unusual files are not imported", src.display())))?;
-        match target(dirs, &kinds, of) {
+        let Some(of) = packed_target(dirs, &kinds, stem, &folder, &files) else {
+            return skip(report, format!("Could not find the mod for {folder} in this pack or your Library. Add that mod first."));
+        };
+        match target(dirs, &kinds, &of) {
             Some((kind, r)) => return commit(dirs, src, from, report, kind, &r.id, &shown(&r), r.side, r.clients, Some(folder.clone()), &files),
             // a pack's add-on comes in whether or not its mod came before it: the pack names both, and the profile it
             // makes lists both
             None if crate::library::importing_exact() && kinds.len() == 1 => {
                 let (side, clients) = crate::engine_mods::default_side(kinds[0]);
-                return commit(dirs, src, from, report, kinds[0], of, of, Some(side), Some(clients), Some(folder.clone()), &files);
+                return commit(dirs, src, from, report, kinds[0], &of, &of, Some(side), Some(clients), Some(folder.clone()), &files);
             }
             None => {}
         }
@@ -437,6 +457,7 @@ mod tests {
         let a = addon_id("unlock-map-markers", &["hdworld.pak".into(), "hdzones.bin".into()]);
         assert!(a.starts_with("unlock-map-markers-addon-") && crate::manifest::is_mod_id(&a), "{a}");
         assert_eq!(a, addon_id("unlock-map-markers", &["HDWORLD.pak".into(), "hdzones.BIN".into()]), "names, case ignored");
+        assert_eq!(a, addon_id("unlock-map-markers", &["HDZONES.bin".into(), "hdworld.pak".into()]), "case changed the sort order");
         assert_ne!(a, addon_id("unlock-map-markers", &["other.pak".into()]));
         let long = addon_id(&"x".repeat(64), &["a".into()]);
         assert!(long.len() <= 64 && crate::manifest::is_mod_id(&long), "{long}");

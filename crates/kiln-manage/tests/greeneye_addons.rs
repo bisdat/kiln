@@ -400,12 +400,32 @@ fn the_server_mods_page_leaves_an_addon_out_and_says_why() {
 
 #[test]
 fn a_pack_of_a_profile_with_the_addon_installs_it_as_an_addon_again() {
-    use kiln_manage::modpack::ModpackSource;
-    use kiln_manage::modpack::pack::{self, BuildRequest, InstallRequest};
     let t = tmp("pack");
     let creator = DataDirs::at(t.0.join("creator"));
     let m = import(&creator, &wmm(&t.0)).imported[0].clone();
     let a = import(&creator, &addon_named(&t.0, "1.0", b"hd world tiles")).imported[0].clone();
+    check_pack(&t, creator, m, a);
+}
+
+#[test]
+fn a_pack_keeps_an_addon_bound_to_a_long_mod_id() {
+    let t = tmp("pack-long-id");
+    let creator = DataDirs::at(t.0.join("creator"));
+    let id = "m".repeat(64);
+    let folder = t.0.join("greeneye").join(&id);
+    put(&folder, "mod.json", MOD_JSON.replace("unlock-map-markers", &id).as_bytes());
+    put(&folder, &format!("{id}.dll"), &build_test_dll(&["GreeneyeModHot", "GreeneyeModStart"], b""));
+    let m = import(&creator, &folder).imported[0].clone();
+    let z = t.0.join("HD Map and Mini Map - The Worst Addon-515-1-0-1733912345.zip");
+    zip_of(&[(&format!("greeneye/{id}/hdworld.pak"), b"tiles".to_vec())], &z);
+    let a = import(&creator, &z).imported[0].clone();
+    assert_eq!(m.id, id);
+    check_pack(&t, creator, m, a);
+}
+
+fn check_pack(t: &Tmp, creator: DataDirs, m: LibraryRef, a: LibraryRef) {
+    use kiln_manage::modpack::ModpackSource;
+    use kiln_manage::modpack::pack::{self, BuildRequest, InstallRequest};
     assert_eq!(a.version, "1.0.0");
     // as the pack tests do: entries a little older than now (a fresh entry may still be being written)
     for r in [&m, &a] {
@@ -426,9 +446,9 @@ fn a_pack_of_a_profile_with_the_addon_installs_it_as_an_addon_again() {
         allow_http: false, name: None, optional: Default::default(), activate: None };
     let done = pack::install(&friend, None, &req, &mut NoProgress).unwrap_or_else(|e| panic!("{e:?}"));
     let ids: Vec<&str> = done.profile.mods.greeneye.iter().map(|e| e.id.as_str()).collect();
-    assert!(ids.contains(&"unlock-map-markers") && ids.contains(&a.id.as_str()), "{ids:?}");
+    assert!(ids.contains(&m.id.as_str()) && ids.contains(&a.id.as_str()), "{ids:?}");
     let rec = library::record(&friend, &a).unwrap();
-    assert_eq!(rec.addon_for.map(|f| f.id), Some("unlock-map-markers".into()), "the friend's entry is the same add-on");
+    assert_eq!(rec.addon_for.map(|f| f.id), Some(m.id), "the friend's entry is the same add-on");
     assert_eq!(rec.name.as_deref(), Some("HD Map and Mini Map - The Worst Addon"), "with the creator's name and version");
     assert!(done.profile.mods.greeneye.iter().any(|e| e.id == a.id && e.version == "1.0.0"));
 }
