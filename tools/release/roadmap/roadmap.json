@@ -1,6 +1,386 @@
 {
   "released": [
     {
+      "version": "0.2.0-dev.32.37",
+      "date": "2026-12-12",
+      "title": "Server-locked mod settings, flight key take-off, buff events and immunity, launcher side filter and details column, and Mod API 0.2.56",
+      "summary": "Server owners can lock mod settings for the players who join, creative flight can take off with a flight key and runs beside the Creative Mode mod, a controller no longer freezes on the main menu with some Greeneye mods, the launcher's mod list gets a side filter and a details column that never covers a row, Kiln does less disk work while a world loads and plays, Kiln provides the framework for buff mods (removal by slot, gained and ended events, immunity), and mod windows show their mod's icon (Mod API 0.2.56).",
+      "patch": true,
+      "features": [
+        {
+          "title": "Server-locked mod settings",
+          "text": "Server owners lock all mod settings, or chosen mods, configs and settings, for joined Kiln players from the server's Configs page (\"Locked for players\"); players see them as \"Set by the server\" and get their own values back when they leave. Requested by Pawz.",
+          "area": "servers",
+          "gamePending": true
+        },
+        {
+          "title": "Reset world on a server",
+          "text": "Reset a local world from the server's World tab. Type the server's name to confirm. Kiln stops the server, backs up the world and checks the backup before clearing the world. You can choose to restart the server. Requested by Pawz.",
+          "area": "servers",
+          "gamePending": true
+        },
+        {
+          "title": "Pack codes for players and Crucible codes onto servers",
+          "text": "A server makes a Crucible pack code of its mods and their settings for players to paste into Got a code?, never with private data such as addresses, admin lists or passwords, and a Crucible code can be put onto a server with a preview and Undo. Requested by Pawz.",
+          "area": "servers"
+        },
+        {
+          "title": "Update checks through Crucible packs",
+          "text": "Kiln can find updates in Crucible packs for mods with no update source. You choose what to install. Kiln checks the download against the pack's signed index and asks again for a pack you haven't installed or for different or unknown authors. Requested by Pawz.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Flight key take-off and Kiln creative beside Creative Mode",
+          "text": "Kiln's creative character flight can take off with a flight key (RB + left stick click, F6 on a keyboard; Y up, B down) instead of a jump, and Kiln's creative mode now runs beside the Creative Mode mod instead of standing aside. Requested by ewabsgm.",
+          "area": "content",
+          "gamePending": true
+        },
+        {
+          "title": "Controller no longer stuck on the main menu with some Greeneye mods",
+          "text": "Kiln adds its controller hook once the game has started, on top of Greeneye mods' hooks as with Greeneye's own loader, so Steam Input controllers no longer freeze on the main menu with mods such as The Worst Map Mod or Radiance. Reported by ewabsgm.",
+          "area": "compat",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Controller rumble",
+          "text": "With Controller rumble on (Settings > Kiln, off by default as in the game on PC), the controller vibrates where the game's sounds ask for it, as on a console, with a strength setting; mods can play their own rumble too (kiln#251, requested by zetsubou-io).",
+          "area": "content",
+          "gamePending": true
+        },
+        {
+          "title": "Big backpacks work past 128 slots",
+          "text": "The game's sort works for backpacks of more than 128 slots, chest windows take clicks on every backpack cell again, and the right stick scrolls the selected pane (kiln#258, based on sdfox945's prototype and reports).",
+          "area": "content",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Spell and hook mods work in a game you host",
+          "text": "In a world you host from your game, alone or with friends, spell and hook mods work again: the hooks and natives they set up in the main menu now link as the world starts, instead of being refused.",
+          "area": "content",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Arrows and spells selected in a storage charge normally",
+          "text": "An arrow or spell selected in place in a storage now charges and draws like one in the backpack; the server and the player both need 32.37 (#186, reported by Fuzen777).",
+          "area": "content",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Side filter and details column in the launcher's mod list",
+          "text": "\"Runs on\" chips filter the mod list by where a mod runs (server, both, client), also on the server's Library pane and the Deck (requested by The Melted Jedi), and a mod's details open beside the list where there is room, never over a row, with Turn off and Remove (requested by HadToRegister).",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Open folder opens where a mod is installed",
+          "text": "A mod's Open folder opens its own folder in the game, where its settings and ini files are; Open library copy stays, and Open game folder opens the game folder for mods that write next to enshrouded.exe. Requested by HadToRegister.",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Kilnwarden on a world you host, and the core's real version",
+          "text": "Kilnwarden works on a world you host from your game: Play adds Kiln's admin part for it. The Runtime page shows the version of the core really in the game and flags only real proxy and core mismatches (reported by JaceTheGrayOne).",
+          "area": "launcher",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "A clear step track for launcher progress",
+          "text": "The launcher's progress indicator is a step track: running, done, failed with a cross, or canceled, readable in every theme and with screen readers (requested by HadToRegister).",
+          "area": "launcher",
+          "kind": "improved"
+        },
+        {
+          "title": "Add-ons for Greeneye, Flame and ModLoader mods",
+          "text": "Data-only add-ons for another mod, such as \"HD Map and Mini Map\" for The Worst Map Mod, import as their own add-on entries (reported by HadToRegister).",
+          "area": "launcher",
+          "kind": "fix"
+        },
+        {
+          "title": "Less disk work while a world loads and plays",
+          "text": "Settings files are read in the background, never on the server step; the first save clean-up waits until after load-in and runs at the lowest disk priority; registry.json is written once a minute and the console folder checked once a second. Reported by HadToRegister.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Buff removal, buff events and immunity for mods",
+          "text": "Kiln provides the framework for buff mods: BuffId, removal of every buff in chosen slots, events when a player or watched entity gains or loses a buff, and immunities that keep a buff off one entity or everyone.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Tamed animals for mods",
+          "text": "Kiln provides the framework for mods that look after tamed farm animals and pets: their needs, feeders, beds and homes, a Reset that unsticks a hungry or bedless animal the way picking it up does, bed and home links, events when one turns hungry or loses its bed, and an opt-in automatic repair (kiln#257, requested by Lumenlytics).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Enemy loot level and tier",
+          "text": "Mods set the level and loot tier of the container a creature leaves when it dies, applied before the game fills it, even when a player opens it at once (kiln#244, requested by carrsteven).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Skill tree mods edit the game's own nodes",
+          "text": "Kiln provides the framework for skill-tree mods that change or hide the game's own nodes and add sections of their own; a server and its Kiln players compare tree layouts at the join, a server whose tree differs from the game's refuses players without Kiln, and removing such a mod repairs characters' trees with refunds instead of resetting them (kiln#236, requested by cykel-far).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "All of the game's attributes for mods",
+          "text": "Mods read and change any of the game's 307 attributes by name, and read a player's whole Attributes screen.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Mods' own attributes and combat hooks",
+          "text": "Mods define attributes of their own that the game's perks, status effects and armour grant, shown in Kiln's Attributes panel and tooltips, and hook releases, action costs and regeneration; staffs and wands get action speed, and a player's hits name their weapon again.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Gear bonuses, weapon numbers and per-item attack speed",
+          "text": "Weapons, armour and the game's own gear can carry any of the game's 117 gear bonuses with their tooltip rows; wand blocks fire several projectiles, spread them and roll overcharge; mods set a weapon's attack speed, draw, charge and fire times and a bow's extra arrows, and an item that holds one config twice now uses the last copy, as the game does.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Player bars and the special ability's full feedback",
+          "text": "Mods read where the game draws the player's health, mana, stamina and focus bars, put the game's own tick marks on the focus bar, and play the game's focus-full sound and weapon glow when they choose (#259, requested by Fuzen777).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "VFX tint and size, absorb shields, root and stun",
+          "text": "Mods set a game VFX's own parameters (colour tint, size and more) on spells, projectiles and effects, and give statuses absorb shields and root or stun effects.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Aim point, teleport, leech, dig and gives for spells",
+          "text": "Mods read where a player is aiming and place spells, zones and summons there; effects can teleport, leech, dig a crater and give items; mods read a player's respawn point; Kiln's own native names can no longer be claimed by mods.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Held beams, moving zones, allied summons and multishot spells",
+          "text": "Spell mods can make held beams like the Shroud Beam, zones that follow the caster or move toward the aim or an enemy, line and ring zones, allied and restyled summons, chains that reach allies, and multishot projectiles.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Spells built on the game's own, with eternal twins",
+          "text": "Spell mods start a spell from a game spell with their own damage, rarity, perks and bonuses (bonuses work while the spell is selected), add an eternal twin, and edit a spell's launched template, ability and debuff duration through the items registry.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Eternal spells can be stronger and different",
+          "text": "A spell's eternal twin can have its own damage, delivery numbers, cast cost and extra effects, keeps the spell's multishot, and its recipe can add extra ingredients.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Attack kinds, next-hit statuses, buff tags and healing received",
+          "text": "Damage events say what kind of attack a hit was; statuses can act on the holder's next hits; buffs have tags that cleanses take off; and any perk, status, talent, affix or armour can change the healing its holder receives.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Kitbash perk references by name or GUID",
+          "text": "A content pack's item can name a perk a mod makes, by its GUID or clone name, a data pack's perk clone, or a game perk by its debug name.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Cancellable staff-spell events",
+          "text": "Mods follow a staff spell from the press to every hit and can cancel each step (with the mana given back), aim and speed up a release, and see each impact of beams and channels.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Names and descriptions for registry-added items, perks and buffs",
+          "text": "Items, perks and buffs a registry adds get their own name and description, in one or every language, and alter or final can rename them.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Mod attributes on any item",
+          "text": "Mod attribute bonuses on any item, the game's own included, apply exactly while the game's own bonuses for that item are active: held, worn, or the arrows and spell in use; data packs name them configs.<mod>:<attribute>.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Mods clean up their leftover impacts",
+          "text": "Mods see how full the game's impact pool is and end their own impacts whose entity is gone, through the game's own end call (kiln#116, reported by Fuzen777).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "No more 21-native limit",
+          "text": "Kiln and every mod together can register up to 3,936 Impact natives (was 21 in all): programs reach them through Kiln's routers.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Explosions and terrain damage for mods",
+          "text": "Mods set off explosions at a position and dig, paint or flatten terrain, within Kiln's zones and base permissions.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Item groups for mods",
+          "text": "Mods read the inventory tab and set an item sits in, as the player's menu shows it (requested by Archer).",
+          "area": "api"
+        },
+        {
+          "title": "Station and animal-produce timing for mods",
+          "text": "Mods read and set the time left of a station's or a farm animal's cycle and hear when a cycle starts, the pieces for their own production-speed rules (requested by netjunk).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Protection zones stop unowned and enemy blasts",
+          "text": "Kiln's protection zones refuse explosions with no player behind them and check the blast's whole sphere, so a crater beside a zone no longer reaches into it.",
+          "area": "servers",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Leftover sigdb files no longer switch features off",
+          "text": "Files left in kiln/sigdb by an older Kiln (an FTP upload over an old install) are ignored and named in kiln.log instead of turning features off (reported by mT, Kindred Flame).",
+          "area": "servers",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Impact damage values written as whole numbers",
+          "text": "DamageSetup's wood, stone, metal and explosion values a mod sets are no longer written as floats (which gave absurd damage); mods built against an older SDK keep the old behaviour until rebuilt.",
+          "area": "api",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "Mod windows show their mod's icon",
+          "text": "A mod's game-look windows and screens show the mod's own icon in the title row instead of Kiln's mark, with an experimental UiTitleMark option to pick another image or Kiln's mark (#256, requested by crypticjunk).",
+          "area": "api",
+          "kind": "improved",
+          "gamePending": true
+        },
+        {
+          "title": "Resistances past 100% no longer heal",
+          "text": "A status, perk or talent that raised a resistance above 100% made hits of that type heal the target; such a hit now changes nothing (found in the owner's test session).",
+          "area": "content",
+          "kind": "fix"
+        },
+        {
+          "title": "Training dummies and clean-up commands",
+          "text": "Admins set a creature's health, a health floor or invulnerability with /creature set, spawn a training dummy that never dies with /creature dummy, and remove creatures and corpses with /creature despawn (from the owner's test session).",
+          "area": "servers"
+        },
+        {
+          "title": "Invisible players, shelter and break-on-action statuses",
+          "text": "A status can make a player invisible to every client, keep enemies off them, and end when they act; mods get Players.SetInvisible (More Spells' Greater Invisibility).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Shields on health bars",
+          "text": "What is left of a status's absorb shield shows as a coloured segment on its holder's health bars, in a colour the mod picks.",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Zone VFX along lines and rings, stun immunity and diminishing returns",
+          "text": "A zone's VFX can repeat along a line or around a ring and loop, a stun can spare bosses or elites and wear off with use, and a spell's impact runs once per creature (More Spells' asks).",
+          "area": "api",
+          "gamePending": true
+        },
+        {
+          "title": "Safe teleports and onFail for aimed effects",
+          "text": "Teleports check walls and footing and are refused instead of going through a wall or off a cliff, aimed effects, zones and summons run onFail when there is no aim, dig gains depth, natural-only and sight options, and mods get Blink.Check/To (More Spells' asks).",
+          "area": "api"
+        },
+        {
+          "title": "Summons go with their caster and can be capped",
+          "text": "A spell's summons despawn when their caster dies or leaves, a cap per caster replaces the oldest or refuses one more, and allied summons give no experience or loot by default (an exploit fix); mods get Summons.* (More Spells' asks).",
+          "area": "api"
+        },
+        {
+          "title": "Spell items' debuff applies on hit",
+          "text": "An items edit's debuff now applies its buff with the game's explosions and Fire Bolt's projectiles (it wrote a value the game did not read before).",
+          "area": "api",
+          "kind": "fix"
+        },
+        {
+          "title": "Perks fire on every hit of a Kiln spell",
+          "text": "A perk's, weapon's, armour's or talent's onHit, onKill and leech now run on the hits of a Kiln spell's or weapon's own delivery.",
+          "area": "api",
+          "kind": "fix"
+        },
+        {
+          "title": "Fewer hitches in hosted worlds",
+          "text": "Fewer disk writes while playing, cheap shield and stun statuses, and saves that never block the game when Kiln's task pool is unavailable (found in the owner's test session).",
+          "area": "core",
+          "kind": "fix"
+        },
+        {
+          "title": "Warning for mixed Kiln builds",
+          "text": "Kiln warns at startup when its core and Kiln.Host come from different builds, naming both.",
+          "area": "core"
+        },
+        {
+          "title": "Importing EMF's example mods from its zip",
+          "text": "The launcher pairs an EMF mod's mod.json and its DLL when EMF's download keeps them in separate folders (reported by Mr. Knight).",
+          "area": "launcher",
+          "kind": "fix"
+        },
+        {
+          "title": "Content sync names each value once",
+          "text": "Mod-set values written early in a server's start are sent to joining clients under one name, so clients no longer reset values they should keep.",
+          "area": "servers",
+          "kind": "fix"
+        },
+        {
+          "title": "Explosions hit the creature, not its parts",
+          "text": "A Kiln explosion no longer misses a creature when one of its attached parts (like a weak spot) is found first.",
+          "area": "content",
+          "kind": "fix"
+        },
+        {
+          "title": "Game file reads stay the game's",
+          "text": "Kiln answers only its own content file's reads, even after Windows reuses a closed file handle.",
+          "area": "core",
+          "kind": "fix"
+        },
+        {
+          "title": "File loading on Windows 11",
+          "text": "On some PCs the older file reader draws blocks and terrain with the wrong textures. Kiln now keeps the game's I/O ring when it can. It checks what a mod needs when you add it or change its version.",
+          "area": "core",
+          "kind": "fix",
+          "gamePending": true
+        },
+        {
+          "title": "No more \"?\" in the What's new window",
+          "text": "Kiln's in-game texts use only characters the game's font can draw; the version arrow is now a word (kiln#260).",
+          "area": "core",
+          "kind": "fix"
+        },
+        {
+          "title": "Scrollbars of movable Kiln windows scroll",
+          "text": "Dragging the scrollbar of a movable Kiln window scrolls it instead of moving the window (reported by HadToRegister).",
+          "area": "core",
+          "kind": "fix"
+        }
+      ]
+    },
+    {
       "version": "0.2.0-dev.32.36",
       "date": "2026-12-10",
       "title": "Unified gameFunctions registry & performance pass, slow-drive stall fix, optional GreenEye part, colour previews, EMF settings page, and Mod API 0.2.55",
@@ -6315,388 +6695,8 @@
   ],
   "upcoming": [
     {
-      "version": "0.2.0-dev.32.37",
-      "status": "next",
-      "title": "Server-locked mod settings, flight key take-off, buff events and immunity, launcher side filter and details column, and Mod API 0.2.56",
-      "summary": "Server owners can lock mod settings for the players who join, creative flight can take off with a flight key and runs beside the Creative Mode mod, a controller no longer freezes on the main menu with some Greeneye mods, the launcher's mod list gets a side filter and a details column that never covers a row, Kiln does less disk work while a world loads and plays, Kiln provides the framework for buff mods (removal by slot, gained and ended events, immunity), and mod windows show their mod's icon (Mod API 0.2.56).",
-      "patch": true,
-      "features": [
-        {
-          "title": "Server-locked mod settings",
-          "text": "Server owners lock all mod settings, or chosen mods, configs and settings, for joined Kiln players from the server's Configs page (\"Locked for players\"); players see them as \"Set by the server\" and get their own values back when they leave. Requested by Pawz.",
-          "area": "servers",
-          "gamePending": true
-        },
-        {
-          "title": "Reset world on a server",
-          "text": "Reset a local world from the server's World tab. Type the server's name to confirm. Kiln stops the server, backs up the world and checks the backup before clearing the world. You can choose to restart the server. Requested by Pawz.",
-          "area": "servers",
-          "gamePending": true
-        },
-        {
-          "title": "Pack codes for players and Crucible codes onto servers",
-          "text": "A server makes a Crucible pack code of its mods and their settings for players to paste into Got a code?, never with private data such as addresses, admin lists or passwords, and a Crucible code can be put onto a server with a preview and Undo. Requested by Pawz.",
-          "area": "servers"
-        },
-        {
-          "title": "Update checks through Crucible packs",
-          "text": "Kiln can find updates in Crucible packs for mods with no update source. You choose what to install. Kiln checks the download against the pack's signed index and asks again for a pack you haven't installed or for different or unknown authors. Requested by Pawz.",
-          "area": "launcher",
-          "kind": "improved"
-        },
-        {
-          "title": "Flight key take-off and Kiln creative beside Creative Mode",
-          "text": "Kiln's creative character flight can take off with a flight key (RB + left stick click, F6 on a keyboard; Y up, B down) instead of a jump, and Kiln's creative mode now runs beside the Creative Mode mod instead of standing aside. Requested by ewabsgm.",
-          "area": "content",
-          "gamePending": true
-        },
-        {
-          "title": "Controller no longer stuck on the main menu with some Greeneye mods",
-          "text": "Kiln adds its controller hook once the game has started, on top of Greeneye mods' hooks as with Greeneye's own loader, so Steam Input controllers no longer freeze on the main menu with mods such as The Worst Map Mod or Radiance. Reported by ewabsgm.",
-          "area": "compat",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Controller rumble",
-          "text": "With Controller rumble on (Settings > Kiln, off by default as in the game on PC), the controller vibrates where the game's sounds ask for it, as on a console, with a strength setting; mods can play their own rumble too (kiln#251, requested by zetsubou-io).",
-          "area": "content",
-          "gamePending": true
-        },
-        {
-          "title": "Big backpacks work past 128 slots",
-          "text": "The game's sort works for backpacks of more than 128 slots, chest windows take clicks on every backpack cell again, and the right stick scrolls the selected pane (kiln#258, based on sdfox945's prototype and reports).",
-          "area": "content",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Spell and hook mods work in a game you host",
-          "text": "In a world you host from your game, alone or with friends, spell and hook mods work again: the hooks and natives they set up in the main menu now link as the world starts, instead of being refused.",
-          "area": "content",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Arrows and spells selected in a storage charge normally",
-          "text": "An arrow or spell selected in place in a storage now charges and draws like one in the backpack; the server and the player both need 32.37 (#186, reported by Fuzen777).",
-          "area": "content",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Side filter and details column in the launcher's mod list",
-          "text": "\"Runs on\" chips filter the mod list by where a mod runs (server, both, client), also on the server's Library pane and the Deck (requested by The Melted Jedi), and a mod's details open beside the list where there is room, never over a row, with Turn off and Remove (requested by HadToRegister).",
-          "area": "launcher",
-          "kind": "improved"
-        },
-        {
-          "title": "Open folder opens where a mod is installed",
-          "text": "A mod's Open folder opens its own folder in the game, where its settings and ini files are; Open library copy stays, and Open game folder opens the game folder for mods that write next to enshrouded.exe. Requested by HadToRegister.",
-          "area": "launcher",
-          "kind": "improved"
-        },
-        {
-          "title": "Kilnwarden on a world you host, and the core's real version",
-          "text": "Kilnwarden works on a world you host from your game: Play adds Kiln's admin part for it. The Runtime page shows the version of the core really in the game and flags only real proxy and core mismatches (reported by JaceTheGrayOne).",
-          "area": "launcher",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "A clear step track for launcher progress",
-          "text": "The launcher's progress indicator is a step track: running, done, failed with a cross, or canceled, readable in every theme and with screen readers (requested by HadToRegister).",
-          "area": "launcher",
-          "kind": "improved"
-        },
-        {
-          "title": "Add-ons for Greeneye, Flame and ModLoader mods",
-          "text": "Data-only add-ons for another mod, such as \"HD Map and Mini Map\" for The Worst Map Mod, import as their own add-on entries (reported by HadToRegister).",
-          "area": "launcher",
-          "kind": "fix"
-        },
-        {
-          "title": "Less disk work while a world loads and plays",
-          "text": "Settings files are read in the background, never on the server step; the first save clean-up waits until after load-in and runs at the lowest disk priority; registry.json is written once a minute and the console folder checked once a second. Reported by HadToRegister.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Buff removal, buff events and immunity for mods",
-          "text": "Kiln provides the framework for buff mods: BuffId, removal of every buff in chosen slots, events when a player or watched entity gains or loses a buff, and immunities that keep a buff off one entity or everyone.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Tamed animals for mods",
-          "text": "Kiln provides the framework for mods that look after tamed farm animals and pets: their needs, feeders, beds and homes, a Reset that unsticks a hungry or bedless animal the way picking it up does, bed and home links, events when one turns hungry or loses its bed, and an opt-in automatic repair (kiln#257, requested by Lumenlytics).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Enemy loot level and tier",
-          "text": "Mods set the level and loot tier of the container a creature leaves when it dies, applied before the game fills it, even when a player opens it at once (kiln#244, requested by carrsteven).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Skill tree mods edit the game's own nodes",
-          "text": "Kiln provides the framework for skill-tree mods that change or hide the game's own nodes and add sections of their own; a server and its Kiln players compare tree layouts at the join, a server whose tree differs from the game's refuses players without Kiln, and removing such a mod repairs characters' trees with refunds instead of resetting them (kiln#236, requested by cykel-far).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "All of the game's attributes for mods",
-          "text": "Mods read and change any of the game's 307 attributes by name, and read a player's whole Attributes screen.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Mods' own attributes and combat hooks",
-          "text": "Mods define attributes of their own that the game's perks, status effects and armour grant, shown in Kiln's Attributes panel and tooltips, and hook releases, action costs and regeneration; staffs and wands get action speed, and a player's hits name their weapon again.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Gear bonuses, weapon numbers and per-item attack speed",
-          "text": "Weapons, armour and the game's own gear can carry any of the game's 117 gear bonuses with their tooltip rows; wand blocks fire several projectiles, spread them and roll overcharge; mods set a weapon's attack speed, draw, charge and fire times and a bow's extra arrows, and an item that holds one config twice now uses the last copy, as the game does.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Player bars and the special ability's full feedback",
-          "text": "Mods read where the game draws the player's health, mana, stamina and focus bars, put the game's own tick marks on the focus bar, and play the game's focus-full sound and weapon glow when they choose (#259, requested by Fuzen777).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "VFX tint and size, absorb shields, root and stun",
-          "text": "Mods set a game VFX's own parameters (colour tint, size and more) on spells, projectiles and effects, and give statuses absorb shields and root or stun effects.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Aim point, teleport, leech, dig and gives for spells",
-          "text": "Mods read where a player is aiming and place spells, zones and summons there; effects can teleport, leech, dig a crater and give items; mods read a player's respawn point; Kiln's own native names can no longer be claimed by mods.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Held beams, moving zones, allied summons and multishot spells",
-          "text": "Spell mods can make held beams like the Shroud Beam, zones that follow the caster or move toward the aim or an enemy, line and ring zones, allied and restyled summons, chains that reach allies, and multishot projectiles.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Spells built on the game's own, with eternal twins",
-          "text": "Spell mods start a spell from a game spell with their own damage, rarity, perks and bonuses (bonuses work while the spell is selected), add an eternal twin, and edit a spell's launched template, ability and debuff duration through the items registry.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Eternal spells can be stronger and different",
-          "text": "A spell's eternal twin can have its own damage, delivery numbers, cast cost and extra effects, keeps the spell's multishot, and its recipe can add extra ingredients.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Attack kinds, next-hit statuses, buff tags and healing received",
-          "text": "Damage events say what kind of attack a hit was; statuses can act on the holder's next hits; buffs have tags that cleanses take off; and any perk, status, talent, affix or armour can change the healing its holder receives.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Kitbash perk references by name or GUID",
-          "text": "A content pack's item can name a perk a mod makes, by its GUID or clone name, a data pack's perk clone, or a game perk by its debug name.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Cancellable staff-spell events",
-          "text": "Mods follow a staff spell from the press to every hit and can cancel each step (with the mana given back), aim and speed up a release, and see each impact of beams and channels.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Names and descriptions for registry-added items, perks and buffs",
-          "text": "Items, perks and buffs a registry adds get their own name and description, in one or every language, and alter or final can rename them.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Mod attributes on any item",
-          "text": "Mod attribute bonuses on any item, the game's own included, apply exactly while the game's own bonuses for that item are active: held, worn, or the arrows and spell in use; data packs name them configs.<mod>:<attribute>.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Mods clean up their leftover impacts",
-          "text": "Mods see how full the game's impact pool is and end their own impacts whose entity is gone, through the game's own end call (kiln#116, reported by Fuzen777).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "No more 21-native limit",
-          "text": "Kiln and every mod together can register up to 3,936 Impact natives (was 21 in all): programs reach them through Kiln's routers.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Explosions and terrain damage for mods",
-          "text": "Mods set off explosions at a position and dig, paint or flatten terrain, within Kiln's zones and base permissions.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Item groups for mods",
-          "text": "Mods read the inventory tab and set an item sits in, as the player's menu shows it (requested by Archer).",
-          "area": "api"
-        },
-        {
-          "title": "Station and animal-produce timing for mods",
-          "text": "Mods read and set the time left of a station's or a farm animal's cycle and hear when a cycle starts, the pieces for their own production-speed rules (requested by netjunk).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Protection zones stop unowned and enemy blasts",
-          "text": "Kiln's protection zones refuse explosions with no player behind them and check the blast's whole sphere, so a crater beside a zone no longer reaches into it.",
-          "area": "servers",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Leftover sigdb files no longer switch features off",
-          "text": "Files left in kiln/sigdb by an older Kiln (an FTP upload over an old install) are ignored and named in kiln.log instead of turning features off (reported by mT, Kindred Flame).",
-          "area": "servers",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Impact damage values written as whole numbers",
-          "text": "DamageSetup's wood, stone, metal and explosion values a mod sets are no longer written as floats (which gave absurd damage); mods built against an older SDK keep the old behaviour until rebuilt.",
-          "area": "api",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "Mod windows show their mod's icon",
-          "text": "A mod's game-look windows and screens show the mod's own icon in the title row instead of Kiln's mark, with an experimental UiTitleMark option to pick another image or Kiln's mark (#256, requested by crypticjunk).",
-          "area": "api",
-          "kind": "improved",
-          "gamePending": true
-        },
-        {
-          "title": "Resistances past 100% no longer heal",
-          "text": "A status, perk or talent that raised a resistance above 100% made hits of that type heal the target; such a hit now changes nothing (found in the owner's test session).",
-          "area": "content",
-          "kind": "fix"
-        },
-        {
-          "title": "Training dummies and clean-up commands",
-          "text": "Admins set a creature's health, a health floor or invulnerability with /creature set, spawn a training dummy that never dies with /creature dummy, and remove creatures and corpses with /creature despawn (from the owner's test session).",
-          "area": "servers"
-        },
-        {
-          "title": "Invisible players, shelter and break-on-action statuses",
-          "text": "A status can make a player invisible to every client, keep enemies off them, and end when they act; mods get Players.SetInvisible (More Spells' Greater Invisibility).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Shields on health bars",
-          "text": "What is left of a status's absorb shield shows as a coloured segment on its holder's health bars, in a colour the mod picks.",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Zone VFX along lines and rings, stun immunity and diminishing returns",
-          "text": "A zone's VFX can repeat along a line or around a ring and loop, a stun can spare bosses or elites and wear off with use, and a spell's impact runs once per creature (More Spells' asks).",
-          "area": "api",
-          "gamePending": true
-        },
-        {
-          "title": "Safe teleports and onFail for aimed effects",
-          "text": "Teleports check walls and footing and are refused instead of going through a wall or off a cliff, aimed effects, zones and summons run onFail when there is no aim, dig gains depth, natural-only and sight options, and mods get Blink.Check/To (More Spells' asks).",
-          "area": "api"
-        },
-        {
-          "title": "Summons go with their caster and can be capped",
-          "text": "A spell's summons despawn when their caster dies or leaves, a cap per caster replaces the oldest or refuses one more, and allied summons give no experience or loot by default (an exploit fix); mods get Summons.* (More Spells' asks).",
-          "area": "api"
-        },
-        {
-          "title": "Spell items' debuff applies on hit",
-          "text": "An items edit's debuff now applies its buff with the game's explosions and Fire Bolt's projectiles (it wrote a value the game did not read before).",
-          "area": "api",
-          "kind": "fix"
-        },
-        {
-          "title": "Perks fire on every hit of a Kiln spell",
-          "text": "A perk's, weapon's, armour's or talent's onHit, onKill and leech now run on the hits of a Kiln spell's or weapon's own delivery.",
-          "area": "api",
-          "kind": "fix"
-        },
-        {
-          "title": "Fewer hitches in hosted worlds",
-          "text": "Fewer disk writes while playing, cheap shield and stun statuses, and saves that never block the game when Kiln's task pool is unavailable (found in the owner's test session).",
-          "area": "core",
-          "kind": "fix"
-        },
-        {
-          "title": "Warning for mixed Kiln builds",
-          "text": "Kiln warns at startup when its core and Kiln.Host come from different builds, naming both.",
-          "area": "core"
-        },
-        {
-          "title": "Importing EMF's example mods from its zip",
-          "text": "The launcher pairs an EMF mod's mod.json and its DLL when EMF's download keeps them in separate folders (reported by Mr. Knight).",
-          "area": "launcher",
-          "kind": "fix"
-        },
-        {
-          "title": "Content sync names each value once",
-          "text": "Mod-set values written early in a server's start are sent to joining clients under one name, so clients no longer reset values they should keep.",
-          "area": "servers",
-          "kind": "fix"
-        },
-        {
-          "title": "Explosions hit the creature, not its parts",
-          "text": "A Kiln explosion no longer misses a creature when one of its attached parts (like a weak spot) is found first.",
-          "area": "content",
-          "kind": "fix"
-        },
-        {
-          "title": "Game file reads stay the game's",
-          "text": "Kiln answers only its own content file's reads, even after Windows reuses a closed file handle.",
-          "area": "core",
-          "kind": "fix"
-        },
-        {
-          "title": "File loading on Windows 11",
-          "text": "On some PCs the older file reader draws blocks and terrain with the wrong textures. Kiln now keeps the game's I/O ring when it can. It checks what a mod needs when you add it or change its version.",
-          "area": "core",
-          "kind": "fix",
-          "gamePending": true
-        },
-        {
-          "title": "No more \"?\" in the What's new window",
-          "text": "Kiln's in-game texts use only characters the game's font can draw; the version arrow is now a word (kiln#260).",
-          "area": "core",
-          "kind": "fix"
-        },
-        {
-          "title": "Scrollbars of movable Kiln windows scroll",
-          "text": "Dragging the scrollbar of a movable Kiln window scrolls it instead of moving the window (reported by HadToRegister).",
-          "area": "core",
-          "kind": "fix"
-        }
-      ]
-    },
-    {
       "version": "0.2.0-dev.33",
-      "status": "planned",
+      "status": "next",
       "title": "Attach, drive and move anything",
       "summary": "The engine pieces that make mounts and vehicles possible: attachments, player-driven creatures, movement modes with flight, animations from code, bodies of any shape and cameras per entity. Mods decide how their mounts behave.",
       "features": [
