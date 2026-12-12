@@ -423,22 +423,22 @@ hidden only when it has to be:
   (`KilnWorldTablesApi.defined_count`, appended in 0.2.0-dev.32.37: what kiln.surfaces will serve after the merge).
 - **Only where there is a ring to keep.** A server (it draws nothing), Windows 10, Wine/Proton (no I/O ring API, or
   `QueryIoRingCapabilities` fails) and a game started with `--disable-ioring` read through the queue Kiln serves anyway:
-  there Kiln's container always joins it, as before 0.2.0-dev.32.37, whatever the mods do.
-- **New or updated mods.** A managed mod registers its icons and blobs in `OnLoad`, and kiln.skills its talent icons,
-  after that point. So a mod's first start at a version (its `id@version` is not in the state file's `seen`) serves
-  files as Kiln always did, and what it registers that start is remembered. The first start of 0.2.0-dev.32.37 finds no
-  state file: every mod is new then. From the next start, only the mods that registered files keep the ring hidden.
+  Kiln's container always joins that queue, even with `"on"`.
+- **New mods and changes of version.** A managed mod registers its icons and blobs in `OnLoad`, after the game picks
+  its queue. Kiln remembers the last version it saw for each mod. With `auto`, it serves files the first time it sees
+  a mod or a change of version, even if you switch back to an older version. It learns which files the mod needs
+  on that start. On the first start of 0.2.0-dev.32.37 every mod is new.
 - **Remembered mods.** Every registration of a blob, icon or retexture notes its mod in `kiln/state/ioring-mods.json`
   (`{"format": 1, "mods": [...], "seen": ["id@version", ...]}`, at most 512 mods and 2048 versions; per game folder,
   shared by every profile). A remembered mod counts while it is in this start's load order (an EMF mod as `emf:<id>`); a
   mod of another hosted loader (`eml:`, `greeneye:`, ...) is not in kiln.profile, so it counts while it is remembered. A
-  mod that is updated is learned again (its entry goes, and comes back if it registers files). A missing, unreadable or
+  mod that changes version loses its entry and gets it back if it registers files. A missing, unreadable or
   odd file reads as nothing: every mod is new and the start serves files as before. The file is replaced whole (a
   temporary file of the process's own, then a move); two game processes on one folder: the last one's state wins.
   Deleting it is safe.
 - **`auto`** hides the ring when anyone serves, a loaded remembered mod did, or a mod is new or updated; otherwise the
   game keeps its ring and Kiln's container stays out of the queue (`async IO queue: N game container(s), Kiln's left
-  out`). `off` always hides it; `on` never does (a WARN names who has files). kiln.json `"assets": {"ioRing": ...}`,
+  out`). Where the game has a ring, `off` always hides it and `on` keeps it (a warning names the mods with files). In kiln.json use `"assets": {"ioRing": ...}`.
   `KILN_IORING` wins ([client.md](../client.md#kilnjson-per-side)).
 - **Late files.** A registration after the game kept its ring (a mod that registers files only some starts, or under
   `"on"`) returns `KILN_OK` as before (no managed exception), is remembered, and logs one WARN per mod

@@ -169,16 +169,13 @@ section's value replaces the top-level one ([services/map.md](services/map.md#di
 [modding/cooking.md](modding/cooking.md)): `"warn"` (the default, `kCookedDefault` in `native/services/assets/cooktrust.h`)
 loads it with one warning per mod, `"local"` does not load it, `"any"` loads it (development servers); read by
 kiln.assets itself, with the same side sections.
-`"assets": {"ioRing": "auto"}` (0.2.0-dev.32.37): the game's own file loading on Windows 11 (its I/O ring). `"auto"` (the
-default) keeps it unless a mod has files for Kiln to serve this start (an `assets/assets.json`, item or block icons,
-blobs, retextures, the mods' building materials, or a mod that registered such files at an earlier start), or a mod is
-new or updated since the last start (its first start serves its files as before, and Kiln remembers whether it needs
-them); then Kiln switches the game to its ReadFile path, which Kiln serves
-([services/assets.md](services/assets.md#the-games-io-ring-020-dev3237)). Servers, Windows 10, Wine/Proton and
-`--disable-ioring` have no ring to keep: Kiln's files are served there as before.
-`"off"` always switches (Kiln up to 0.2.0-dev.32.36), `"on"` never does: a mod's Kiln-served files then do not load,
-and kiln.log warns once naming the mods. `KILN_IORING=auto|off|on` wins over the file; read by kiln.assets at the
-game's first file open (top level only).
+`"assets": {"ioRing": "auto"}` (0.2.0-dev.32.37) controls [file loading on Windows 11](services/assets.md#the-games-io-ring-020-dev3237).
+The default, `"auto"`, keeps the game's I/O ring unless Kiln needs to serve a mod's files (icons, textures, building
+materials or other assets). It switches to ReadFile for a new mod or a change of version, even when you switch back.
+Kiln then remembers which mods need it. With `"off"` Kiln always switches, as it did up to 0.2.0-dev.32.36. With
+`"on"` the game keeps its ring, so files served by Kiln won't load. The log names the affected mods.
+Servers and games without an I/O ring (Windows 10, Wine/Proton or `--disable-ioring`) still load those files, even with
+`"on"`. Kiln reads this setting at the top level when the game first opens a file. `KILN_IORING=auto|off|on` overrides it.
 `"ui": {"chatHistory": true}`: Up/Down history in the game's chat field ([chat-history.md](chat-history.md)); off by
 default, read by kiln.ui at start (top level only), shown in the launcher's Settings.
 `"ui": {"chatCompletion": false}`: Tab completion of Kiln commands in the game's chat off
