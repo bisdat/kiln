@@ -243,6 +243,17 @@ public sealed class SummonTableTests
     }
 
     [Fact]
+    public void A_mod_s_own_cap_on_a_block_s_group_counts_what_programs_reserved()
+    {
+        var rule = Rule(max: 2, onMax: SummonOverflow.Refuse);
+        Assert.True(_t.Room(7, _caster, rule));         // a program reserved one, not handed over yet
+        Assert.True(_t.MakeRoom(_caster, "mod:imps", 2, 1, SummonOverflow.Refuse));
+        Assert.False(_t.MakeRoom(_caster, "mod:imps", 2, 2, SummonOverflow.Refuse));
+        Assert.True(_t.MakeRoom(_caster, "mod:imps", 2, 2, SummonOverflow.ReplaceOldest));  // nothing live to take: no throw
+        Assert.Empty(_w.Destroyed);
+    }
+
+    [Fact]
     public void A_tracked_program_summon_goes_to_the_rule_s_hook_once()
     {
         var seen = new List<(EntityId, string)>();

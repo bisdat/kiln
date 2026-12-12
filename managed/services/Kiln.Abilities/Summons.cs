@@ -210,10 +210,7 @@ internal sealed class SummonTable(ISummonWorld world)
         {
             var now = _world.NowMs;
             _reserved.RemoveAll(x => now - x.AtMs > ReservationMs);
-            var held = 0;
-            foreach (var x in _reserved)
-                if (x.Owner == owner && x.Group == r.Group) held += x.Count;
-            if (LiveCount(owner, r.Group) + held + r.Count > max) return false;
+            if (LiveCount(owner, r.Group) + Held(owner, r.Group) + r.Count > max) return false;
             _reserved.Add(new Reservation(impact, owner, r.Group, r.Count, now));
             return true;
         }
@@ -297,10 +294,11 @@ internal sealed class SummonTable(ISummonWorld world)
         List<Entry> drop;
         lock (_gate)
         {
-            var over = LiveCount(owner, group) + incoming - max;
+            // what programs reserved in this step counts too (a mod's own cap on a block's group)
+            var over = LiveCount(owner, group) + Held(owner, group) + incoming - max;
             if (over <= 0) return true;
             if (onMax == SummonOverflow.Refuse) return false;
-            drop = _groups[(owner.Value, group)].Take(over).ToList();
+            drop = _groups.TryGetValue((owner.Value, group), out var live) ? live.Take(over).ToList() : [];
             foreach (var e in drop) Unlink(e);
         }
         foreach (var e in drop) Kill(e);
@@ -423,6 +421,15 @@ internal sealed class SummonTable(ISummonWorld world)
         _bySummon.Remove(e.Summon.Value);
         var key = (e.Owner.Value, e.Group);
         if (_groups.TryGetValue(key, out var list) && list.Remove(e) && list.Count == 0) _groups.Remove(key);
+    }
+
+    // _gate held: what programs reserved for the owner's group and have not handed over yet
+    private int Held(EntityId owner, string group)
+    {
+        var held = 0;
+        foreach (var x in _reserved)
+            if (x.Owner == owner && x.Group == group) held += x.Count;
+        return held;
     }
 
     // _gate held
