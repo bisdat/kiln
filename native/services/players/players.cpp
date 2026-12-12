@@ -37,6 +37,7 @@
 #include "gate_players_live.h"
 #include "services/kiln_players.h"
 #include "services/kiln_caps.h"
+#include "services/kiln_world.h"
 
 namespace {
 namespace gf = kiln::gate::functions;
@@ -939,8 +940,24 @@ void load_layout() {
     g_has_transform = gf::world::getEntityTransform::is_resolved();
 }
 
+// Players.SetInvisible (since 0.2.0-dev.32.37): an invisible player's weapon and back-item entities
+// (Equipment.equipmentVisuals) have no Actor, so the game's actor_hide leaves them drawn for everyone; Kiln.Players hides
+// them with a tracked write of their replicated Hide under this service's name (PlayerInvisible.cs). A service has no
+// manifest: it declares here, in on_ready, before the first server world registers its programs. A joined client has no
+// tracked writes (the server decides): nothing to say there.
+void declare_invisible_writes() {
+    const auto* w = static_cast<const KilnWorldApi*>(g_api->service(KilnStr{KILN_WORLD_SERVICE, sizeof(KILN_WORLD_SERVICE) - 1}, 1));
+    if (!w || w->header.size < offsetof(KilnWorldApi, write_declare) + sizeof(w->write_declare) || !w->write_declare) return;
+    const KilnStr hide{"Hide", 4};
+    const KilnResult rc = w->write_declare(g_owner, KilnStr{KILN_PLAYERS_SERVICE, sizeof(KILN_PLAYERS_SERVICE) - 1}, &hide, 1);
+    if (rc == KILN_OK) logf(KILN_LOG_INFO, "players: tracked writes of Hide declared (an invisible player's weapons and back items)");
+    else logf(KILN_LOG_INFO, "players: tracked writes of Hide not declared (%d): an invisible player's weapons and back items "
+                             "stay drawn for others", static_cast<int>(rc));
+}
+
 void KILN_CALL on_ready(void*) {
     if (!gf::bound()) gf::bind_from(g_api);
+    declare_invisible_writes();
     const auto* items = static_cast<const KilnItemsApi*>(g_api->service(KilnStr{KILN_ITEMS_SERVICE, sizeof(KILN_ITEMS_SERVICE) - 1}, 1));
     const auto* caps = static_cast<const KilnCapsApi*>(g_api->service(KilnStr{KILN_CAPS_SERVICE, sizeof(KILN_CAPS_SERVICE) - 1}, 1));
     if (caps && caps->header.size >= offsetof(KilnCapsApi, report) + sizeof(caps->report) && caps->report) {

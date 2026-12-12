@@ -2402,22 +2402,27 @@
       "writes": [
         {
           "what": "the local player's client-world Hide.isHidden back to 0 while the server holds them invisible",
-          "at": "native/services/ui/self_invisible.cpp:116"
+          "at": "native/services/ui/self_invisible.cpp:150"
         },
         {
-          "what": "the see-through amount of the local player's equipment model instances (the game's SetTransparency)",
+          "what": "the dissolve amount and edge of the local player's 24 equipment model instances and of its weapon and back-item models (the game's SetDissolve and SetDissolveEdge)",
           "via": [
-            "outline/SetTransparency"
+            "outline/SetDissolve",
+            "outline/SetDissolveEdge"
           ],
-          "at": "native/services/ui/self_invisible.cpp:167"
+          "at": "native/services/ui/self_invisible.cpp:178"
+        },
+        {
+          "what": "the client-world Hide.isHidden of the local player's own weapon and back-item entities back to 0 while invisible",
+          "at": "native/services/ui/self_invisible.cpp:278"
         }
       ],
       "evidence": [
-        "native/services/ui/self_invisible.cpp:83",
-        "native/services/ui/self_invisible.cpp:364"
+        "native/services/ui/self_invisible.cpp:110",
+        "native/services/ui/self_invisible.cpp:564"
       ],
       "confidence": "guess",
-      "note": "an invisible player's own Kiln client draws them see-through (Players.SetInvisible); not run in a game yet"
+      "note": "an invisible player's own Kiln client draws them faintly with the game's dissolve (Players.SetInvisible); not run in a game yet"
     },
     "ui.world_outline.through_walls": {
       "kind": "managed-row",

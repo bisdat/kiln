@@ -306,10 +306,22 @@ No AI program reads it: enemies see, target and hit an invisible player as befor
 
 **What `Hide.isHidden` hides on a client** (client programs with `Hide` in their lists, in step order):
 `render_equipment_models_ag2` (627: a player's body: all 24 `RenderEquipment.modelHandles`, one per
-`keen::VisualEquippedItems`: 15 body parts, 5 armour pieces, 2 rings, `Shield`, `MainHand`, so the held weapon too),
-`dynamic_render_model` (633), `update_vfx` / `_targeted` / `_volatile` (VFX on the entity), `play_audio_component`
-(`_volatile`: its sounds), `equipment_visuals`, voxel models. `client_player_spawning` (70) sets `isHidden` while a
-player spawns; `local_player_hide` (625) sets `isLocallyHidden` when the camera is too close.
+`keen::VisualEquippedItems`: 15 body parts (head, hair, brows and beard included), 5 armour pieces, 2 rings, `Shield`,
+`MainHand`), `dynamic_render_model` (633), `update_vfx` / `_targeted` / `_volatile` (VFX on the entity),
+`play_audio_component` (`_volatile`: its sounds), `equipment_visuals`, voxel models. `client_player_spawning` (70) sets
+`isHidden` while a player spawns; `local_player_hide` (625) sets `isLocallyHidden` when the camera is too close (a plain
+bool: no fade; client 27234833 `0x38d770`).
+
+**Not hidden by the state: the weapons and back items (owner's live test of 3d3bf85f, 2026-12-11).** The held weapons and
+the items on the back or hip are entities of their own: the server's `equipment_visuals` keeps their ids in
+`Equipment.equipmentVisuals[24].entityId` (`ItemVisual` 24 B, the id at +20); their templates (`Visuals_Sword_01_…`,
+docs/re/models.md) have `VisualEquipment`, `Hide`, `ModelComponent`, `SlotAttachment` and a `DespawnLink` to the player, and
+`dynamic_render_model` draws them. They have no `Actor`, so `actor_hide` never sets their `Hide`, and no server program
+writes it (the server's writers of `Hide`: `actor_hide`, `server_cursor_no_prediction`'s build cursor); on a client
+`local_visual_equipment_hide` (client `0x38dc60`: per entity with `DespawnLink.parentEntityId` = the local player,
+`isLocallyHidden` = camera too close) touches only byte +1. Kiln.Players therefore writes their `Hide.isHidden` through
+the tracked path (replicated: every client, vanilla too) under kiln.players' declared name, every step while the hold
+lasts (a weapon drawn, sheathed or swapped is a new entity), and 0 again at the end for the ones it hid.
 
 **Not hidden: the name plate.** The plates are drawn by the UI from `G38UiPlayData`'s player list (+0x467890, 0x240 B per
 player; `player_ui` 663 fills it from `BasicPlayerInfos`) in the plate loop (`rules/client.PlayerNameplates`, client
@@ -321,14 +333,31 @@ compass and the map's player markers.
 **The invisible player's own view.** `Hide` reaches the player's own client too, so a client without Kiln shows them
 nothing of themselves. A Kiln client (`native/services/ui/self_invisible.cpp`, feature `ui.self_invisible`) puts the local
 player's `isHidden` back to 0 in an After stage on `local_player_hide` (its WRITE slot; the next program is
-`render_equipment_models_ag2`) while its `ClientActor.currentState` has the persistent Invisible bit, and gives its
-24 equipment instances the renderer's see-through amount in an After stage on `render_equipment_models_ag2`:
-`SetTransparency(Renderer*, Span<u32> handles, Span<f32> values)` (`outline/SetTransparency`, client 27234833 `0x1144d0`;
-`outline/SetGroups`' sibling, the same code on all five pinned clients): per handle `Instance(renderer, handle, 1)`, the
-float at instance `+0x7c` (`outline/inst.transparency`, right after the group byte) written when it differs and the
-instance marked dirty. `dynamic_render_model` passes it the `Transparency` component (a prop the camera fades);
-`render_equipment_models_ag2` passes 0 when it makes a model, and never again, so Kiln's value stays until the model is
-made again (an equipment change), and the stage gives it again in that step.
+`render_equipment_models_ag2`) while its `ClientActor.currentState` has the persistent Invisible bit, and the
+`isHidden` of its own weapon and back-item entities in an After stage on `local_visual_equipment_hide` (DespawnLink READ,
+Hide WRITE). Every part is then drawn with the game's **dissolve** at a fixed amount (0.45, edge brightness 0): the 24
+equipment instances in an After stage on `render_equipment_models_ag2`, the weapon and back-item models
+(`ModelComponent.modelHandle`) in an After stage on `dynamic_render_model`; whole again (dissolve 1, edge 1) for 30 steps
+after the end.
+
+The renderer's per-instance setters (client 27234833; each `Instance(renderer, handle, 1)`, write when changed, mark the
+instance dirty with flag 2; RenderScene forwarders `mov rcx, [rcx+0xa0]; jmp` at `0xf8340`..`0xf8490`):
+
+| Setter | Instance field | Default (`0xfeacc`) | Game callers |
+|---|---|---|---|
+| `0x114190` SetGroups (span) | `+0x78` u8 highlight group | 0 | render programs (outlines) |
+| `0x1144d0` SetTransparency (span) | `+0x7c` f32 | 0 | `dynamic_render_model` with the `Transparency` component, whose only writer is `client_cursor_entity`: the **build-placement ghost**; ag2 passes 0 |
+| `0x113c60` SetDissolve (one handle, f32 in xmm2) | `+0x80` f32, 1 whole, 0 gone | 1.0 | `fade` (`0x325407`: Fade template, the Invisible state fades an entity out: FadeOut value 1 - t), `dissolve` |
+| `0x113f60` SetDissolveEdge | `+0x84` f32 edge brightness | 1.0 | the same two (`Fade.*Settings.dissolveEdgeBrightness`) |
+| `0x113fb0` SetDissolveMask (float4*) | `+0x88` offset xyz, 1/radius | (0, 0, 0, 1) | the same two (`dissolveMaskOffset`, `dissolveMaskRadius`) |
+| `0x100c20` SetVisibilityMask (span, mask, bool) | `+0x114` u32 view mask | | ag2 (`hideMask` slots off) |
+
+The first self view (32.37 build 3d3bf85f) used SetTransparency 0.65: the owner saw the armour as a flat dark silhouette
+while the head, hair, weapons and back items drew normally (the transparency is the build ghost's path, which the
+character shaders do not take; the weapons were other entities). The dissolve is the path the game itself uses to fade a
+skinned creature out when it turns Invisible, and the 1_Player template carries the same `Fade` settings as the instance
+defaults (offset 0, radius 1, edge brightness 1). Quirk: SetDissolve also skips a value equal to the instance's edge
+brightness, so Kiln sets the edge first on the way in (0) and puts the dissolve back to 1 before the edge (1) at the end.
 
 ## Signatures
 `sigdb/symbols/server.d/players.json`, unique on server 26430253 and 26404334 and client 26430625:
@@ -348,6 +377,8 @@ Used from other files when present: `GetComponent`, `GetEntityTransform`, `items
 - What a client shows when the server refuses a client action: an equip (not predicted) and an inventory move (predicted). Whether holding every client action one step is noticeable (manual test).
 - Whether `Actor` and `DynamicLocomotion` in a joined client's prediction world always hold the local player, and how far they run ahead of the server (manual test).
 - Which writer sets `Blocking` for players outside the four sequences (none found in the code).
-- Invisible players (0.2.0-dev.32.37), real game: how see-through `Transparency` 0.65 looks on a player's skinned equipment
-  (the props' camera fade is the only use seen); whether a snapshot of the local player ever lands between
+- Invisible players (0.2.0-dev.32.37), real game: how the dissolve at 0.45 looks on every part (whether the head and hair
+  shaders take it, as the armour's should: the game fades skinned creatures with it; the mask is a sphere of radius 1 at
+  the model's origin, so the pattern may not be even); whether the server's tracked write of the weapon entities' `Hide`
+  replicates (expected: `Hide` has the replication bit); whether a snapshot of the local player ever lands between
   `local_player_hide` and `render_equipment_models_ag2` (a one-frame blink of the self view); the name plate (above).

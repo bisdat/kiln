@@ -19,8 +19,8 @@
     }
   },
   "declared": {
-    "symbols": 2132,
-    "constants": 2244,
+    "symbols": 2134,
+    "constants": 2246,
     "features": 463
   },
   "features": {
@@ -1025,6 +1025,8 @@
     "outline/Palette1.Group2": "0x142496",
     "outline/SceneForward": "0xf8410",
     "outline/SceneSetGroups": "0xf8410",
+    "outline/SetDissolve": "0x113c60",
+    "outline/SetDissolveEdge": "0x113f60",
     "outline/SetGroups": "0x114190",
     "outline/SetTransparency": "0x1144d0",
     "outline/StaticModelReset": "0x31d524",
@@ -2715,6 +2717,8 @@
     "npcspeech/rec.prio_count": "0x98",
     "npcspeech/rec.prio_list": "0x90",
     "npcspeech/rec.vo_slots": "0x20",
+    "outline/inst.dissolve": "0x80",
+    "outline/inst.dissolve_edge": "0x84",
     "outline/inst.group": "0x78",
     "outline/inst.pose": "0x38",
     "outline/inst.resource": "0x108",
@@ -7320,11 +7324,15 @@
         "outline/Palette1.Group2": "static",
         "outline/SceneForward": "static",
         "outline/SceneSetGroups": "static",
+        "outline/SetDissolve": "static",
+        "outline/SetDissolveEdge": "static",
         "outline/SetGroups": "static",
         "outline/SetTransparency": "static",
         "outline/StaticModelReset": "static"
       },
       "constants": {
+        "outline/inst.dissolve": "static",
+        "outline/inst.dissolve_edge": "static",
         "outline/inst.group": "static",
         "outline/inst.pose": "static",
         "outline/inst.resource": "static",

@@ -424,7 +424,11 @@
       "writes": [
         {
           "what": "a held player's Actor.defaultVisibleState (0 while held, 1 again after) and the Invisible bit of Actor.currentState cleared when it ends",
-          "at": "managed/services/Kiln.Players/PlayerInvisible.cs:266"
+          "at": "managed/services/Kiln.Players/PlayerInvisible.cs:313"
+        },
+        {
+          "what": "Hide.isHidden of a held player's weapon and back-item entities (Equipment.equipmentVisuals), a tracked write under kiln.players' declared name: 1 while held, 0 again for the ones Kiln hid",
+          "at": "managed/services/Kiln.Players/PlayerInvisible.cs:350"
         }
       ],
       "api": [
@@ -433,8 +437,8 @@
         "StatusBlock.Invisible"
       ],
       "evidence": [
-        "managed/services/Kiln.Players/PlayerInvisible.cs:24",
-        "managed/services/Kiln.Players/PlayerInvisible.cs:95"
+        "managed/services/Kiln.Players/PlayerInvisible.cs:31",
+        "managed/services/Kiln.Players/PlayerInvisible.cs:121"
       ],
       "confidence": "guess",
       "note": "the game's own invisibility (actor_simulation_start sets Invisible while defaultVisibleState is false; actor_hide's Hide replicates to every client); layout from kiln.types; not run in a game yet"

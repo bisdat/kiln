@@ -8859,7 +8859,7 @@
     },
     "gameFunctions": {
       "id": 54,
-      "version": "0.1.17",
+      "version": "0.1.18",
       "since": "0.1.0",
       "history": [
         {
@@ -8915,6 +8915,9 @@
         },
         {
           "version": "0.1.17"
+        },
+        {
+          "version": "0.1.18"
         }
       ],
       "fields": {
@@ -24680,6 +24683,50 @@
             "renderer:opaquePtr@rcx",
             "handles:constOpaquePtr@rdx",
             "values:constOpaquePtr@r8"
+          ],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": []
+        },
+        "render.outlineSetDissolve": {
+          "id": 589,
+          "since": "0.1.18",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "outline/SetDissolve",
+          "modes": [
+            "call"
+          ],
+          "taps": [],
+          "thread": "clientMain",
+          "params": [
+            "renderer:opaquePtr@rcx",
+            "handle:u32@edx",
+            "visible:f32@xmm2"
+          ],
+          "returns": "void",
+          "returnSize": 0,
+          "stackArgs": 0,
+          "tapMasks": []
+        },
+        "render.outlineSetDissolveEdge": {
+          "id": 590,
+          "since": "0.1.18",
+          "kind": "function",
+          "side": "client",
+          "stability": "internal",
+          "symbol": "outline/SetDissolveEdge",
+          "modes": [
+            "call"
+          ],
+          "taps": [],
+          "thread": "clientMain",
+          "params": [
+            "renderer:opaquePtr@rcx",
+            "handle:u32@edx",
+            "brightness:f32@xmm2"
           ],
           "returns": "void",
           "returnSize": 0,

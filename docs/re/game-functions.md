@@ -6,7 +6,7 @@ Internal: the game's symbols, registers and types behind every entry, for Kiln's
 
 Canonical registry of game functions and mid-function taps exposed through kiln.gate.functions. Every cataloged function carries its sigdb symbol, process side, thread expectation, stability tier, allowed entry modes, Win64 parameter signature, and declared mid-function register taps.
 
-- Version: 0.1.17, experimental (KILNX035)
+- Version: 0.1.18, experimental (KILNX035)
 - C ABI service: `kiln.gate.functions` (`native/core/abi/services/kiln_gate_functions.h`)
 - C++20 typed bindings: per-area headers `native/core/abi/game_functions/<area>.g.h` or umbrella `native/core/abi/game_functions.g.h` (`namespace kiln::gate::functions`)
 
@@ -77,6 +77,8 @@ Canonical registry of game functions and mid-function taps exposed through kiln.
 | `ui.imageUnregister` | UI Image Unregister | client | clientMain | internal | call | `ui.native_images` | `ui/UiImageUnregister` | - |
 | `render.outlineSetGroups` | Outline Set Groups | client | clientMain | internal | call | `ui.world_outline` | `outline/SetGroups` | - |
 | `render.outlineSetTransparency` | Outline Set Transparency | client | clientMain | internal | call | `ui.self_invisible` | `outline/SetTransparency` | - |
+| `render.outlineSetDissolve` | Outline Set Dissolve | client | clientMain | internal | call | `ui.self_invisible` | `outline/SetDissolve` | - |
+| `render.outlineSetDissolveEdge` | Outline Set Dissolve Edge | client | clientMain | internal | call | `ui.self_invisible` | `outline/SetDissolveEdge` | - |
 | `render.outlineInstance` | Outline Instance Lookup | client | clientMain | internal | call | `-` | `outline/Instance` | - |
 | `render.passDeclareUse` | Render Pass Declare Resource Use | client | render | internal | call | `ui.world_faces.depth` | `upscale/client.DeclareUse` | - |
 | `render.passFlushBarriers` | Render Pass Flush Barriers | client | render | internal | call | `-` | `upscale/client.FlushBarriers` | - |
@@ -1255,12 +1257,32 @@ Assigns highlight outline group indices to a span of render model instance handl
 
 ### `render.outlineSetTransparency`
 
-Sets the see-through amount (0 opaque) of a span of render model instance handles, as the game's camera fade of props does; Kiln's self view of an invisible player.
+Sets the see-through amount (0 opaque) of a span of render model instance handles: the build-placement ghost's look (on a character's skinned armour a dark silhouette, so Kiln's self view of an invisible player no longer uses it).
 
 - Stable id: `0x0036024c`
 - Symbol: `outline/SetTransparency` (client, clientMain, win64)
 - Stability: internal; capability: `ui.self_invisible`
 - Parameters: renderer: opaquePtr (rcx), handles: constOpaquePtr (rdx), values: constOpaquePtr (r8)
+- Returns: `void`
+
+### `render.outlineSetDissolve`
+
+Sets one render model instance's dissolve amount (1 whole, 0 dissolved away), the game's own fade of an Invisible entity; skips the write when the value equals the instance's dissolve edge. Kiln's self view of an invisible player.
+
+- Stable id: `0x0036024d`
+- Symbol: `outline/SetDissolve` (client, clientMain, win64)
+- Stability: internal; capability: `ui.self_invisible`
+- Parameters: renderer: opaquePtr (rcx), handle: u32 (edx), visible: f32 (xmm2)
+- Returns: `void`
+
+### `render.outlineSetDissolveEdge`
+
+Sets one render model instance's dissolve edge brightness (1 the default). Kiln's self view of an invisible player.
+
+- Stable id: `0x0036024e`
+- Symbol: `outline/SetDissolveEdge` (client, clientMain, win64)
+- Stability: internal; capability: `ui.self_invisible`
+- Parameters: renderer: opaquePtr (rcx), handle: u32 (edx), brightness: f32 (xmm2)
 - Returns: `void`
 
 ### `render.outlineInstance`
