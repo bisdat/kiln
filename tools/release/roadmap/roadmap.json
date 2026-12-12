@@ -6678,6 +6678,12 @@
           "text": "Kiln's in-game texts use only characters the game's font can draw; the version arrow is now a word (kiln#260).",
           "area": "core",
           "kind": "fix"
+        },
+        {
+          "title": "Scrollbars of movable Kiln windows scroll",
+          "text": "Dragging the scrollbar of a movable Kiln window scrolls it instead of moving the window (reported by HadToRegister).",
+          "area": "core",
+          "kind": "fix"
         }
       ]
     },
