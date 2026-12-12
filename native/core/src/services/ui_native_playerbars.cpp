@@ -183,7 +183,8 @@ bool read_sigdb_and_layout(std::string* why) {
     g_cue_ready.store(cue_ok, std::memory_order_release);
     // Shields: each part is optional, its own feature.
     pb::ShieldLayout sl{};
-    const bool own_ok = env().feature_open("ui.shield_bars") && env().constant("ui/pb.bar_scale", &sl.bar_scale) &&
+    const bool measured = env().layout_supported && env().layout_supported();
+    const bool own_ok = env().feature_open("ui.shield_bars") && measured && env().constant("ui/pb.bar_scale", &sl.bar_scale) &&
                         env().constant("ui/pb.bar_fill", &sl.bar_fill) && env().constant("ui/pb.bar_trail", &sl.bar_trail) &&
                         env().constant("ui/pb.bar_falling", &sl.bar_falling) &&
                         env().constant("ui/pb.bar_rising", &sl.bar_rising) &&
@@ -192,7 +193,7 @@ bool read_sigdb_and_layout(std::string* why) {
     g_shield_own_ready.store(own_ok, std::memory_order_release);
     pb::OverheadLayout ol{};
     uintptr_t draw_widget = 0, overhead_fill = 0;
-    const bool overhead_ok = env().feature_open("ui.shield_overhead") &&
+    const bool overhead_ok = env().feature_open("ui.shield_overhead") && measured &&
                              env().symbol("ui/DrawCachedHealthWidget", &draw_widget) && draw_widget != 0 &&
                              env().symbol("ui/OverheadBarFill", &overhead_fill) && overhead_fill != 0 &&
                              env().constant("ui/eb.w_entity", &ol.w_entity) &&
@@ -258,6 +259,8 @@ void post_cue() {
     }
 }
 
+void shield_after(Pending& p);
+
 // The local player's shield on its health bar: the widget's rising segment set for it (see the file's comment).
 void shield_before(Pending& p, uintptr_t style) {
     if (!g_shield_own_ready.load(std::memory_order_acquire) || !style || !env().write) return;
@@ -297,7 +300,7 @@ void shield_before(Pending& p, uintptr_t style) {
               env().write(b + static_cast<uintptr_t>(l.bar_rising), &one, 1) &&
               env().write(style + static_cast<uintptr_t>(l.style_rising), &abgr, sizeof abgr);
     if (ok && p.shield_fill) ok = env().write(b + static_cast<uintptr_t>(l.bar_fill), &new_fill, sizeof new_fill);
-    if (!ok) p.shield_amount = 0;  // put back what went in; no shield reported
+    if (!ok) shield_after(p);  // restore before the widget draws a partial shield
 }
 
 void shield_after(Pending& p) {
@@ -565,12 +568,9 @@ KilnResult KILN_CALL api_prepare(KilnUiPlayerBarsStatus* status) {
     status->cue_ready = ok && g_cue_ready.load(std::memory_order_acquire) ? 1u : 0u;
     status->frame = g_live.frame();
     write_reason(status->reason, KILN_UI_PLAYERBARS_REASON_MAX, why);
-    if (status->size >= sizeof(KilnUiPlayerBarsStatus)) {
-        status->shields = 0;
-        if (ok && g_shield_own_ready.load(std::memory_order_acquire)) status->shields |= KILN_UI_PLAYERBARS_SHIELD_OWN;
-        if (ok && g_shield_overhead_ready.load(std::memory_order_acquire))
-            status->shields |= KILN_UI_PLAYERBARS_SHIELD_OVERHEAD;
-    }
+    status->shields = 0;
+    if (ok && g_shield_own_ready.load(std::memory_order_acquire)) status->shields |= KILN_UI_PLAYERBARS_SHIELD_OWN;
+    if (ok && g_shield_overhead_ready.load(std::memory_order_acquire)) status->shields |= KILN_UI_PLAYERBARS_SHIELD_OVERHEAD;
     return ok ? KILN_OK : KILN_ERR_UNAVAILABLE;
 }
 
@@ -584,7 +584,7 @@ KilnResult KILN_CALL api_set_tick_spacing(KilnOwner owner, uint32_t bar, float s
     if (bar >= pb::kBars || !pb::valid_spacing(spacing)) return KILN_ERR_INVALID_ARGUMENT;
     if (!owner_ok(owner)) return KILN_ERR_REVOKED;
     if (!ensure_ready(nullptr)) return KILN_ERR_UNAVAILABLE;
-    return g_ticks.set(owner, bar, spacing) ? KILN_OK : KILN_ERR_INVALID_ARGUMENT;
+    return g_ticks.set(owner, bar, spacing, &owner_ok) ? KILN_OK : KILN_ERR_REVOKED;
 }
 
 KilnResult KILN_CALL api_clear_tick_spacing(KilnOwner owner, uint32_t bar) {

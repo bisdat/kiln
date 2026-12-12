@@ -2671,12 +2671,12 @@
         {
           "symbol": "ui/GameUiFrame",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:510"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:513"
         },
         {
           "symbol": "ui/ResourceBar",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:526"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:529"
         }
       ],
       "writes": [
@@ -2685,7 +2685,7 @@
           "via": [
             "ui/ResourceBar"
           ],
-          "at": "native/core/src/services/ui_native_playerbars.cpp:338"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:341"
         }
       ],
       "api": [
@@ -2722,7 +2722,7 @@
           "via": [
             "ui/HudEventPost"
           ],
-          "at": "native/core/src/services/ui_native_playerbars.cpp:248"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:249"
         }
       ],
       "api": [
@@ -2758,7 +2758,7 @@
           "via": [
             "ui/ResourceBar"
           ],
-          "at": "native/core/src/services/ui_native_playerbars.cpp:295"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:298"
         }
       ],
       "api": [
@@ -2769,7 +2769,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui-shield-bars.json:1",
-        "native/core/src/services/ui_native_playerbars.cpp:186"
+        "native/core/src/services/ui_native_playerbars.cpp:187"
       ],
       "confidence": "checked",
       "note": "Static analysis of 5 clients; the segment is not yet seen in a running game."
@@ -2792,12 +2792,12 @@
         {
           "symbol": "ui/DrawCachedHealthWidget",
           "mode": "observe",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:463"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:466"
         },
         {
           "symbol": "ui/OverheadBarFill",
           "mode": "steer",
-          "at": "native/core/src/services/ui_native_playerbars.cpp:469"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:472"
         }
       ],
       "writes": [
@@ -2806,7 +2806,7 @@
           "via": [
             "ui/OverheadBarFill"
           ],
-          "at": "native/core/src/services/ui_native_playerbars.cpp:452"
+          "at": "native/core/src/services/ui_native_playerbars.cpp:455"
         }
       ],
       "api": [
@@ -2816,7 +2816,7 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/ui-shield-bars.json:1",
-        "native/core/src/services/ui_native_playerbars.cpp:195"
+        "native/core/src/services/ui_native_playerbars.cpp:196"
       ],
       "confidence": "checked",
       "note": "Static analysis of 5 clients; the segment is not yet seen in a running game."

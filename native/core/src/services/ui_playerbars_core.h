@@ -108,9 +108,10 @@ inline bool rect_ok(const float r[4]) {
 // Tick spacing per bar, per owner; the most recent owner's applies.
 class TickOverrides {
 public:
-    bool set(KilnOwner owner, uint32_t bar, float spacing) {
+    bool set(KilnOwner owner, uint32_t bar, float spacing, bool (*alive)(KilnOwner) = nullptr) {
         if (bar >= kBars || !valid_spacing(spacing)) return false;
         std::lock_guard lk(mu_);
+        if (alive && !alive(owner)) return false;  // retirement and publication use this same lock
         auto& v = bars_[bar];
         v.erase(std::remove_if(v.begin(), v.end(), [&](const Entry& e) { return e.owner == owner; }), v.end());
         v.push_back({owner, spacing});
@@ -281,11 +282,13 @@ inline bool shield_layout_fits(const ShieldLayout& l) {
         !in(l.bar_falling, 0, 0x400) || !in(l.bar_rising, 0, 0x400) || !in(l.style_rising, 0, 0x1000)) {
         return false;
     }
-    // four distinct fields of the bar, the floats 4 bytes apart at least
+    // Five distinct fields of the bar. Neither flag may overlap any float.
     const int64_t f[3] = {l.bar_scale, l.bar_fill, l.bar_trail};
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 3; ++i) {
+        if (in(l.bar_falling, f[i], f[i] + 3) || in(l.bar_rising, f[i], f[i] + 3)) return false;
         for (int j = 0; j < i; ++j)
             if (f[i] < f[j] + 4 && f[j] < f[i] + 4) return false;
+    }
     return l.bar_falling != l.bar_rising;
 }
 
@@ -298,7 +301,7 @@ constexpr uint32_t kOverheadColoursMax = 0x40;  // the colour block Kiln copies 
 
 inline bool overhead_layout_fits(const OverheadLayout& l) {
     return l.w_entity >= 0 && l.w_entity <= 0x400 && l.w_max_health >= 0 && l.w_max_health <= 0x400 &&
-           l.trail_colour >= 0 && l.trail_colour + 8 <= static_cast<int64_t>(kOverheadColoursMax) &&
+           l.trail_colour >= 0 && l.trail_colour <= static_cast<int64_t>(kOverheadColoursMax) - 8 &&
            (l.trail_colour % 4) == 0;
 }
 
