@@ -7,8 +7,8 @@
     },
     {
       "key": "item-ammo.projectile",
-      "guid": "82dbad3c-c757-50d4-b62a-412b2021720e",
-      "size": 2648
+      "guid": "77766995-2196-5034-8cdc-04db7a2d0034",
+      "size": 3020
     }
   ],
   "templates": [
@@ -27,7 +27,23 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 2.5,
-        "Impact.program": "82dbad3c-c757-50d4-b62a-412b2021720e"
+        "Impact.program": "77766995-2196-5034-8cdc-04db7a2d0034",
+        "ColliderResourceComponent.colliders[0].dataArray[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].hash": 3467967460
       }
     }
   ],

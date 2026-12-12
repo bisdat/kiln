@@ -108,13 +108,15 @@ SpellEvents.OnImpact((ref SpellImpactEvent e) =>
   carry them, and `Abilities.CauseOf(e).Item` is the spell.
 - One cast makes many impacts: an explosion hits every creature inside it, a beam hits every 0.25 s while held, a blizzard
   re-hits for 12 s, a channel spawns a new impact every tick.
-- `Landed` is a world touch of a player's spell (terrain, water, a wall, a prop that is no combat target: a collision with no
-  other entity, or one the game marks as no combat target): where a bolt lands, where a beam ends. A program that reads
-  neither is not reported. Cancelling it makes the delivery pass through for that step: a bolt flies on and may touch
-  again next step. The game hands a program one collision per call, so a cancelled touch ends the delivery's collision loop
-  for the step: a collision after it in the same step's stream (a creature the bolt reached in the same step) is not
-  handled. Every game spell's delivery has a lifetime (bolts 4 to 8 s, zones up to 12 s), so one whose touches are all
-  cancelled still ends; a beam's ray is cut at walls by the game every step whatever its touches do.
+- `Landed` is a world touch of a player's spell (terrain, water, a wall, a prop that is no combat target: a collision
+  with no other entity, or one the game marks as no combat target): where a bolt lands, where a beam ends. A program
+  that reads neither is not reported. It comes once per delivery and step: a second world touch in the same step (the
+  ground and a wall) is the same landing and is not reported again. Cancelling it makes the delivery pass through for
+  that step: a bolt flies on and may touch again next step. The game hands a program one collision per call, so a
+  cancelled touch ends the delivery's collision loop for the step: a collision after it in the same step's stream (a
+  creature the bolt reached in the same step) is not handled. Every game spell's delivery has a lifetime (bolts 4 to 8
+  s, zones up to 12 s), so one whose touches are all cancelled still ends; a beam's ray is cut at walls by the game
+  every step whatever its touches do.
 - `StaffName` (never null) names the staff, as `SpellName` names the spell ("Magic" for a creature's hit with no spell
   item).
 

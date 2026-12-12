@@ -7,8 +7,8 @@
     },
     {
       "key": "spell-release-lob.projectile",
-      "guid": "ce423480-5fd1-58bb-9e4e-79c7b9197739",
-      "size": 2648
+      "guid": "fe86b4f8-5650-5549-b7c0-175a9f2d49f0",
+      "size": 3020
     }
   ],
   "templates": [
@@ -27,7 +27,23 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 5,
-        "Impact.program": "ce423480-5fd1-58bb-9e4e-79c7b9197739"
+        "Impact.program": "fe86b4f8-5650-5549-b7c0-175a9f2d49f0",
+        "ColliderResourceComponent.colliders[0].dataArray[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].hash": 3952053026
       }
     }
   ],

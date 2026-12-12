@@ -637,9 +637,14 @@ internal sealed partial class EffectEmitter
 
     /// <summary>A projectile's flight, for one with effects of its own: <paramref name="onCast"/> when it leaves, <paramref name="onHit"/> on what it
     /// strikes, then as the game's own projectile program (its configs too: the look's template sets them): the material's reaction, the
-    /// impact and second templates, the noise, gone.</summary>
+    /// impact and second templates, the noise, gone. With <paramref name="creaturesFirst"/> the creatures of one step's collisions come first (struck,
+    /// or flown through with <paramref name="pierce"/>); anything else stops it where it first touched, once the step's creatures are done (since
+    /// 0.2.0-dev.32.37).</summary>
+    /// <param name="creaturesFirst">The flight collides as the game's direct hits do (<see cref="Compiler.DirectHitFlags"/>: OnHit, no homing). False:
+    /// the first touch that is not a creature stops it at once, as every flight did before 0.2.0-dev.32.37 (a homing one, whose template never checked
+    /// a creature's outer shape, and one with only onCast, which bursts where the look's bolt does).</param>
     public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) ProjectileProgram(BlockContext ctx, string key, IReadOnlyList<EffectRef>? onCast, string onCastPath,
-        IReadOnlyList<EffectRef>? onHit, string onHitPath, bool primary, int pierce = 0)
+        IReadOnlyList<EffectRef>? onHit, string onHitPath, bool primary, int pierce = 0, bool creaturesFirst = true)
     {
         const uint CfgAmmunition = 0x4baa194c, CfgUsedItem = 0x220e6b10, CfgMaterial = 0xbf09083f, CfgSpawn = 0xf6a785cd, CfgSpawn2 = 0x29aa2976, CfgNoise = 0xa19409b2;
         const uint MaterialWater = 0x69ff9049;
@@ -666,11 +671,18 @@ internal sealed partial class EffectEmitter
         var water = b.V("water", ImpactType.Material, BitConverter.GetBytes(MaterialWater));
         var inMaterial = b.V("inMaterial", ImpactType.Material);
         var equalOp = b.VByte("equalOp", ImpactType.CompareOp, 0);
+        // where this collision is in the stream (Pierce, and the touch that stops it once the stream is read): the stream gives a collision again by its index
+        var again = pierce > 0 || creaturesFirst;
+        var at = again ? b.V("collisionAt", ImpactType.Uint32) : 0;
+        var back = again ? b.V("collisionAgain", ImpactType.Uint32) : 0;
+        var stops = creaturesFirst ? b.VBool("stops", false) : 0;
+        var stopsAt = creaturesFirst ? b.V("stopsAt", ImpactType.Uint32) : 0;
         var step = b.NewLabel();
         var next = b.NewLabel();
         var collision = b.NewLabel();
-        var land = b.NewLabel();
-        var noHit = b.NewLabel();
+        var idle = b.NewLabel();
+        var creature = b.NewLabel();
+        var burst = b.NewLabel();
         b.BeginCode();
         b.Call("getRoot", null, e.Caster);
         b.Pop();
@@ -688,31 +700,50 @@ internal sealed partial class EffectEmitter
         b.Call("filterSameRoot", null, notOurs, yes, notFriends, null);
         b.Pop();
         b.Zero(i);
-        // where this collision is in the stream: Pierce asks for it again
-        var at = pierce > 0 ? b.V("collisionAt", ImpactType.Uint32) : 0;
+        // A step's collisions come in no set order, and a creature's outer body shape (Solid, on a look that checks it) can come before the shape it
+        // is hit on (Combat). So what is not a creature stops it only once the whole stream is read: the first such touch is remembered, the
+        // creatures of the step are struck first, as the game's own direct-hit program (c0a8231a) reads its whole stream (since 0.2.0-dev.32.37).
+        // stops is only set within a step: a step that sets it ends in the burst.
         b.Mark(next);
-        if (pierce > 0) b.Set(at, i);
+        if (again) b.Set(at, i);
         b.Call("forEachCollisionInStream", null, null, struck, pos, normal, null, materialId, null, combat, null, i, notOurs);
         b.IfTrue(collision);
+        if (creaturesFirst)
+        {
+            b.Load(stops);
+            b.IfFalse(idle);
+            // the remembered touch again, for where it bursts. isCombatTarget unasked: SpellEvents raises a touch of the world when a program reads it
+            b.Set(back, stopsAt);
+            b.Call("forEachCollisionInStream", null, null, null, pos, null, null, null, null, null, null, back, notOurs);
+            b.Pop();
+            b.Goto(burst);
+        }
+        b.Mark(idle);
         b.Yield();
         b.Goto(step);
         b.Mark(collision);
         b.Call("itemBasedMaterialReaction", null, inMaterial, pos, normal, materialId, combat, ammunition, used, material);
         b.Pop();
         b.Call("equal", null, equalOp, water, materialId);
-        b.IfFalse(land);
-        b.Goto(next);
-        b.Mark(land);
+        b.IfTrue(next);  // water: it flies on
+        b.Load(combat);
+        b.IfTrue(creature);
+        if (creaturesFirst)
+        {
+            b.Load(stops);
+            b.IfTrue(next);  // an earlier touch of this step stops it already
+            b.Set(stopsAt, at);
+            b.Set(stops, yes);
+            b.Goto(next);
+        }
+        else b.Goto(burst);  // a homing flight: the first touch stops it, as before 0.2.0-dev.32.37
+        b.Mark(creature);
         // Pierce: it goes through that many creatures, each once (a creature's collider meets it on several steps), and stops at the next, or at anything
         // that is not a creature
         var through = pierce > 0 ? b.VBool("through", false) : 0;
         var hitIt = b.NewLabel();
         if (pierce > 0)
         {
-            var stop = b.NewLabel();
-            var back = b.V("collisionAgain", ImpactType.Uint32);
-            b.Load(combat);
-            b.IfFalse(stop);
             for (var k = 0; k < pierce; k++)
             {
                 var seen = b.V($"pierced{k}", ImpactType.Entity);
@@ -735,22 +766,17 @@ internal sealed partial class EffectEmitter
                 b.Goto(hitIt);
                 b.Mark(other);
             }
-            b.Mark(stop);
+            // every slot holds another: this one stops it
             b.Set(through, no);
         }
         b.Mark(hitIt);
-        if (onHit is { Count: > 0 })
-        {
-            b.Load(combat);
-            b.IfFalse(noHit);
-            e.OnTarget(onHit, struck, onHitPath);
-            b.Mark(noHit);
-        }
+        if (onHit is { Count: > 0 }) e.OnTarget(onHit, struck, onHitPath);
         if (pierce > 0)
         {
             b.Load(through);
             b.IfTrue(next);
         }
+        b.Mark(burst);
         foreach (var template in new[] { spawn, spawn2 })
         {
             b.Call("spawnEntity", null, null, no, no, yes, yes, template, null, pos, null, null, null, null, null);

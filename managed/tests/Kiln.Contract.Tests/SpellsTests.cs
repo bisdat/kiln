@@ -506,6 +506,21 @@ public sealed unsafe class SpellsTests : FakeTableTest
         Assert.Equal((byte)0xFF, c->OutError);  // the record is the collision link's to answer (it returns 0)
     }
 
+    // A program that reads its whole stream (Kiln's projectiles since 32.37, the game's wand bolts) can touch the ground and a wall in one step:
+    // one landing, reported once (OnCollision asks LandedAlready, and remembers a touch it let stand with Landing).
+    [Fact]
+    public void A_delivery_s_world_touches_of_one_step_are_one_landing()
+    {
+        var bolt = new EntityId(0x5000);
+        Assert.False(SpellEvents.LandedAlready(bolt, 7));
+        SpellEvents.Landing(bolt, 7);
+        Assert.True(SpellEvents.LandedAlready(bolt, 7));
+        Assert.False(SpellEvents.LandedAlready(new EntityId(0x5001), 7));  // another delivery lands of its own
+        Assert.False(SpellEvents.LandedAlready(bolt, 8));  // the next step is a new landing
+        SpellEvents.Landing(bolt, 7);  // a late word of the old step is not remembered in the new one
+        Assert.False(SpellEvents.LandedAlready(bolt, 8));
+    }
+
     [Fact]
     public void A_weak_spot_and_its_creature_are_one_impact_per_hit_with_the_part_as_data()
     {

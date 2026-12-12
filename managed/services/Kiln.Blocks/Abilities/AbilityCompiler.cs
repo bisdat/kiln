@@ -77,6 +77,9 @@ internal static partial class Compiler
             ["Impact.program"] = program.ToString(),
             ["MoveColliderWithRay.maxLength"] = b.Range,
             ["ColliderResourceComponent.colliders[0].dataArray[0].shape.radius"] = b.Width / 2,
+            // the radius is the beam's, not the game's (0.2 m): a Jolt hash of its own, or the beam could touch with the game beam's width
+            ["ColliderResourceComponent.colliders[0].joltObjects[0].hash"] = ColliderHash(mod, $"{key}.delivery",
+                $"channel-beam:{ChannelBeamBase}:{BitConverter.SingleToInt32Bits(b.Width / 2):x8}", b.Tweak),
         };
         var add = new List<string>();
         if (b.Vfx is { } vfx)

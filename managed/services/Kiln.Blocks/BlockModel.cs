@@ -812,12 +812,14 @@ public sealed record ProjectileBlock : IDeliveryBlock
     public ProjectileLook Look { get; init; } = ProjectileLook.IceBolt;
     /// <summary>What happens at the place it stops. It has no target of its own there: use <see cref="EffectBlock.Area"/>.</summary>
     public IReadOnlyList<EffectRef>? OnImpact { get; init; }
-    /// <summary>What happens to the creature it strikes, if it struck one. A projectile needs this or <see cref="OnImpact"/>.</summary>
+    /// <summary>What happens to the creature it strikes, if it struck one. A projectile needs this or <see cref="OnImpact"/>. With it the projectile
+    /// flies as the game's wand bolts and arrows do: past a creature's outer body shape to the shape it is hit on (since 0.2.0-dev.32.37; before,
+    /// one that did not home burst on the outer shape and struck nothing). Without it, it bursts where the look's bolt does.</summary>
     public IReadOnlyList<EffectRef>? OnHit { get; init; }
     /// <summary>It turns toward what it was aimed at. Null: it flies where it was sent.</summary>
     public HomingBlock? Homing { get; init; }
     /// <summary>How many creatures it flies through, each struck once (<see cref="OnHit"/> on each), before the next one stops it. Anything that is not a creature
-    /// stops it at once. <see cref="OnImpact"/> runs where it stops. 0..8; 0: the first one stops it.</summary>
+    /// stops it, once the creatures it reached in the same moment are struck. <see cref="OnImpact"/> runs where it stops. 0..8; 0: the first one stops it.</summary>
     public int Pierce { get; init; }
     /// <summary>How many fly at each shot, fanned out by <see cref="Spread"/> around the aim: a staff spell's, a wand attack's or an arrow's (the game fires them;
     /// Kiln's <c>Combat.OnRelease</c> adds the extra ones). Extra ones take no more charges or ammo, and each deals what one projectile deals (Count

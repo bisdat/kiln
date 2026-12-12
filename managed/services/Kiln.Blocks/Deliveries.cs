@@ -78,19 +78,27 @@ internal static partial class Compiler
         CheckHoming(ctx, p, path);
         if (p.Pierce is < 0 or > MaxPierce) throw new BlockError(ctx.Block, $"{path}.pierce", $"{p.Pierce} is outside 0..{MaxPierce}");
         if (p.Pierce > 0 && p.OnHit is not { Count: > 0 }) throw new BlockError(ctx.Block, $"{path}.pierce", "it would fly through them doing nothing: give it onHit, which runs on each");
+        // a projectile that strikes a creature and does not home flies as the game's direct hits do (DirectHitFlags)
+        var directHit = p.OnHit is { Count: > 0 } && p.Homing == null;
         if (p.OnHit is { Count: > 0 } || onCast is { Count: > 0 } || p.Homing != null)
         {
-            var (fp, fblob, fem, flisting) = EffectEmitter.ProjectileProgram(ctx, $"{key}.projectile", onCast, onCastPath, p.OnHit, $"{path}.onHit", primary: primary && em.PrimaryDamage == null, p.Pierce);
+            var (fp, fblob, fem, flisting) = EffectEmitter.ProjectileProgram(ctx, $"{key}.projectile", onCast, onCastPath, p.OnHit, $"{path}.onHit", primary: primary && em.PrimaryDamage == null, p.Pierce,
+                creaturesFirst: directHit);
             low.Program(fp, $"{key}.projectile", fblob, flisting);
             flight["Impact.program"] = fp.ToString();
             em.Adopt(fem);
         }
         var projectileGuid = BlockIds.Derive(mod, "template", $"{key}.projectile");
+        var flightBase = p.Homing != null ? HomingStarter : p.Look.Projectile;
+        if (directHit) DirectHit(flight);
+        // its own collider (direct-hit flags, or a tweaked shape) needs a Jolt hash of its own
+        if (directHit || ColliderTweaked(p.Tweak))
+            flight[$"{FlightCollider}.joltObjects[0].hash"] = ColliderHash(mod, $"{key}.projectile", $"{(directHit ? "direct-hit" : "flight")}:{flightBase}", p.Tweak);
         // a VFX with parameters gives the flight the game's parameter components (since 0.2.0-dev.32.37)
         var addFlight = new List<string>();
         if (p.Vfx is { } vfx) Merge(flight, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx"), $"{mod}.{name}.projectile", addFlight));
         if (p.Homing is { } homing) HomingFields(ctx, low, flight, p, homing, $"{path}.homing", $"{mod}.{name}.projectile");
-        low.Clone("templates", projectileGuid, $"{mod}.{name}.projectile", p.Homing != null ? HomingStarter : p.Look.Projectile, flight,
+        low.Clone("templates", projectileGuid, $"{mod}.{name}.projectile", flightBase, flight,
             addComponents: addFlight.Count > 0 ? addFlight : null);
 
         // a clone can name another clone once both are registered: a rule, not a field
@@ -101,6 +109,40 @@ internal static partial class Compiler
 
     /// <summary>The most creatures a projectile flies through: each is an entity it remembers.</summary>
     internal const int MaxPierce = 8;
+
+    /// <summary>What a projectile that strikes a creature (<see cref="ProjectileBlock.OnHit"/>, no homing) collides with: the game's own direct-hit set,
+    /// which its wand bolts, arrows, homing bolts and Ice Bolt's NoExplosion twin have. The looks' staff bolts (Ice Bolt, Fireball) also collide with
+    /// Solid and BlockCamera, a creature's outer body shape, which is wider than the Combat shape it is hit on (a Scavenger guard's 0.7 m against
+    /// 0.6 m, a ranger's 0.6 m against 0.4 m): their own program bursts there and its explosion does the damage, but a direct hit stopped there,
+    /// struck nothing and dealt no damage. Like the game's direct hits it flies through what is Solid and not Combat (a market table, loot
+    /// pickups, climbing walls, a player's logic doors, the flame altar); walls, the ground, and props and furniture that are Combat stop it.
+    /// Since 0.2.0-dev.32.37.</summary>
+    internal static readonly string[] DirectHitFlags = ["World", "Fluid", "Combat"];
+
+    internal const string FlightCollider = "ColliderResourceComponent.colliders[0]";
+
+    /// <summary>The flight's collider checks <see cref="DirectHitFlags"/>: in its shape, in the collider's combined flags and in its Jolt object, as the
+    /// game's templates carry them.</summary>
+    private static void DirectHit(JsonObject flight)
+    {
+        foreach (var at in new[] { "dataArray[0].flags", "combinedFlags", "joltObjects[0].flags" })
+            flight[$"{FlightCollider}.{at}.checkAgainst"] = new JsonArray(DirectHitFlags.Select(f => (JsonNode?)f).ToArray());
+    }
+
+    /// <summary>The tweak sets a field of the template's collider (<c>Colliders[0].DataArray[0].Below&lt;float&gt;("shape.radius")</c>).</summary>
+    internal static bool ColliderTweaked(FieldValues tweak) => tweak.Keys.Any(k => k.StartsWith("ColliderResourceComponent.", StringComparison.Ordinal));
+
+    /// <summary>A Jolt object hash of Kiln's own, for a clone whose collider is not its base template's (other flags, another radius, a tweaked
+    /// field). The game's templates with the same collider share a hash (Ice Bolt and Fireball; Bone_Channel_Homing and IceBolt_1_NoExplosion),
+    /// and physics keeps a shape by it, as Kiln's props have it: a clone that kept its base's hash could fly with the base's collider, or give its
+    /// own to the base. It follows only from the mod, the clone, <paramref name="collider"/> (what makes it: flags, base, radius) and the
+    /// tweak's collider fields, so the server and every client derive the same one, and a change to the collider changes it.</summary>
+    internal static double ColliderHash(string mod, string clone, string collider, FieldValues tweak)
+    {
+        var tweaked = tweak.Json.Where(t => t.Key.StartsWith("ColliderResourceComponent.", StringComparison.Ordinal))
+            .OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => $"{t.Key}={t.Value.ToJsonString()}");
+        return BlockIds.Fnv(BlockIds.Derive(mod, "collider", string.Join(";", tweaked.Prepend($"{clone}:{collider}"))));
+    }
 
     private static bool OnImpactHasVfx(BlockContext ctx, ProjectileBlock p, string path)
     {
