@@ -32,7 +32,8 @@ internal static class AimBodies
             Entities[e.Value] = known;
         }
         if (known.Child) return null;
-        var body = known.Template is { } g ? Templates.GetOrAdd(g, Read) ?? AimEntities.DefaultBody : AimEntities.DefaultBody;
+        // a template is read once kiln.gamedata is up (not cached before: the default body until then)
+        var body = known.Template is { } g && Capabilities.Is("kiln.gamedata") ? Templates.GetOrAdd(g, Read) ?? AimEntities.DefaultBody : AimEntities.DefaultBody;
         var scale = World.Transform(e) is { } t ? Math.Max(Math.Max(t.Scale.X, t.Scale.Z), t.Scale.Y) : 1f;
         return Scaled(body, scale);
     }
@@ -54,7 +55,7 @@ internal static class AimBodies
     {
         try
         {
-            if (!Capabilities.Is("kiln.gamedata") || Content.Templates.Get(template.ToString("D")) is not { } t) return null;
+            if (Content.Templates.Get(template.ToString("D")) is not { } t) return null;
             return FromTemplate(Optional(t, "MovementColliderConfig.width"), Optional(t, "MovementColliderConfig.height"),
                 Optional(t, "ScaleComponent.uniformScale"));
         }

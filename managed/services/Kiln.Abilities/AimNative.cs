@@ -173,7 +173,7 @@ internal static class AimCache
         var body = e.Body is { } b0 && b0.Distance <= key ? b0 : (AimEntityHit?)null;
         if (e.Ring is { } ring && GroundCursor.Within(e.Chest, ring, key))
             // the ring, unless it lies behind the creature the view met first: then the creature, where it stands
-            at = body is { } b1 && e.RayStart is { } from && AimEntities.RingBeyond(b1, from, e.Direction, ring) ? b1.Feet : ring;
+            at = body is { } b1 && e.RayStart is { } rayStart && AimEntities.RingBeyond(b1, rayStart, e.Direction, ring) ? b1.Feet : ring;
         else if (body is { } b2) at = e.GroundSpell ? b2.Feet : b2.Hit;
         else if (e.Surface is { } s && e.SurfaceDistance <= key) at = s;
         else if (e.GroundAt.TryGetValue(key, out var g)) at = g;
