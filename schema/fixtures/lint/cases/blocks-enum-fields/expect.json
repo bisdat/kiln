@@ -1,0 +1,37 @@
+{
+  "description": "Enum fields that share a key with a block field are no block names (More Spells, 32.37): a VFX's slot (root, head, chest, leftHand, rightHand, feet, weapon: on a status, an effect, a cast, a prop's light) is where it attaches, not an armor slot block; a talent's game class (Warrior, Mage) is no weapon class; a talent tree's menu is a label. The wrong kinds still fail: a VFX name that is a status or no block at all, an armor slot that is a status block or no block.",
+  "diagnostics": [
+    {
+      "code": "KL314",
+      "col": 42,
+      "file": "blocks/fields.json",
+      "line": 20,
+      "message": "\"cold\" is a status block; this field takes a VFX",
+      "severity": "warning"
+    },
+    {
+      "code": "KL314",
+      "col": 39,
+      "file": "blocks/fields.json",
+      "line": 21,
+      "message": "no vfx block \"no-such-vfx\" in this mod's blocks/*.json or code (Kiln.Blocks refuses it at load); another mod's is \"mod-id:no-such-vfx\", one of the game's \"game:no-such-vfx\"",
+      "severity": "warning"
+    },
+    {
+      "code": "KL314",
+      "col": 61,
+      "file": "blocks/fields.json",
+      "line": 35,
+      "message": "\"cold\" is a status block; this field takes an armor slot",
+      "severity": "warning"
+    },
+    {
+      "code": "KL314",
+      "col": 55,
+      "file": "blocks/fields.json",
+      "line": 36,
+      "message": "no armor slot block \"nowhere\" in this mod's blocks/*.json or code (Kiln.Blocks refuses it at load); another mod's is \"mod-id:nowhere\"",
+      "severity": "warning"
+    }
+  ]
+}
