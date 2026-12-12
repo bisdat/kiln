@@ -2129,7 +2129,7 @@
         "call"
       ],
       "capability": "ui.self_invisible",
-      "doc": "Sets one render model instance's dissolve amount (1 whole, 0 dissolved away), the game's own fade of an Invisible entity; skips the write when the value equals the instance's dissolve edge. Kiln's self view of an invisible player.",
+      "doc": "Sets one render model instance's dissolve amount (1 whole, 0 dissolved away), the game's own fade of an Invisible entity; skips the write when the value equals the instance's dissolve edge. Only materials with EnableDissolve use this effect.",
       "params": [
         {
           "name": "renderer",
@@ -2161,7 +2161,7 @@
         "call"
       ],
       "capability": "ui.self_invisible",
-      "doc": "Sets one render model instance's dissolve edge brightness (1 the default). Kiln's self view of an invisible player.",
+      "doc": "Sets one render model instance's dissolve edge brightness (1 the default). Only materials with EnableDissolve use this effect.",
       "params": [
         {
           "name": "renderer",

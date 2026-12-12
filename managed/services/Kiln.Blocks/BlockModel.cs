@@ -378,8 +378,8 @@ public sealed record StatusBlock : IBlock, ITweakable
     public StatusControl Controls { get; init; } = StatusControl.None;
 
     /// <summary>A player who has it is invisible while it lasts: the game's own invisibility (<c>Players.SetInvisible</c>), so every client sees
-    /// it, one without Kiln too. Their body, armour, held weapon, the VFX on them and their sounds are not shown; their own Kiln client draws
-    /// them see-through so they can play. Only the look: enemies still see them; add <see cref="Shelter"/> for that. It ends with the status
+    /// the player disappear, including their own. This hides the body, armour, weapons and attached effects and mutes player sounds.
+    /// Add <see cref="Shelter"/> to prevent enemies from targeting the player. Invisibility ends with the status
     /// (its time, a removal, <see cref="BreakOnAction"/>), the player's death or leaving, and the mod's unload. A creature is not touched.
     /// Since 0.2.0-dev.32.37.</summary>
     public bool Invisible { get; init; }

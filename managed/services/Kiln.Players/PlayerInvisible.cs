@@ -164,9 +164,9 @@ public static partial class Players
     /// <summary>Makes <paramref name="player"/> invisible to everyone, or visible again (since 0.2.0-dev.32.37): the
     /// game's own invisibility, so every client sees it, a game without Kiln included. The body, head, hair, armour,
     /// held weapons, shield and the items on the back or hip (on Kiln clients a mod's copies of weapons too), the VFX on
-    /// the player and their sounds are not drawn or played; the player's own Kiln client draws their body faintly (the
-    /// game's dissolve) so they can play, with their weapons and back items hidden, and a client without Kiln shows them
-    /// nothing of themselves.</summary>
+    /// the player and their sounds are hidden or muted even on their own client. The game controls body visibility.
+    /// Kiln clients keep a mod's copies hidden too, so a mod cannot show them again during the hold.
+    /// </summary>
     /// <remarks>
     /// <para>Each mod has its own say: the player is invisible while any mod (or a status with <c>"invisible": true</c>)
     /// holds them so. <c>SetInvisible(player, true)</c> twice is one hold; <c>false</c> lets go of the calling mod's.

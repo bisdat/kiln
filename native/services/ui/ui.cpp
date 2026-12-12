@@ -1049,7 +1049,7 @@ extern "C" KILN_EXPORT KilnResult KILN_CALL kiln_plugin_main(const KilnApi* api,
     const bool game = game_install();
     render_install();  // kiln.render's camera (screen drawing works without it)
     outline_init();    // kiln.render's outlines: what sigdb found; hooks only with the first request
-    self_invisible_init();  // invisible players (0.2.0-dev.32.37): the own see-through body, their weapons hidden here
+    self_invisible_init();  // invisible players (0.2.0-dev.32.37): hide attached items on this client
     info->on_ready = [](void*) {
         game_ready();
         preview_ready(g_api, g_owner);

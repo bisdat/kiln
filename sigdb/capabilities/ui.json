@@ -2401,28 +2401,16 @@
       "class": 3,
       "writes": [
         {
-          "what": "the local player's client-world Hide.isHidden back to 0 while the server holds them invisible (a stage on local_player_hide, on any thread)",
-          "at": "native/services/ui/self_invisible.cpp:175"
-        },
-        {
-          "what": "the dissolve amount and edge of the local player's 24 equipment model instances (the game's SetDissolve and SetDissolveEdge)",
-          "via": [
-            "outline/SetDissolve",
-            "outline/SetDissolveEdge"
-          ],
-          "at": "native/services/ui/self_invisible.cpp:206"
-        },
-        {
           "what": "the client-world Hide.isHidden of every entity drawn on an invisible player (VisualEquipment linked to them, a mod's copies too): 1 while invisible, 0 again for the ones Kiln hid (the last After stage on local_visual_equipment_hide)",
-          "at": "native/services/ui/self_invisible_logic.h:235"
+          "at": "native/services/ui/self_invisible_logic.h:222"
         }
       ],
       "evidence": [
-        "native/services/ui/self_invisible.cpp:139",
-        "native/services/ui/self_invisible.cpp:559"
+        "native/services/ui/self_invisible.cpp:77",
+        "native/services/ui/self_invisible.cpp:364"
       ],
       "confidence": "guess",
-      "note": "an invisible player's own Kiln client draws their body faintly with the game's dissolve and hides every invisible player's weapons and back items (Players.SetInvisible); owner's live tests of earlier 32.37 builds, not this one yet"
+      "note": "Kiln leaves body visibility to the game on every client. This feature hides attached items of invisible players, including a mod's copies, and restores only those items it hid."
     },
     "ui.world_outline.through_walls": {
       "kind": "managed-row",

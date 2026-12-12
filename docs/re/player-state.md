@@ -355,30 +355,21 @@ reads `Hide` or the state, so other players still see the plate. Hiding it needs
 `[rbx - 0x200]`, its distance² in xmm0), on Kiln clients only: not done in 0.2.0-dev.32.37. The same list feeds the
 compass and the map's player markers.
 
-**The invisible player's own view, and the blink.** `Hide` reaches the player's own client too, so a client without Kiln
-shows them nothing of themselves. A Kiln client (`native/services/ui/self_invisible.cpp`, feature `ui.self_invisible`)
-puts the local player's `isHidden` back to 0 in an After stage on `local_player_hide` (its WRITE slot; the next program is
-`render_equipment_models_ag2`) while its `ClientActor.currentState` has the persistent Invisible bit, and draws the 24
-equipment instances with the game's **dissolve** at a fixed amount (0.45, edge brightness 0) in an After stage on
-`render_equipment_models_ag2`; whole again (dissolve 1, edge 1) for 30 steps after the end. Those 24 slots are the items'
-`visualModel` (skinned armour, the body parts): the resolver keeps an item in the `MainHand` slot (23) only for
-`EquipmentSlotType` 1..5 and 36 (client 27234833 `0x38961b`), and a weapon draws through its `visualEntity` template, an
-entity of its own (`docs/re/models.md`), not through these slots.
+**The invisible player's own view.** The replicated `Hide.isHidden` reaches the player's own client.
+Kiln leaves that byte alone (`local_player_hide`'s update writes only `isLocallyHidden`, Hide +1). The game hides
+the 24 body and equipment slots in `render_equipment_models_ag2` and brings them back when the last hold ends.
+Weapons with a separate `visualEntity` need the attachment stage below.
 
-The first build with the dissolve (invisible-2, merge f9441ef5) **blinked**: the body came and went from step to step.
-`local_player_hide`'s update (`0x38d770`) writes only `Hide` +1 (`isLocallyHidden`, `mov byte [rax+1], cl`) and the program has descriptor
-flags `0x1`: not PINNED (`0x400`) and neither SYSTEM nor CHUNKED, so the client world (always the task path) runs its
-slices on the game's workers or on the world's thread, whichever takes them (`docs/re/world.md` "Parallel selection and
-affinity"). The stage skipped every slice with `thread_is_world` 0, so on the steps a worker ran it the local player's
-`isHidden` stayed 1 (something writes it back every step: the network copy or the prediction's `actor_hide`, flags 0;
-which one is not pinned down) and `render_equipment_models_ag2` hid the body. The stage only touches its own slice's
-`Hide` and atomics, so it now runs on whichever thread runs the slice. `render_equipment_models_ag2` and
-`dynamic_render_model` have flags `0x601` (PINNED): always the world's thread, where the renderer calls stay.
+Earlier 32.37 builds cleared the player's `isHidden` after `local_player_hide` to draw a faint body. Skipping worker
+slices made the body blink (f9441ef5). Running on all slices exposed the solid body continuously in the owner's
+hosted playtest (cf3f436c2): Kiln's "drawn faintly" log line only reported what it meant to do, the dissolve did not show.
 
-The same build drew the weapons and back items **solid** in the own view: it unhid them and set the same dissolve on their
-`ModelComponent` handles, which did not show on them (whether their materials lack the dissolve or the mask, a 1 m sphere
-at the model's origin, missed them was not checked). The owner's decision (2026-12-11): in the own view they are
-**hidden**, cleanly, not faded; the body stays faint.
+On client 27234833, none of the 125 distinct body-part models referenced by item slots uses a material with
+`CanDissolve`, nor do 509 of the 522 armour models: eight armour models have mixed materials and five fully support
+dissolve.
+The flag matches bit 0 of `PbrRfxRenderMaterial.flags` in all 3,471 PBR materials. The discard and hashed-alpha
+`Model_Visibility_*GpuCulling2*` fragment shaders in `renderer.gpc` skip the dissolve calculation when that bit
+is clear. Changing the amount cannot fade stock player bodies. Kiln no longer writes any player model parameters.
 
 **Weapons and back items on a Kiln client: every invisible player's, a mod's too.** An After stage on
 `local_visual_equipment_hide` (DespawnLink READ, Hide WRITE, with VisualEquipment: every entity drawn on a character; the
@@ -424,8 +415,8 @@ The first self view (32.37 build 3d3bf85f) used SetTransparency 0.65: the owner 
 while the head, hair, weapons and back items drew normally (the transparency is the build ghost's path, which the
 character shaders do not take; the weapons were other entities). The dissolve is the path the game itself uses to fade a
 skinned creature out when it turns Invisible, and the 1_Player template carries the same `Fade` settings as the instance
-defaults (offset 0, radius 1, edge brightness 1). Quirk: SetDissolve also skips a value equal to the instance's edge
-brightness, so Kiln sets the edge first on the way in (0) and puts the dissolve back to 1 before the edge (1) at the end.
+defaults (offset 0, radius 1, edge brightness 1). SetDissolve also skips a value equal to the instance's edge
+brightness. The template alone cannot enable the material effect.
 
 ## Signatures
 `sigdb/symbols/server.d/players.json`, unique on server 26430253 and 26404334 and client 26430625:
@@ -445,11 +436,7 @@ Used from other files when present: `GetComponent`, `GetEntityTransform`, `items
 - What a client shows when the server refuses a client action: an equip (not predicted) and an inventory move (predicted). Whether holding every client action one step is noticeable (manual test).
 - Whether `Actor` and `DynamicLocomotion` in a joined client's prediction world always hold the local player, and how far they run ahead of the server (manual test).
 - Which writer sets `Blocking` for players outside the four sequences (none found in the code).
-- Invisible players (0.2.0-dev.32.37), real game: how the dissolve at 0.45 looks on every part (whether the head and hair
-  shaders take it, as the armour's should: the game fades skinned creatures with it; the mask is a sphere of radius 1 at
-  the model's origin, so the pattern may not be even); whether the server's tracked write of the weapon entities' `Hide`
-  replicates (expected: `Hide` has the replication bit); what writes the local player's `isHidden` back to 1 each step on
-  the client (the network copy or the prediction's `actor_hide`), and whether it ever lands between `local_player_hide`
-  and `render_equipment_models_ag2` (a blink left after the thread fix; no program of the game between them writes it);
+- Invisible players (0.2.0-dev.32.37), real game: full local hiding and restoration, whether the server's tracked write
+  of the weapon entities' `Hide` replicates (expected because `Hide` has the replication bit),
   whether a server world's entities really lack `VisualEquipment` (inferred from its client-only flag; the server's pass
   over a pair's daggers does not need it); the name plate (above).
