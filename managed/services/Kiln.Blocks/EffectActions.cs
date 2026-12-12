@@ -80,6 +80,15 @@ public sealed record TeleportBlock
         init => (To, Point) = (value.To, value.Point);
     }
 
+    /// <summary>JSON <c>"point"</c> is no field: the point is <c>"to"</c>. Refused with that said, never ignored (an ignored C#
+    /// property's JSON name would otherwise pass unread).</summary>
+    [JsonInclude, JsonPropertyName("point"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal JsonElement? PointJson
+    {
+        get => null;
+        init => throw new JsonException("a teleport's point is its \"to\": \"to\": { \"x\": .., \"y\": .., \"z\": .. }");
+    }
+
     /// <summary>What counts as in the way from the target's chest to the destination (<c>Queries.LineOfSightBetween</c>):
     /// <see cref="LineOfSight.Voxels"/> (the default; JSON <c>"voxels"</c> or <c>true</c>), walls, floors and the ground;
     /// <see cref="LineOfSight.Doors"/> (JSON <c>"doors"</c>, since the teleport-blink lane of 0.2.0-dev.32.37), closed doors,

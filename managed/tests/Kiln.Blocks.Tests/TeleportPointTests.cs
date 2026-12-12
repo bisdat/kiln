@@ -47,7 +47,7 @@ public sealed class TeleportPointTests
         Assert.ThrowsAny<JsonException>(() => Tp("""{ "to": { "x": 1, "y": 2, "z": 3, "w": 4 } }"""));
         Assert.ThrowsAny<JsonException>(() => Tp("""{ "to": "point" }"""));
         Assert.ThrowsAny<JsonException>(() => Tp("""{ "to": [1, 2, 3] }"""));
-        // "point" is no JSON field of its own: the point is "to"
+        // "point" is no JSON field of its own (the point is "to"): refused, not passed over unread
         Assert.ThrowsAny<JsonException>(() => Tp("""{ "point": { "x": 1, "y": 2, "z": 3 } }"""));
         // written back as it reads
         foreach (var t in new[] { new TeleportBlock { To = TeleportTo.Point, Point = new WorldPosition(1.25, -2, 3e3), Sight = null }, new TeleportBlock(),
