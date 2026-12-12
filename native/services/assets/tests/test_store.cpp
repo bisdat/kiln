@@ -109,6 +109,14 @@ GameIndex game_index_keys(std::vector<HashK>* out, size_t max_keys, uint64_t* to
 }
 bool content_on() { return false; }
 bool ui_on() { return g_fake_ui; }
+// The start's I/O ring decision (assets.cpp, ioring_gate.h): Kiln's container in the queue unless a test says otherwise, and
+// the store's notes of who registers files for it.
+int g_fake_ioring = 1;
+std::vector<std::pair<std::string, bool>> g_ioring_notes;  // {mod, or "owner <n>"; an icon's pixels}
+int ioring_decided() { return g_fake_ioring; }
+void ioring_note_files(KilnOwner owner, const std::string& mod, bool icon) {
+    g_ioring_notes.emplace_back(mod.empty() ? "owner " + std::to_string(static_cast<unsigned long long>(owner)) : mod, icon);
+}
 bool g_fake_vfx_readable = true, g_fake_lookup_missing = false;
 uint32_t game_handle(uintptr_t S, const Key& k) {  // as hooks.cpp: nothing before the resource system is up
     if (!S || g_fake_lookup_missing) return 0;
@@ -1277,6 +1285,53 @@ int main() {
               "hook mask: EverNew stays once the new resources are gone");
         fail_left = 0;
         set_res_hooks_sync(nullptr);
+    }
+
+    // mel-1211b: the store's side of the I/O ring decision. Every blob registration tells the decision its mod; Kiln's own
+    // icons are not counted; and with Kiln's container out of the game's queue (the game kept its own file loading) the UI
+    // cache's refill leaves icons FAILED, so their items keep aliasing to the base icon instead of drawing a blob no content
+    // map has.
+    {
+        std::puts("-- ioring: who registers files, and icons when Kiln's container is out");
+        g_client = true;
+        g_fake_ui = true;
+        g_ioring_notes.clear();
+        KilnContentHash nh{};
+        {
+            RegCtx c;
+            c.mod = "glow-mod";
+            RegScope scope(c);
+            check(op_blob_add(171, "GLOW-MOD-BLOB", 13, &nh) == KILN_OK, "ioring: a mod's blob registers");
+        }
+        check(g_ioring_notes.size() == 1 && g_ioring_notes[0].first == "glow-mod" && !g_ioring_notes[0].second,
+              "ioring: the blob's mod is noted for the decision");
+        std::vector<std::string> owners = blob_owners_now();
+        check(std::find(owners.begin(), owners.end(), "glow-mod") != owners.end(), "ioring: blob_owners_now names the mod");
+        const size_t before = owners.size();
+        Rgba im;
+        im.w = im.h = 1;
+        im.px = {5, 6, 7, 8};
+        const uint8_t kiln_icon[16] = {0xA1, 0xB2, 0xC3, 0xD4, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0x01};
+        check(op_icon_register(172, kiln_icon, im) == KILN_OK && op_icon_state(kiln_icon) == KILN_ICON_PENDING,
+              "ioring: Kiln's own icon (no mod) registers");
+        check(!g_ioring_notes.empty() && g_ioring_notes.back().second, "ioring: its pixels are noted as an icon's");
+        owners = blob_owners_now();
+        check(owners.size() == before, "ioring: Kiln's own icon does not count as files to serve");
+        g_fake_ioring = 0;
+        icons_after_populate(~0ull);
+        check(op_icon_state(kiln_icon) == KILN_ICON_FAILED, "ioring: the game kept its own file loading: the icon is not served");
+        g_fake_ioring = 1;
+        const uint8_t mod_icon[16] = {0xA1, 0xB2, 0xC3, 0xD4, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0x02};
+        {
+            RegCtx c;
+            c.mod = "glow-mod";
+            RegScope scope(c);
+            check(op_icon_register(171, mod_icon, im) == KILN_OK, "ioring: a mod's icon registers");
+        }
+        icons_after_populate(~0ull);
+        check(op_icon_state(mod_icon) == KILN_ICON_SERVED, "ioring: with Kiln's container in the queue the icon is served");
+        op_icon_remove(172, kiln_icon);
+        op_icon_remove(171, mod_icon);
     }
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);

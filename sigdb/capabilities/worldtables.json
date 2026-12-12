@@ -108,7 +108,7 @@
         "kiln.worldtables.add_writer"
       ],
       "evidence": [
-        "native/services/worldtables/worldtables.cpp:2265-2307",
+        "native/services/worldtables/worldtables.cpp:2272-2314",
         "native/services/worldtables/reflect.cpp:151-243",
         "native/services/worldtables/reflect.cpp:250-339",
         "native/services/worldtables/worldtables.cpp:1273-1324"
@@ -137,8 +137,8 @@
         "MaterialPoolCapacity.GetPoolBudget"
       ],
       "evidence": [
-        "native/services/worldtables/worldtables.cpp:2298-2302",
-        "native/services/worldtables/worldtables.cpp:2006-2037",
+        "native/services/worldtables/worldtables.cpp:2305-2309",
+        "native/services/worldtables/worldtables.cpp:2012-2043",
         "managed/services/Kiln.Blocks/World/MaterialPoolCapacity.cs:19-30"
       ],
       "confidence": "checked",
@@ -184,7 +184,7 @@
       ],
       "evidence": [
         "native/services/worldtables/reflect.cpp:131-149",
-        "native/services/worldtables/worldtables.cpp:2299-2303",
+        "native/services/worldtables/worldtables.cpp:2306-2310",
         "native/services/worldtables/merge.cpp:1470-1500",
         "native/services/worldtables/merge.cpp:1620-1642",
         "managed/services/Kiln.Blocks/Blocks.cs:79"

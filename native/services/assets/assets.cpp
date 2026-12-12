@@ -5,14 +5,19 @@
 // docs/kiln/services/assets.md.
 #include "kiln_mod_files.hpp"
 #include <algorithm>
+#include <cstddef>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <optional>
+#include <set>
 #include <type_traits>
 
 #include "assets.h"
 #include "blob_hash.h"
 #include "bootpack_internal.h"
 #include "contained.h"
+#include "ioring_gate.h"
 #include "game_functions/assets.g.h"
 #include "kiln_boot_collector.hpp"
 #include "cooktrust.h"
@@ -21,6 +26,7 @@
 #include "../content/registry/stage_generation.h"  // a mod's generation from its manifest (DESIGN 3.3; header only)
 #include "kiln_assets_internal.h"
 #include "services/kiln_profile.h"
+#include "services/kiln_worldtables.h"
 #include "texture_rgba.h"
 #include "texture_layout.h"
 
@@ -1128,6 +1134,175 @@ void KILN_CALL on_ready(void*) {
 }
 
 }  // namespace
+
+// ---- the game's I/O ring (ioring_gate.h; mel-1211b) --------------------------------------------------------------------
+// Decided once, when the game makes its async IO (hooks.cpp: the resource queue's AsyncIoCreate, or the I/O ring lookup in
+// it). That is after Kiln's boot: every mod's assets.json, kiln.vfx's cook and the boot content definitions have registered
+// their files, kiln.worldtables has read the mods' materials, and textures and icons wait in the queue above for the
+// resource service. A managed mod's own registrations come later, when it loads: kiln/state/ioring-mods.json remembers the
+// mods that had files to serve, for the next start.
+namespace {
+std::once_flag g_ioring_once;
+std::atomic<int> g_ioring{-1};
+IoRingMode g_ioring_mode = IoRingMode::Auto;  // written before g_ioring
+std::mutex g_ioring_mu;
+std::set<std::string> g_ioring_known;   // ioring-mods.json as read, plus every mod noted since (g_ioring_mu)
+bool g_ioring_loaded = false;           // (g_ioring_mu)
+std::set<std::string> g_ioring_warned;  // (g_ioring_mu)
+
+fs::path ioring_state_file() { return fs::path(widen(api_path(KILN_PATH_STATE))) / L"ioring-mods.json"; }
+
+std::string read_text(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return {};
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+void ioring_load_locked() {
+    if (g_ioring_loaded) return;
+    g_ioring_loaded = true;
+    if (api_path(KILN_PATH_STATE).empty()) return;
+    for (std::string& m : parse_ioring_state(read_text(ioring_state_file()))) g_ioring_known.insert(std::move(m));
+}
+
+void ioring_save_locked() {
+    if (api_path(KILN_PATH_STATE).empty()) return;
+    const fs::path file = ioring_state_file();
+    const fs::path tmp = fs::path(file).concat(L".tmp");
+    const std::string text = ioring_state_json({g_ioring_known.begin(), g_ioring_known.end()});
+    std::error_code ec;
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out.write(text.data(), static_cast<std::streamsize>(text.size()));
+        out.close();
+        if (!out) {
+            fs::remove(tmp, ec);
+            return;
+        }
+    }
+    if (!MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) fs::remove(tmp, ec);
+}
+
+// This start's mods: the managed mods' folders kiln.assets loads (the profile's and the drop-ins), and the profile's native
+// mods, plugins and EMF mods.
+std::vector<std::string> active_mod_ids() {
+    std::vector<std::string> ids, dirs;
+    {
+        std::lock_guard lock(g_loaded_mu);
+        dirs = g_loaded_dirs;
+    }
+    for (const std::string& d : dirs)
+        if (std::string id = kiln::boot::mod_id_of(fs::path(widen(d))); !id.empty()) ids.push_back(std::move(id));
+    const auto* prof = static_cast<const KilnProfileApi*>(g_api->service(KilnStr{"kiln.profile", 12}, 1));
+    if (prof && prof->header.size >= sizeof(KilnProfileApi))
+        for (uint32_t kind : {KILN_PROFILE_KIND_NATIVE, KILN_PROFILE_KIND_PLUGIN, KILN_PROFILE_KIND_EMF}) {
+            const uint32_t n = prof->count(kind);
+            for (uint32_t i = 0; i < n; ++i) {
+                KilnProfileMod m{};
+                m.size = sizeof m;
+                if (prof->get(kind, i, &m) == KILN_OK && m.enabled && m.id.len) ids.emplace_back(m.id.ptr, m.id.len);
+            }
+        }
+    return ids;
+}
+
+std::string who_of(KilnOwner owner, const RegCtx& ctx) {
+    std::string label;
+    const std::string mod = !ctx.mod.empty() ? ctx.mod : owner_mod(owner, &label);
+    return !mod.empty() ? mod : !label.empty() ? label : "owner " + std::to_string(static_cast<unsigned long long>(owner));
+}
+
+// Who has files for Kiln to serve right now: blobs registered, textures and icons queued until the resource service is up,
+// and the mods' materials kiln.surfaces serves once the game's tables are merged.
+std::vector<std::string> serving_now() {
+    std::vector<std::string> who = blob_owners_now();
+    {
+        std::lock_guard lock(g_pending_mu);
+        for (const PendingTexture& t : g_pending_tex) who.push_back(who_of(t.owner, t.ctx));
+        for (const PendingIcon& i : g_pending_icons)  // Kiln's own icons need no serving (blob_owners_now)
+            if (!i.ctx.mod.empty() || !owner_mod(i.owner).empty()) who.push_back(who_of(i.owner, i.ctx));
+    }
+    const auto* wt = static_cast<const KilnWorldTablesApi*>(
+        g_api->service(KilnStr{KILN_WORLDTABLES_SERVICE, sizeof(KILN_WORLDTABLES_SERVICE) - 1}, KILN_WORLDTABLES_VERSION));
+    if (wt && wt->header.size >= offsetof(KilnWorldTablesApi, defined_count) + sizeof(wt->defined_count) && wt->defined_count &&
+        wt->defined_count() > 0)
+        who.push_back("kiln.surfaces (the mods' building materials)");
+    return who;
+}
+
+void ioring_decide() {
+    std::string kiln_json;
+    if (const std::string dir = api_path(KILN_PATH_KILN); !dir.empty()) kiln_json = read_text(fs::path(widen(dir)) / L"kiln.json");
+    const IoRingSetting setting = ioring_setting(std::getenv("KILN_IORING"), kiln_json);
+    if (!setting.ignored.empty()) LOGW("assets: %s is not \"auto\", \"off\" or \"on\": ignored", setting.ignored.c_str());
+    IoRingInputs in;
+    in.mode = setting.mode;
+    in.serving = serving_now();
+    in.active = active_mod_ids();
+    {
+        std::lock_guard lock(g_ioring_mu);
+        ioring_load_locked();
+        in.remembered.assign(g_ioring_known.begin(), g_ioring_known.end());
+    }
+    const IoRingDecision d = decide_ioring(in);
+    g_ioring_mode = setting.mode;
+    g_ioring.store(d.hide ? 1 : 0);
+    const std::string names = ioring_names(d.needers);
+    const char* src = setting.source.c_str();
+    switch (setting.mode) {
+        case IoRingMode::Off:
+            LOGI("assets: \"ioRing\": \"off\" (%s): the game's async IO is kept off the Windows 11 I/O ring, so it reads Kiln's "
+                 "container through the queue Kiln serves", src);
+            break;
+        case IoRingMode::On:
+            if (d.needers.empty())
+                LOGI("assets: \"ioRing\": \"on\" (%s): the game keeps its own file loading; nothing for Kiln to serve", src);
+            else
+                LOGW("assets: \"ioRing\": \"on\" (%s): the game keeps its own file loading, so the files Kiln serves for %s do not "
+                     "load (\"auto\" serves them)", src, names.c_str());
+            break;
+        case IoRingMode::Auto:
+            if (d.hide)
+                LOGI("assets: Kiln serves files for %s: the game's async IO is kept off the Windows 11 I/O ring, so it reads Kiln's "
+                     "container through the queue Kiln serves (kiln.json \"assets\": {\"ioRing\": \"on\"} keeps the game's own)",
+                     names.c_str());
+            else
+                LOGI("assets: nothing for Kiln to serve this start: the game keeps its own file loading (the Windows 11 I/O ring "
+                     "where it has one)");
+            break;
+    }
+}
+}  // namespace
+
+bool ioring_hidden() {
+    std::call_once(g_ioring_once, ioring_decide);
+    return g_ioring.load() == 1;
+}
+
+int ioring_decided() { return g_ioring.load(); }
+
+void ioring_note_files(KilnOwner owner, const std::string& mod_in, bool icon) {
+    std::string label;
+    const std::string mod = !mod_in.empty() ? mod_in : owner_mod(owner, &label);
+    if (icon && mod.empty()) return;  // Kiln's own icon (the null item's): unserved it keeps the base item's icon
+    const int decided = g_ioring.load();
+    std::lock_guard lock(g_ioring_mu);
+    if (!mod.empty()) {
+        ioring_load_locked();
+        if (g_ioring_known.insert(mod).second) ioring_save_locked();
+    }
+    if (decided != 0) return;  // not decided yet (this start's decision sees it), or Kiln serves files this start
+    const std::string who = !mod.empty() ? mod : !label.empty() ? label : std::string("a mod");
+    if (!g_ioring_warned.insert(who).second) return;
+    if (g_ioring_mode == IoRingMode::On)
+        LOGW("assets: %s has files for Kiln to serve, but \"ioRing\": \"on\" keeps the game's own file loading: they do not load",
+             who.c_str());
+    else
+        LOGW("assets: %s has files for Kiln to serve, added after the game opened its files with nothing to serve: they load "
+             "from the next start", who.c_str());
+}
+
 }  // namespace ka
 
 using namespace ka;
