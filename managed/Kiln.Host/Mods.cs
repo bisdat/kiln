@@ -292,7 +292,8 @@ internal sealed partial class ModManager : IModsBackend, IDisposable
         {
             if (!File.Exists(receipt)) return set;
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(receipt));
-            if (!doc.RootElement.TryGetProperty("files", out var files) || files.ValueKind != System.Text.Json.JsonValueKind.Array) return set;
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("files", out var files) || files.ValueKind != System.Text.Json.JsonValueKind.Array) return set;
             foreach (var f in files.EnumerateArray())
             {
                 if (f.ValueKind != System.Text.Json.JsonValueKind.Object || !f.TryGetProperty("path", out var p)

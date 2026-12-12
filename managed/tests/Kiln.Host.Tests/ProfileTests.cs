@@ -127,6 +127,16 @@ public sealed class ProfileTests : ModsFixture
         Assert.Empty(ModManager.ReadRuntimeModFolders(Path.Combine(Root, "bad.json")));
     }
 
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    public void A_non_object_receipt_supplies_no_runtime_mods(string json)
+    {
+        var path = Path.Combine(Root, "bad-receipt.json");
+        File.WriteAllText(path, json);
+        Assert.Empty(ModManager.ReadRuntimeModFolders(path));
+    }
+
     [Fact]
     public void Disabled_entries_are_skipped_and_their_dependents_fail()
     {
