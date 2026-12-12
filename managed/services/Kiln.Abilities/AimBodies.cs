@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The bodies the aim stops at (aim-entities, 0.2.0-dev.32.37): Kiln.Players' AimEntities asks here what an entity's body is.
-// A creature or character is an entity with Health and Faction and no parent (a weak spot or limb zone is a child entity: its
-// creature's own body stands for it); its capsule is its template's MovementColliderConfig (width across, height), times the
+// A creature or character is an entity with Health and Faction, not dead, and no parent (a weak spot or limb zone is a child
+// entity: its creature's own body stands for it); its capsule is its template's MovementColliderConfig (width across, height), times the
 // larger of its template's ScaleComponent.uniformScale and its transform's scale. A template Kiln cannot read: the default
 // body. Templates are read once each (kiln.gamedata), entities' templates kept a few seconds.
 using System.Collections.Concurrent;
@@ -20,7 +20,7 @@ internal static class AimBodies
     /// <summary>The body of <paramref name="e"/>, or null when it is no creature or character. Tick thread.</summary>
     internal static AimBody? Of(EntityId e)
     {
-        if (!World.Has(e, "Health") || !World.Has(e, "Faction")) return null;
+        if (!World.Has(e, "Health") || !World.Has(e, "Faction") || Dead(e)) return null;
         var now = Environment.TickCount64;
         if (!Entities.TryGetValue(e.Value, out var known) || now - known.At > EntityMs)
         {
@@ -36,6 +36,13 @@ internal static class AimBodies
         var body = known.Template is { } g && Capabilities.Is("kiln.gamedata") ? Templates.GetOrAdd(g, Read) ?? AimEntities.DefaultBody : AimEntities.DefaultBody;
         var scale = World.Transform(e) is { } t ? Math.Max(Math.Max(t.Scale.X, t.Scale.Z), t.Scale.Y) : 1f;
         return Scaled(body, scale);
+    }
+
+    /// <summary>Whether the game says <paramref name="e"/> is dead (a corpse is no aim); false when that cannot be read.</summary>
+    private static bool Dead(EntityId e)
+    {
+        try { return Combat.TryGetHealth(e, out var h) && h.Dead; }
+        catch (Exception ex) when (ex is InvalidOperationException or KilnUnavailableException) { return false; }
     }
 
     /// <summary>A body times its transform's scale (a scale that is no positive number: 1). Pure.</summary>

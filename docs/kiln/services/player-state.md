@@ -95,7 +95,8 @@ if (Capabilities.Is("players.aim") && Capabilities.Is("players.positions") && Ca
   stays the ring's point, `Kind = Reticle`, with `Entity` set. A body is a capsule on the creature's origin, sized from its
   template's movement collider (`MovementColliderConfig` width and height, times its scale; about a Vukah's, 1 m across and
   2 m tall, when the template cannot be read): the game's own hit shapes can be larger, so a ray that grazes a big
-  creature's edge may pass it. Weak spots and limb zones (child entities) count as their creature's body. A mount the
+  creature's edge may pass it. Weak spots and limb zones (child entities) count as their creature's body; a dead
+  creature does not stop the aim. A mount the
   player rides (the ray starts inside it) is never the aim. This costs no ray: one pass over the world's creatures (the
   entities with a `Faction`) a call, or a step for `kiln.AimPoint`'s cache, and at most 12 bodies looked at closely.
 - `OnGround` is true for all but `Air`. `Distance` is metres from the chest, `From` is the chest, `Aim` is the camera,
