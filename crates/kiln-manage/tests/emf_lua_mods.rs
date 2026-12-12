@@ -586,3 +586,142 @@ fn bundled_lua_is_only_a_preview_candidate_for_enabled_selected_lua_scripts() {
     assert_eq!(p.mods.emf.len(), 1);
     assert_eq!(std::fs::read_dir(dirs.root.join("library/emf")).unwrap().count(), 2, "only explicitly imported mods exist in Library");
 }
+
+// ---- EMF's download keeps a DLL mod in two places: mods/<id>/mod.json (beside the sources) and game/emf/mods/<id>/ (the
+// DLL). Mr. Knight (#general, 12-11) added Companion from EMF-0.6.24.zip and got "missing companion.dll".
+
+const COMPANION: &str = r#"{"id":"companion","name":"Companion","version":"1.2.0","emf":20}"#;
+
+/// The download's layout for the Companion DLL mod under `top`. `shouting`: the names in other cases (Windows does not
+/// care). `game_manifest`: the DLL's folder has a mod.json of its own too (EMF 0.6.22's zip does; the version tells
+/// which one an entry has).
+fn split_download(top: &Path, shouting: bool, game_manifest: bool) {
+    let (sources, built, dll) = if shouting {
+        ("MODS/Companion", "Game/EMF/Mods/Companion", "COMPANION.DLL")
+    } else {
+        ("mods/companion", "game/emf/mods/companion", "companion.dll")
+    };
+    put(top, &format!("{sources}/mod.json"), COMPANION.as_bytes());
+    put(top, &format!("{sources}/companion.cpp"), b"// source\n");
+    put(top, &format!("{built}/{dll}"), &build_test_dll(&["emf_mod_load"], b"companion"));
+    put(top, &format!("{built}/data/orders.txt"), b"follow\n");
+    if game_manifest {
+        put(top, &format!("{built}/mod.json"), COMPANION.replace("1.2.0", "1.2.3").as_bytes());
+    }
+    put(top, "install.cmd", b"rem\n");
+}
+
+#[cfg(feature = "zip")]
+fn zip_of(dir: &Path, zip: &Path, top: &str) {
+    use std::io::Write;
+    let mut w = zip::ZipWriter::new(std::fs::File::create(zip).unwrap());
+    let mut stack = vec![dir.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() { stack.push(p) } else { files.push(p) }
+        }
+    }
+    files.sort();
+    for f in files {
+        w.start_file(format!("{top}/{}", f.strip_prefix(dir).unwrap().to_string_lossy()), zip::write::SimpleFileOptions::default()).unwrap();
+        w.write_all(&std::fs::read(&f).unwrap()).unwrap();
+    }
+    w.finish().unwrap();
+}
+
+/// The drop of such a download (`src` makes it under the test folder, as a zip or as folders): one Companion entry whose
+/// folder has the manifest and the DLL together, the sources left out, and the profile runs that folder.
+fn drop_brings_one_split_mod(src: impl Fn(&Path) -> PathBuf, tag: &str, version: &str) {
+    let t = tmp(tag);
+    let dirs = DataDirs::at(t.0.join("data"));
+    let g = game(&t.0);
+    let rep = quick::add_with(&dirs, &g, &[src(&t.0)], false, &mut NoProgress).unwrap();
+    let imp = &rep.import;
+    assert_eq!(ids(&imp.imported, ModKind::Emf), ["companion"], "{imp:#?}");
+    assert_eq!(imp.imported.len(), 1, "nothing else: {imp:#?}");
+    let entry = &imp.imported[0];
+    assert_eq!(entry.version, version);
+    assert_eq!(imp.names.get("emf/companion").map(String::as_str), Some("Companion"));
+    let folder = library::path_of(&dirs, entry).unwrap();
+    let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(folder.join("mod.json")).unwrap()).unwrap();
+    assert_eq!((manifest["id"].as_str(), manifest["version"].as_str()), (Some("companion"), Some(version)), "{manifest}");
+    let names: Vec<String> = std::fs::read_dir(&folder).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect();
+    assert!(names.contains(&"companion.dll".to_string()) && names.contains(&"data".to_string()), "{names:?}");
+    assert!(!names.contains(&"companion.cpp".to_string()), "the sources are not the mod: {names:?}");
+    assert_eq!(names.iter().filter(|n| *n == "mod.json").count(), 1, "{names:?}");
+    // the sources folder is left out as one folder, and says where the mod is
+    let left = imp.skipped.iter().find(|s| s.path.replace('\\', "/").to_lowercase().ends_with("/mods"))
+        .unwrap_or_else(|| panic!("the sources folder is not among the skipped: {:#?}", imp.skipped));
+    assert!(left.reason.contains(r"its DLL is in game\emf\mods\") && left.reason.contains("and that folder is added as this mod"), "{}", left.reason);
+    // the profile runs the entry's folder: mod.json and DLL in one place, as EMF reads them
+    assert!(rep.applied, "{rep:#?}");
+    let file = profile::read_game_profile(&g.path).unwrap().unwrap();
+    let m = file.mods.emf.iter().find(|m| m.id == "companion").unwrap_or_else(|| panic!("companion not in profile.json: {:?}", file.mods.emf));
+    assert!(m.enabled && m.path.contains(r"\library\emf\companion\"), "{}", m.path);
+}
+
+#[test]
+fn emf_download_pairs_the_manifest_with_the_dll_in_game() {
+    // a folder (the unpacked zip) and a zip; the DLL's folder with and without a mod.json of its own (its own wins);
+    // names in other cases; the download in a folder of a folder
+    drop_brings_one_split_mod(|t| { let d = t.join("EMF-0.6.24"); split_download(&d, false, false); d }, "split-folder", "1.2.0");
+    drop_brings_one_split_mod(|t| { let d = t.join("EMF-0.6.24"); split_download(&d, false, true); d }, "split-own-manifest", "1.2.3");
+    drop_brings_one_split_mod(|t| { let d = t.join("Downloads/EMF-0.6.24"); split_download(&d, true, false); t.join("Downloads") }, "split-cases", "1.2.0");
+}
+
+#[cfg(feature = "zip")]
+#[test]
+fn emf_zip_pairs_the_manifest_with_the_dll_in_game() {
+    drop_brings_one_split_mod(|t| {
+        split_download(&t.join("unpacked"), false, false);
+        let zip = t.join("EMF-0.6.24.zip");
+        zip_of(&t.join("unpacked"), &zip, "EMF-0.6.24");
+        std::fs::remove_dir_all(t.join("unpacked")).unwrap();
+        zip
+    }, "split-zip", "1.2.0");
+}
+
+#[test]
+fn an_emf_manifest_without_its_dll_says_where_the_dll_is() {
+    let t = tmp("split-alone");
+    let release = t.0.join("EMF-0.6.24");
+    split_download(&release, false, false);
+    let hint = r"The DLL is usually in EMF's game\emf\mods\companion\ folder in the same download";
+    // `mods` (the folder the player dropped) and `mods/companion` alone: there is no DLL in what was dropped
+    for dropped in [release.join("mods"), release.join("mods/companion")] {
+        let found = library::detect(&dropped).unwrap();
+        assert_eq!(found.kind, DetectKind::Unknown, "{found:?}");
+        assert!(found.reason.starts_with("an EMF mod without its DLL (companion.dll): "), "{}", found.reason);
+        assert!(found.reason.contains(hint), "{}", found.reason);
+        let dirs = DataDirs::at(t.0.join("data"));
+        let r = library::import(&dirs, &[dropped.clone()], &mut NoProgress).unwrap();
+        assert!(r.imported.is_empty() && r.existing.is_empty(), "{r:?}");
+        assert!(r.skipped.iter().any(|s| s.reason.contains(hint)), "{:#?}", r.skipped);
+    }
+    // a source folder whose DLL is nowhere in the download beside one whose DLL is: the folder of mods says the one that
+    // has none, and the paired one is added
+    let mixed = t.0.join("mixed");
+    split_download(&mixed, false, false);
+    put(&mixed, "mods/aaa_ghost/mod.json", br#"{"id":"aaa_ghost","name":"Ghost","version":"1.0.0","emf":20}"#);
+    let dirs = DataDirs::at(t.0.join("data-mixed"));
+    let r = library::import(&dirs, &[mixed.clone()], &mut NoProgress).unwrap();
+    assert_eq!(ids(&r.imported, ModKind::Emf), ["companion"], "{r:#?}");
+    let left = skipped(&r, "mixed/mods");
+    assert!(left.contains("an EMF mod without its DLL (aaa_ghost.dll)") && left.contains(r"EMF's game\emf\mods\aaa_ghost\ folder"), "{left}");
+    // the DLL's folder on its own is added as it was: a DLL mod (its manifest is the generated one)
+    let dirs = DataDirs::at(t.0.join("data2"));
+    let r = library::import(&dirs, &[release.join("game/emf/mods/companion")], &mut NoProgress).unwrap();
+    assert_eq!(ids(&r.imported, ModKind::Emf), ["companion"], "{r:#?}");
+    assert_eq!(r.imported[0].version, "0.0.0");
+    // a DLL under another name than the manifest's is not its DLL: no pairing
+    let other = t.0.join("other");
+    put(&other, "mods/companion/mod.json", br#"{"id":"companion","name":"Companion","version":"1.2.0","emf":20,"dll":"companion_x64.dll"}"#);
+    put(&other, "game/emf/mods/companion/companion.dll", &build_test_dll(&["emf_mod_load"], b""));
+    let found = library::detect(&other).unwrap();
+    assert!(found.items.iter().any(|i| i.kind == DetectKind::Emf && i.version.as_deref() == Some("0.0.0")), "{found:#?}");
+    assert!(found.items.iter().all(|i| i.version.as_deref() != Some("1.2.0")), "{found:#?}");
+    let found = library::detect(&other.join("mods/companion")).unwrap();
+    assert!(found.reason.contains("an EMF mod without its DLL (companion_x64.dll)") && found.reason.contains(hint), "{}", found.reason);
+}

@@ -387,6 +387,13 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The last `n` components of `path` joined with '/'.
+fn tail_of(path: &Path, n: usize) -> String {
+    let mut parts: Vec<String> = path.components().rev().take(n).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    parts.reverse();
+    parts.join("/")
+}
+
 /// A mod DLL of Enshrouded ModLoader (github.com/aebischer/Enshrouded-ModLoader, SDK ABI 1) by its exports alone: a
 /// `kind=mod` DLL exports `EnshroudedModInitialize` (and `EnshroudedModConfigure` when it has settings). With its
 /// `<file>.dll.mod` manifest beside it (`crate::dllmod::has_header`) it is a Library entry kiln-dllmod runs at a world's
@@ -514,7 +521,9 @@ fn package_dll_identity(dll: &Path, package: &Path, package_name: &str) -> (Stri
     (distinct_id(&names.join("-"), &dll_stem), format!("{} ({})", package_stem(package_name), file_name(dll)))
 }
 
-fn emf_manifest(dir: &Path) -> Option<(serde_json::Value, String)> {
+/// An EMF DLL mod's mod.json (`emf` a whole number, an `id`) and the DLL it names (`dll`, else `<id>.dll`), whether or
+/// not that DLL is in `dir`.
+fn emf_manifest_parts(dir: &Path) -> Option<(serde_json::Value, String)> {
     let text = crate::manifest::read_text(&dir.join(EMF_MANIFEST)).ok()?;
     let v = crate::jsonc::parse(&text).ok()?;
     let emf = v.get("emf")?;
@@ -523,7 +532,70 @@ fn emf_manifest(dir: &Path) -> Option<(serde_json::Value, String)> {
     }
     let id = v.get("id")?.as_str()?.to_string();
     let dll = v.get("dll").and_then(|d| d.as_str()).map(str::to_string).unwrap_or_else(|| format!("{id}.dll"));
+    Some((v, dll))
+}
+
+fn emf_manifest(dir: &Path) -> Option<(serde_json::Value, String)> {
+    let (v, dll) = emf_manifest_parts(dir)?;
     dir.join(&dll).is_file().then_some((v, dll))
+}
+
+/// A folder of `dir` named `name`, ASCII case ignored, as it is spelled there (an exact spelling wins; a link is none):
+/// the path another look at the same folder takes, also where the file system itself ignores case.
+fn child_dir_ignoring_case(dir: &Path, name: &str) -> Option<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.is_dir() && !p.is_symlink() && file_name(p).eq_ignore_ascii_case(name)).collect();
+    found.sort_by_key(|p| (file_name(p) != name, p.clone()));
+    found.into_iter().next()
+}
+
+/// A DLL mod of EMF's download is in it twice: `mods/<id>/` holds its mod.json (beside its sources, no DLL) and
+/// `game/emf/mods/<id>/` holds the built DLL, which is what EMF's installer copies. The two folders sit under one root
+/// of the download (`EMF-<version>/`, any depth, any case of the names) and are the folder's manifest and its DLL.
+struct EmfSplit {
+    /// `<root>/mods/<name>`: the mod.json, no DLL.
+    manifest_dir: PathBuf,
+    /// `<root>/game/emf/mods/<name>`: the DLL.
+    game_dir: PathBuf,
+    /// The manifest, parsed.
+    manifest: serde_json::Value,
+}
+
+/// `<root>/mods/<name>` (`manifest_dir`, below the dropped root: `depth` >= 2) when the DLL its mod.json names is in
+/// `<root>/game/emf/mods/<name>` of the same download, the folder named as it is or as the manifest's id is.
+fn emf_split_for_manifest(manifest_dir: &Path, depth: usize) -> Option<EmfSplit> {
+    let mods = manifest_dir.parent()?;
+    if depth < 2 || !file_name(mods).eq_ignore_ascii_case("mods") {
+        return None;
+    }
+    let (manifest, dll) = emf_manifest_parts(manifest_dir)?;
+    let rel = dll.replace('\\', "/");
+    if crate::bundle::safe_rel_path(&rel).is_err() || rel_ignoring_case(manifest_dir, &rel).is_some() {
+        return None; // the manifest's folder holds its own DLL: that is a mod on its own
+    }
+    let game_mods = ["game", "emf", "mods"].iter().try_fold(mods.parent()?.to_path_buf(), |at, n| child_dir_ignoring_case(&at, n))?;
+    let id = manifest.get("id").and_then(|i| i.as_str()).unwrap_or_default().to_string();
+    [file_name(manifest_dir), id].iter().filter(|n| !n.is_empty())
+        .filter_map(|n| child_dir_ignoring_case(&game_mods, n))
+        .find(|g| rel_ignoring_case(g, &rel).is_some())
+        .map(|game_dir| EmfSplit { manifest_dir: manifest_dir.to_path_buf(), game_dir, manifest })
+}
+
+/// `<root>/game/emf/mods/<name>` (`game_dir`, `depth` >= 4: the root is in the dropped folder) with a DLL and no mod.json
+/// of EMF's of its own, when `<root>/mods/` has the folder with the mod.json that names that DLL.
+fn emf_split_for_game_dir(game_dir: &Path, depth: usize) -> Option<EmfSplit> {
+    let mut up = game_dir.ancestors().skip(1);
+    let (mods, emf, game) = (up.next()?, up.next()?, up.next()?);
+    let root = up.next()?;
+    if depth < 4 || !file_name(mods).eq_ignore_ascii_case("mods") || !file_name(emf).eq_ignore_ascii_case("emf")
+        || !file_name(game).eq_ignore_ascii_case("game") {
+        return None;
+    }
+    let sources = child_dir_ignoring_case(root, "mods")?;
+    let mut folders: Vec<PathBuf> = std::fs::read_dir(&sources).ok()?.flatten().map(|e| e.path())
+        .filter(|p| p.is_dir() && !p.is_symlink() && !file_name(p).starts_with('.')).collect();
+    folders.sort();
+    folders.into_iter().filter_map(|m| emf_split_for_manifest(&m, 2).filter(|s| s.game_dir == game_dir)).next()
 }
 
 /// The id an EMF DLL mod's mod.json gives (its DLL beside it), as [`detect`] reads it. found.rs looks for EMF's `lua`
@@ -580,8 +652,8 @@ pub fn is_emf_lua(dir: &Path) -> bool {
 }
 
 /// Why a folder whose mod.json is EMF's (it gives `emf` or `main`; a `dll` alone is Greeneye's too) is no EMF mod Kiln
-/// can add, in plain words. None for any other mod.json.
-fn emf_problem(dir: &Path) -> Option<String> {
+/// can add, in plain words. None for any other mod.json. `depth`: below the dropped folder (0 = it).
+fn emf_problem(dir: &Path, depth: usize) -> Option<String> {
     let text = crate::manifest::read_text(&dir.join(EMF_MANIFEST)).ok()?;
     let v = crate::jsonc::parse(text.trim_start_matches('\u{feff}')).ok()?;
     if v.get("emf").is_none() && v.get("main").is_none() {
@@ -605,10 +677,22 @@ fn emf_problem(dir: &Path) -> Option<String> {
     } else if let Some(main) = main {
         format!("an EMF Lua mod without its main file ({main})")
     } else {
-        let dll = s("dll").map(str::to_string).unwrap_or_else(|| format!("{}.dll", s("id").unwrap_or_default()));
-        format!("an EMF mod without its DLL ({dll}): the source files of an EMF mod, or a copy missing its DLL")
+        let id = s("id").unwrap_or_default();
+        let dll = s("dll").map(str::to_string).unwrap_or_else(|| format!("{id}.dll"));
+        // EMF's download keeps the manifest in mods\<id>\ and the DLL in game\emf\mods\<id>\
+        match emf_split_for_manifest(dir, depth) {
+            Some(split) => format!("{EMF_NO_DLL_WORDS} ({dll}): its DLL is in game\\emf\\mods\\{}\\ of the same download, and {EMF_PAIRED_WORDS}",
+                file_name(&split.game_dir)),
+            None => format!("{EMF_NO_DLL_WORDS} ({dll}): the source files of an EMF mod, or a copy missing its DLL. The DLL is usually in \
+                EMF's game\\emf\\mods\\{id}\\ folder in the same download: add the whole download, or that folder, instead"),
+        }
     })
 }
+
+/// What an EMF mod.json without its DLL is called ([`emf_problem`]).
+const EMF_NO_DLL_WORDS: &str = "an EMF mod without its DLL";
+/// Said of a manifest folder whose DLL is in the same download, where Kiln adds the mod ([`emf_split_for_game_dir`]).
+const EMF_PAIRED_WORDS: &str = "that folder is added as this mod";
 
 /// Why a Kiln or native manifest can't be used, for the player: an id that is not a Kiln id gets its own sentence.
 fn manifest_problem(file: &str, message: &str) -> String {
@@ -862,6 +946,15 @@ fn detect_folder_at(dir: &Path, depth: usize, top_name: Option<&str>) -> Detecte
         let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
         return mk(DetectKind::Emf, s("id"), s("version"), s("name"), format!("an EMF mod (mod.json, EMF API {})", v["emf"]));
     }
+    // EMF's download: the DLL in game/emf/mods/<id>/ and its mod.json in mods/<id>/ beside the sources. One mod, whose
+    // files are the DLL's folder and that mod.json (import_item).
+    if let Some(split) = emf_split_for_game_dir(dir, depth) {
+        let v = &split.manifest;
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
+        let id = s("id");
+        return mk(DetectKind::Emf, id.clone(), s("version"), s("name").or(id), format!("an EMF mod (mod.json in {}, EMF API {}; its DLL in {} of the same download)",
+            tail_of(&split.manifest_dir, 2), v["emf"], tail_of(&split.game_dir, 4)));
+    }
     // Ultimate ASI Loader and/or .asi plugins (in the folder or a folder of it, as Smart Workshop's Scripts/): one
     // package, a native mod placed in the game folder (game_files).
     // A native.json anywhere under the package is that mod. The .asi beside it is the same mod's other build, not a
@@ -919,7 +1012,7 @@ fn detect_folder_at(dir: &Path, depth: usize, top_name: Option<&str>) -> Detecte
     }
     // A package with an unknown/broken manifest is one item, never a bag of helper DLLs to execute.
     if dir.join(EMF_MANIFEST).is_file() || has_lua {
-        return mk(DetectKind::Unknown, None, None, None, emf_problem(dir).unwrap_or_else(|| crate::shroudforge::skip_reason(dir)));
+        return mk(DetectKind::Unknown, None, None, None, emf_problem(dir, depth).unwrap_or_else(|| crate::shroudforge::skip_reason(dir)));
     }
     // `mods/<name>/` with nothing but settings files: the settings of a DLL that reads them in the game folder
     // (Auto Loot Plus Lite: dinput8.dll + mods/auto-loot-plus/config.txt)
@@ -1003,8 +1096,12 @@ fn detect_folder_at(dir: &Path, depth: usize, top_name: Option<&str>) -> Detecte
         d.items = items;
         return d;
     }
-    // nothing usable: an item with its own reason says it better than the package's generic one
-    if let Some(i) = items.iter().find(|i| i.reason.contains(SETTINGS_WORDS)) {
+    // nothing usable: an item with its own reason says it better than the package's generic one (an EMF manifest folder
+    // without its DLL tells the player where the DLL is: the one that has none in the download before one that has)
+    let no_dll = |i: &&Detected| i.reason.starts_with(EMF_NO_DLL_WORDS);
+    if let Some(i) = items.iter().find(|i| i.reason.contains(SETTINGS_WORDS))
+        .or_else(|| items.iter().find(|i| no_dll(&i) && !i.reason.contains(EMF_PAIRED_WORDS)))
+        .or_else(|| items.iter().find(no_dll)) {
         return mk(DetectKind::Unknown, None, None, None, i.reason.clone());
     }
     mk(DetectKind::Unknown, None, None, None, crate::shroudforge::skip_reason(dir))
@@ -2281,6 +2378,28 @@ fn import_native_folder(dirs: &DataDirs, d: &Detected, src: &Path, dlls: Vec<Str
     commit(dirs, &work, rec, report)
 }
 
+/// Puts the mod.json of an EMF download's `mods/<id>/` (the `split`) into `work`, the copy of its `game/emf/mods/<id>/`: the
+/// DLL's folder and that mod.json are one EMF mod folder, as EMF's installer would have made it. Replaces a mod.json
+/// of the DLL's folder that is no EMF manifest. -> `size` with the file's.
+fn merge_emf_manifest(split: &EmfSplit, work: &Path, size: u64) -> Result<u64> {
+    let from = split.manifest_dir.join(EMF_MANIFEST);
+    let meta = std::fs::symlink_metadata(&from).map_err(io(&from, "reading"))?;
+    if crate::quick::import_is_link(&meta) || !meta.is_file() {
+        return Err(Error::new(ErrorCode::Refused, format!("{}: not a regular file", from.display())));
+    }
+    let mut size = size;
+    for e in std::fs::read_dir(work).map_err(io(work, "reading"))?.flatten() {
+        if e.file_name().to_string_lossy().eq_ignore_ascii_case(EMF_MANIFEST) && e.path().is_file() {
+            size = size.saturating_sub(e.metadata().map(|m| m.len()).unwrap_or(0));
+            std::fs::remove_file(e.path()).map_err(io(&e.path(), "removing"))?;
+        }
+    }
+    let to = work.join(EMF_MANIFEST);
+    let n = std::fs::copy(&from, &to).map_err(io(&to, "copying to"))?;
+    crate::util::make_writable(&to).map_err(io(&to, "making writable"))?;
+    Ok(size + n)
+}
+
 /// Imports one detected item (folder or DLL) into the library.
 fn import_item(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSource, report: &mut ImportReport) -> Result<()> {
     let staging_parent = dirs.library();
@@ -2310,15 +2429,21 @@ fn import_item(dirs: &DataDirs, d: &Detected, src: &Path, from: &ImportSource, r
             // A Kiln mod is known by its identity, which leaves its cook outputs (assets/cooked) out. No hash covers
             // them, so they are not imported either: a file there is made on this PC by a cook, never taken from a
             // folder or an archive (a modpack that carries one is refused: modpack::verify).
-            let (size, cooked_left_out) = if kind == ModKind::Kiln { copy_kiln_mod_tree(src, &work)? } else { (copy_mod_tree(src, &work)?, false) };
+            let (mut size, cooked_left_out) = if kind == ModKind::Kiln { copy_kiln_mod_tree(src, &work)? } else { (copy_mod_tree(src, &work)?, false) };
             if cooked_left_out {
                 report.note(&d.path, format!("{}: its cooked files (assets/cooked) were left out. They are made on each PC from its own game, never shipped: cook the mod on this one (kiln cook).",
                     d.name.clone().or_else(|| d.id.clone()).unwrap_or_else(|| d.path.clone())));
             }
-            let hash = crate::hash::of_mod(kind, &work)?;
+            let mut hash = crate::hash::of_mod(kind, &work)?;
             let source_hash = crate::hash::of_mod(kind, src)?;
             if hash != source_hash {
                 return Err(Error::new(ErrorCode::HashMismatch, format!("{}: changed while it was imported", src.display())));
+            }
+            // an EMF mod whose DLL folder (game/emf/mods/<id>) has no mod.json of EMF's: the mod.json is the one of
+            // mods/<id> in the same download (detect_folder_at), and the copy is EMF's own folder layout
+            if d.kind == DetectKind::Emf && emf_manifest(src).is_none() && !is_emf_lua(src) && let Some(split) = emf_split_for_game_dir(src, usize::MAX) {
+                size = merge_emf_manifest(&split, &work, size)?;
+                hash = crate::hash::of_mod(kind, &work)?;
             }
             let (side, clients) = match kind {
                 ModKind::Kiln => crate::manifest::read_kiln(&work).map(|m| (Some(m.side), Some(m.clients))).unwrap_or((None, None)),
