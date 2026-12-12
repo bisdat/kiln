@@ -17,8 +17,14 @@ public enum AimTargetKind
     /// the ray's end, in the air.</summary>
     Air = 2,
     /// <summary>The ground ring the player's game shows for the spell in hand (a spell with <c>cast.aim</c> ground): the
-    /// point the player's game marks, as the server judged it. Since 0.2.0-dev.32.37.</summary>
+    /// point the player's game marks, as the server judged it. Since 0.2.0-dev.32.37. When the ring is on a creature,
+    /// <see cref="AimTarget.Entity"/> says which.</summary>
     Reticle = 3,
+    /// <summary>The view ray met a creature or another player before any surface (or the ground ring lay behind them): the
+    /// point is where it met their body, or where they stand while the player holds a ground-aimed spell
+    /// (<see cref="AimTarget.Entity"/>, <see cref="AimTarget.EntityHit"/>, <see cref="AimTarget.EntityFeet"/>). Since
+    /// 0.2.0-dev.32.37 (before, the aim went through creatures to the ground behind them).</summary>
+    Entity = 4,
 }
 
 /// <summary>The point a player aims at (<see cref="Players.AimPoint"/>). Since 0.2.0-dev.32.37.</summary>
@@ -30,9 +36,20 @@ public enum AimTargetKind
 /// <param name="From">The player's chest: where the ray was measured from.</param>
 public sealed record AimTarget(WorldPosition Position, AimTargetKind Kind, double Distance, PlayerAim Aim, WorldPosition From)
 {
-    /// <summary>True when the point is on something: a surface the ray met, the ground below its end or the ground ring
-    /// (<see cref="AimTargetKind.Air"/> is not).</summary>
+    /// <summary>True when the point is on something: a surface the ray met, the ground below its end, the ground ring or a
+    /// creature (<see cref="AimTargetKind.Air"/> is not).</summary>
     public bool OnGround => Kind != AimTargetKind.Air;
+
+    /// <summary>The creature or other player the aim is on (<see cref="AimTargetKind.Entity"/>, or a
+    /// <see cref="AimTargetKind.Reticle"/> ring on one); <see cref="EntityId.None"/> when it is on no one. Since 0.2.0-dev.32.37.</summary>
+    public EntityId Entity { get; init; }
+
+    /// <summary>Where the view ray met <see cref="Entity"/>'s body (its hit shape, about); null without one. Since 0.2.0-dev.32.37.</summary>
+    public WorldPosition? EntityHit { get; init; }
+
+    /// <summary>Where <see cref="Entity"/> stands (its origin: its feet, or for a flying creature its body); null without one.
+    /// Since 0.2.0-dev.32.37.</summary>
+    public WorldPosition? EntityFeet { get; init; }
 
     /// <summary>The point in words, never null or empty: what it is and how far, e.g. "Surface, 12.1 m away".</summary>
     public string DisplayName => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{Kind switch
@@ -41,6 +58,7 @@ public sealed record AimTarget(WorldPosition Position, AimTargetKind Kind, doubl
         AimTargetKind.Ground => "Ground",
         AimTargetKind.Air => "Air",
         AimTargetKind.Reticle => "Ground ring",
+        AimTargetKind.Entity => "Creature",
         _ => "Aim point",
     }}, {Distance:0.0} m away");
 
@@ -79,7 +97,14 @@ public static partial class Players
     /// <para>While the player holds a staff with a ground-aimed spell (Kiln.Blocks' <c>cast.aim</c> ground, since
     /// 0.2.0-dev.32.37), the point is the ground ring their game shows (<see cref="AimTargetKind.Reticle"/>): the cursor
     /// their client sends, when the server's own check of it passes and it is within <paramref name="maxRange"/> (2 m of
-    /// slack); no ray. Otherwise the view ray as above.</para></summary>
+    /// slack); no ray. Otherwise the view ray as above.</para>
+    /// <para>Creatures and other players stop the aim (since 0.2.0-dev.32.37): the first one the view ray meets before a
+    /// surface is the aim (<see cref="AimTargetKind.Entity"/>): the point is where the ray met its body, or, while the player
+    /// holds a ground-aimed spell, where it stands, so a ground spell lands on the creature, not behind it. A ground ring that
+    /// lies behind a creature the view meets first gives way to that creature the same way; a ring on a creature stays the
+    /// ring's point, with <see cref="AimTarget.Entity"/> set. A body is a capsule on the creature's origin sized from its
+    /// template (its movement collider), a creature's own hit shapes may be larger; a mount the player rides is never one.
+    /// No extra ray: one pass over the world's creatures.</para></summary>
     /// <param name="player">The player.</param>
     /// <param name="maxRange">How far the view reaches, in metres: more than 0, at most <see cref="MaxAimRange"/>.</param>
     /// <returns>The point; null when it is not known now: the entity is no player in game, its client sent no camera
@@ -107,12 +132,21 @@ public static partial class Players
         if (PlayerStates.AimOf(player) is not { } aim) return null;
         if (PositionOf(player) is not { } at) return null;
         var chest = at with { Y = at.Y + ChestHeight };
-        if (GroundCursor.PointOf(player) is { } ring && GroundCursor.Within(chest, ring, maxRange))
-            return new AimTarget(ring, AimTargetKind.Reticle, AimMath.Distance(chest, ring), aim, chest);
         var start = AimMath.RayStart(aim, chest);
+        var groundSpell = GroundCursor.Holds(player);
+        if (groundSpell && GroundCursor.PointOf(player) is { } ring && GroundCursor.Within(chest, ring, maxRange))
+        {
+            // the ring, unless it lies behind a creature the view meets first (the game's cursor may pass through them)
+            var length = Math.Min(maxRange, AimEntities.Projection(start, aim.Direction, ring) + AimEntities.RingSlack);
+            var body = AimEntities.Along(player, start, aim.Direction, length, AimEntities.Snapshot());
+            return AimMath.WithRing(ring, body, start, aim, chest);
+        }
         var end = AimMath.Along(start, aim.Direction, maxRange);
         var ray = Queries.RaycastVoxels(start, end);
         if (!ray.Ok) return null;
+        // a creature or another player before the surface (or within the range when there is none) is the aim
+        if (AimEntities.Along(player, start, aim.Direction, ray.Hit?.Distance ?? maxRange, AimEntities.Snapshot()) is { } met)
+            return AimMath.OnEntity(met, groundSpell, aim, chest);
         if (ray.Hit is { } hit) return new AimTarget(hit.Position, AimTargetKind.Surface, AimMath.Distance(chest, hit.Position), aim, chest);
         var ground = Queries.GroundBelow(end, 100);
         if (!ground.Ok) return null;
@@ -141,5 +175,27 @@ internal static class AimMath
     {
         double dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z;
         return Math.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /// <summary>The aim on a creature <paramref name="met"/>: where the ray met its body, or with <paramref name="ground"/> (a
+    /// ground-aimed spell in hand) where it stands. Pure.</summary>
+    internal static AimTarget OnEntity(AimEntityHit met, bool ground, PlayerAim aim, WorldPosition chest)
+    {
+        var p = ground ? met.Feet : met.Hit;
+        return new AimTarget(p, AimTargetKind.Entity, Distance(chest, p), aim, chest)
+        {
+            Entity = met.Entity, EntityHit = met.Hit, EntityFeet = met.Feet,
+        };
+    }
+
+    /// <summary>The aim with the ground ring at <paramref name="ring"/>: the ring, unless it lies behind the body the view met
+    /// first (<paramref name="met"/>), then that creature's feet; a ring on that body names it. Pure.</summary>
+    internal static AimTarget WithRing(WorldPosition ring, AimEntityHit? met, WorldPosition start, PlayerAim aim, WorldPosition chest)
+    {
+        if (met is { } m && AimEntities.RingBeyond(m, start, aim.Direction, ring)) return OnEntity(m, true, aim, chest);
+        var t = new AimTarget(ring, AimTargetKind.Reticle, Distance(chest, ring), aim, chest);
+        return met is { } on && AimEntities.Near(ring, on.Feet, on.Body, AimEntities.RingSlack)
+            ? t with { Entity = on.Entity, EntityHit = on.Hit, EntityFeet = on.Feet }
+            : t;
     }
 }

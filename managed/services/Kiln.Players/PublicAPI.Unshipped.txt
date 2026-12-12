@@ -229,6 +229,13 @@ Kiln.AimTarget.YawDegrees.get -> float
 Kiln.AimTargetKind
 Kiln.AimTargetKind.Air = 2 -> Kiln.AimTargetKind
 Kiln.AimTargetKind.Reticle = 3 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Entity = 4 -> Kiln.AimTargetKind
+Kiln.AimTarget.Entity.get -> Kiln.EntityId
+Kiln.AimTarget.Entity.init -> void
+Kiln.AimTarget.EntityHit.get -> Kiln.WorldPosition?
+Kiln.AimTarget.EntityHit.init -> void
+Kiln.AimTarget.EntityFeet.get -> Kiln.WorldPosition?
+Kiln.AimTarget.EntityFeet.init -> void
 Kiln.AimTargetKind.Ground = 1 -> Kiln.AimTargetKind
 Kiln.AimTargetKind.Surface = 0 -> Kiln.AimTargetKind
 const Kiln.Players.DefaultAimRange = 50 -> double

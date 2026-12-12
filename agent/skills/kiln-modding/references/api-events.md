@@ -122,9 +122,11 @@ Player state (any of 350 states from the game's own enums, `docs/kiln/modding/pl
 dev.27+: `PlayerStates.AimOf(player)` → `PlayerAim?` (`Origin`, `Direction`, `At(metres)`; null before the player's game
 sent a camera; capability `players.aim`). It is the camera, behind the character: a "what does the player look at"
 ray starts at `Origin`.
-dev.32.37+: `Players.AimPoint(player, maxRange = 50)` → `AimTarget?` (`Position`, `Kind` Surface/Ground/Air,
-`OnGround`, `Distance`, `YawDegrees`). It is the first voxel surface on the view ray (starting where it passes the
-chest), else the ground below the ray's end. Null means not known now. It costs 1-2 of the step's 64 shared rays;
+dev.32.37+: `Players.AimPoint(player, maxRange = 50)` → `AimTarget?` (`Position`, `Kind` Surface/Ground/Air/Reticle/Entity,
+`OnGround`, `Distance`, `YawDegrees`, `Entity`, `EntityHit`, `EntityFeet`). It is the first creature, other player or voxel
+surface on the view ray (starting where it passes the chest), else the ground below the ray's end. On a creature
+(`Kind = Entity`) the point is where the ray met its body, or its feet while a ground-aimed spell is in hand; a ground
+ring behind a creature gives way to it. Null means not known now. It costs 1-2 of the step's 64 shared rays;
 server, tick thread. Impact programs get the same point from the native `kiln.AimPoint(entity, range?, out
 WorldTransform, out float3?)`, which answers 0 when there is no aim. Pages: `docs/kiln/services/player-state.md`
 "Aim point", `abilities.md` "kiln.AimPoint".

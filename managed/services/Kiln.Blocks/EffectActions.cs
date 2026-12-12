@@ -38,6 +38,10 @@ public enum TeleportTo
     /// <summary>Where the target respawns, when it is a player (<c>Players.RespawnPointOf</c>: its Flame Altar or save point,
     /// else the start location), landing on the spawn point's pads as a respawn does: a recall. Since 0.2.0-dev.32.37.</summary>
     Respawn = 2,
+    /// <summary>A fixed point of the world, <see cref="TeleportBlock.Point"/> (JSON <c>"to": {"x": .., "y": .., "z": ..}</c>):
+    /// a portal's other end. The same checks as a blink (sight from the target's chest, footing, <see cref="EffectBlock.OnFail"/>);
+    /// a far point is usually out of sight, so a portal says <c>sight: off</c>. Since 0.2.0-dev.32.37.</summary>
+    Point = 3,
 }
 
 /// <summary>Items an effect gives (<see cref="EffectBlock.Gives"/>): to the target, or with <see cref="EffectBlock.On"/> =
@@ -58,8 +62,23 @@ public sealed record GiveBlock
 /// animals and creatures move; props do not. Since 0.2.0-dev.32.37.</summary>
 public sealed record TeleportBlock
 {
-    /// <summary>Where to: the caster's aim (the default) or the effect's place.</summary>
+    /// <summary>Where to: the caster's aim (the default), the effect's place, where the target respawns, or a fixed
+    /// <see cref="Point"/>.</summary>
+    [JsonIgnore]
     public TeleportTo To { get; init; } = TeleportTo.Aim;
+
+    /// <summary>With <see cref="To"/> = <see cref="TeleportTo.Point"/>: the world point, in metres (finite numbers). JSON:
+    /// <c>"to": {"x": 120.5, "y": 42, "z": -310}</c>. Since 0.2.0-dev.32.37.</summary>
+    [JsonIgnore]
+    public WorldPosition? Point { get; init; }
+
+    /// <summary>JSON <c>"to"</c>: <c>"aim"</c>, <c>"place"</c>, <c>"respawn"</c>, or a point <c>{"x", "y", "z"}</c>.</summary>
+    [JsonInclude, JsonPropertyName("to"), JsonConverter(typeof(TeleportToJson))]
+    internal TeleportToJson.Value ToJson
+    {
+        get => new(To, Point);
+        init => (To, Point) = (value.To, value.Point);
+    }
 
     /// <summary>What counts as in the way from the target's chest to the destination (<c>Queries.LineOfSightBetween</c>):
     /// <see cref="LineOfSight.Voxels"/> (the default; JSON <c>"voxels"</c> or <c>true</c>), walls, floors and the ground;
@@ -91,6 +110,57 @@ public sealed record TeleportBlock
 
     /// <summary>The checks as <see cref="Blink"/> takes them.</summary>
     internal BlinkOptions Options => new() { Sight = Sight, StopShort = StopShort, FindGround = FindGround, MaxGroundOffset = MaxGroundOffset };
+}
+
+/// <summary>JSON of a teleport's <c>to</c>: <c>"aim"</c>, <c>"place"</c>, <c>"respawn"</c>, or a fixed point <c>{"x": .., "y": .., "z": ..}</c>.</summary>
+internal sealed class TeleportToJson : JsonConverter<TeleportToJson.Value>
+{
+    internal readonly record struct Value(TeleportTo To, WorldPosition? Point);
+
+    public override Value Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String)
+            return reader.GetString() switch
+            {
+                "aim" => new(TeleportTo.Aim, null),
+                "place" => new(TeleportTo.Place, null),
+                "respawn" => new(TeleportTo.Respawn, null),
+                var other => throw new JsonException($"\"{other}\" is no destination: \"aim\", \"place\", \"respawn\" or a point {{\"x\", \"y\", \"z\"}}"),
+            };
+        if (reader.TokenType != JsonTokenType.StartObject)
+            throw new JsonException("a teleport's to is \"aim\", \"place\", \"respawn\" or a point {\"x\", \"y\", \"z\"}");
+        double? x = null, y = null, z = null;
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+        {
+            var name = reader.GetString();
+            reader.Read();
+            if (reader.TokenType != JsonTokenType.Number) throw new JsonException($"a point's {name} is a number of metres");
+            var v = reader.GetDouble();
+            switch (name)
+            {
+                case "x": x = v; break;
+                case "y": y = v; break;
+                case "z": z = v; break;
+                default: throw new JsonException($"a point has x, y and z, not {name}");
+            }
+        }
+        if (x is not { } px || y is not { } py || z is not { } pz) throw new JsonException("a point needs x, y and z");
+        return new(TeleportTo.Point, new WorldPosition(px, py, pz));
+    }
+
+    public override void Write(Utf8JsonWriter writer, Value value, JsonSerializerOptions options)
+    {
+        if (value.To == TeleportTo.Point && value.Point is { } p)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("x", p.X);
+            writer.WriteNumber("y", p.Y);
+            writer.WriteNumber("z", p.Z);
+            writer.WriteEndObject();
+            return;
+        }
+        writer.WriteStringValue(value.To switch { TeleportTo.Place => "place", TeleportTo.Respawn => "respawn", TeleportTo.Point => "point", _ => "aim" });
+    }
 }
 
 /// <summary>JSON of a ground search: <c>"below"</c>, <c>"game"</c>, <c>"off"</c>, or <c>true</c> (below) and <c>false</c> (off).</summary>
@@ -280,7 +350,7 @@ internal static class EffectActions
 {
     internal const uint TagBit = SignalTags.EffectAction;
     // By: the caster, signalled first in the same step (a signal carries no root); Fail: an aim the program found none of
-    internal enum Kind : byte { By, TeleportPlace, TeleportWho, Dig, TeleportRespawn, Give, Fail }
+    internal enum Kind : byte { By, TeleportPlace, TeleportWho, Dig, TeleportRespawn, Give, Fail, TeleportPoint }
     internal sealed record Spec(string Mod, Kind Kind, float AimRange, TeleportBlock? Teleport, DigBlock? Dig, string? Item = null, int Count = 0)
     {
         /// <summary>The block, for <see cref="EffectFailedEvent.Block"/>.</summary>
@@ -367,6 +437,9 @@ internal static class EffectActions
                     if (PositionOf(e.Value) is { } where) Dig(spec, by, where);
                     return;
                 }
+                case Kind.TeleportPoint:  // a fixed point (to: {x, y, z}): the target moves there with a blink's checks
+                    if (e.AsEntity is { IsNone: false } mover && spec.Teleport?.Point is { } point) Move(spec, CasterOf(e), mover, point);
+                    return;
                 case Kind.TeleportRespawn:
                 {
                     var who = e.AsEntity;
@@ -836,15 +909,28 @@ internal sealed partial class EffectEmitter
             Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.TeleportRespawn, tp)), who, $"teleportHome{id}");
             return;
         }
+        if (tp.To == TeleportTo.Point)
+        {
+            // a fixed point: the spec carries it, the program says only who moves (and who cast, for onFail)
+            CheckTeleport(tp, path);
+            SignalBy(e, path, id, "teleport");
+            Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.TeleportPoint, tp)), who, $"teleportPoint{id}");
+            return;
+        }
         TeleportSignals(e, tp, place, who, id, path);
     }
 
-    private void TeleportSignals(EffectBlock e, TeleportBlock tp, int place, int who, int id, string path)
+    private void CheckTeleport(TeleportBlock tp, string path)
     {
         if (tp.Sight is { } sight && !Enum.IsDefined(sight)) throw new BlockError(_ctx.Block, $"{path}.teleport.sight", $"{(int)sight} is no sight: voxels, doors or off");
         if (!Enum.IsDefined(tp.FindGround)) throw new BlockError(_ctx.Block, $"{path}.teleport.findGround", $"{(int)tp.FindGround} is no ground search: below, game or off");
         if (!(tp.MaxGroundOffset >= 0 && tp.MaxGroundOffset <= Blink.MaxGroundOffsetLimit))
             throw new BlockError(_ctx.Block, $"{path}.teleport.maxGroundOffset", $"{tp.MaxGroundOffset} must be 0 to {Blink.MaxGroundOffsetLimit} metres");
+    }
+
+    private void TeleportSignals(EffectBlock e, TeleportBlock tp, int place, int who, int id, string path)
+    {
+        CheckTeleport(tp, path);
         SignalBy(e, path, id, "teleport");
         Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.TeleportPlace, tp)), place, $"teleportTo{id}");
         Signal(EffectActions.Tag(ActionSpec(e, path, EffectActions.Kind.TeleportWho, tp)), who, $"teleportWho{id}");
