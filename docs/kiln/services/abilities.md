@@ -705,7 +705,7 @@ terrain native, `terraforming(Remove, radius, damage per hardness)`, once.
 | Path | How | Hits within |
 |---|---|---|
 | `Carrier` (default) | `RunImpact` of the look's vanilla `Explosion_*` template whose size is closest to `Radius`, with Kiln's values written in before its first run | the template's own radius (`ExplosionResult.HitRadius`; `Explosions.CarrierFor(look, radius)` says it beforehand) |
-| `Exact` (`ExactRadius`, `HitsOwner`, or `Look = None`) | Kiln's program `explosion_area` (`6b696c6e-6578-706c-8000-000000000001`, `Explosions/programs/explosion_area.kimp`) on the generic impact entity: the game's range query (`forEachEntityWithFactionInRange`, every faction), then `applyDamage` and the debuff per target; the look plays alongside as the carrier with a `WaitTime` past its life, so it never reaches its own hits | exactly `Radius` |
+| `Exact` (`ExactRadius`, `HitsOwner`, or `Look = None`) | Kiln's program `explosion_area` (`6b696c6e-6578-706c-8000-000000000001`, `Explosions/programs/explosion_area.kimp`) on the generic impact entity: the game's range query (`forEachEntityWithFactionInRange`, every faction), then `applyDamage` and the debuff per target; a creature's parts (its weak spots, VFX links, hookshot anchor: child entities the query finds too) are not hit on their own unless they have health of their own, so the creature takes the one hit the game keeps per creature and blast; the look plays alongside as the carrier with a `WaitTime` past its life, so it never reaches its own hits | exactly `Radius` |
 
 The carriers (only vanilla templates: colliders are shared resources, and a cloned template would crash a vanilla
 client):

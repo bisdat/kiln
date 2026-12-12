@@ -16,6 +16,8 @@
 //    high in the air; Blink.Check of a point in the air; EffectFailedEvent for each refusal;
 //  - two checks for the More Spells author: a negative resist-* in a status's modifies on an NPC raises the damage it takes, and a kill
 //    by a zone's tick fires a perk's onKill for the zone's caster.
+// The explosion-fresh lane (32.37) adds: Kiln's exact blast and the game's own TNT explosion hit a fresh Kiln-spawned Vukah (fire 20:
+// 119 -> 99), owned or not, and with a status on it that does not touch fire.
 using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json.Nodes;
@@ -548,61 +550,95 @@ public sealed class AimEffectsTestMod : Mod
 
     private async Task TestResist(LabBotInfo bot)
     {
-        if (await Site(bot, 5.2, 6) is not { } spot) { Check(false, "ground for the resist Vukah"); return; }
-        var vukah = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
-        _spawned.Add(vukah);
-        await Steps(60);
-        // review 12-11: a fresh Vukah took 0 from Kiln's exact blast until a status was on it (runs 3-7). What the game's damage code
-        // made of each hit (Combat.OnDamageCalculated) says whether it landed at all, and if so the Vukah's susceptibility, a block or
-        // an immunity; health and stamina say what it cost.
-        var calc = new List<string>();
+        // explosion-fresh (12-11): a fresh Vukah took 0 from Kiln's exact blast until a status raised its fire damage (runs 3-7, rel3237).
+        // The cause: the blast's range query also finds the Vukah's parts (head weak spot, VFX link, hookshot anchor; child entities), the
+        // game keeps one hit per root target and impact (the first at a tie), and a part's hit, first in the query, won and was lost. The
+        // blast now skips parts without health of their own. What the game's damage code made of each hit (Combat.OnDamageCalculated)
+        // says whether it landed and on what; health and stamina say what it cost. Each case gets its own fresh Vukah, so none dies mid-way.
+        var calc = new List<(EntityId Target, string Line)>();
         IDisposable? watch = null;
         try
         {
             watch = Combat.OnDamageCalculated((ref DamageCalculation h) =>
             {
-                if (h.Target != vukah) return;
                 var line = $"by {h.Attacker} cat 0x{h.AttackCategoryMask:x} raw {h.RawAmount} pre {h.PreTarget.Fire:F1}f/{h.PreTarget.Blunt:F1}b " +
                            $"susceptible {h.Susceptible.Fire:F1}f/{h.Susceptible.Blunt:F1}b game {h.GameAmount} blocked {h.IsBlocked} immune {h.TargetImmune}";
-                lock (calc) calc.Add(line);
+                lock (calc) calc.Add((h.Target, line));
             });
         }
         catch (KilnUnavailableException e) { Info($"resist: no damage calculation watch here: {e.Message}"); }
-        async Task<int> Blast(string what, DamageSetup damage, EntityId owner)
+        int Health(EntityId e) => (int)(Abilities.Attributes.Get(e, AbilityResource.Health) ?? 0);
+        async Task<EntityId?> Fresh(string what)
+        {
+            if (await Site(bot, 5.2, 6) is not { } spot) { Check(false, $"ground for the {what} Vukah"); return null; }
+            var v = await Spawn.Entity("Enemy_Vukah_Melee", spot, 0, new SpawnOptions { Tag = Me, Flags = SpawnFlags.Transient });
+            _spawned.Add(v);
+            await Steps(60);
+            return v;
+        }
+        async Task<int> Blast(EntityId vukah, string what, ExplosionSpec spec)
         {
             lock (calc) calc.Clear();
             var at = World.Position(vukah)!.Value;
-            var (h0, s0) = (Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0, Abilities.Attributes.Get(vukah, AbilityResource.Stamina) ?? 0);
-            var r = await Explosions.Explode(at with { Y = at.Y + 1 }, new ExplosionSpec { Radius = 1.5f, ExactRadius = true, Owner = owner, Targets = ExplosionTargets.Everyone, Damage = damage, Look = ExplosionLook.None });
+            var (h0, s0) = (Health(vukah), Abilities.Attributes.Get(vukah, AbilityResource.Stamina) ?? 0);
+            var r = await Explosions.Explode(at with { Y = at.Y + 1 }, spec);
             await Steps(20);
-            var (h1, s1) = (Abilities.Attributes.Get(vukah, AbilityResource.Health) ?? 0, Abilities.Attributes.Get(vukah, AbilityResource.Stamina) ?? 0);
-            string seen;
-            lock (calc) seen = calc.Count == 0 ? "no hit reached the game's damage code" : string.Join(" | ", calc);
-            Info($"resist blast, {what}: {(r.Exploded ? "exploded" : r.Reason)}; health {h0} -> {h1}, stamina {s0} -> {s1}; {seen}");
-            return (int)(h0 - h1);
+            var (h1, s1) = (Health(vukah), Abilities.Attributes.Get(vukah, AbilityResource.Stamina) ?? 0);
+            (EntityId Target, string Line)[] seen;
+            lock (calc) seen = calc.ToArray();
+            var mine = seen.Where(c => c.Target == vukah).Select(c => c.Line).ToArray();
+            // a hit that landed on one of the Vukah's parts instead (what the bug looked like)
+            var parts = seen.Where(c => c.Target != vukah && Spawn.Inspect(c.Target) is { } i && i.Parent == vukah)
+                .Select(c => $"{Spawn.Inspect(c.Target)?.TemplateName} {c.Target}: {c.Line}").ToArray();
+            var how = r.Exploded ? $"exploded ({r.Path}{(r.Carrier.Length > 0 ? " " + r.Carrier : "")}, {r.HitRadius} m)" : r.Reason;
+            Info($"resist blast, {what}: {how}; health {h0} -> {h1}, stamina {s0} -> {s1}; " +
+                 $"{(mine.Length == 0 ? "no hit reached the game's damage code" : string.Join(" | ", mine))}" +
+                 $"{(parts.Length > 0 ? "; on its parts: " + string.Join(" | ", parts) : "")}");
+            return h0 - h1;
         }
+        ExplosionSpec Exact(DamageSetup damage, EntityId owner) => new()
+        {
+            Radius = 1.5f, ExactRadius = true, Owner = owner, Targets = ExplosionTargets.Everyone, Damage = damage, Look = ExplosionLook.None,
+        };
         var fire = new DamageSetup { Fire = 20 };
-        var plain = await Blast("fire 20 by the bot", fire, bot.Entity);
-        await Blast("blunt 20 by the bot", new DamageSetup { Blunt = 20 }, bot.Entity);
-        await Blast("fire 20, no owner", fire, EntityId.None);
-        Info($"resist: a direct Kiln hit (Combat.Damage 5 by the bot): {await Combat.Damage(vukah, 5, bot.Entity)}");
+
+        // Kiln's exact blast on a fresh Kiln-spawned Vukah: owned by the bot (fire, blunt), unowned, and after a direct hit
+        if (await Fresh("exact blast") is not { } a) return;
+        var fresh = Health(a);
+        var plain = await Blast(a, "fire 20 by the bot on a fresh Vukah", Exact(fire, bot.Entity));
+        Check(plain == 20, $"Kiln's exact blast hits a fresh Kiln-spawned Vukah: fire 20 by the bot, health {fresh} -> {fresh - plain}");
+        var blunt = await Blast(a, "blunt 20 by the bot", Exact(new DamageSetup { Blunt = 20 }, bot.Entity));
+        var unowned = await Blast(a, "fire 20, no owner", Exact(fire, EntityId.None));
+        Info($"resist: a direct Kiln hit (Combat.Damage 5 by the bot): {await Combat.Damage(a, 5, bot.Entity)}");
         await Steps(10);
-        await Blast("fire 20 by the bot after a direct hit", fire, bot.Entity);
-        // a status of the bot's that does not touch fire: does any status (a modifier, its source) change the blast's hit?
-        await Abilities.ApplyBuff(vukah, Blocks.Find("ice-ward", Me)!.Guid, TimeSpan.FromSeconds(60), bot.Entity);
+        var afterHit = await Blast(a, "fire 20 by the bot after a direct hit", Exact(fire, bot.Entity));
+        Check(blunt > 0 && unowned > 0 && afterHit > 0,
+            $"... and again: blunt 20 by the bot took {blunt}, fire 20 with no owner {unowned}, fire 20 after a direct hit {afterHit}");
+        if (Spawn.Exists(a)) Spawn.Destroy(a);
+
+        // the game's own explosion (the TNT carrier: the game's program 80a2448f, its collision stream) on a fresh Kiln-spawned Vukah
+        if (await Fresh("TNT") is not { } b) return;
+        var tnt = await Blast(b, "the game's TNT T1 with fire 20, by the bot", new ExplosionSpec { Radius = 2.5f, Owner = bot.Entity, Damage = fire, Look = ExplosionLook.Tnt });
+        Check(tnt > 0, $"the game's own explosion (TNT T1) hits a fresh Kiln-spawned Vukah: fire 20 took {tnt}");
+        if (Spawn.Exists(b)) Spawn.Destroy(b);
+
+        // resist: a status of the bot's that does not touch fire, then a fire weakness, on a fresh Vukah
+        if (await Fresh("resist") is not { } c) return;
+        await Abilities.ApplyBuff(c, Blocks.Find("ice-ward", Me)!.Guid, TimeSpan.FromSeconds(60), bot.Entity);
         await Steps(10);
-        var afterOther = await Blast("fire 20 by the bot with an ice-resist status on it", fire, bot.Entity);
+        var afterOther = await Blast(c, "fire 20 by the bot with an ice-resist status on it", Exact(fire, bot.Entity));
         var status = Blocks.Find("fire-weakness", Me)!;
-        await Abilities.ApplyBuff(vukah, status.Guid, TimeSpan.FromSeconds(60), bot.Entity);
+        await Abilities.ApplyBuff(c, status.Guid, TimeSpan.FromSeconds(60), bot.Entity);
         await Steps(10);
-        var has = Abilities.BuffsOf(vukah).Any(b => b.Id == BuffId.Of(status.Guid).Value);
-        var weak = await Blast("fire 20 by the bot with resist-fire -0.5 on it", fire, bot.Entity);
-        var weak2 = await Blast("again", fire, bot.Entity);
+        var has = Abilities.BuffsOf(c).Any(x => x.Id == BuffId.Of(status.Guid).Value);
+        var weak = await Blast(c, "fire 20 by the bot with resist-fire -0.5 on it", Exact(fire, bot.Entity));
+        var weak2 = await Blast(c, "again", Exact(fire, bot.Entity));
         watch?.Dispose();
-        var baseline = Math.Max(plain, afterOther);
         Info($"resist: 20 fire took {plain} fresh, {afterOther} with another status on; with resist-fire -0.5 ({(has ? "on" : "not on")} it): {weak}, {weak2}");
+        Check(afterOther > 0, $"a fire blast lands on a fresh Vukah with a status on it that does not touch fire: {plain} -> {afterOther}");
+        var baseline = Math.Max(plain, afterOther);
         Check(has && baseline > 0 && weak > baseline, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: {baseline} -> {weak}");
-        if (Spawn.Exists(vukah)) Spawn.Destroy(vukah);
+        if (Spawn.Exists(c)) Spawn.Destroy(c);
     }
 
     private async Task TestZoneKill(LabBotInfo bot)

@@ -8,7 +8,9 @@
 //    friend filter) and the template's own crater child switched off (SpawnTemplate_Pre = no template, as the Fireball's).
 //    Only vanilla templates: colliders are shared, and a cloned template would crash a vanilla client.
 //  - Exact path: Kiln's program (programs/explosion_area.kimp) hits every entity within the radius through the game's
-//    applyDamage; the look plays as the carrier with a WaitTime past its life, so it never reaches its own hits.
+//    applyDamage, but a creature's parts without health of their own (their hit would take the creature's: the game keeps
+//    one per creature and impact); the look plays as the carrier with a WaitTime past its life, so it never reaches its
+//    own hits.
 //  - Terrain: RunImpact of Base_Terraform_Explosion (program ea4abbf1: getSelf, getTransform, terraforming once) with the
 //    radius, the strength and the kind written in, rooted at the owner (its ImpactHierarchy root and permissionCheckId),
 //    so the game applies its own permission check, hardness, loot and replication; Kiln's zones are asked over the
