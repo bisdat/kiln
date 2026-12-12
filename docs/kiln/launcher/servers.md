@@ -546,26 +546,28 @@ list's right-click menu have Open folder for a server on this PC.
 - **Reset world** (0.2.0-dev.32.37, Pawz, for modpack testing): World > World rules has a "Reset the world" card, there
   while the server is stopped too (`admin/pages/WorldResetCard.tsx` through `AdminHost.useWorldReset`,
   [admin-pages.md](admin-pages.md)). The dialog names the server, says what happens in order and asks for the server's
-  name typed; "Start the server again afterwards" is on by default. Then one flow in the server's activity (kind
-  `reset`, in Recent too): Stop when it runs (players are disconnected), then `server_world_reset`
-  (`kiln_manage::server::reset`): the world goes into a kilnctl tarball first (the same as Back up: the savegame folder
-  and `kiln/data`, on the Backups list, restorable as any tarball), the tarball is read back (`tar -tzf`) and must hold
-  every file about to go, and only then the savegame folder's contents and Kiln's world records (`kiln/data/worlds`,
-  `worldtables/worlds`, `kiln.build/regions`, `kiln.terrain`) are deleted; the folders stay, the rest of `kiln/data`
-  and the server's files are untouched. Then Start when chosen; the game makes a fresh world at that start. The done
-  toast names the backup, with Backups and (not started again) Start. Refused, nothing deleted: while the server runs (it
-  is checked again right before the delete), without a world ("no world yet"), when the backup or its check fails,
-  while another backup or restore of the save runs (the saves' lock of the server is held throughout), and when
+  name. "Start the server again afterwards" is on by default. The launcher stops a running server first, which
+  disconnects its players. Then `server_world_reset` backs up the save folder and `kiln/data` in a kilnctl tarball.
+  For a reset this includes temporary files. Kiln checks the archive's file list and compares the world's files
+  with their hashes from before the backup. If the save folder changed, a file changed, the server started again
+  or Kiln could not read the server config, the reset stops before deleting the world.
+
+  Kiln clears the save folder and its world records in `kiln/data` (`worlds`, `worldtables/worlds`, `kiln.build/regions`
+  and `kiln.terrain`). It keeps the folders and leaves the server's other files alone. The next start makes a fresh
+  world. The notice names the backup and links to Backups, where you can restore it with the server stopped.
+  If you chose to leave the server stopped, the notice also offers Start.
+
+  Kiln also stops if there is no world yet, a backup or its check fails, a backup or restore holds the save lock, or
   `saveDirectory` points at the server folder, one of its parents, a drive or file-system root, a home folder or one
   that holds it, a folder inside the server's `kiln/` or `mods/`, the backup folder (kilnctl's `backup_dir`) or one that
   holds it (the reset would delete its own backup), or a folder that holds `enshrouded_server.exe`,
   `enshrouded_server.json` or `kiln/` (a server folder is never deleted); also when the savegame folder, one of Kiln's
   world folders or `kiln/data` is a link or junction (the tarball would hold the link, not the world). A link inside the
-  savegame folder is deleted as a link: what it points to stays. Crash safety: each world folder is first moved into the
+  savegame folder is deleted as a link. Its target stays. Each world folder is first moved into the
   backup folder (`.world-reset-<stamp>/`, one rename each, Kiln's records before the save) and an empty one made in its
-  place, then deleted there, so a crash never leaves the server with a half-deleted world; what a reset that did not
-  finish left there is deleted by the next reset. A folder that cannot be moved (another disk, a file held open) is
-  emptied where it is. A rented server's page
+  place, then deleted there. The next reset clears any folders left there by an interrupted reset.
+  If a folder cannot move (another disk, a file held open), Kiln empties it in place. After an interruption,
+  restore the backup before you start the server. A rented server's page
   says its host's panel resets the world (with Open the host's panel when its address is set; the launcher writes only
   `kiln/` and `mods/` there); a remote server's card says to do it on that machine. Not offered to the AI assistants
   (destructive).

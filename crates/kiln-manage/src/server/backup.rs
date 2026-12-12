@@ -214,13 +214,12 @@ pub fn create(instance: &ServerInstance, progress: &mut dyn Progress) -> Result<
         let folder = r.get("folder").and_then(|f| f.as_str()).unwrap_or_default().to_string();
         return list(instance)?.into_iter().find(|b| b.name == folder).ok_or_else(|| Error::new(ErrorCode::Internal, format!("backup {folder} not found after creating it")));
     }
-    tarball(instance, progress)
+    tarball(instance, &super::run::save_dir(instance)?, false, progress)
 }
 
-/// A kilnctl tarball of the savegame folder and kiln/data (also the first step of reset::reset_world).
-pub(super) fn tarball(instance: &ServerInstance, progress: &mut dyn Progress) -> Result<ServerBackup> {
+/// A reset passes the exact save folder it checked and needs even the temporary files it will delete.
+pub(super) fn tarball(instance: &ServerInstance, save: &Path, for_reset: bool, progress: &mut dyn Progress) -> Result<ServerBackup> {
     let server = instance.local_dir()?;
-    let save = super::run::save_dir(instance)?;
     if !save.is_dir() {
         return Err(Error::not_found(format!("no savegame folder yet ({})", save.display())));
     }
@@ -235,7 +234,11 @@ pub(super) fn tarball(instance: &ServerInstance, progress: &mut dyn Progress) ->
     }
     let parent = save.parent().ok_or_else(|| Error::invalid("savegame folder has no parent"))?;
     let base = save.file_name().ok_or_else(|| Error::invalid("savegame folder name"))?;
-    let mut args: Vec<std::ffi::OsString> = vec!["-czf".into(), file.clone().into(), "--exclude=*.tmp-*".into(), "-C".into(), parent.into(), base.into()];
+    let mut args: Vec<std::ffi::OsString> = vec!["-czf".into(), file.clone().into()];
+    if !for_reset {
+        args.push("--exclude=*.tmp-*".into());
+    }
+    args.extend(["-C".into(), parent.into(), base.into()]);
     if server.join("kiln/data").is_dir() {
         args.extend(["-C".into(), server.into(), Path::new("kiln").join("data").into()]);
     }
