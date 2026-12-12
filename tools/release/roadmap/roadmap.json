@@ -6654,6 +6654,12 @@
           "text": "The launcher pairs an EMF mod's mod.json and its DLL when EMF's download keeps them in separate folders (reported by Mr. Knight).",
           "area": "launcher",
           "kind": "fix"
+        },
+        {
+          "title": "Content sync names each value once",
+          "text": "Mod-set values written early in a server's start are sent to joining clients under one name, so clients no longer reset values they should keep.",
+          "area": "servers",
+          "kind": "fix"
         }
       ]
     },
