@@ -3,6 +3,8 @@
 // (lab: an allied Vukah summon +100, as a plain Vukah) and kept its loot table, so a caster could farm their summons. Kiln.Abilities'
 // summon table calls this on the tick thread as it tracks a summon whose rule says NoLoot: the creature's XP factor goes to 0 and its
 // random loot off (Kiln.Creatures, per entity). Docs: docs/kiln/modding/blocks.md, "Summons: caster, cap and lifetime".
+// The change is owned by "blocks:<mod>" (as an NPC block's values compiled outside the mod's code): the hook runs on Kiln's tick,
+// where no mod's code runs, and Kiln.Creatures refuses an unowned change ("call it from mod code"; review lab, 12-11).
 namespace Kiln;
 
 internal static class SummonLoot
@@ -15,7 +17,7 @@ internal static class SummonLoot
         if (!rule.NoLoot) return;
         try
         {
-            var c = Creatures.Of(summon);
+            var c = Creatures.Of(summon).As(Creatures.OwnerKey.Named($"blocks:{rule.Mod ?? "kiln"}"));
             c.XpFactor = 0;
             c.Loot.Disabled = true;
         }

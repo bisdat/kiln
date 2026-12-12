@@ -109,11 +109,14 @@ public sealed class SummonLifecycleTestMod : Mod
     private async Task Deaths(EntityId bot)
     {
         var at = World.Position(bot)!.Value;
-        var foe = await Spawn.Entity(Vukah, at with { X = at.X + 8 });
-        await Steps(10);
-        try { Combat.SetInvulnerable(foe, true); } catch (InvalidOperationException e) { Info($"foe {foe} not made invulnerable: {e.Message}"); }
+        var vukahs0 = Spawn.FindByName(Vukah, at, 30, 50).Select(e => e.Value).ToHashSet();
         Check(await Cast(bot, "ally"), "ally cast");
         var ally = Summons.Of(bot, Group("ally")).LastOrDefault();
+        foreach (var v in Spawn.FindByName(Vukah, at, 30, 50).Where(e => !vukahs0.Contains(e.Value)))
+            Info($"new Vukah {v} after the ally cast: health {Combat.GetHealth(v)?.ToString() ?? "none"}, tracked by {Summons.OwnerOf(v)}");
+        var foe = await Spawn.Entity(Vukah, at with { X = at.X + 8 });  // after the ally is checked: it fights the ally at once
+        await Steps(10);
+        try { Combat.SetInvulnerable(foe, true); } catch (InvalidOperationException e) { Info($"foe {foe} not made invulnerable: {e.Message}"); }
         Check(!ally.IsNone && World.Exists(ally), $"an allied Vukah summon: {ally} ({Spawn.Inspect(ally)?.TemplateName})");
         if (!ally.IsNone)
         {
@@ -125,6 +128,11 @@ public sealed class SummonLifecycleTestMod : Mod
             $"a killed summon is no longer tracked (its body stays the game's): {ally}");
         Check(await Cast(bot, "ally"), "ally cast 2");
         var ally2 = Summons.Of(bot, Group("ally")).LastOrDefault(e => World.Exists(e));
+        if (!ally2.IsNone)
+        {
+            var c2 = Creatures.Of(ally2);
+            Check(c2.XpFactor == 0 && c2.Loot.Disabled, $"the second allied summon has XP factor 0 and its loot off: {c2.XpFactor}, {c2.Loot.Disabled}");
+        }
         var byBot = ally2.IsNone ? (-1, "", double.NaN, -1) : await Death(bot, ally2, bot, "allied summon killed by the bot (its caster)");
         var plain = await Spawn.Entity(Vukah, at with { X = at.X - 6 });
         await Steps(30);
