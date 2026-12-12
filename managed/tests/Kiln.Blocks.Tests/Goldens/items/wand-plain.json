@@ -7,8 +7,8 @@
     },
     {
       "key": "wand-plain.primary.projectile",
-      "guid": "329fbf0c-1989-5563-ad10-c1275ed0c3a7",
-      "size": 2648
+      "guid": "eb51558f-9be2-516c-b4c7-4dbecb79b061",
+      "size": 3020
     }
   ],
   "templates": [
@@ -27,7 +27,23 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 5,
-        "Impact.program": "329fbf0c-1989-5563-ad10-c1275ed0c3a7"
+        "Impact.program": "eb51558f-9be2-516c-b4c7-4dbecb79b061",
+        "ColliderResourceComponent.colliders[0].dataArray[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].hash": 2609140557
       }
     }
   ],

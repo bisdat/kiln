@@ -7,8 +7,8 @@
     },
     {
       "key": "spell-vfx.projectile",
-      "guid": "68e9dae6-ed14-54bb-9b40-ba33d33d46fb",
-      "size": 2648
+      "guid": "3d2f20e2-5b60-5a49-ab40-9c464a940e76",
+      "size": 3020
     }
   ],
   "templates": [
@@ -27,7 +27,23 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 5,
-        "Impact.program": "68e9dae6-ed14-54bb-9b40-ba33d33d46fb"
+        "Impact.program": "3d2f20e2-5b60-5a49-ab40-9c464a940e76",
+        "ColliderResourceComponent.colliders[0].dataArray[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].hash": 1462819515
       }
     }
   ],

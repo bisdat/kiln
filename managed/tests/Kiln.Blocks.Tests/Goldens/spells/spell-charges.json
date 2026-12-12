@@ -7,8 +7,8 @@
     },
     {
       "key": "spell-charges.projectile",
-      "guid": "fccdc17e-7924-5249-ac3f-c57c93253bbf",
-      "size": 2992
+      "guid": "891bcc50-4ab4-5138-86b3-68088b4750f8",
+      "size": 3364
     }
   ],
   "templates": [
@@ -27,7 +27,23 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 5,
-        "Impact.program": "fccdc17e-7924-5249-ac3f-c57c93253bbf"
+        "Impact.program": "891bcc50-4ab4-5138-86b3-68088b4750f8",
+        "ColliderResourceComponent.colliders[0].dataArray[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].hash": 1488272468
       }
     }
   ],

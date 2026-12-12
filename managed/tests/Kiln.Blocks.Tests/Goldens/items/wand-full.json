@@ -7,8 +7,8 @@
     },
     {
       "key": "wand-full.primary.projectile",
-      "guid": "349970c2-7f0f-5310-91a1-8d8600b737af",
-      "size": 2648
+      "guid": "ea19a661-2b08-5cd7-94bb-8d4bc9e9d141",
+      "size": 3020
     },
     {
       "key": "wand-full.heavy.impact",
@@ -17,8 +17,8 @@
     },
     {
       "key": "wand-full.heavy.projectile",
-      "guid": "5f9db3b8-5669-58f8-9fd0-e4366461c4cb",
-      "size": 2744
+      "guid": "68942e44-5749-5c2d-ae4c-fe5d4a5d6ba5",
+      "size": 3116
     },
     {
       "key": "wand-full.special.impact",
@@ -42,7 +42,23 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 3.3333333,
-        "Impact.program": "349970c2-7f0f-5310-91a1-8d8600b737af"
+        "Impact.program": "ea19a661-2b08-5cd7-94bb-8d4bc9e9d141",
+        "ColliderResourceComponent.colliders[0].dataArray[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].hash": 2068435146
       }
     },
     {
@@ -60,7 +76,23 @@
       "fields": {
         "StaticGravityModifier.modifier": 0.1,
         "LifeTime.lifeTime": 5,
-        "Impact.program": "5f9db3b8-5669-58f8-9fd0-e4366461c4cb"
+        "Impact.program": "68942e44-5749-5c2d-ae4c-fe5d4a5d6ba5",
+        "ColliderResourceComponent.colliders[0].dataArray[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].flags.checkAgainst": [
+          "World",
+          "Fluid",
+          "Combat"
+        ],
+        "ColliderResourceComponent.colliders[0].joltObjects[0].hash": 2989983302
       }
     },
     {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+using System.Text.Json.Nodes;
 using Xunit;
 
 namespace Kiln.BlockTests;
@@ -16,18 +17,122 @@ public sealed class ProjectileTests
     }
 
     [Fact]
-    public void The_first_world_collision_stops_a_piercing_projectile()
+    public void A_world_touch_stops_a_piercing_projectile_before_the_next_step()
     {
-        var vm = Flight(8, [1, 0, 2]); // zero: world geometry, not a combat target
+        var vm = Flight(8, [1, 0], [2]); // zero: world geometry, not a combat target
         vm.Run();
         Assert.True(vm.Destroyed);
         Assert.Equal(new uint[] { 1 }, vm.Hits);
+        Assert.Equal(At(0, 1), vm.BurstAt);
     }
 
-    private static FlightVm Flight(int pierce, params uint[][] collisions)
+    // The 32.37 More Spells blocker: a creature's outer body shape (Solid) wider than its Combat shape came first in the stream, and the
+    // flight burst on it, struck nothing and was gone before the Combat shape was read.
+    [Fact]
+    public void A_creature_whose_outer_shape_comes_first_in_the_step_is_struck()
+    {
+        var vm = Flight(0, [Outer(5), 5]);
+        vm.Run();
+        Assert.True(vm.Destroyed);
+        Assert.Equal(new uint[] { 5 }, vm.Hits);
+        Assert.Equal(At(0, 1), vm.BurstAt);
+        Assert.Equal(2, vm.Impacts);
+    }
+
+    [Fact]
+    public void A_creature_after_a_world_touch_in_the_same_step_is_struck()
+    {
+        var vm = Flight(0, [0, 0, 7]);
+        vm.Run();
+        Assert.Equal(new uint[] { 7 }, vm.Hits);
+        Assert.Equal(At(0, 2), vm.BurstAt);
+    }
+
+    [Fact]
+    public void Without_a_creature_in_the_step_the_first_touch_stops_it_there()
+    {
+        var vm = Flight(0, [], [0, Outer(4), 0]);
+        vm.Run();
+        Assert.True(vm.Destroyed);
+        Assert.Empty(vm.Hits);
+        Assert.Equal(At(1, 0), vm.BurstAt);
+        Assert.Equal(2, vm.Impacts);
+    }
+
+    [Fact]
+    public void A_piercing_projectile_strikes_every_creature_of_the_step_before_a_world_touch_stops_it()
+    {
+        var vm = Flight(8, [1, 0, 2]);
+        vm.Run();
+        Assert.True(vm.Destroyed);
+        Assert.Equal(new uint[] { 1, 2 }, vm.Hits);
+        Assert.Equal(At(0, 1), vm.BurstAt);
+    }
+
+    // a homing flight (the game's homing template, which never checked Solid) keeps the old order: its first touch stops it
+    [Fact]
+    public void A_homing_flight_still_stops_at_its_first_touch()
+    {
+        var vm = Flight(0, creaturesFirst: false, [0, 7]);
+        vm.Run();
+        Assert.True(vm.Destroyed);
+        Assert.Empty(vm.Hits);
+        Assert.Equal(At(0, 0), vm.BurstAt);
+        var hit = Flight(0, creaturesFirst: false, [7, 0]);
+        hit.Run();
+        Assert.Equal(new uint[] { 7 }, hit.Hits);
+        Assert.Equal(At(0, 0), hit.BurstAt);
+    }
+
+    [Fact]
+    public void A_flight_that_strikes_creatures_checks_what_the_game_s_direct_hits_check()
+    {
+        var fields = FlightFields("""{ "type": "projectile", "onHit": [ { "damage": { "ice": 20 } } ] }""", out var baseName);
+        Assert.Equal("Projectile_Player_Staff_IceBolt_1", baseName);
+        foreach (var at in new[] { "dataArray[0].flags", "combinedFlags", "joltObjects[0].flags" })
+            Assert.Equal(new[] { "World", "Fluid", "Combat" }, fields[$"ColliderResourceComponent.colliders[0].{at}.checkAgainst"]!.AsArray().Select(n => (string)n!).ToArray());
+        // its own Jolt hash: not Ice Bolt's (2813651968), whose cached object has Solid and BlockCamera
+        var hash = (double)fields["ColliderResourceComponent.colliders[0].joltObjects[0].hash"]!;
+        Assert.NotEqual(2813651968d, hash);
+        Assert.Equal(hash, (double)FlightFields("""{ "type": "projectile", "onHit": [ { "damage": { "ice": 20 } } ] }""", out _)["ColliderResourceComponent.colliders[0].joltObjects[0].hash"]!);
+        // the fireball look and a piercing one too
+        Assert.NotNull(FlightFields("""{ "type": "projectile", "look": "fireball", "pierce": 2, "onHit": [ { "damage": { "fire": 5 } } ] }""", out _)
+            ["ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst"]);
+    }
+
+    [Fact]
+    public void A_bursting_or_homing_flight_keeps_its_template_s_collisions()
+    {
+        // only onImpact: the look's own bolt, bursting on a creature's outer shape as the game's Ice Bolt and Fireball do
+        var burst = FlightFields("""{ "type": "projectile", "onImpact": [ { "area": { "radius": 3, "effects": [ { "damage": { "ice": 8 } } ] } } ] }""", out _);
+        Assert.DoesNotContain(burst, f => f.Key.StartsWith("ColliderResourceComponent.", StringComparison.Ordinal));
+        // homing: the game's homing template, whose collisions are the direct-hit ones already
+        var homing = FlightFields("""{ "type": "projectile", "homing": { }, "onHit": [ { "damage": { "ice": 8 } } ] }""", out var homingBase);
+        Assert.Equal("Projectile_Player_Staff_Bone_Channel_Homing", homingBase);
+        Assert.DoesNotContain(homing, f => f.Key.StartsWith("ColliderResourceComponent.", StringComparison.Ordinal));
+    }
+
+    private static JsonObject FlightFields(string delivery, out string baseName)
+    {
+        var spell = BlockJson.Parse<SpellBlock>($$"""{ "name": "Shard", "cast": { "manaCost": 10 }, "delivery": {{delivery}} }""");
+        var json = Compiler.Lower(new ModBlocks("flight-test", 1) { ManifestClients = "mod" }, "shard", spell).Low.Json;
+        var flight = json["templates"]!.AsArray().Single(t => ((string)t!["name"]!).EndsWith(".projectile", StringComparison.Ordinal))!;
+        baseName = (string)flight["base"]!;
+        return flight["fields"]!.AsObject();
+    }
+
+    // A collision on a creature that is not a combat target: its outer body shape (Solid, BlockCamera).
+    private static uint Outer(uint entity) => entity | OuterBit;
+    private const uint OuterBit = 0x8000_0000;
+    // Where a collision is, as the VM writes it into the position: its step and its index in that step's stream.
+    private static uint At(int frame, int index) => (uint)(frame << 8 | index) + 1;
+
+    private static FlightVm Flight(int pierce, params uint[][] collisions) => Flight(pierce, true, collisions);
+
+    private static FlightVm Flight(int pierce, bool creaturesFirst, params uint[][] collisions)
     {
         var ctx = new BlockContext(new ModBlocks("pierce-test", 1), "spell shard");
-        var (_, bytes, _, _) = EffectEmitter.ProjectileProgram(ctx, "shard", null, "onCast", [new EffectBlock { Heal = 1 }], "onHit", false, pierce);
+        var (_, bytes, _, _) = EffectEmitter.ProjectileProgram(ctx, "shard", null, "onCast", [new EffectBlock { Heal = 1 }], "onHit", false, pierce, creaturesFirst);
         return new FlightVm(bytes, collisions);
     }
 
@@ -43,6 +148,7 @@ public sealed class ProjectileTests
         private int _frame, _pc;
         public bool Destroyed;
         public int Impacts;
+        public uint BurstAt;
         public readonly List<uint> Hits = [];
         public FlightVm(byte[] bytes, uint[][] frames)
         {
@@ -114,10 +220,12 @@ public sealed class ProjectileTests
                 case 0xd0a532b0:
                     var index = Get(args[9]);
                     if (index >= _frames[_frame].Length) return 0;
-                    var entity = _frames[_frame][index];
+                    var raw = _frames[_frame][index];
+                    var entity = raw & ~OuterBit;
                     Put(args[1], entity);
+                    Put(args[2], At(_frame, (int)index));
                     Put(args[5], 1); // a material other than water
-                    Put(args[7], entity == 0 ? 0u : 1u);
+                    Put(args[7], entity == 0 || (raw & OuterBit) != 0 ? 0u : 1u);
                     Put(args[9], index + 1);
                     return 1;
                 case 0x530b5054: return Get(args[0]) == Get(args[1]) ? 1u : 0u;
@@ -127,7 +235,10 @@ public sealed class ProjectileTests
                     Hits.Add(Get(args[3]));
                     _dead.Add(Get(args[3]));
                     return 1;
-                case 0x61b11b03: Impacts++; return 1;
+                case 0x61b11b03:
+                    Impacts++;
+                    BurstAt = Get(args[7]);
+                    return 1;
                 default: return 1;
             }
         }

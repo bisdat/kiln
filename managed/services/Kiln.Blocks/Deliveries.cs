@@ -80,12 +80,14 @@ internal static partial class Compiler
         if (p.Pierce > 0 && p.OnHit is not { Count: > 0 }) throw new BlockError(ctx.Block, $"{path}.pierce", "it would fly through them doing nothing: give it onHit, which runs on each");
         if (p.OnHit is { Count: > 0 } || onCast is { Count: > 0 } || p.Homing != null)
         {
-            var (fp, fblob, fem, flisting) = EffectEmitter.ProjectileProgram(ctx, $"{key}.projectile", onCast, onCastPath, p.OnHit, $"{path}.onHit", primary: primary && em.PrimaryDamage == null, p.Pierce);
+            var (fp, fblob, fem, flisting) = EffectEmitter.ProjectileProgram(ctx, $"{key}.projectile", onCast, onCastPath, p.OnHit, $"{path}.onHit", primary: primary && em.PrimaryDamage == null, p.Pierce,
+                creaturesFirst: p.Homing == null);
             low.Program(fp, $"{key}.projectile", fblob, flisting);
             flight["Impact.program"] = fp.ToString();
             em.Adopt(fem);
         }
         var projectileGuid = BlockIds.Derive(mod, "template", $"{key}.projectile");
+        if (p.OnHit is { Count: > 0 } && p.Homing == null) DirectHit(flight, mod, key);
         // a VFX with parameters gives the flight the game's parameter components (since 0.2.0-dev.32.37)
         var addFlight = new List<string>();
         if (p.Vfx is { } vfx) Merge(flight, VfxData.Component(ctx, VfxData.Lower(ctx, vfx, $"{path}.vfx"), $"{mod}.{name}.projectile", addFlight));
@@ -101,6 +103,26 @@ internal static partial class Compiler
 
     /// <summary>The most creatures a projectile flies through: each is an entity it remembers.</summary>
     internal const int MaxPierce = 8;
+
+    /// <summary>What a projectile that strikes a creature (<see cref="ProjectileBlock.OnHit"/>) collides with: the game's own direct-hit set, which its wand
+    /// bolts, arrows, homing bolts and Ice Bolt's NoExplosion twin have. The looks' staff bolts (Ice Bolt, Fireball) also collide with Solid and
+    /// BlockCamera, a creature's outer body shape, which is wider than the Combat shape it is hit on (a Scavenger guard's 0.7 m against 0.6 m, a
+    /// ranger's 0.6 m against 0.4 m): their own program bursts there and its explosion does the damage, but a direct hit stopped there, struck nothing
+    /// and dealt no damage. Since 0.2.0-dev.32.37.</summary>
+    internal static readonly string[] DirectHitFlags = ["World", "Fluid", "Combat"];
+
+    internal const string FlightCollider = "ColliderResourceComponent.colliders[0]";
+
+    /// <summary>The flight's collider checks <see cref="DirectHitFlags"/>: in its shape, in the collider's combined flags and in its Jolt object, as the
+    /// game's templates carry them.</summary>
+    private static void DirectHit(JsonObject flight, string mod, string key)
+    {
+        foreach (var at in new[] { "dataArray[0].flags", "combinedFlags", "joltObjects[0].flags" })
+            flight[$"{FlightCollider}.{at}.checkAgainst"] = new JsonArray(DirectHitFlags.Select(f => (JsonNode?)f).ToArray());
+        // The game's Jolt objects go by this hash, and its templates with the same sphere and other flags have other hashes (Ice Bolt and its
+        // NoExplosion twin): one of Kiln's own, so the clone's flags are not a cached Ice Bolt's, nor Ice Bolt's this clone's.
+        flight[$"{FlightCollider}.joltObjects[0].hash"] = (double)BlockIds.Fnv(BlockIds.Derive(mod, "collider", $"{key}.projectile:direct-hit"));
+    }
 
     private static bool OnImpactHasVfx(BlockContext ctx, ProjectileBlock p, string path)
     {
