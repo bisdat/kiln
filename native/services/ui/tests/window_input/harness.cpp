@@ -3281,6 +3281,26 @@ void pad_rumble() {
     a = fake_motors(0);
     check(a.left == 0 && a.right == 0, "rumble: owner 11 revoked: the motors stop (%u/%u)", a.left, a.right);
     check(t->rumble_play(11, &r, &h) == KILN_ERR_REVOKED, "rumble: a revoked owner's play is refused");
+    // The audio callback can start another effect while its mod unloads. Even an effect with no end
+    // time must be gone once both calls have returned.
+    uint32_t left = 0;
+    for (KilnOwner owner = 100; owner < 116; ++owner) {
+        std::atomic<bool> started{false};
+        std::thread sound([&] {
+            KilnHandle effect = 0;
+            for (int i = 0; i < 64; ++i) {
+                const KilnResult rc = t->rumble_play(owner, &r, &effect);
+                started.store(true);
+                if (rc != KILN_OK) break;
+            }
+        });
+        while (!started.load()) std::this_thread::yield();
+        kui::owner_retiring(owner, nullptr);
+        sound.join();
+        left += t->rumble_stop_owner(owner);
+    }
+    flushed();
+    check(left == 0 && fake_motors(0).left == 0, "rumble: retiring during play leaves no effects (%u left)", left);
     // 4. an end and a fade by themselves (the thread-pool timer)
     KilnUiRumble timed = r;
     timed.low = 1.f;
