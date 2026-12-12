@@ -421,22 +421,40 @@ hidden only when it has to be:
   `AsyncIoCreate`, whichever comes first). Kiln's boot is done by then: assets.json blobs, icons and retextures (queued
   or registered), kiln.vfx's cook, boot content definitions, and kiln.worldtables' read of the mods' materials
   (`KilnWorldTablesApi.defined_count`, appended in 0.2.0-dev.32.37: what kiln.surfaces will serve after the merge).
-- **Remembered mods.** A managed mod registers its icons and blobs in `OnLoad`, after that point. Every registration of
-  a blob, icon or retexture notes its mod in `kiln/state/ioring-mods.json` (`{"format": 1, "mods": [...]}`, at most
-  512); a remembered mod that is in this start's load order counts as serving.
-- **`auto`** hides the ring when anyone serves or a loaded remembered mod did; otherwise the game keeps its ring and
-  Kiln's container stays out of the queue (`async IO queue: N game container(s), Kiln's left out`). `off` always hides
-  it; `on` never does (a WARN names who has files). kiln.json `"assets": {"ioRing": ...}`, `KILN_IORING` wins
-  ([client.md](../client.md#kilnjson-per-side)).
-- **Late files.** A registration after the game kept its ring returns `KILN_OK` as before (no managed exception), is
-  remembered, and logs one WARN per mod: its files load from the next start. Until then the start is the same as one
-  whose queue refused Kiln's container: blob overrides keep the game's bytes, and a mod's new blob is not in the
-  game's content map. Icons go to `KILN_ICON_FAILED` at the UI cache's refill instead of `SERVED`, so kiln.content's
-  items and kiln.skills' nodes keep their base icons.
-- **Kiln's own icons** (the null item's "Missing mod item", registered on every client start) need no serving: they
-  are not counted and not remembered; in a start that keeps the ring the null item shows its base item's icon.
+- **Only where there is a ring to keep.** A server (it draws nothing), Windows 10, Wine/Proton (no I/O ring API, or
+  `QueryIoRingCapabilities` fails) and a game started with `--disable-ioring` read through the queue Kiln serves anyway:
+  there Kiln's container always joins it, as before 0.2.0-dev.32.37, whatever the mods do.
+- **New or updated mods.** A managed mod registers its icons and blobs in `OnLoad`, and kiln.skills its talent icons,
+  after that point. So a mod's first start at a version (its `id@version` is not in the state file's `seen`) serves
+  files as Kiln always did, and what it registers that start is remembered. The first start of 0.2.0-dev.32.37 finds no
+  state file: every mod is new then. From the next start, only the mods that registered files keep the ring hidden.
+- **Remembered mods.** Every registration of a blob, icon or retexture notes its mod in `kiln/state/ioring-mods.json`
+  (`{"format": 1, "mods": [...], "seen": ["id@version", ...]}`, at most 512 mods and 2048 versions; per game folder,
+  shared by every profile). A remembered mod counts while it is in this start's load order (an EMF mod as `emf:<id>`); a
+  mod of another hosted loader (`eml:`, `greeneye:`, ...) is not in kiln.profile, so it counts while it is remembered. A
+  mod that is updated is learned again (its entry goes, and comes back if it registers files). A missing, unreadable or
+  odd file reads as nothing: every mod is new and the start serves files as before. The file is replaced whole (a
+  temporary file of the process's own, then a move); two game processes on one folder: the last one's state wins.
+  Deleting it is safe.
+- **`auto`** hides the ring when anyone serves, a loaded remembered mod did, or a mod is new or updated; otherwise the
+  game keeps its ring and Kiln's container stays out of the queue (`async IO queue: N game container(s), Kiln's left
+  out`). `off` always hides it; `on` never does (a WARN names who has files). kiln.json `"assets": {"ioRing": ...}`,
+  `KILN_IORING` wins ([client.md](../client.md#kilnjson-per-side)).
+- **Late files.** A registration after the game kept its ring (a mod that registers files only some starts, or under
+  `"on"`) returns `KILN_OK` as before (no managed exception), is remembered, and logs one WARN per mod
+  (`... they do not show this session (its new items keep their base item's icon); restart the game and they load`).
+  Until the restart the start is the same as one whose queue refused Kiln's container: blob overrides keep the game's
+  bytes, and a mod's new blob is not in the game's content map. Icons go to `KILN_ICON_FAILED` at the UI cache's refill
+  instead of `SERVED`, so kiln.content's items and kiln.skills' nodes keep their base icons.
+- **Server-pushed content** (content sync at join) registers no blobs: an item's icon is a file of a mod the client
+  has, so it is that mod's, learned as above.
+- **Kiln's own icons** (the null item's "Missing mod item", registered by kiln.content on every client start) need no
+  serving: an owner of a Kiln service is Kiln's own, not a mod's, so they are not counted and not remembered (kiln.vfx's
+  and kiln.surfaces' blobs, made for mods, count under the service's name). In a start that keeps the ring the null
+  item shows its base item's icon.
 - `assets status` shows `"ioRing": "hidden"`, `"game"` or `"undecided"` in its hooks object. kiln.log says the
-  decision once (`Kiln serves files for ...`, `nothing for Kiln to serve this start`, or the `"off"`/`"on"` line).
+  decision once (`Kiln serves files for ...`, `new or updated mod(s) this start ...`, `nothing for Kiln to serve this
+  start`, `a server: ...`, the no-ring reason, or the `"off"`/`"on"` line).
 
 ### Overrides that keep the game's layout (`KILN_ASSET_PUT_GAME_LAYOUT`, since 0.2.0-dev.32.14)
 An override swaps the bytes behind the game's handle: the game's systems read Kiln's copy from then on. The game's own copy

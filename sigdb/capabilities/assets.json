@@ -230,7 +230,7 @@
             "native/services/assets/hooks.cpp:159 0x100000000 (DataSpan.flags the game returns)",
             "native/services/assets/assets.h:105 TypeList {u8 error, pad, u32, keys, count}",
             "native/services/assets/assets.h:112 KeyOfResult {u8 error, pad, u32, key[32]}",
-            "native/services/assets/assets.h:270 0x70000000 (kSynthBase, synthetic handles)",
+            "native/services/assets/assets.h:271 0x70000000 (kSynthBase, synthetic handles)",
             "native/services/assets/hooks.cpp:180 0x12 (KeyOfResult.error for an unknown synthetic handle)",
             "native/services/assets/vfx_preflight.h:11 0xe64ee036 (the VFX resource type hash merged into ResourcesByType)"
           ],
@@ -277,7 +277,7 @@
           "literals": [
             "native/services/assets/image.cpp:22-41 pixel-format dispatch values (unchanged; separate literal batch)"
           ],
-          "at": "native/services/assets/assets.cpp:93-157",
+          "at": "native/services/assets/assets.cpp:95-159",
           "layouts": [
             "keen::UiTextureResource@size",
             "keen::UiTextureResource.data",
@@ -304,7 +304,7 @@
       "evidence": [
         "managed/services/Kiln.Assets/AssetsCapabilities.cs:63-70",
         "managed/services/Kiln.Assets/Assets.cs:494-499",
-        "native/services/assets/assets.cpp:93-157"
+        "native/services/assets/assets.cpp:95-159"
       ],
       "confidence": "checked",
       "note": "Unavailable (WrongSide) on a dedicated server. Client retexture headers are read and rewritten through named, width-checked kiln.types fields; missing reflection refuses this operation with a reason. The shared pixel reader and pixel-format encoder values are unchanged."
@@ -393,12 +393,12 @@
           "literals": [
             "native/services/assets/assets.h:100 DataSpan (see assets.resources)"
           ],
-          "at": "native/services/assets/assets.cpp:1414"
+          "at": "native/services/assets/assets.cpp:1531"
         }
       ],
       "evidence": [
         "native/core/abi/services/kiln_assets.h:58",
-        "native/services/assets/assets.cpp:1365-1413"
+        "native/services/assets/assets.cpp:1482-1530"
       ],
       "confidence": "checked",
       "note": "the table is published also when the hooks are off (safe idle or a failed install); each op then answers unavailable."
@@ -432,7 +432,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_assets_vfx.h:10-30",
-        "native/services/assets/assets.cpp:1105-1107",
+        "native/services/assets/assets.cpp:1107-1109",
         "native/services/assets/store.cpp:901-905",
         "native/services/assets/hooks.cpp:187-203"
       ],
@@ -450,7 +450,7 @@
       "game": false,
       "evidence": [
         "native/services/assets/kiln_assets_internal.h:32-44",
-        "native/services/assets/assets.cpp:1418"
+        "native/services/assets/assets.cpp:1535"
       ],
       "confidence": "checked",
       "note": "one function: the asset registry's generation counter (Kiln state, no game memory)."

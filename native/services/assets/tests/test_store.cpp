@@ -1332,6 +1332,37 @@ int main() {
         check(op_icon_state(mod_icon) == KILN_ICON_SERVED, "ioring: with Kiln's container in the queue the icon is served");
         op_icon_remove(172, kiln_icon);
         op_icon_remove(171, mod_icon);
+
+        // Owners as the Gate names them (gate_binder.cpp name_of): a Kiln service's owner carries "kiln.<service>" as its mod
+        // (the null item's icon is kiln.content's), so it must not count as a mod's; kiln.skills' "skills:<mod>" owner is
+        // named by no rule, and its hint names the mod.
+        set_owner_names([](KilnOwner o) {
+            OwnerNameRec r;
+            if (o == 181) r.mod = r.label = "kiln.content", r.known = true, r.service = true;
+            if (o == 182) r.hint = "talent-mod";
+            if (o == 183) r.mod = r.label = "kiln.vfx", r.known = true, r.service = true;
+            return r;
+        });
+        std::string label;
+        check(owner_mod(181, &label).empty() && label == "kiln.content", "ioring: a Kiln service's owner is Kiln's own, not a mod");
+        check(owner_mod(182, &label) == "talent-mod" && label == "talent-mod", "ioring: an unnamed owner's hint names its mod");
+        const size_t base = blob_owners_now().size();
+        const uint8_t null_icon[16] = {0xA1, 0xB2, 0xC3, 0xD4, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0x03};
+        const uint8_t talent_icon[16] = {0xA1, 0xB2, 0xC3, 0xD4, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0x04};
+        check(op_icon_register(181, null_icon, im) == KILN_OK && blob_owners_now().size() == base,
+              "ioring: the null item's icon (kiln.content's owner) does not count as files to serve");
+        im.px = {9, 9, 9, 9};
+        check(op_icon_register(182, talent_icon, im) == KILN_OK, "ioring: a talent icon registers");
+        owners = blob_owners_now();
+        check(owners.size() == base + 1 && std::find(owners.begin(), owners.end(), "talent-mod") != owners.end(),
+              "ioring: a talent icon counts for its mod");
+        check(op_blob_add(183, "VFX-COOK-BLOB", 13, &nh) == KILN_OK, "ioring: kiln.vfx's blob for a mod registers");
+        owners = blob_owners_now();
+        check(std::find(owners.begin(), owners.end(), "kiln.vfx") != owners.end(), "ioring: a service's blob (not an icon) counts by its name");
+        op_icon_remove(181, null_icon);
+        op_icon_remove(182, talent_icon);
+        op_blob_remove(183, &nh);
+        set_owner_names(nullptr);
     }
 
     std::printf("%d passed, %d failed\n", g_pass, g_fail);

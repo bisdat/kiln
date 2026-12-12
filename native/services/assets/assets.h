@@ -141,7 +141,8 @@ int ioring_decided();  // -1 not yet, 0 the game keeps its own file loading (Kil
 // mod, empty to take the owner's. icon: an icon's pixels; Kiln's own icons (no mod) are neither remembered nor said, as
 // an icon that is not served keeps its item's base icon (icons_after_populate).
 void ioring_note_files(KilnOwner owner, const std::string& mod, bool icon = false);
-// store.cpp: who has blobs registered now (a mod id, else the owner's name), and an owner's mod id ("" for Kiln's own).
+// store.cpp: who has blobs registered now (a mod id, else the owner's name), and an owner's mod id: "" for Kiln's own (a
+// service, acting for itself or for a mod: then the registration's own mod names it), an unnamed owner's hint otherwise.
 std::vector<std::string> blob_owners_now();
 std::string owner_mod(KilnOwner owner, std::string* label = nullptr);
 bool resources_on();
@@ -347,6 +348,9 @@ struct OwnerNameRec {
     uint32_t generation = 0;
     bool known = false;
     bool service = false;  // Kiln acting for itself or for a mod (kiln.vfx's cook): its layers take the mod's generation, else 0
+    // An owner no rule names ("skills:<mod>", kiln.skills' owner of a mod's talent icons): the part after its prefix when it
+    // reads as a mod id, for the I/O ring decision only (owner_mod); the registry still names such a layer by its own mod.
+    std::string hint;
 };
 using OwnerNameFn = OwnerNameRec (*)(KilnOwner owner);
 void set_owner_names(OwnerNameFn fn);

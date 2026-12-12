@@ -9,6 +9,7 @@
 // one-time writes, put back by a compare-exchange off the world thread when the writer is removed.
 // Threads: resolve_key / format_key any thread (the key table's own lock, nothing else); read, write, journal any thread (the
 // store's lock and the registry's build; no Gate lock is taken from here).
+#include <algorithm>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -83,7 +84,13 @@ OwnerNameRec name_of(KilnOwner owner) {
     r.mod = info.mod, r.label = info.label, r.generation = info.generation;
     r.known = info.kind != KILN_GATE_OWNER_OTHER;
     r.service = info.kind == KILN_GATE_OWNER_SERVICE;  // Kiln's own: its layers take the mod they are for (layer_generation)
-    if (!r.known) r.label.clear(), r.mod.clear();  // an owner no rule names (a manifest's folder owner): the layer's own mod names it
+    if (!r.known) {  // an owner no rule names (a manifest's folder owner): the layer's own mod names it
+        const bool id_like = !r.mod.empty() && std::all_of(r.mod.begin(), r.mod.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        });
+        if (id_like && r.label.find(':') != std::string::npos) r.hint = r.mod;  // "skills:<mod>" (owner_mod, the I/O ring)
+        r.label.clear(), r.mod.clear();
+    }
     return r;
 }
 

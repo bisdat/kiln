@@ -1420,9 +1420,11 @@ std::shared_ptr<const reg::Snapshot> snapshot() {
 
 // The I/O ring decision's view of the store (assets.cpp, ioring_gate.h).
 std::string owner_mod(KilnOwner owner, std::string* label) {
-    const reg::OwnerName n = owner_name(nullptr, owner);
-    if (label) *label = n.label;
-    return n.mod;
+    OwnerNameRec r = g_owner_names ? g_owner_names(owner) : OwnerNameRec{};
+    if (owner == g_self && r.label.empty()) r.label = "kiln.assets";
+    if (label) *label = !r.label.empty() ? r.label : r.hint;
+    if (r.service) return {};  // Kiln's own owner ("kiln.content" for the null item's icon, kiln.vfx's for a cook)
+    return !r.mod.empty() ? r.mod : r.hint;
 }
 std::vector<std::string> blob_owners_now() {
     std::vector<std::string> out;
