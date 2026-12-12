@@ -232,7 +232,7 @@ internal static partial class Compiler
         var guid = BlockIds.Derive(ctx.Mod.Id, "buff", key);
         var (controlled, signal) = StatusControlsOf(ctx, low, key, name, s, guid);
         if (ResistOverflow.Adds(controlled.Modifies)) low.AfterCommit(ResistOverflow.Need);
-        var (program, blob, listing) = EffectEmitter.StatusProgram(ctx, $"{key}.status", controlled, signal);
+        var (program, blob, _, listing) = EffectEmitter.StatusProgram(ctx, $"{key}.status", controlled, signal);
         low.Program(program, $"{key}.status", blob, listing);
         StatusHooks.Define(ctx, low, key, guid, s);
         var game = $"{ctx.Mod.Id}.{name}";

@@ -336,6 +336,16 @@ public class ProducerTests
         Assert.Empty((IReadOnlyList<string>)Call("RefIds", tables, "visualTemplate")!);
     }
 
+    // review (debuff-perkhits): items.debuff is probed with a game buff named by its 32-bit id (game:buff_<id>), the only Kiln id
+    // kilnctl's buffRef compare can judge; a gamedata clone's or a mod's buff, which has a name of its own, is never the probe
+    [Fact]
+    public void A_debuff_probe_is_a_game_buff_by_its_id()
+    {
+        var buffs = new JsonObject { ["a"] = "game:my_clone", ["b"] = "game:buff_5f425faf", ["c"] = "more-spells:scorch", ["d"] = "game:buff_25e2886a" };
+        var tables = new JsonObject { ["buffs"] = buffs };
+        Assert.Equal(new[] { "game:buff_5f425faf", "game:buff_25e2886a" }, (IReadOnlyList<string>)Call("RefIds", tables, "debuff")!);
+    }
+
     private static object? Call(string name, params object?[] args) =>
         typeof(RegistryProofTestMod).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, args);
 

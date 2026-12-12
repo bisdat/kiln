@@ -2,8 +2,9 @@
 // debuff-perkhits (0.2.0-dev.32.37): a perk's OnHit and Leech run on every hit of a Kiln spell's delivery, not only its main hit, and
 // what a trigger does never runs it again. A character holds a sword whose enhancement (unlocked) has an OnHit of a small ice hit (its
 // proc, counted by its program) and a leech of half the triggering hit; a spell's zone (its main hit, fire 6, and a second hit, fire 8,
-// each tick) is placed on a Vukah with the character as its root, as a staff's cast places it. Then an ability's zone (its hits stay
-// marked Other) and a Combat.Damage hit (true damage) are told for comparison.
+// each tick) is placed on a Vukah with the character as its root, as a staff's cast places it. The perk's onHit also applies a status
+// whose ticks deal damage (review: perk -> status -> tick -> perk must not loop). Then an ability's zone (its hits stay marked Other)
+// and a Combat.Damage hit (true damage) are told for comparison.
 using Kiln;
 
 namespace BlocksAbilitiesTest;
@@ -14,10 +15,16 @@ public sealed partial class BlocksAbilitiesTestMod
 
     private void DefineKilnHits()
     {
+        // review (debuff-perkhits): the perk's onHit also applies a status whose ticks deal damage (lightning 1): the chain perk -> status ->
+        // tick -> perk. The ticks' hits are marked Other, so they never run the perk: its procs stay one per landed hit of the spell
+        var scorch = Blocks.Define("kiln-hits-scorch", new StatusBlock
+        {
+            Name = "Kiln Hits Scorch", Seconds = 3, TickEvery = 0.5, OnTick = [new EffectBlock { Damage = Damage.Lightning(1), Flinch = Flinch.None }],
+        });
         var perk = Blocks.Define("kiln-hits-perk", new PerkBlock
         {
             // Run = Frost counts each proc (RunNatives.Calls: two procs of one step on one target are one applyDamage event of the program's)
-            Name = "Thirst", OnHit = [new EffectBlock { Run = Natives.Frost, Damage = Damage.Ice(2), Flinch = Flinch.None, Leech = new LeechBlock { Health = 0.5f } }],
+            Name = "Thirst", OnHit = [new EffectBlock { Run = Natives.Frost, Damage = Damage.Ice(2), Flinch = Flinch.None, Leech = new LeechBlock { Health = 0.5f }, Applies = new StatusApply { Status = scorch } }],
         });
         Blocks.Define("kiln-hits-sword", new WeaponBlock { Name = "Thirst Sword", Class = WeaponClass.Sword, Stats = new WeaponStats { Level = 5, Power = 20, Rarity = Rarity.Uncommon }, Perks = [perk] });
         EffectBlock Fire(float n) => new() { Damage = Damage.Fire(n), Flinch = Flinch.None };
@@ -42,6 +49,7 @@ public sealed partial class BlocksAbilitiesTestMod
         var sword = Blocks.Find("kiln-hits-sword", Me)!;
         var perk = ProgramOf("kiln-hits-perk", ".perk");
         var zone = ProgramOf("kiln-hits-zone", ".delivery");
+        var scorch = ProgramOf("kiln-hits-scorch", ".status");
         var ability = ProgramOf("kiln-hits-ability", ".delivery");
         Info($"kiln hits: give the sword: {await Items.Give(wearer, sword.GameName, 1)}");
         await Steps(20);
@@ -74,12 +82,15 @@ public sealed partial class BlocksAbilitiesTestMod
         Info($"kiln hits: the zone's program started {Ran(zone) - ran} time(s); its hits on anyone: {_hits.Count(h => h.Impact.ProgramId == zone)} " +
              $"({string.Join(", ", _hits.Where(h => h.Impact.ProgramId == zone).Select(h => $"{h.Target}:{h.Damage.Fire}").Take(8))}); every hit seen: {_hits.Count}");
         if (World.Exists(placed)) Spawn.Destroy(placed);
+        // the perk's status ticks on after the zone is gone (3 s, every 0.5 s): a loop would show as procs after the spell's last hit
+        await Steps(90);
         var after = Combat.GetHealth(wearer)?.Current ?? 0;
         var spell = _hits.Where(h => h.Target == target && h.Impact.ProgramId == zone).ToList();
         var main = spell.Count(h => Math.Abs(h.Damage.Fire - 6) < 1e-3);
         var second = spell.Count(h => Math.Abs(h.Damage.Fire - 8) < 1e-3);
         var procs = RunNatives.Calls.Count(c => c.Target == target);
         Info($"kiln hits: the perk's own hit events on the Vukah: {_hits.Count(h => h.Impact.ProgramId == perk && h.Target == target)} (one per step and target)");
+        var ticks = _hits.Where(h => h.Target == target && h.Impact.ProgramId == scorch).ToList();
         List<EntityDamagedEvent> mine;
         lock (dealt) mine = [.. dealt.Where(e => e.Attacker == wearer && e.Target == target)];
         var spellTook = mine.Where(e => !e.Attacks.HasFlag(AttackCategories.Other)).Sum(e => e.Amount);
@@ -91,6 +102,12 @@ public sealed partial class BlocksAbilitiesTestMod
         var landed = mine.Where(e => !e.Attacks.HasFlag(AttackCategories.Other)).Select(e => e.Step).Distinct().Count();
         Check(landed > 0 && procs == landed,
             $"kiln hits: the perk's onHit runs on every landed hit of the spell's delivery, the plain second hit too, once each (no loop: its own hits do not run it): {procs} proc(s) for {landed} landed hit(s) of {main} + {second} applied");
+        // the status the perk applied ticked on the Vukah (its hits marked Other), and those ticks ran the perk no time: the procs above
+        // are the spell's landed hits alone
+        var tickKinds = mine.Where(e => e.Attacks.HasFlag(AttackCategories.Other)).Select(e => e.Attacks.DisplayName()).Distinct();
+        Info($"kiln hits: the perk's status ticked {ticks.Count} time(s) on the Vukah; Other hits the wearer dealt: {string.Join(", ", tickKinds)}");
+        Check(ticks.Count > 0 && procs == landed,
+            $"kiln hits: perk -> status -> its damaging tick -> perk does not loop: {ticks.Count} tick hit(s) of the perk's status, {procs} proc(s) for {landed} landed spell hit(s)");
         Check(spellTook > 0 && after - before >= spellTook * 0.4,
             $"kiln hits: the perk's leech heals from every hit of the spell: {after - before} health back for {spellTook} the spell's hits took (half of it is the leech)");
 

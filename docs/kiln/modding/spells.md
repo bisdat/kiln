@@ -23,7 +23,7 @@ Since 0.2.0-dev.32.37. The blocks themselves (effects, statuses, deliveries) are
 | the spell item: name, level, rarity, perks, mana cost, charge time, damage kinds, stack of charges | [items](registries/items.md) | at each cast |
 | its cast: the timed sequence the staff plays (charge, release, cost, sounds) | [abilities](registries/abilities.md), linked by `items.ability` | at each cast |
 | what it launches: a projectile or an area template | [impacts](registries/impacts.md), linked by `items.placedTemplate` | at each release |
-| what the hit applies: the explosion's damage and status | the template's program; the item's `items.debuff` / `items.debuffDuration` replace its status and time for the game's explosion and Fire Bolt's projectile ([items](registries/items.md)) | at each hit |
+| what the hit applies: the explosion's damage and status | the template's program; the item's `items.debuff` replaces its status for the game's explosion and Fire Bolt's projectile, `items.debuffDuration` the explosion's time ([items](registries/items.md)) | at each hit |
 
 A cast starts on both sides: the server runs the staff's state machine for every player, and the casting player's own game runs
 the same machine on its own copy of the data to predict the cast (charge time, cast, cost). What each side reads at the start is

@@ -129,7 +129,8 @@ on that template (Ice Bolt's explosion its Frost Slow), and an item's `debuff` r
 explosion included. `debuff` and `debuffDuration` are the BuffType and DebuffDuration configs, which the game's generic explosion
 (Fireball, Ice Bolt, Acid Cone, Shroud Meteor) reads; Fire Bolt's, the totems' and the wisps' projectiles read `debuff` and take
 their time elsewhere; the zones (Blizzard, Fire Pillar, Root, Ice Bolt's slowing ground) and Ice Bolt I's own projectile read
-another config and do not take it. So a cloned Fireball with `debuff` Burning burns what its blast hits
+their status from another config (Debuff1 `0x81456618`, which no field writes) and do not take `debuff`, but they read
+`debuffDuration` as that status's time. So a cloned Fireball with `debuff` Burning burns what its blast hits
 (docs/re/abilities.md, "What a hit applies"). The Shroud Beam's and Shroud Meteor's Shroud debuff is not a hit's: their cast puts
 it on the caster.
 

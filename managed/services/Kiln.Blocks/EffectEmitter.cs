@@ -768,7 +768,9 @@ internal sealed partial class EffectEmitter
     /// <param name="s">The status.</param>
     /// <param name="signal">Since 0.2.0-dev.32.37: the tag it signals its holder with when it starts, and with <see cref="StatusControls.EndBit"/> when it ends
     /// (an absorb shield, a stun: <see cref="StatusControls"/>).</param>
-    public static (Guid Guid, byte[] Blob, string Listing) StatusProgram(BlockContext ctx, string key, StatusBlock s, uint? signal = null)
+    /// <returns>Its emitter too: a status's hits are always marked <c>AttackCategories.Other</c>, whatever delivery is being lowered when
+    /// an inline status compiles (tests read <see cref="HitCategories"/>).</returns>
+    public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) StatusProgram(BlockContext ctx, string key, StatusBlock s, uint? signal = null)
     {
         var b = new ProgramBuilder(key);
         var e = new EffectEmitter(b, ctx);
@@ -842,7 +844,7 @@ internal sealed partial class EffectEmitter
         e.EmitShutdown();
         b.Halt();
         var (guid, blob) = ctx.Build(b);
-        return (guid, blob, b.Listing.ToString());
+        return (guid, blob, e, b.Listing.ToString());
     }
 
     /// <summary>A program that runs effects on a target Kiln names when it starts it (<see cref="CfgTarget"/> in its configs), with its root as the caster:

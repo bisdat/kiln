@@ -87,6 +87,53 @@ public sealed class OwnHitsTests
         }
     }
 
+    // review (debuff-perkhits): the chain perk -> status -> its damaging tick -> perk. The perk's onHit applies a status whose ticks (and
+    // apply and expiry) deal damage; every one of those hits carries Other, which the perk's program skips, so the status never runs
+    // the perk again. An inline status compiles where it is first used, here inside a spell's own delivery (its hits unmarked): the
+    // status's program stays marked all the same.
+    private static StatusBlock Scorch() => new()
+    {
+        Name = "Scorch", Seconds = 4, TickEvery = 0.5,
+        OnApply = [new EffectBlock { Damage = new DamageBlock { Fire = 1 } }],
+        OnTick = [new EffectBlock { Damage = new DamageBlock { Fire = 3 } }, new EffectBlock { Damage = new DamageBlock { Cut = 2 } }],
+        OnExpire = [new EffectBlock { Damage = new DamageBlock { Fire = 4 } }],
+    };
+
+    [Fact]
+    public void A_perks_onHit_status_with_a_damaging_tick_never_runs_the_perk_again()
+    {
+        var ctx = Ctx();
+        using (EffectEmitter.OwnHits(true))
+        {
+            // the status's program: all four of its hits marked, even made while a spell's own delivery is lowered
+            var (_, _, status, _) = EffectEmitter.StatusProgram(ctx, "scorch", Scorch());
+            Assert.True(status.Marked);
+            Assert.Equal(new byte[] { Magic | Other, Magic | Other, Melee | Other, Magic | Other }, Kinds(status));
+            // the perk's onHit that applies it (and hits itself): its own hits marked, and it skips every marked hit it reads
+            var (_, _, perk, listing) = EffectEmitter.WielderProgram(ctx, "thirst",
+                [new EffectBlock { Damage = new DamageBlock { Ice = 2 }, Applies = new StatusApply { Status = Scorch() } }], "onHit", null, null, null, null);
+            Assert.Equal(new byte[] { Magic | Other }, Kinds(perk));
+            Assert.Contains("applyBuff(", listing);
+            Assert.Contains("hasAttackCategory(marked, no, hitCategory)", listing);
+        }
+    }
+
+    [Fact]
+    public void An_inline_status_a_spells_delivery_applies_compiles_marked_and_the_scope_stays_the_spells()
+    {
+        var ctx = Ctx();
+        var zone = new ZoneBlock
+        {
+            Radius = 3, Seconds = 2,
+            Effects = [new EffectBlock { Damage = new DamageBlock { Fire = 6 }, Applies = new StatusApply { Status = Scorch() } }, new EffectBlock { Damage = new DamageBlock { Fire = 8 } }],
+        };
+        var own = Compiler.LowerDelivery(ctx, new Lowered(ctx.Mod), "own", "own", zone, "delivery", primary: false, ownHits: true);
+        // the zone's hits, the one after the inline status's compile included, are the spell's own
+        Assert.Equal(new byte[] { Magic, Magic }, Kinds(own.Emitter));
+        Assert.Contains(ctx.Mod.Handles.Values, h => h is BlockHandle<StatusBlock> { Block.Name: "Scorch" });
+        Assert.True(EffectEmitter.DeliveryMarked);
+    }
+
     [Fact]
     public void A_held_beam_of_a_spell_is_the_spells_own()
     {
