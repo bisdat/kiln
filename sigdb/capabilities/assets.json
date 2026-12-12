@@ -53,12 +53,12 @@
         {
           "site": "enshrouded IAT KERNEL32.dll CreateFileW / CreateIoCompletionPort / ReadFile (patch_iat)",
           "mode": "steer",
-          "at": "native/services/assets/hooks.cpp:1043-1045"
+          "at": "native/services/assets/hooks.cpp:1087-1089"
         },
         {
           "site": "enshrouded IAT KERNEL32.dll GetProcAddress (I/O ring gate)",
           "mode": "steer",
-          "at": "native/services/assets/hooks.cpp:1067"
+          "at": "native/services/assets/hooks.cpp:1121"
         }
       ],
       "writes": [
@@ -90,7 +90,7 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/assets.json:116",
-        "native/services/assets/hooks.cpp:983-1069",
+        "native/services/assets/hooks.cpp:1027-1113",
         "native/services/assets/hooks.cpp:263-295",
         "native/services/assets/hooks.cpp:438-485"
       ],
@@ -245,7 +245,7 @@
       ],
       "evidence": [
         "sigdb/symbols/server.d/assets.json:101",
-        "native/services/assets/hooks.cpp:946-964",
+        "native/services/assets/hooks.cpp:990-1008",
         "native/services/assets/hooks.cpp:119-184",
         "native/services/assets/assets.h:98-117",
         "managed/services/Kiln.Assets/AssetsCapabilities.cs:55"
@@ -320,7 +320,7 @@
         {
           "symbol": "assets/UiTexturePopulate",
           "mode": "steer",
-          "at": "native/services/assets/hooks.cpp:644-679"
+          "at": "native/services/assets/hooks.cpp:688-723"
         }
       ],
       "writes": [
@@ -333,7 +333,7 @@
             "assets/uitex.populated",
             "assets/uitex.free_count"
           ],
-          "at": "native/services/assets/hooks.cpp:654-660"
+          "at": "native/services/assets/hooks.cpp:698-704"
         },
         {
           "what": "a new item's icon is a UiTextureResource Kiln builds (served through assets.resources)",
@@ -363,8 +363,8 @@
       ],
       "evidence": [
         "sigdb/symbols/client.d/assets.json:52",
-        "native/services/assets/hooks.cpp:1094-1111",
-        "native/services/assets/hooks.cpp:644-679",
+        "native/services/assets/hooks.cpp:1148-1165",
+        "native/services/assets/hooks.cpp:688-723",
         "native/services/assets/store.cpp:1160-1185"
       ],
       "confidence": "checked",

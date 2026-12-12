@@ -544,8 +544,11 @@ bool same_path(LPCWSTR a, const std::wstring& b) {
 constexpr size_t kOpenSlots = 8;
 std::atomic<HANDLE> g_opened[kOpenSlots] = {};
 
+// hk_CloseHandle runs this for every handle the game closes, on any thread: a plain read first, so a handle that is no
+// candidate costs no locked write to the slots' shared cache line (a failed compare-exchange still takes the line).
 bool take_opened(HANDLE h) {
     for (auto& s : g_opened) {
+        if (s.load(std::memory_order_relaxed) != h) continue;
         HANDLE cur = h;
         if (s.compare_exchange_strong(cur, nullptr)) return true;
     }
@@ -588,9 +591,10 @@ BOOL WINAPI hk_CloseHandle(HANDLE h) {
     if (h && h != INVALID_HANDLE_VALUE) {
         (void)take_opened(h);
         HANDLE cur = h;
-        if (g_file.compare_exchange_strong(cur, nullptr)) LOGI("assets: the game closed Kiln's container (handle %p)", h);
+        if (g_file.load(std::memory_order_relaxed) == h && g_file.compare_exchange_strong(cur, nullptr))
+            LOGI("assets: the game closed Kiln's container (handle %p)", h);
         cur = h;
-        g_port.compare_exchange_strong(cur, nullptr);
+        if (g_port.load(std::memory_order_relaxed) == h) g_port.compare_exchange_strong(cur, nullptr);
     }
     return g_CloseHandle(h);
 }
