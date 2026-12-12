@@ -6637,6 +6637,17 @@
           "text": "A perk's, weapon's, armour's or talent's onHit, onKill and leech now run on the hits of a Kiln spell's or weapon's own delivery.",
           "area": "api",
           "kind": "fix"
+        },
+        {
+          "title": "Fewer hitches in hosted worlds",
+          "text": "Fewer disk writes while playing, cheap shield and stun statuses, and saves that never block the game when Kiln's task pool is unavailable (found in the owner's test session).",
+          "area": "core",
+          "kind": "fix"
+        },
+        {
+          "title": "Warning for mixed Kiln builds",
+          "text": "Kiln warns at startup when its core and Kiln.Host come from different builds, naming both.",
+          "area": "core"
         }
       ]
     },
