@@ -1,32 +1,48 @@
 // SPDX-License-Identifier: MIT
-// gate: binder localRender (the local player's own body in the client world: its Hide byte, its weapon and back-item
-// entities' Hide bytes and the dissolve of all their model instances; nothing of it reaches another player)
-// Kiln's self view of an invisible player (since 0.2.0-dev.32.37; Players.SetInvisible, docs/re/player-state.md
+// gate: binder localRender (the client world's own copies: the local player's Hide byte, the Hide bytes of invisible
+// players' weapon and back-item entities, the dissolve of the local player's 24 equipment model instances; nothing of it
+// is saved or reaches another player)
+// Kiln's client side of invisible players (since 0.2.0-dev.32.37; Players.SetInvisible, docs/re/player-state.md
 // "Invisible players"). The server's Actor.defaultVisibleState false makes the game set the Invisible state every step,
 // and its actor_hide sets Hide.isHidden, a component every client gets: nobody draws that player, the player included
-// (Kiln.Players also hides the player's weapon and back-item entities, which have no Actor). A Kiln client draws its own
-// player faintly instead, so they can still play: every part with the game's own dissolve, the one its fade program
-// gives an entity whose Invisible state fades it out (outline/SetDissolve and SetDissolveEdge), at a fixed amount:
-//  - each client Pre (main thread): the local player's ClientActor.currentState (the server's, through NetworkActor)
-//    says whether the server holds the player invisible: the persistent Invisible bit. A sequence's own Invisible (a
+// (Kiln.Players also hides the entities drawn on the player, which have no Actor, on the server). On a Kiln client:
+//  - the invisible player's own body (head, hair and armour included) is drawn faintly so they can play: the game's own
+//    dissolve, the one its fade program gives an entity whose Invisible state fades it out (outline/SetDissolve and
+//    SetDissolveEdge), at a fixed amount;
+//  - the weapons, shields and back or hip items of every invisible player, the local one's included, are hidden: each
+//    entity the game draws on a character (VisualEquipment) whose DespawnLink leads to that player, directly or through
+//    another such entity (the pair entity of two daggers, a mod's copy of a weapon and the visuals under it), whatever a
+//    mod's client program writes to its Hide.
+// The stages:
+//  - each client Pre (main thread): the local player's ClientActor.currentState (the server's, through NetworkActor) says
+//    whether the server holds the player invisible: the persistent Invisible bit. A sequence's own Invisible (a
 //    teleport's) is in the playback masks, not there, and is left alone;
-//  - an After stage on the client world's local_player_hide (Hide is its WRITE slot; it runs on the world's thread
-//    right before render_equipment_models_ag2, which reads Hide): isHidden back to 0 for the local player only;
-//  - an After stage on render_equipment_models_ag2 (RenderEquipment WRITE, RenderScene SYS_WRITE): the local player's
-//    24 equipment model instances (15 body parts with the head, hair, brows and beard, 5 armour pieces, rings, shield,
-//    main hand) get the dissolve while invisible, and whole again for a while once it ends;
-//  - an After stage on local_visual_equipment_hide (DespawnLink READ, Hide WRITE, with VisualEquipment: every weapon and
-//    back-item entity, each linked to its player): the local player's own get isHidden back to 0 and are noted;
-//  - an After stage on dynamic_render_model (ModelComponent WRITE, RenderScene SYS_WRITE), which draws those entities:
-//    the noted ones' model instances get the same dissolve.
-// The setters write only what changed, so a stage every step costs a compare per model. The renderer's SetTransparency
-// (the first try, 32.37 builds before this one) is the build-placement ghost's look: a flat dark silhouette on skinned
-// armour, ignored by the head and hair, and it never reached the weapons (other entities).
+//  - an After stage on render_equipment_models_ag2 (pinned to the client world's thread; ClientActor READ,
+//    RenderEquipment WRITE, RenderScene SYS_WRITE), from the client world's first steps: every player character's
+//    Invisible bit into a table (the invisible players this client has), and the local player's 24 equipment model
+//    instances (15 body parts with the head, hair, brows and beard, 5 armour pieces, rings, shield, main hand: the
+//    items' visualModel, not the weapons, which are entities of their own) get the dissolve while invisible, whole again
+//    for a while once it ends;
+//  - an After stage on local_player_hide (Hide is its WRITE slot; it runs before render_equipment_models_ag2, which reads
+//    Hide): isHidden back to 0 for the local player, on whichever thread runs the slice: the game runs that program
+//    (descriptor flags 0x1, not pinned) on its task workers as well as the world's thread, so a stage that skipped worker
+//    slices drew the body on some steps only (the blink of the first 32.37 builds);
+//  - an After stage on local_visual_equipment_hide (DespawnLink READ, Hide WRITE, with VisualEquipment; workers too),
+//    once anyone is invisible: isHidden 1 for the entities of an invisible player, and back to 0 for the ones Kiln hid
+//    once their player is no longer invisible (only those: what the game, the server or a mod hid stays hidden).
+// Why that stage wins over a mod: kiln.world registers a mod's client programs after the game's own, so one that writes
+// Hide runs after dynamic_render_model (which reads Hide) and its write reaches the next step, where this stage writes
+// again before dynamic_render_model draws (local_visual_equipment_hide runs before it: it writes what that one reads).
+// The stage is an After at the highest priority, so it also runs after every other After stage on that program (one of
+// the same priority made earlier aside). The thread rule and the per-entity logic: self_invisible_logic.h.
+// The setters write only what changed, so a stage every step costs a compare per model.
 // Off (a log line and the row ui.self_invisible) without feature ui.self_invisible, kiln.world's client-world wraps or
-// ECS reads, or kiln.types' layouts: the invisible player then sees nothing of themselves, as on a client without Kiln.
+// ECS reads, or kiln.types' layouts: the invisible player then sees nothing of themselves, as on a client without Kiln,
+// and invisible players' weapons are as the server sends them (Kiln.Players hides them there).
 #include <windows.h>
 
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <string>
@@ -34,6 +50,7 @@
 
 #include "game_functions/render.g.h"
 #include "kiln_game_enum.hpp"
+#include "self_invisible_logic.h"
 #include "services/kiln_caps.h"
 #include "services/kiln_client.h"
 #include "services/kiln_world.h"
@@ -41,6 +58,7 @@
 
 namespace {
 using namespace kui;
+namespace inv = kui::invisible;
 
 // How much of the player's own model is left while invisible: the game's dissolve amount (1 whole, 0 dissolved away; its
 // fade program walks it from 1 to 0 when an entity turns Invisible).
@@ -59,11 +77,17 @@ constexpr uint64_t kEpoch = 1;
 // Steps the models are given back whole after the end (a model made again in those steps is whole by itself).
 // kiln-game-value: not a game value: Kiln's own restore window, in steps
 constexpr uint32_t kRestoreSteps = 30;
-// The weapon and back-item entities noted by the local_visual_equipment_hide stage: how many, and for how many steps a
-// note holds (the two stages may run in either order in a step).
-// kiln-game-value: not a game value: Kiln's own note table
-constexpr uint32_t kVisMax = 32;
-constexpr uint64_t kVisFresh = 3;
+// The tables the stages share: the invisible players this client has, the entities linked to them (for the entities
+// under those), the entities Kiln hid. A full table refuses a new entry (nothing evicted): an entity Kiln could not note
+// is left shown rather than hidden for good.
+// kiln-game-value: not a game value: Kiln's own table sizes (players in one client world, entities drawn on them)
+constexpr uint32_t kInvMax = 64, kLinkMax = 256, kHidMax = 512;
+// An entry is put every step while it holds; it counts for kFresh steps and goes after kKeep steps (its entity is gone).
+// kiln-game-value: not a game value: Kiln's own windows, in client steps
+constexpr uint64_t kFresh = 3, kKeep = 8;
+// The attachment stage's place among the After stages of local_visual_equipment_hide: the outermost one, so the last.
+// kiln-game-value: not a game value: kiln.world's wrap priority (higher is outer; INT32_MAX: the last After)
+constexpr int32_t kLastAfter = INT32_MAX;
 
 enum Phase : int { kOff = 0, kWaiting = 1, kRunning = 2, kFailed = 3 };
 std::atomic<int> g_phase{kOff};
@@ -72,31 +96,30 @@ const KilnClientApi* g_client = nullptr;  // main thread
 int64_t g_renderer_off = 0;
 // kiln.types' layouts (main thread, before the stages read them through the atomics below)
 uint32_t g_actor_hash = 0, g_hide_hash = 0;
-uint64_t g_state_off = 0, g_hidden_off = 0, g_handles_off = 0, g_parent_off = 0, g_model_off = 0;
+uint64_t g_state_off = 0, g_hidden_off = 0, g_handles_off = 0, g_parent_off = 0;
 int g_bit = -1;
+bool g_parent_ok = false;
 std::vector<uint8_t> g_actor;  // a copy of the local player's ClientActor
 // the stages' slots (main thread writes them before wrapping)
-std::atomic<int32_t> g_hide_slot{-1}, g_scene_slot{-1}, g_equip_slot{-1};
-std::atomic<int32_t> g_link_slot{-1}, g_vhide_slot{-1}, g_mscene_slot{-1}, g_model_slot{-1};
-std::atomic<uint32_t> g_hidden_at{0}, g_handles_at{0}, g_parent_at{0}, g_model_at{0};
-// what the stages do: the local player while invisible, and one whose models go back whole (for kRestoreSteps)
+std::atomic<int32_t> g_hide_slot{-1}, g_scene_slot{-1}, g_equip_slot{-1}, g_actor_slot{-1};
+std::atomic<int32_t> g_link_slot{-1}, g_vhide_slot{-1};
+std::atomic<uint32_t> g_hidden_at{0}, g_handles_at{0}, g_parent_at{0}, g_state_at{0}, g_bit_at{0};
+// what the stages do: the local player while invisible, one whose models go back whole (for kRestoreSteps), and whether
+// the attachment stage has anything to do (anyone invisible, or something Kiln hid to show again)
 std::atomic<uint32_t> g_local{0}, g_restore{0};
+std::atomic<bool> g_attach_on{false};
 uint32_t g_restore_left = 0;  // main thread
-std::atomic<uint64_t> g_unhid{0}, g_sets{0}, g_vis_sets{0}, g_vis_unhid{0};
+std::atomic<uint64_t> g_unhid{0}, g_sets{0}, g_att_hid{0}, g_att_shown{0}, g_att_full{0};
 std::atomic<bool> g_stage_fault{false};
-KilnHandle g_wrap_hide = 0, g_wrap_equip = 0, g_wrap_vis = 0, g_wrap_model = 0;
-bool g_vis_off = false;  // main thread: the weapon and back-item stages are not on this build (said once)
+KilnHandle g_wrap_hide = 0, g_wrap_equip = 0, g_wrap_att = 0;
+bool g_att_off = false;  // main thread: the attachment stage is not on this build (said once)
 uint32_t g_wrap_tries = 0;
 KilnObjectRef g_ref{};
 bool g_ref_open = false;
 uint64_t g_session = 0, g_pre = 0;
-bool g_said_on = false, g_said_vis = false;
+bool g_said_on = false, g_said_att = false, g_said_full = false, g_said_detect = false;
 
-struct VisNote {
-    std::atomic<uint32_t> entity{0};
-    std::atomic<uint64_t> step{0};
-};
-VisNote g_vis[kVisMax];
+inv::Shared<kInvMax, kLinkMax, kHidMax> g_t;  // the invisible players, the entities linked to them, what Kiln hid
 
 KilnStr ks(const char* s) { return KilnStr{s, std::strlen(s)}; }
 
@@ -114,31 +137,27 @@ void report(bool on, const std::string& why) {
     }
 }
 
-void vis_clear() {
-    for (auto& v : g_vis) {
-        v.entity.store(0, std::memory_order_relaxed);
-        v.step.store(0, std::memory_order_relaxed);
-    }
-}
-
-// Main thread (never inside a stage): the stages go, the row says why.
+// Main thread (never inside a stage): the stages go, the row says why. What the attachment stage hid stays hidden until
+// the server or the mod that drew it writes its Hide again.
 void fail(const std::string& why) {
     if (g_phase.exchange(kFailed) == kFailed) return;
     g_local.store(0);
     g_restore.store(0);
+    g_attach_on.store(false);
     if (g_world) {
-        for (KilnHandle h : {g_wrap_hide, g_wrap_equip, g_wrap_vis, g_wrap_model})
+        for (KilnHandle h : {g_wrap_hide, g_wrap_equip, g_wrap_att})
             if (h) g_world->game_program_unwrap(h);
     }
-    g_wrap_hide = g_wrap_equip = g_wrap_vis = g_wrap_model = 0;
-    logf(KILN_LOG_WARN, "render: an invisible player's own faint body is off: %s", why.c_str());
+    g_wrap_hide = g_wrap_equip = g_wrap_att = 0;
+    logf(KILN_LOG_WARN, "render: Kiln's view of invisible players (the own faint body, their weapons hidden) is off: %s", why.c_str());
     report(false, why);
 }
 
-// ---- the stages (the client world's thread; local_visual_equipment_hide's maybe a worker) ----
+// ---- the stages (the client world's slices: its thread or a game task worker, self_invisible_logic.h) ----
 struct Find {
     KilnGameSlice* slice;
     uint32_t local, restore;
+    bool renderer;  // this thread may call the renderer (the world's)
 };
 
 uint32_t KILN_CALL unhide_one(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
@@ -155,10 +174,13 @@ uint32_t KILN_CALL unhide_one(uint64_t* iter, uint32_t, KilnEntity e, void* user
     return 1;
 }
 
+// After local_player_hide: on any thread (the game runs it on its workers too); only the slice's own Hide and atomics.
 void KILN_CALL stage_hide(KilnGameSlice* slice, void*) {
     const uint32_t local = g_local.load(std::memory_order_relaxed);
-    if (!local || !slice || slice->world_kind != KILN_WORLD_CLIENT || !slice->count || !slice->thread_is_world) return;
-    Find f{slice, local, 0};
+    if (!local || !slice || slice->world_kind != KILN_WORLD_CLIENT || !slice->count ||
+        !inv::may_run(inv::Work::UnhideBody, slice->thread_is_world != 0))
+        return;
+    Find f{slice, local, 0, false};
     g_world->game_slice_iterate(slice, &unhide_one, &f);
 }
 
@@ -192,10 +214,20 @@ uintptr_t renderer_of(void* scene) {
 
 uint32_t KILN_CALL equip_one(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
     auto* f = static_cast<Find*>(user);
-    const bool mine = e == f->local;
-    if (!mine && e != f->restore) return 0;
     uint32_t size = 0;
     uint8_t writable = 0;
+    if (const int32_t slot = g_actor_slot.load(); slot >= 0 && inv::is_player(e)) {
+        // every player character this client has: the persistent Invisible bit of its ClientActor (the server's state)
+        const auto* actor = static_cast<const uint8_t*>(g_world->game_slice_slot(f->slice, iter, KILN_GAME_LIST_READ, slot, &size, &writable));
+        const uint32_t at = g_state_at.load();
+        uint64_t state = 0;
+        if (actor && at + sizeof state <= size) {
+            std::memcpy(&state, actor + at, sizeof state);
+            g_t.detect(e, state, g_bit_at.load(), f->slice->step);
+        }
+    }
+    const bool mine = e == f->local;
+    if ((!mine && e != f->restore) || !f->renderer) return 0;
     void* scene = g_world->game_slice_slot(f->slice, iter, KILN_GAME_LIST_SYS_WRITE, g_scene_slot.load(), &size, &writable);
     const auto* equip = static_cast<const uint8_t*>(
         g_world->game_slice_slot(f->slice, iter, KILN_GAME_LIST_WRITE, g_equip_slot.load(), &size, &writable));
@@ -214,56 +246,29 @@ uint32_t KILN_CALL equip_one(uint64_t* iter, uint32_t, KilnEntity e, void* user)
             return 1;
         }
     g_sets.fetch_add(1, std::memory_order_relaxed);
-    return 0;  // the other one may be in this slice too
+    return 0;  // the other one, and other players to look at, may be in this slice too
 }
 
+// After render_equipment_models_ag2 (pinned: the world's thread): finds the invisible players every step; the dissolve
+// only where the renderer may be called.
 void KILN_CALL stage_equip(KilnGameSlice* slice, void*) {
+    if (!slice || slice->world_kind != KILN_WORLD_CLIENT || !slice->count) return;
     const uint32_t local = g_local.load(std::memory_order_relaxed), restore = g_restore.load(std::memory_order_relaxed);
-    if ((!local && !restore) || !slice || slice->world_kind != KILN_WORLD_CLIENT || !slice->count || !slice->thread_is_world) return;
-    Find f{slice, local, restore};
+    if (g_actor_slot.load(std::memory_order_relaxed) < 0 && !local && !restore) return;
+    Find f{slice, local, restore, inv::may_run(inv::Work::Dissolve, slice->thread_is_world != 0)};
     g_world->game_slice_iterate(slice, &equip_one, &f);
 }
 
-// The weapon and back-item entities of the local player: noted (entity and step) for the dynamic_render_model stage.
-void vis_note(uint32_t e, uint64_t step) {
-    for (auto& v : g_vis)
-        if (v.entity.load(std::memory_order_relaxed) == e) {
-            v.step.store(step, std::memory_order_relaxed);
-            return;
-        }
-    for (auto& v : g_vis) {
-        uint32_t free = 0;
-        if (v.entity.compare_exchange_strong(free, e)) {
-            v.step.store(step, std::memory_order_relaxed);
-            return;
-        }
-    }
-    // all taken: the oldest note goes (a player has far fewer than kVisMax such entities)
-    VisNote* oldest = &g_vis[0];
-    for (auto& v : g_vis)
-        if (v.step.load(std::memory_order_relaxed) < oldest->step.load(std::memory_order_relaxed)) oldest = &v;
-    oldest->entity.store(e, std::memory_order_relaxed);
-    oldest->step.store(step, std::memory_order_relaxed);
-}
-
-// The noted entities fresh at this step (at most kVisMax), into `out`; how many.
-uint32_t vis_fresh(uint64_t step, uint32_t* out) {
-    uint32_t n = 0;
-    for (auto& v : g_vis) {
-        const uint32_t e = v.entity.load(std::memory_order_relaxed);
-        const uint64_t at = v.step.load(std::memory_order_relaxed);
-        if (e && (at <= step ? step - at <= kVisFresh : at - step <= kVisFresh)) out[n++] = e;
-    }
-    return n;
-}
-
-struct VisFind {
+struct AttachFind {
     KilnGameSlice* slice;
-    uint32_t local, restore;
+    uint32_t local;
+    uint64_t step;
 };
 
-uint32_t KILN_CALL vis_one(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
-    auto* f = static_cast<VisFind*>(user);
+// One entity drawn on a character: hidden while its owner is invisible, shown again after if Kiln hid it
+// (self_invisible_logic.h attach_entity).
+uint32_t KILN_CALL attach_one(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
+    auto* f = static_cast<AttachFind*>(user);
     uint32_t size = 0;
     uint8_t writable = 0;
     const auto* link = static_cast<const uint8_t*>(
@@ -272,66 +277,27 @@ uint32_t KILN_CALL vis_one(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
     uint32_t parent = 0;
     if (!link || pat + sizeof parent > size) return 0;
     std::memcpy(&parent, link + pat, sizeof parent);
-    if (!parent || (parent != f->local && parent != f->restore)) return 0;
-    if (parent == f->local) {  // Kiln.Players hides them on the server while the player is invisible: shown here again
-        auto* hide = static_cast<uint8_t*>(g_world->game_slice_slot(f->slice, iter, KILN_GAME_LIST_WRITE, g_vhide_slot.load(), &size, &writable));
+    const inv::Done done = inv::attach_entity(g_t, e, parent, f->local, f->step, kFresh, [&]() -> uint8_t* {
+        uint32_t hsize = 0;
+        uint8_t hwritable = 0;
+        auto* hide = static_cast<uint8_t*>(
+            g_world->game_slice_slot(f->slice, iter, KILN_GAME_LIST_WRITE, g_vhide_slot.load(), &hsize, &hwritable));
         const uint32_t at = g_hidden_at.load();
-        if (hide && writable && at < size && hide[at]) {
-            hide[at] = 0;  // the client world's own copy: nothing of it is saved or sent
-            g_vis_unhid.fetch_add(1, std::memory_order_relaxed);
-        }
-    }
-    vis_note(e, f->slice->step);
+        return hide && hwritable && at < hsize ? hide + at : nullptr;  // the client world's own copy: never saved or sent
+    });
+    if (done == inv::Done::Hid) g_att_hid.fetch_add(1, std::memory_order_relaxed);
+    else if (done == inv::Done::Shown) g_att_shown.fetch_add(1, std::memory_order_relaxed);
+    else if (done == inv::Done::Full) g_att_full.fetch_add(1, std::memory_order_relaxed);
     return 0;
 }
 
-void KILN_CALL stage_vis(KilnGameSlice* slice, void*) {
-    const uint32_t local = g_local.load(std::memory_order_relaxed), restore = g_restore.load(std::memory_order_relaxed);
-    if ((!local && !restore) || !slice || slice->world_kind != KILN_WORLD_CLIENT || !slice->count) return;
-    VisFind f{slice, local, restore};
-    g_world->game_slice_iterate(slice, &vis_one, &f);
-}
-
-struct ModelFind {
-    KilnGameSlice* slice;
-    bool mine;
-    uintptr_t renderer;
-    uint32_t ids[kVisMax];
-    uint32_t count;
-};
-
-uint32_t KILN_CALL model_one(uint64_t* iter, uint32_t, KilnEntity e, void* user) {
-    auto* f = static_cast<ModelFind*>(user);
-    bool noted = false;
-    for (uint32_t i = 0; i < f->count && !noted; ++i) noted = f->ids[i] == e;
-    if (!noted) return 0;
-    uint32_t size = 0;
-    uint8_t writable = 0;
-    if (!f->renderer) {
-        f->renderer = renderer_of(g_world->game_slice_slot(f->slice, iter, KILN_GAME_LIST_SYS_WRITE, g_mscene_slot.load(), &size, &writable));
-        if (!f->renderer) return 1;
-    }
-    const auto* model = static_cast<const uint8_t*>(
-        g_world->game_slice_slot(f->slice, iter, KILN_GAME_LIST_WRITE, g_model_slot.load(), &size, &writable));
-    const uint32_t at = g_model_at.load();
-    uint32_t handle = 0;
-    if (!model || at + sizeof handle > size) return 0;
-    std::memcpy(&handle, model + at, sizeof handle);
-    if (!handle) return 0;
-    if (!dissolve(reinterpret_cast<void*>(f->renderer), handle, f->mine)) {
-        g_stage_fault.store(true);
-        return 1;
-    }
-    g_vis_sets.fetch_add(1, std::memory_order_relaxed);
-    return 0;
-}
-
-void KILN_CALL stage_model(KilnGameSlice* slice, void*) {
-    const uint32_t local = g_local.load(std::memory_order_relaxed), restore = g_restore.load(std::memory_order_relaxed);
-    if ((!local && !restore) || !slice || slice->world_kind != KILN_WORLD_CLIENT || !slice->count || !slice->thread_is_world) return;
-    ModelFind f{slice, local != 0, 0, {}, 0};
-    f.count = vis_fresh(slice->step, f.ids);  // the few noted ones, not each of the program's many entities against all notes
-    if (f.count) g_world->game_slice_iterate(slice, &model_one, &f);
+// After local_visual_equipment_hide (the outermost After): on any thread; only the slice's own Hide and atomics.
+void KILN_CALL stage_attach(KilnGameSlice* slice, void*) {
+    if (!g_attach_on.load(std::memory_order_relaxed) || !slice || slice->world_kind != KILN_WORLD_CLIENT || !slice->count ||
+        !inv::may_run(inv::Work::HideAttachments, slice->thread_is_world != 0))
+        return;
+    AttachFind f{slice, g_local.load(std::memory_order_relaxed), slice->step};
+    g_world->game_slice_iterate(slice, &attach_one, &f);
 }
 
 // ---- the client world's Pre (main thread) ----
@@ -368,7 +334,7 @@ bool ready() {
     }
     const KilnTypesApi* t = kiln::game_enum::types(g_api);
     if (!t) return false;  // kiln.types loads after some services: asked again next step
-    uint32_t sz = 0, hsz = 0, esz = 0, psz = 0, msz = 0;
+    uint32_t sz = 0, hsz = 0, esz = 0, psz = 0;
     const bool state = kiln::game_enum::field(t, "keen::ecs::ClientActor", "currentState", &g_state_off, &sz) ||
                        kiln::game_enum::field(t, "keen::ecs::BaseActor", "currentState", &g_state_off, &sz);
     const bool hidden = kiln::game_enum::field(t, "keen::ecs::Hide", "isHidden", &g_hidden_off, &hsz);
@@ -379,28 +345,22 @@ bool ready() {
              "and StateFlag.Invisible as Kiln knows them on this build");
         return false;
     }
-    // the weapon and back-item entities (optional: without them the body alone is drawn faintly)
-    // kiln-game-value: not a game value: 4 is the byte size Kiln reads these 32-bit fields as (the reflection gives the build's)
-    const bool parent = kiln::game_enum::field(t, "keen::ecs::DespawnLink", "parentEntityId", &g_parent_off, &psz) && psz == 4;
-    // kiln-game-value: not a game value: 4 is the byte size Kiln reads these 32-bit fields as (the reflection gives the build's)
-    const bool model = kiln::game_enum::field(t, "keen::ecs::ModelComponent", "modelHandle", &g_model_off, &msz) && msz == 4;
-    if (!parent || !model) {
-        g_vis_off = true;
-        logf(KILN_LOG_INFO, "render: an invisible player's own weapons and back items stay hidden here: the game's reflection "
-                            "has no DespawnLink.parentEntityId or ModelComponent.modelHandle as Kiln knows them");
-    }
+    // the entities drawn on a character (optional: without it their Hide is left as the server sends it)
+    // kiln-game-value: not a game value: 4 is the byte size Kiln reads this 32-bit field as (the reflection gives the build's)
+    g_parent_ok = kiln::game_enum::field(t, "keen::ecs::DespawnLink", "parentEntityId", &g_parent_off, &psz) && psz == 4;
     g_hidden_at.store(static_cast<uint32_t>(g_hidden_off));
     g_handles_at.store(static_cast<uint32_t>(g_handles_off));
     g_parent_at.store(static_cast<uint32_t>(g_parent_off));
-    g_model_at.store(static_cast<uint32_t>(g_model_off));
+    g_state_at.store(static_cast<uint32_t>(g_state_off));
+    g_bit_at.store(static_cast<uint32_t>(bit));
     g_bit = static_cast<int>(bit);
     return true;
 }
 
-bool wrap_one(const char* program, KilnWrapStageFn fn, KilnHandle* out) {
+bool wrap_one(const char* program, KilnWrapStageFn fn, int32_t priority, KilnHandle* out) {
     const int32_t idx = g_world->game_program_find(KILN_WORLD_CLIENT, ks(program));
     if (idx < 0) return false;  // the client world's directory is not read yet
-    const KilnResult rc = g_world->game_program_wrap(g_owner, KILN_WORLD_CLIENT, idx, KILN_WRAP_AFTER, 0, fn, nullptr, out);
+    const KilnResult rc = g_world->game_program_wrap(g_owner, KILN_WORLD_CLIENT, idx, KILN_WRAP_AFTER, priority, fn, nullptr, out);
     if (rc == KILN_ERR_UNAVAILABLE) {
         fail("kiln.world cannot wrap the client world's programs here (systems.wraps.client off, or native SET is loaded)");
         return false;
@@ -409,54 +369,66 @@ bool wrap_one(const char* program, KilnWrapStageFn fn, KilnHandle* out) {
         if (++g_wrap_tries >= 5) fail(std::string("kiln.world refused the stage on ") + program + " (" + std::to_string(rc) + ")");
         return false;
     }
+    g_wrap_tries = 0;
     return true;
 }
 
-// The weapon and back-item stages (local_visual_equipment_hide, dynamic_render_model): off for good, with a line, on a
-// build whose programs do not have the slots Kiln knows; the body's stages go on without them.
-bool wrap_vis_stages() {
-    if (g_vis_off || (g_wrap_vis && g_wrap_model)) return true;
-    const int32_t vis = g_world->game_program_find(KILN_WORLD_CLIENT, ks("local_visual_equipment_hide"));
-    const int32_t model = g_world->game_program_find(KILN_WORLD_CLIENT, ks("dynamic_render_model"));
-    if (vis < 0 || model < 0) return false;
-    const int32_t l = slot_of(vis, KILN_GAME_LIST_READ, "DespawnLink");
-    const int32_t h = slot_of(vis, KILN_GAME_LIST_WRITE, "Hide");
-    const int32_t s = slot_of(model, KILN_GAME_LIST_SYS_WRITE, "RenderScene");
-    const int32_t m = slot_of(model, KILN_GAME_LIST_WRITE, "ModelComponent");
-    if (l < 0 || h < 0 || s < 0 || m < 0) {
-        g_vis_off = true;
-        logf(KILN_LOG_INFO, "render: an invisible player's own weapons and back items stay hidden here: "
-                            "local_visual_equipment_hide or dynamic_render_model no longer has the lists Kiln knows");
-        return true;
-    }
-    g_link_slot.store(l);
-    g_vhide_slot.store(h);
-    g_mscene_slot.store(s);
-    g_model_slot.store(m);
-    if (!g_wrap_vis && !wrap_one("local_visual_equipment_hide", &stage_vis, &g_wrap_vis)) return false;
-    if (!g_wrap_model && !wrap_one("dynamic_render_model", &stage_model, &g_wrap_model)) return false;
-    return true;
-}
-
-bool wrap_stages() {
-    if (g_wrap_hide && g_wrap_equip) return wrap_vis_stages();
-    const int32_t hide = g_world->game_program_find(KILN_WORLD_CLIENT, ks("local_player_hide"));
+// render_equipment_models_ag2, from the client world's first steps: the local player's dissolve, and the finder of the
+// invisible players (its ClientActor READ slot; without it only the local player counts, from the Pre).
+bool wrap_equip() {
+    if (g_wrap_equip) return true;
     const int32_t equip = g_world->game_program_find(KILN_WORLD_CLIENT, ks("render_equipment_models_ag2"));
-    if (hide < 0 || equip < 0) return false;
-    const int32_t h = slot_of(hide, KILN_GAME_LIST_WRITE, "Hide");
+    if (equip < 0) return false;
     const int32_t s = slot_of(equip, KILN_GAME_LIST_SYS_WRITE, "RenderScene");
     const int32_t e = slot_of(equip, KILN_GAME_LIST_WRITE, "RenderEquipment");
-    if (h < 0 || s < 0 || e < 0) {
-        fail("local_player_hide no longer writes Hide, or render_equipment_models_ag2 RenderScene and RenderEquipment, on this build");
+    if (s < 0 || e < 0) {
+        fail("render_equipment_models_ag2 no longer writes RenderScene and RenderEquipment on this build");
+        return false;
+    }
+    const int32_t a = slot_of(equip, KILN_GAME_LIST_READ, "ClientActor");
+    if (a < 0 && !g_said_detect) {
+        g_said_detect = true;
+        logf(KILN_LOG_INFO, "render: other invisible players' weapons and back items are left as the server sends them here: "
+                            "render_equipment_models_ag2 no longer reads ClientActor");
+    }
+    g_scene_slot.store(s);
+    g_equip_slot.store(e);
+    g_actor_slot.store(a);
+    return wrap_one("render_equipment_models_ag2", &stage_equip, 0, &g_wrap_equip);
+}
+
+// local_player_hide, while the local player is invisible: its body unhidden here.
+bool wrap_body() {
+    if (g_wrap_hide) return true;
+    const int32_t hide = g_world->game_program_find(KILN_WORLD_CLIENT, ks("local_player_hide"));
+    if (hide < 0) return false;
+    const int32_t h = slot_of(hide, KILN_GAME_LIST_WRITE, "Hide");
+    if (h < 0) {
+        fail("local_player_hide no longer writes Hide on this build");
         return false;
     }
     g_hide_slot.store(h);
-    g_scene_slot.store(s);
-    g_equip_slot.store(e);
-    if (!g_wrap_hide && !wrap_one("local_player_hide", &stage_hide, &g_wrap_hide)) return false;
-    if (!g_wrap_equip && !wrap_one("render_equipment_models_ag2", &stage_equip, &g_wrap_equip)) return false;
-    g_wrap_tries = 0;
-    return wrap_vis_stages();
+    return wrap_one("local_player_hide", &stage_hide, 0, &g_wrap_hide);
+}
+
+// local_visual_equipment_hide, once anyone is invisible: their weapons and back items hidden here. Off for good, with a
+// line, on a build whose program or reflection is not as Kiln knows it (the body's stages go on without it).
+bool wrap_attach() {
+    if (g_wrap_att) return true;
+    if (g_att_off) return false;
+    const int32_t vis = g_world->game_program_find(KILN_WORLD_CLIENT, ks("local_visual_equipment_hide"));
+    if (vis < 0) return false;
+    const int32_t l = slot_of(vis, KILN_GAME_LIST_READ, "DespawnLink");
+    const int32_t h = slot_of(vis, KILN_GAME_LIST_WRITE, "Hide");
+    if (l < 0 || h < 0 || !g_parent_ok) {
+        g_att_off = true;
+        logf(KILN_LOG_INFO, "render: invisible players' weapons and back items are left as the server sends them here: "
+                            "local_visual_equipment_hide or DespawnLink.parentEntityId is not as Kiln knows it on this build");
+        return false;
+    }
+    g_link_slot.store(l);
+    g_vhide_slot.store(h);
+    return wrap_one("local_visual_equipment_hide", &stage_attach, kLastAfter, &g_wrap_att);
 }
 
 void check_stage(KilnHandle h, const char* program) {
@@ -505,39 +477,41 @@ bool local_invisible(KilnEntity local, bool showing) {
     return (state >> g_bit) & 1;
 }
 
-void KILN_CALL on_client_pre(const KilnTickInfo*, void*) {
-    if (g_phase.load() == kFailed || !ready()) return;
+void KILN_CALL on_client_pre(const KilnTickInfo* tick, void*) {
+    if (g_phase.load() == kFailed || !tick || !ready()) return;
     ++g_pre;
+    const uint64_t step = tick->step;  // the step the slices of this client step carry (KilnGameSlice.step)
     const uint64_t session = g_world->game_world_session(KILN_WORLD_CLIENT);
     if (session != g_session) {  // another world: its entities are new, the stages are applied again by name
         g_session = session;
         g_ref_open = false;
         g_local.store(0);
         g_restore.store(0);
+        g_attach_on.store(false);
         g_restore_left = 0;
-        vis_clear();
+        g_t.clear();
     }
     if (g_stage_fault.exchange(false)) {
         fail("the game's renderer faulted under the stage (SetDissolve or the RenderScene)");
         return;
     }
+    if (!wrap_equip()) return;  // the finder of invisible players: on from the first steps
+    g_t.purge(step, kKeep);  // between steps: the entries of entities no longer stepped go
     KilnClientState st{};
     st.size = sizeof st;
     const KilnEntity local = g_client->state(&st) == KILN_OK ? st.local_player : 0;
     const bool invisible = local && local_invisible(local, g_local.load() == local);
+    // the attachment stage: while anyone is invisible, and until what Kiln hid is shown again
+    g_attach_on.store(g_t.attach_wanted(invisible, step, kFresh) && wrap_attach());
     if (invisible) {
-        if (!wrap_stages()) return;
+        if (!wrap_body()) return;
         if (!g_said_on) {
             g_said_on = true;
             g_phase.store(kRunning);
-            logf(KILN_LOG_INFO, "render: this player is invisible (the server's Invisible state): their own body, head, hair, "
-                                "armour, weapons and back items are drawn faintly here with the game's dissolve "
-                                "(local_player_hide, render_equipment_models_ag2, local_visual_equipment_hide and "
-                                "dynamic_render_model stages)");
-        }
-        if (!g_said_vis && g_vis_sets.load(std::memory_order_relaxed)) {
-            g_said_vis = true;
-            logf(KILN_LOG_INFO, "render: the invisible player's weapons and back items are drawn faintly too");
+            logf(KILN_LOG_INFO, "render: this player is invisible (the server's Invisible state): their own body, head, hair and "
+                                "armour are drawn faintly here with the game's dissolve, their weapons, shield and back items "
+                                "are hidden (local_player_hide, render_equipment_models_ag2 and local_visual_equipment_hide "
+                                "stages)");
         }
         g_restore.store(0);
         g_restore_left = 0;
@@ -547,13 +521,21 @@ void KILN_CALL on_client_pre(const KilnTickInfo*, void*) {
         g_restore_left = kRestoreSteps;
     } else if (g_restore_left && --g_restore_left == 0) {
         g_restore.store(0);
-        vis_clear();
+    }
+    if (!g_said_att && g_att_hid.load(std::memory_order_relaxed)) {
+        g_said_att = true;
+        logf(KILN_LOG_INFO, "render: an invisible player's weapons and back items are hidden here (every entity drawn on them, "
+                            "a mod's too; shown again when they are visible)");
+    }
+    if (!g_said_full && g_att_full.load(std::memory_order_relaxed)) {
+        g_said_full = true;
+        logf(KILN_LOG_WARN, "render: more than %u entities drawn on invisible players at once: the rest are left shown here",
+             static_cast<unsigned>(kHidMax));
     }
     if (g_pre % 30 == 0) {
         check_stage(g_wrap_hide, "local_player_hide");
         check_stage(g_wrap_equip, "render_equipment_models_ag2");
-        check_stage(g_wrap_vis, "local_visual_equipment_hide");
-        check_stage(g_wrap_model, "dynamic_render_model");
+        check_stage(g_wrap_att, "local_visual_equipment_hide");
     }
 }
 
@@ -561,7 +543,8 @@ void KILN_CALL on_client_pre(const KilnTickInfo*, void*) {
 
 namespace kui {
 
-// Plugin main: what sigdb found; the client world's Pre does the rest (nothing is wrapped until the player is invisible).
+// Plugin main: what sigdb found; the client world's Pre does the rest (render_equipment_models_ag2's stage from the
+// first steps, to find invisible players; the others only while someone is invisible).
 bool self_invisible_init() {
     if (g_api->side() != KILN_SIDE_CLIENT) return false;
     const KilnGateFunctionsApi* gf = gf_api();

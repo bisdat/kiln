@@ -273,8 +273,8 @@ matched server/client prediction and hosted authority/prediction separation rema
 
 ## Invisible players (0.2.0-dev.32.37) **[dis] [refl] [data]**
 Asked for More Spells' Greater Invisibility (K14): how the game hides a character, and whether that reaches every client.
-Static only, server 27235125 and client 27234833 (the program order and the setter on all five pinned clients); not run
-in a game yet. Usage: `Players.SetInvisible`, a status's `"invisible": true` (`docs/kiln/services/players.md`,
+Static RE, server 27235125 and client 27234833 (the program order and the setter on all five pinned clients), and the
+owner's live tests of 2026-12-11 (below). Usage: `Players.SetInvisible`, a status's `"invisible": true` (`docs/kiln/services/players.md`,
 `docs/kiln/modding/blocks.md`).
 
 **The game's own path, replicated.**
@@ -323,6 +323,18 @@ writes it (the server's writers of `Hide`: `actor_hide`, `server_cursor_no_predi
 the tracked path (replicated: every client, vanilla too) under kiln.players' declared name, every step while the hold
 lasts (a weapon drawn, sheathed or swapped is a new entity), and 0 again at the end for the ones it hid.
 
+**Entities linked through another one (owner's live test of the invisible-2 build, merge f9441ef5, 2026-12-11).** Not every entity drawn on a player
+links to the player directly: each dagger of a pair has a `DespawnLink` to the pair's entity (the one in
+`equipmentVisuals`), and a mod's copy of a weapon (Dressed to Kill's hotbar weapons, `ExtrasServer`) links to the player
+while the visuals the game spawns under it link to the copy. Kiln.Players also reads every entity with `VisualEquipment`,
+`DespawnLink` and `Hide` (`World.Query`, at a hold's first step and every 8 steps) and hides the ones whose `DespawnLink`
+chain reaches a held player within 4 links (`InvisibleOwners.OwnerOf`: the first player id, 1 to 1023, up the chain
+decides). At the end it writes 0 only to the entities it hid that still lead to that player (an id may name another entity
+by then). Dressed to Kill spawns its copies with `isHidden` 1 on the server and shows them **in each client's own world**
+from its client program `dressed_look` (`kiln.programs.json`: `with VisualEquipment`, `writeOptional Hide`;
+`src/Client/LookPart.cs` writes `isHidden` 0 when it wants the copy shown, without looking at the owner's state), so no
+server write can hide those: only the client can (below).
+
 **Not hidden: the name plate.** The plates are drawn by the UI from `G38UiPlayData`'s player list (+0x467890, 0x240 B per
 player; `player_ui` 663 fills it from `BasicPlayerInfos`) in the plate loop (`rules/client.PlayerNameplates`, client
 `0xb763f0`: per plate, the entity is looked up in that list, then `[entry] > distance²` skips it at `0xb7666c`). Neither
@@ -330,15 +342,49 @@ reads `Hide` or the state, so other players still see the plate. Hiding it needs
 `[rbx - 0x200]`, its distance² in xmm0), on Kiln clients only: not done in 0.2.0-dev.32.37. The same list feeds the
 compass and the map's player markers.
 
-**The invisible player's own view.** `Hide` reaches the player's own client too, so a client without Kiln shows them
-nothing of themselves. A Kiln client (`native/services/ui/self_invisible.cpp`, feature `ui.self_invisible`) puts the local
-player's `isHidden` back to 0 in an After stage on `local_player_hide` (its WRITE slot; the next program is
-`render_equipment_models_ag2`) while its `ClientActor.currentState` has the persistent Invisible bit, and the
-`isHidden` of its own weapon and back-item entities in an After stage on `local_visual_equipment_hide` (DespawnLink READ,
-Hide WRITE). Every part is then drawn with the game's **dissolve** at a fixed amount (0.45, edge brightness 0): the 24
-equipment instances in an After stage on `render_equipment_models_ag2`, the weapon and back-item models
-(`ModelComponent.modelHandle`) in an After stage on `dynamic_render_model`; whole again (dissolve 1, edge 1) for 30 steps
-after the end.
+**The invisible player's own view, and the blink.** `Hide` reaches the player's own client too, so a client without Kiln
+shows them nothing of themselves. A Kiln client (`native/services/ui/self_invisible.cpp`, feature `ui.self_invisible`)
+puts the local player's `isHidden` back to 0 in an After stage on `local_player_hide` (its WRITE slot; the next program is
+`render_equipment_models_ag2`) while its `ClientActor.currentState` has the persistent Invisible bit, and draws the 24
+equipment instances with the game's **dissolve** at a fixed amount (0.45, edge brightness 0) in an After stage on
+`render_equipment_models_ag2`; whole again (dissolve 1, edge 1) for 30 steps after the end. Those 24 slots are the items'
+`visualModel` (skinned armour, the body parts): the resolver keeps an item in the `MainHand` slot (23) only for
+`EquipmentSlotType` 1..5 and 36 (client 27234833 `0x38961b`), and a weapon draws through its `visualEntity` template, an
+entity of its own (`docs/re/models.md`), not through these slots.
+
+The first build with the dissolve (invisible-2, merge f9441ef5) **blinked**: the body came and went from step to step.
+`local_player_hide`'s update (`0x38d770`) writes only `Hide` +1 (`isLocallyHidden`, `mov byte [rax+1], cl`) and the program has descriptor
+flags `0x1`: not PINNED (`0x400`) and neither SYSTEM nor CHUNKED, so the client world (always the task path) runs its
+slices on the game's workers or on the world's thread, whichever takes them (`docs/re/world.md` "Parallel selection and
+affinity"). The stage skipped every slice with `thread_is_world` 0, so on the steps a worker ran it the local player's
+`isHidden` stayed 1 (something writes it back every step: the network copy or the prediction's `actor_hide`, flags 0;
+which one is not pinned down) and `render_equipment_models_ag2` hid the body. The stage only touches its own slice's
+`Hide` and atomics, so it now runs on whichever thread runs the slice. `render_equipment_models_ag2` and
+`dynamic_render_model` have flags `0x601` (PINNED): always the world's thread, where the renderer calls stay.
+
+The same build drew the weapons and back items **solid** in the own view: it unhid them and set the same dissolve on their
+`ModelComponent` handles, which did not show on them (whether their materials lack the dissolve or the mask, a 1 m sphere
+at the model's origin, missed them was not checked). The owner's decision (2026-12-11): in the own view they are
+**hidden**, cleanly, not faded; the body stays faint.
+
+**Weapons and back items on a Kiln client: every invisible player's, a mod's too.** An After stage on
+`local_visual_equipment_hide` (DespawnLink READ, Hide WRITE, with VisualEquipment: every entity drawn on a character; the
+game's update `0x38dc60` writes only +1, for entities whose parent is the local player) writes `isHidden` 1 on every entity
+whose owner is held invisible, the local player's own included, and 0 again for the ones it hid once the owner is no longer
+invisible (only those: what the server, the game or a mod hid stays hidden). Who is invisible: the stage on
+`render_equipment_models_ag2` reads each player character's `ClientActor.currentState` (its READ slot) every step, from the
+client world's first steps, and notes the ones with the Invisible bit; the local player also counts from the Pre's own read.
+The owner is the entity's `DespawnLink` parent when that is a player id, else the owner the stage noted for the parent (an
+entity it found owned: a pair's entity, a mod's copy), one link further per step (`self_invisible_logic.h`).
+
+Why it wins over a mod's client program: kiln.world registers mods' client programs after the game's
+(`docs/kiln/services/world.md`, "Each client world anew"), and a program that writes `Hide` conflicts with
+`dynamic_render_model` (reads `Hide`), so it runs after the draw and its write reaches the next step. There
+`local_visual_equipment_hide` (registration 627, before `dynamic_render_model` 634: it writes what that one reads) runs
+first, with Kiln's stage as its last After (priority `INT32_MAX`, the outermost of kiln.world's onion; another After of the
+same priority made earlier would still come after it). So in every step Kiln's write is the last one on those entities'
+`Hide` before the draw. Dressed to Kill's `dressed_look` writes 0 again after each draw (it writes only when the value
+differs from what it wants), Kiln writes 1 again before the next: hidden in every frame.
 
 The renderer's per-instance setters (client 27234833; each `Instance(renderer, handle, 1)`, write when changed, mark the
 instance dirty with flag 2; RenderScene forwarders `mov rcx, [rcx+0xa0]; jmp` at `0xf8340`..`0xf8490`):
@@ -380,5 +426,7 @@ Used from other files when present: `GetComponent`, `GetEntityTransform`, `items
 - Invisible players (0.2.0-dev.32.37), real game: how the dissolve at 0.45 looks on every part (whether the head and hair
   shaders take it, as the armour's should: the game fades skinned creatures with it; the mask is a sphere of radius 1 at
   the model's origin, so the pattern may not be even); whether the server's tracked write of the weapon entities' `Hide`
-  replicates (expected: `Hide` has the replication bit); whether a snapshot of the local player ever lands between
-  `local_player_hide` and `render_equipment_models_ag2` (a one-frame blink of the self view); the name plate (above).
+  replicates (expected: `Hide` has the replication bit); what writes the local player's `isHidden` back to 1 each step on
+  the client (the network copy or the prediction's `actor_hide`), and whether it ever lands between `local_player_hide`
+  and `render_equipment_models_ag2` (a blink left after the thread fix); whether a vanilla dagger pair's own entity has
+  `VisualEquipment` (if not, a Kiln client hides its daggers only through the server's write); the name plate (above).
