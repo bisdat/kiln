@@ -161,6 +161,27 @@ reads the game's UI font, and merges it into the overlay's fonts after their Lat
   glyphs, else its tag: an English game lists Simplified Chinese as `zh-CN` (since 0.2.0-dev.29.18).
 - kiln.log: `ui: the game's font of language 20 joined the overlay's font atlas (group 1, fonts 13, 12 of 28, 17.7 MB; ...)`.
 
+## Characters the font has
+
+The overlay draws a character only when one of the game's fonts above has it; any other character shows as `?` (kiln#260:
+the arrow of "{from} → {to}" in the What's new window did). What the game's own Latin font, Harmonique Display, has: ASCII,
+Latin-1 and the accented letters of the Central European languages (Polish, Czech, Hungarian, Turkish...), the quotes
+`„ “ ” ‚ ‘ ’ « » ‹ ›`, the dashes `– —`, `… • · ×`, `± ≈ ≠ ≤ ≥`, the euro sign and the superscript and subscript digits. It has **no
+arrows** (`→ ← ↑ ↓`), check marks (`✓ ✗`), stars (`★`), emoji or most other symbols, and almost no Greek. Cyrillic comes from Noto Serif, Thai
+from Noto Sans Thai, for every language; in a Chinese, Japanese or Korean language that language's group adds its
+ideographs, kana, Hangul and punctuation, and also some symbols (an arrow, `✓`, `★`; not `✗`).
+- **So in a translation:** write an arrow as a word or as `->` (English: "{from} to {to}", German: "von {from} auf {to}"), and
+  leave the other symbols out. `…`, `—`, `–`, `•`, `·`, `×` and the quotes of your language are fine.
+- **The check.** `KilnTextKeysTests.Every_text_only_has_characters_the_games_font_can_draw` reads every file of
+  `runtime/locales` against `tools/ui-preview/game_glyphs.json` and names each character the fonts lack. The file is made from
+  the local game's fonts (no game is needed to run the check): `tools/ui-preview/game_glyphs.py OUT --write
+  tools/ui-preview/game_glyphs.json` (OUT: a folder outside the tree), `--check FILE` says whether it still matches the game,
+  and `--locales runtime/locales` checks every text exactly (the file rounds the ideograph blocks and Hangul syllables to
+  whole blocks). A player's own file is not checked: its characters the fonts lack show as `?`.
+- The Kiln Launcher is a web view with the system's fonts: its texts (`docs/kiln/translating.md`) are not held to this.
+- The hint bar's arrow-key caps are drawn on purpose: the game's font has no arrows, so a cap whose legend is an arrow draws
+  the game's triangle instead of the text (`native/services/ui/list_scroll.h`).
+
 ## Testing a translation
 
 1. Put your file into `<game>/kiln/locales/` (next to `en.json`).
@@ -172,6 +193,7 @@ reads the game's UI font, and merges it into the overlay's fonts after their Lat
    to PNGs (with the game's CJK font when the game is installed).
 5. The check `KilnTextKeysTests` (Kiln.Ui.Tests) reports keys your file has that English has not and placeholders that
    differ from English.
+6. Use only characters the game's fonts have (above): `KilnTextKeysTests` names any other in the files of the repository.
 
 ## For Kiln's developers
 
@@ -196,3 +218,4 @@ reads the game's UI font, and merges it into the overlay's fonts after their Lat
   `native/services/ui` and `native/services/content/missing_item_texts.h` (the `content.missing_item` keys), is in en.json; a call fills
   exactly the placeholders its English text has; every en.json key is used;
   no key twice; the built-in English is the file; a translation's keys and placeholders are English's.
+  Every character of every file is one the game's fonts can draw (`KilnTextGlyphsTests.cs`, "Characters the font has").
