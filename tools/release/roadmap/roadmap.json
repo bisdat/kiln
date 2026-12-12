@@ -6672,6 +6672,12 @@
           "text": "Kiln answers only its own content file's reads, even after Windows reuses a closed file handle.",
           "area": "core",
           "kind": "fix"
+        },
+        {
+          "title": "No more \"?\" in the What's new window",
+          "text": "Kiln's in-game texts use only characters the game's font can draw; the version arrow is now a word (kiln#260).",
+          "area": "core",
+          "kind": "fix"
         }
       ]
     },
