@@ -528,6 +528,28 @@ public sealed class DeliveryChannelZoneTests
     }
 
     [Fact]
+    public void A_NoLoot_summon_s_body_loses_its_drops_and_another_body_keeps_them()
+    {
+        // review lab: with random loot off, an allied Vukah's body still gave its drop-table item; its EntityDropsEvent is canceled
+        var table = new SummonTable(new NoWorld());
+        Assert.False(SummonLoot.Takes(new EntityId(7001), table));
+        SummonLoot.Died(new EntityId(7001));
+        Assert.True(SummonLoot.Takes(new EntityId(7001), table));
+        Assert.False(SummonLoot.Takes(new EntityId(7001), table));  // once: the id may be another entity's later
+        Assert.Equal((Action<EntityId>)SummonLoot.Died, Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly }, "ability bodies")
+            .Vm is not null ? SummonRuntime.Table.OnNoLootDied : null);
+    }
+
+    private sealed class NoWorld : ISummonWorld
+    {
+        public long NowMs => 0;
+        public bool Exists(EntityId entity) => false;
+        public bool Dead(EntityId entity) => false;
+        public (Guid Template, long? SpawnTime)? Stamp(EntityId entity) => null;
+        public bool Destroy(EntityId entity) => false;
+    }
+
+    [Fact]
     public void A_summon_s_lifecycle_options_read_from_json_and_a_cap_below_count_is_an_error()
     {
         var s = System.Text.Json.JsonSerializer.Deserialize<SummonBlock>(

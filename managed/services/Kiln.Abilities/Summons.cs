@@ -146,6 +146,7 @@ internal sealed class SummonTable(ISummonWorld world)
         public long? ExpiresMs;
         public (Guid Template, long? SpawnTime)? Stamp;
         public string? Mod;
+        public bool NoLoot;  // its rule's NoLoot: its body's drops are Kiln.Blocks' to take away (SummonLoot)
     }
 
     private sealed record Reservation(uint Impact, EntityId Owner, string Group, int Count, long AtMs);
@@ -169,6 +170,8 @@ internal sealed class SummonTable(ISummonWorld world)
     /// <summary>Tick thread, after a program's summon is tracked: what its rule asks of it beyond the table (Kiln.Blocks: a
     /// NoLoot summon's experience and loot). A throw is the hook's to log; the summon stays tracked.</summary>
     internal Action<EntityId, SummonRule>? OnTracked { get; set; }
+    /// <summary>Tick thread, at the sweep that finds a NoLoot rule's summon dead (Kiln.Blocks: its body's drops go).</summary>
+    internal Action<EntityId>? OnNoLootDied { get; set; }
     /// <summary>What <see cref="OnTracked"/> threw (the runtime logs it); the queue goes on.</summary>
     internal Action<Exception>? HookFault { get; set; }
     internal bool HasWork { get { lock (_gate) return _bySummon.Count > 0 || _reserved.Count > 0; } }
@@ -242,7 +245,7 @@ internal sealed class SummonTable(ISummonWorld world)
                     if (x.Count > 1) _reserved[i] = x with { Count = x.Count - 1 };
                     else _reserved.RemoveAt(i);
                 }
-                if (track) Add(q.Summon, q.Owner, rule!.Group, rule.DespawnWith, rule.Lifetime, rule.Mod, stamp);
+                if (track) Add(q.Summon, q.Owner, rule!.Group, rule.DespawnWith, rule.Lifetime, rule.Mod, stamp, rule.NoLoot);
             }
             if (!track) continue;
             try
@@ -275,12 +278,12 @@ internal sealed class SummonTable(ISummonWorld world)
 
     // _gate held
     private void Add(EntityId summon, EntityId owner, string group, SummonDespawn despawnWith, double? lifetime, string? mod,
-        (Guid Template, long? SpawnTime)? stamp)
+        (Guid Template, long? SpawnTime)? stamp, bool noLoot = false)
     {
         if (_bySummon.TryGetValue(summon.Value, out var old)) Unlink(old);
         var e = new Entry
         {
-            Summon = summon, Owner = owner, Group = group, DespawnWith = despawnWith, Stamp = stamp, Mod = mod,
+            Summon = summon, Owner = owner, Group = group, DespawnWith = despawnWith, Stamp = stamp, Mod = mod, NoLoot = noLoot,
             ExpiresMs = lifetime is { } s ? _world.NowMs + (long)Math.Ceiling(s * 1000) : null,
         };
         _bySummon[summon.Value] = e;
@@ -316,6 +319,12 @@ internal sealed class SummonTable(ISummonWorld world)
             return group != null
                 ? _groups.TryGetValue((owner.Value, group), out var l) ? l.Select(e => e.Summon).ToArray() : []
                 : _bySummon.Values.Where(e => e.Owner == owner).Select(e => e.Summon).ToArray();
+    }
+
+    /// <summary>A tracked summon of a NoLoot rule (before the sweep that finds it dead).</summary>
+    internal bool IsNoLoot(EntityId summon)
+    {
+        lock (_gate) return _bySummon.TryGetValue(summon.Value, out var e) && e.NoLoot;
     }
 
     internal EntityId OwnerOf(EntityId summon)
@@ -370,9 +379,15 @@ internal sealed class SummonTable(ISummonWorld world)
         var owners = new Dictionary<uint, bool>();
         foreach (var e in all)
         {
-            if (Gone(e) || _world.Dead(e.Summon))
+            if (Gone(e))
             {
                 Forget(e);
+                continue;
+            }
+            if (_world.Dead(e.Summon))
+            {
+                Forget(e);
+                if (e.NoLoot) OnNoLootDied?.Invoke(e.Summon);
                 continue;
             }
             if (e.ExpiresMs is { } t && now >= t)
@@ -493,6 +508,10 @@ internal static class SummonRuntime
     {
         if (!AutoStart || Interlocked.Exchange(ref _started, 1) != 0) return;
         _tick = ServiceTick.Add("kiln.abilities summons", static (in TickInfo _) => Tick(ServerWorldLinks.Here));
+        // Kiln's own handlers, not the calling mod's: Start runs once, from the first mod that tracks or compiles a summon, and a
+        // handler of that mod's would go with its unload (Events.Add owns it by ModContext.CurrentMod), for every mod's summons
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;
         try
         {
             Events.On<PlayerLeftEvent>(e => Table.OwnerLeft(e.Player.Entity));
@@ -502,6 +521,10 @@ internal static class SummonRuntime
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
         {
             Backend.Current.Log(0, LogLevel.Warn, $"kiln.abilities: summons hear of no leaves or world ends here: {e.Message}");
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
         }
     }
 

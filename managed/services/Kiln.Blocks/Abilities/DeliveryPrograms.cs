@@ -788,7 +788,11 @@ internal sealed partial class EffectEmitter
         var group = path == "delivery" ? $"{_ctx.Mod.Id}:{name}" : $"{_ctx.Mod.Id}:{name}/{path}";
         var rule = new SummonRule(group, s.Count, s.Max, s.OnMax, s.DespawnWith, s.Seconds, _ctx.Mod.Id, noLoot);
         SummonRuntime.Rule(rule);
-        if (noLoot) SummonRuntime.Table.OnTracked = SummonLoot.Apply;
+        if (noLoot)
+        {
+            SummonRuntime.Table.OnTracked = SummonLoot.Apply;
+            SummonRuntime.Table.OnNoLootDied = SummonLoot.Died;
+        }
         return rule;
     }
 

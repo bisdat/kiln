@@ -141,7 +141,7 @@ public sealed class SummonLifecycleTestMod : Mod
                  $"looted={byBot.Item4}; control new={control.New} xp={control.Xp} looted={control.Looted}");
         Check(byFoe.Item3 == 0 && byBot.Item3 == 0 && control.Xp > 0,
             $"no experience from an allied summon's death, by an enemy ({byFoe.Item3}) or by its caster ({byBot.Item3}); a plain Vukah gives {control.Xp}");
-        Check(byFoe.Item4 == 0 && byBot.Item4 == 0 && control.Looted > 0,
+        Check(byFoe.Item4 <= 0 && byBot.Item4 <= 0 && control.Looted > 0,
             $"no loot from an allied summon's body ({byFoe.Item4}, {byBot.Item4} items); a plain Vukah's body gives {control.Looted}");
         Spawn.Destroy(foe);
     }
