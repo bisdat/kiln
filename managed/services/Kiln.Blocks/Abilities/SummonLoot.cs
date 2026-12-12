@@ -3,19 +3,69 @@
 // (lab: an allied Vukah summon +100, as a plain Vukah) and kept its loot table, so a caster could farm their summons. Kiln.Abilities'
 // summon table calls this on the tick thread as it tracks a summon whose rule says NoLoot: the creature's XP factor goes to 0 and its
 // random loot off (Kiln.Creatures, per entity). Docs: docs/kiln/modding/blocks.md, "Summons: caster, cap and lifetime".
+// The change is owned by "blocks:<mod>" (as an NPC block's values compiled outside the mod's code): the hook runs on Kiln's tick,
+// where no mod's code runs, and Kiln.Creatures refuses an unowned change ("call it from mod code"; review lab, 12-11).
+// Its body's drops go too (the review lab: with random loot off, an allied Vukah's body still gave its drop-table item, 1 where a
+// plain Vukah gave 3): the EntityDropsEvent of a NoLoot summon's body is canceled, which destroys the container with its items.
+// Bodies are kept for DropsMs after the sweep finds them dead (the event comes within 30 s of a death, about 1 s after the
+// container appears, or at a player's first open), and a summon still tracked counts too (an open before that sweep).
+using System.Collections.Concurrent;
+
 namespace Kiln;
 
 internal static class SummonLoot
 {
-    private static int _warned;
+    private static int _warned, _subscribed;
+    /// <summary>Dead NoLoot summons and when the sweep found them, until their drops are reported or this long has passed.</summary>
+    internal const long DropsMs = 60_000;
+    private static readonly ConcurrentDictionary<uint, long> Bodies = new();
+
+    /// <summary>Tick thread: the table's sweep found a NoLoot summon dead.</summary>
+    internal static void Died(EntityId summon)
+    {
+        var now = Environment.TickCount64;
+        foreach (var (id, at) in Bodies)
+            if (now - at > DropsMs) Bodies.TryRemove(id, out _);
+        Bodies[summon.Value] = now;
+    }
+
+    /// <summary>Whether a container from <paramref name="victim"/>'s death is taken away: a NoLoot summon's body.</summary>
+    internal static bool Takes(EntityId victim, SummonTable table) =>
+        Bodies.TryRemove(victim.Value, out var at) ? Environment.TickCount64 - at <= DropsMs : table.IsNoLoot(victim);
+
+    private static void OnDrops(EntityDropsEvent e)
+    {
+        if (Takes(e.Victim, SummonRuntime.Table)) e.Cancel();
+    }
+
+    // Kiln's own handler (not the mod whose summon came first: it would go with that mod's unload), once a NoLoot summon is there
+    private static void Subscribe()
+    {
+        if (Interlocked.Exchange(ref _subscribed, 1) != 0) return;
+        var outer = ModContext.CurrentMod;
+        ModContext.CurrentMod = null;
+        try
+        {
+            Events.On<EntityDropsEvent>(OnDrops, EventPriority.High);
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+        {
+            BlocksBridge.Log(LogLevel.Warn, $"blocks: summons' bodies keep their drops here (EntityDropsEvent: {e.Message})");
+        }
+        finally
+        {
+            ModContext.CurrentMod = outer;
+        }
+    }
 
     /// <summary>Tick thread: no experience and no loot from <paramref name="summon"/> when its rule says so.</summary>
     internal static void Apply(EntityId summon, SummonRule rule)
     {
         if (!rule.NoLoot) return;
+        Subscribe();
         try
         {
-            var c = Creatures.Of(summon);
+            var c = Creatures.Of(summon).As(Creatures.OwnerKey.Named($"blocks:{rule.Mod ?? "kiln"}"));
             c.XpFactor = 0;
             c.Loot.Disabled = true;
         }

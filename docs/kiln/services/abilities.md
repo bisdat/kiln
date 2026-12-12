@@ -823,9 +823,12 @@ var all = Summons.Of(caster);                       // oldest first, every group
   block's delivery), so `Summons.Count(caster, "my-mod:raise-dead")` counts a block's.
 - **`Never`.** Kiln never takes them for their caster, mod or the world's end: tracking ends with the caster and they
   live on. A lifetime and a cap that replaces still take them; `Despawn` too.
+- **Dead summons.** A summon that dies is forgotten at the next sweep: it no longer counts for its cap (a refusing cap
+  has room again) and Kiln leaves its body to the game.
 - **Cost.** One entry per live summon, gone with it (a summon destroyed by anything else is forgotten at the next sweep).
-  A sweep about every 0.2 s looks at each summon once and reads each caster's health once. A summon whose id the game
-  gave to another entity since (template and spawn time differ) is never destroyed by mistake.
+  A sweep about every 0.2 s looks at each summon once (is it there, is it dead) and reads each caster's health once. A
+  summon whose id the game gave to another entity since (template and spawn time differ) is forgotten, never destroyed by
+  mistake. In a hosted world the table and the native run on the server world's thread only.
 - **Why not the game's link.** The game links a spawn to its parent with `DespawnLink`, which its sequence spawns set
   to the actor; an Impact program can only link a spawn to the program's own entity (`spawnEntity`'s `addDespawnLink`),
   and a delivery's entity ends with the delivery. The game's own cap (`SpawnLimit` pools on the template,

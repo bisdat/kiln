@@ -487,6 +487,20 @@ public sealed class DeliveryChannelZoneTests
     }
 
     [Fact]
+    public void A_refusing_cap_at_the_aim_is_asked_after_the_aim_whose_onFail_ends_the_program()
+    {
+        // review: asked before the aim, a failed aim's halt left the room reserved (SummonTable.ReservationMs) and a quick recast refused
+        var block = new SummonBlock { Template = Imp, Max = 1, OnMax = SummonOverflow.Refuse, At = PlaceAt.Aim, OnFail = [] };
+        var ctx = new BlockContext(new ModBlocks("summon-test", 1), "ability aimed");
+        var lines = EffectEmitter.DeliveryProgram(ctx, "aimed", block, "delivery", null, "onCast", false).Listing
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var aim = Array.FindIndex(lines, l => l.StartsWith("kiln.AimPoint(", StringComparison.Ordinal));
+        var room = Array.FindIndex(lines, l => l.StartsWith("kiln.Summon(summonOpRoom,", StringComparison.Ordinal));
+        var spawn = Array.FindIndex(lines, l => l.StartsWith("spawnEntity(", StringComparison.Ordinal));
+        Assert.True(aim >= 0 && room > aim && spawn > room, string.Join("\n", lines));
+    }
+
+    [Fact]
     public void A_cap_that_replaces_the_oldest_always_summons_and_a_summon_elsewhere_than_the_delivery_has_a_group_of_its_own()
     {
         var (listing, vm) = Summoned(new SummonBlock { Template = Imp, Max = 2 }, room: false);
@@ -511,6 +525,28 @@ public sealed class DeliveryChannelZoneTests
         Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly, NoLoot = false }, "ability farmable");
         Assert.False(SummonRuntime.Table.RuleOf(RunNatives.Fnv("summon-test:farmable"))!.NoLoot);
         Assert.True(System.Text.Json.JsonSerializer.Deserialize<SummonBlock>("""{ "template": "x", "noLoot": true }""", BlockJson.SharedOptions)!.NoLoot);
+    }
+
+    [Fact]
+    public void A_NoLoot_summon_s_body_loses_its_drops_and_another_body_keeps_them()
+    {
+        // review lab: with random loot off, an allied Vukah's body still gave its drop-table item; its EntityDropsEvent is canceled
+        var table = new SummonTable(new NoWorld());
+        Assert.False(SummonLoot.Takes(new EntityId(7001), table));
+        SummonLoot.Died(new EntityId(7001));
+        Assert.True(SummonLoot.Takes(new EntityId(7001), table));
+        Assert.False(SummonLoot.Takes(new EntityId(7001), table));  // once: the id may be another entity's later
+        Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly }, "ability bodies");
+        Assert.Equal((Action<EntityId>)SummonLoot.Died, SummonRuntime.Table.OnNoLootDied);  // the table hands dead NoLoot summons over
+    }
+
+    private sealed class NoWorld : ISummonWorld
+    {
+        public long NowMs => 0;
+        public bool Exists(EntityId entity) => false;
+        public bool Dead(EntityId entity) => false;
+        public (Guid Template, long? SpawnTime)? Stamp(EntityId entity) => null;
+        public bool Destroy(EntityId entity) => false;
     }
 
     [Fact]

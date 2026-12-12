@@ -16,21 +16,25 @@ public sealed class SummonTableTests
         public readonly List<uint> Destroyed = new();
         private long _spawns;
 
+        // locked: the concurrency test's casts add from several threads while the tick thread reads
         public EntityId Add(uint id, bool dead = false)
         {
-            Live[id] = (dead, Guid.NewGuid(), ++_spawns);
+            lock (Live) Live[id] = (dead, Guid.NewGuid(), ++_spawns);
             return new EntityId(id);
         }
 
-        public bool Exists(EntityId e) => Live.ContainsKey(e.Value);
-        public bool Dead(EntityId e) => Live.TryGetValue(e.Value, out var x) && x.Dead;
-        public (Guid Template, long? SpawnTime)? Stamp(EntityId e) => Live.TryGetValue(e.Value, out var x) ? (x.Template, x.Spawn) : null;
+        public bool Exists(EntityId e) { lock (Live) return Live.ContainsKey(e.Value); }
+        public bool Dead(EntityId e) { lock (Live) return Live.TryGetValue(e.Value, out var x) && x.Dead; }
+        public (Guid Template, long? SpawnTime)? Stamp(EntityId e) { lock (Live) return Live.TryGetValue(e.Value, out var x) ? (x.Template, x.Spawn) : null; }
 
         public bool Destroy(EntityId e)
         {
-            if (!Live.Remove(e.Value)) return false;
-            Destroyed.Add(e.Value);
-            return true;
+            lock (Live)
+            {
+                if (!Live.Remove(e.Value)) return false;
+                Destroyed.Add(e.Value);
+                return true;
+            }
         }
     }
 
@@ -239,6 +243,17 @@ public sealed class SummonTableTests
     }
 
     [Fact]
+    public void A_mod_s_own_cap_on_a_block_s_group_counts_what_programs_reserved()
+    {
+        var rule = Rule(max: 2, onMax: SummonOverflow.Refuse);
+        Assert.True(_t.Room(7, _caster, rule));         // a program reserved one, not handed over yet
+        Assert.True(_t.MakeRoom(_caster, "mod:imps", 2, 1, SummonOverflow.Refuse));
+        Assert.False(_t.MakeRoom(_caster, "mod:imps", 2, 2, SummonOverflow.Refuse));
+        Assert.True(_t.MakeRoom(_caster, "mod:imps", 2, 2, SummonOverflow.ReplaceOldest));  // nothing live to take: no throw
+        Assert.Empty(_w.Destroyed);
+    }
+
+    [Fact]
     public void A_tracked_program_summon_goes_to_the_rule_s_hook_once()
     {
         var seen = new List<(EntityId, string)>();
@@ -249,6 +264,138 @@ public sealed class SummonTableTests
         _t.Tick();
         Assert.Equal([(new EntityId(5000), "mod:allies")], seen);
         Assert.True(_t.RuleOf(rule)!.NoLoot);
+    }
+
+    [Fact]
+    public void A_summon_that_dies_is_forgotten_not_destroyed_and_a_refusing_cap_has_room_again()
+    {
+        var rule = Rule(max: 1, onMax: SummonOverflow.Refuse);
+        Assert.True(Cast(rule, 7, 5000));
+        _t.Tick();
+        Assert.False(Cast(rule, 8, 5001));             // full
+        _w.Live[5000] = _w.Live[5000] with { Dead = true };  // killed: its body stays in the world, with its loot
+        Sweep();
+        Assert.Equal(0, _t.Count(_caster, "mod:imps"));
+        Assert.Empty(_w.Destroyed);                     // the body is the game's
+        Assert.True(Cast(rule, 9, 5002));
+        _t.Tick();
+        _w.Live[1] = _w.Live[1] with { Dead = true };  // the caster dies: the live one goes, the body is not touched
+        Sweep();
+        Assert.Equal([5002u], _w.Destroyed);
+        Assert.True(_w.Exists(new EntityId(5000)));
+    }
+
+    [Fact]
+    public void A_NoLoot_summon_found_dead_goes_to_the_drops_hook_once()
+    {
+        var died = new List<EntityId>();
+        _t.OnNoLootDied = died.Add;
+        var loot = _t.AddRule(new SummonRule("mod:allies", 1, null, SummonOverflow.ReplaceOldest, SummonDespawn.Caster, null, "mod", NoLoot: true));
+        var plain = Rule();
+        Cast(loot, 7, 5000);
+        Cast(plain, 8, 5001);
+        _t.Tick();
+        Assert.True(_t.IsNoLoot(new EntityId(5000)));
+        Assert.False(_t.IsNoLoot(new EntityId(5001)));
+        _w.Live[5000] = _w.Live[5000] with { Dead = true };
+        _w.Live[5001] = _w.Live[5001] with { Dead = true };
+        Sweep();
+        Sweep();
+        Assert.Equal([new EntityId(5000)], died);
+        Assert.False(_t.IsNoLoot(new EntityId(5000)));
+    }
+
+    [Fact]
+    public void A_reused_id_is_forgotten_at_the_sweep_and_no_longer_counted()
+    {
+        var rule = Rule(max: 1, onMax: SummonOverflow.Refuse);
+        Cast(rule, 7, 5000);
+        _t.Tick();
+        _w.Live.Remove(5000);
+        _w.Add(5000);                                   // another entity has the id before a sweep saw the summon go
+        Sweep();
+        Assert.Equal(0, _t.Tracked);
+        Assert.Empty(_w.Destroyed);
+        Assert.True(Cast(rule, 8, 5001));
+    }
+
+    [Fact]
+    public void A_hook_that_throws_is_reported_and_the_queue_goes_on()
+    {
+        var faults = new List<Exception>();
+        _t.OnTracked = (e, _) => { if (e.Value == 5000) throw new NullReferenceException("hook"); };
+        _t.HookFault = faults.Add;
+        var rule = Rule(max: 1);
+        Cast(rule, 7, 5000);
+        Cast(rule, 8, 5001);
+        _t.Tick();
+        Assert.Single(faults);
+        Assert.Equal([new EntityId(5001)], _t.Of(_caster, "mod:imps"));  // tracked, and the cap still replaced the oldest
+        Assert.Equal([5000u], _w.Destroyed);
+    }
+
+    [Fact]
+    public void Concurrent_casts_never_get_past_a_refusing_cap_while_the_tick_thread_adds_them()
+    {
+        const int max = 3;
+        var rule = Rule(max: max, onMax: SummonOverflow.Refuse);
+        var next = 10_000;
+        var over = 0;
+        using var stop = new CancellationTokenSource();
+        var tick = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                _t.Tick();
+                if (_t.Count(_caster, "mod:imps") > max) Interlocked.Increment(ref over);
+            }
+        });
+        Parallel.For(0, 4000, new ParallelOptions { MaxDegreeOfParallelism = 8 }, i =>
+        {
+            if (_t.Room((uint)i, _caster, rule)) _t.Queue(_w.Add((uint)Interlocked.Increment(ref next)), _caster, rule, (uint)i);
+        });
+        stop.Cancel();
+        tick.Wait();
+        _t.Tick();
+        Assert.Equal(0, over);
+        Assert.Equal(max, _t.Count(_caster, "mod:imps"));
+    }
+
+    [Fact]
+    public void The_runtime_does_nothing_off_the_server_world_s_thread()
+    {
+        // a game client's service tick runs in its main menu and on its client world too: no native registration (the core answers
+        // WRONG_THREAD and a refusal is not retried), and no sweep over the client world's entities
+        var saved = SummonRuntime.Table;
+        try
+        {
+            SummonRuntime.Table = _t;
+            var rule = Rule();
+            Cast(rule, 7, 5000);
+            SummonRuntime.Tick(serverWorld: false);
+            Assert.Equal(0, _t.Tracked);
+            SummonRuntime.Tick(serverWorld: true);
+            Assert.Equal(1, _t.Tracked);
+        }
+        finally
+        {
+            SummonRuntime.Table = saved;
+        }
+    }
+
+    [Fact]
+    public void Two_groups_with_one_key_are_reported()
+    {
+        _t.AddRule(new SummonRule("mod:a", 1, null, SummonOverflow.ReplaceOldest, SummonDespawn.Caster, null, "mod"), out var none);
+        Assert.Null(none);
+        _t.AddRule(new SummonRule("mod:a", 2, null, SummonOverflow.ReplaceOldest, SummonDespawn.Caster, null, "mod"), out none);
+        Assert.Null(none);                              // the same block compiled again
+        // "mod:b9599" and "mod:b770684" have one FNV-1a-32 (0xfff988cb): the later rule is used, and the runtime warns
+        var key = _t.AddRule(new SummonRule("mod:b9599", 1, null, SummonOverflow.ReplaceOldest, SummonDespawn.Caster, null, "mod"), out none);
+        Assert.Equal(0xfff988cbu, key);
+        Assert.Null(none);
+        _t.AddRule(new SummonRule("mod:b770684", 1, null, SummonOverflow.ReplaceOldest, SummonDespawn.Caster, null, "mod"), out var clash);
+        Assert.Equal("mod:b9599", clash?.Group);
     }
 
     [Fact]

@@ -748,7 +748,7 @@ public static unsafe partial class Abilities
                 foreach (var n in All)
                 {
                     if (n.Kind is not (ImpactNativeKind.Managed or ImpactNativeKind.Sync or ImpactNativeKind.Builtin)) continue;
-                    if (KilnOwned.Skip(1).Contains(n.Name)) continue;  // a router: not a native
+                    if (Routers.Contains(n.Name)) continue;  // a router: not a native
                     var dot = n.Name.LastIndexOf('.');
                     var mod = dot > 0 ? n.Name[..dot] : n.Name;
                     perMod[mod] = perMod.GetValueOrDefault(mod) + 1;
@@ -765,10 +765,14 @@ public static unsafe partial class Abilities
         [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
         public static ulong? LabLockBypass => AbilitiesNative.Counters() is { } c ? c.LockBypass : null;
 
+        /// <summary>Kiln's routers "kiln.Route0".."kiln.Route31": keys, not natives (Usage leaves them out). Before
+        /// <see cref="KilnOwned"/>, which a static initializer builds from it in this order.</summary>
+        internal static readonly string[] Routers = [.. Enumerable.Range(0, 32).Select(a => $"kiln.Route{a}")];
+
         /// <summary>The natives Kiln registers itself (owner 0; natives_core.h kKilnOwnedNatives: kiln.AimPoint, kiln.Summon) and its routers
         /// "kiln.Route0".."kiln.Route31" (natives_core.h router_hash: the keys its natives' calls go through). Since
         /// 0.2.0-dev.32.37.</summary>
-        internal static readonly string[] KilnOwned = ["kiln.AimPoint", "kiln.Summon", .. Enumerable.Range(0, 32).Select(a => $"kiln.Route{a}")];
+        internal static readonly string[] KilnOwned = ["kiln.AimPoint", "kiln.Summon", .. Routers];
 
         // Since 0.2.0-dev.32.37: a mod neither registers nor declares a "kiln.*" name, nor a name whose hash is a Kiln
         // native's or a router's (an FNV-1a-32 collision, e.g. "spoof.XxHpgN7" for kiln.AimPoint, "spoof.dFmadsX" for

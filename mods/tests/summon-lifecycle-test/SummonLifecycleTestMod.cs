@@ -9,6 +9,9 @@
 //    the bot as the control (new entities near the body, the bot's experience): INFO lines, the answer for blocks.md;
 //  - the bot logs out (drive.py, on "leave now": the game's own logout): every summon linked to it is gone, and the one that never
 //    goes with its caster is still there.
+//  - review (0.2.0-dev.32.37): a second bot ("Death Bot") casts and is killed: its linked summons go with its death (the game's dead
+//    state), the never one stays; an allied summon killed (by an enemy or its caster) is no longer tracked, gives no experience,
+//    and the bot looting its body (the game's LootInteractionEvent) gets nothing, where a plain Vukah's body gives its loot.
 using System.Diagnostics;
 using Kiln;
 
@@ -17,6 +20,7 @@ namespace SummonLifecycleTest;
 public sealed class SummonLifecycleTestMod : Mod
 {
     private const string Me = "summon-lifecycle-test";
+    private const string MainBot = "Summon Bot", DeathBot = "Death Bot";
     private const string Bunny = "Enemy_Wildlife_Bunny_SM";
     // one of the game's player totems: its template has no ScaleComponent (the styled copy is given one)
     private const string Vukah = "Enemy_Vukah_Melee";
@@ -78,10 +82,12 @@ public sealed class SummonLifecycleTestMod : Mod
         World.Find("CurrentTransform").Where(e => World.Position(e) is { } q && q.DistanceTo(at) < 10).Select(e => e.Value).ToHashSet();
 
     // Kills `victim` with `killer` as the attacker; what came into the world near it after and the bot's experience change
-    private async Task<(int New, string Names, double Xp)> Death(EntityId bot, EntityId victim, EntityId killer, string what)
+    private static int Bag(EntityId bot) => Items.Read(bot)?.Slots.Sum(s => s.Count) ?? -1;
+
+    private async Task<(int New, string Names, double Xp, int Looted)> Death(EntityId bot, EntityId victim, EntityId killer, string what)
     {
         var at = World.Position(victim);
-        if (at is not { } p) { Info($"{what}: {victim} has no position"); return (-1, "", double.NaN); }
+        if (at is not { } p) { Info($"{what}: {victim} has no position"); return (-1, "", double.NaN, -1); }
         var before = Near(p);
         var xp0 = Xp(bot);
         HitResult? hit = null;
@@ -91,35 +97,86 @@ public sealed class SummonLifecycleTestMod : Mod
         var names = string.Join(", ", added.Select(e => Spawn.Inspect(e)?.TemplateName ?? e.ToString()));
         var dxp = Xp(bot) - xp0;
         Info($"{what}: killed by {killer} ({hit?.ToString() ?? "no result"}), gone {!World.Exists(victim)}; new near the body: {added.Count} [{names}]; bot experience {xp0} -> {Xp(bot)} ({dxp:+0;-0;0})");
-        return (added.Count, names, dxp);
+        // the bot loots the body as a player does (the game's LootInteractionEvent, all of it): what came into its bag
+        var bag0 = Bag(bot);
+        try { Gameplay.Inject.Loot(bot, victim); } catch (Exception e) { Info($"{what}: loot threw {e.Message}"); }
+        await Steps(60);
+        var looted = Bag(bot) - bag0;
+        Info($"{what}: the bot looted the body: bag {bag0} -> {Bag(bot)} ({looted:+0;-0;0} items); still tracked {Summons.OwnerOf(victim) != EntityId.None}");
+        return (added.Count, names, dxp, looted);
     }
 
     private async Task Deaths(EntityId bot)
     {
         var at = World.Position(bot)!.Value;
-        var foe = await Spawn.Entity(Vukah, at with { X = at.X + 8 });
-        await Steps(10);
-        try { Combat.SetInvulnerable(foe, true); } catch (InvalidOperationException e) { Info($"foe {foe} not made invulnerable: {e.Message}"); }
+        var vukahs0 = Spawn.FindByName(Vukah, at, 30, 50).Select(e => e.Value).ToHashSet();
         Check(await Cast(bot, "ally"), "ally cast");
         var ally = Summons.Of(bot, Group("ally")).LastOrDefault();
+        foreach (var v in Spawn.FindByName(Vukah, at, 30, 50).Where(e => !vukahs0.Contains(e.Value)))
+            Info($"new Vukah {v} after the ally cast: health {Combat.GetHealth(v)?.ToString() ?? "none"}, tracked by {Summons.OwnerOf(v)}");
+        var foe = await Spawn.Entity(Vukah, at with { X = at.X + 8 });  // after the ally is checked: it fights the ally at once
+        await Steps(10);
+        try { Combat.SetInvulnerable(foe, true); } catch (InvalidOperationException e) { Info($"foe {foe} not made invulnerable: {e.Message}"); }
         Check(!ally.IsNone && World.Exists(ally), $"an allied Vukah summon: {ally} ({Spawn.Inspect(ally)?.TemplateName})");
         if (!ally.IsNone)
         {
             var c = Creatures.Of(ally);
             Check(c.XpFactor == 0 && c.Loot.Disabled, $"an allied summon (noLoot by default) has XP factor 0 and its loot off: {c.XpFactor}, {c.Loot.Disabled}");
         }
-        var byFoe = ally.IsNone ? (-1, "", double.NaN) : await Death(bot, ally, foe, "allied summon killed by an enemy Vukah");
+        var byFoe = ally.IsNone ? (-1, "", double.NaN, -1) : await Death(bot, ally, foe, "allied summon killed by an enemy Vukah");
+        Check(!ally.IsNone && Summons.OwnerOf(ally) == EntityId.None && !Summons.Of(bot, Group("ally")).Contains(ally),
+            $"a killed summon is no longer tracked (its body stays the game's): {ally}");
+        Spawn.Destroy(foe);  // lab 3: the invulnerable foe killed the second ally before the caster could
+        await Steps(10);
         Check(await Cast(bot, "ally"), "ally cast 2");
         var ally2 = Summons.Of(bot, Group("ally")).LastOrDefault(e => World.Exists(e));
-        var byBot = ally2.IsNone ? (-1, "", double.NaN) : await Death(bot, ally2, bot, "allied summon killed by the bot (its caster)");
+        if (!ally2.IsNone)
+        {
+            var c2 = Creatures.Of(ally2);
+            Check(c2.XpFactor == 0 && c2.Loot.Disabled, $"the second allied summon has XP factor 0 and its loot off: {c2.XpFactor}, {c2.Loot.Disabled}");
+        }
+        var byBot = ally2.IsNone ? (-1, "", double.NaN, -1) : await Death(bot, ally2, bot, "allied summon killed by the bot (its caster)");
         var plain = await Spawn.Entity(Vukah, at with { X = at.X - 6 });
         await Steps(30);
         var control = await Death(bot, plain, bot, "control: a plain spawned Vukah killed by the bot");
-        Log.Info($"{Me}: RESULT ally-by-enemy new={byFoe.Item1} xp={byFoe.Item3}; ally-by-caster new={byBot.Item1} xp={byBot.Item3}; " +
-                 $"control new={control.New} xp={control.Xp}");
+        Log.Info($"{Me}: RESULT ally-by-enemy new={byFoe.Item1} xp={byFoe.Item3} looted={byFoe.Item4}; ally-by-caster new={byBot.Item1} xp={byBot.Item3} " +
+                 $"looted={byBot.Item4}; control new={control.New} xp={control.Xp} looted={control.Looted}");
         Check(byFoe.Item3 == 0 && byBot.Item3 == 0 && control.Xp > 0,
             $"no experience from an allied summon's death, by an enemy ({byFoe.Item3}) or by its caster ({byBot.Item3}); a plain Vukah gives {control.Xp}");
-        Spawn.Destroy(foe);
+        Check(byFoe.Item4 <= 0 && byBot.Item4 <= 0 && control.Looted > 0,
+            $"no loot from an allied summon's body ({byFoe.Item4}, {byBot.Item4} items); a plain Vukah's body gives {control.Looted}");
+    }
+
+    // A second bot casts, then is killed: what is linked to it goes with its death (the sweep, about every 0.2 s), the never one stays.
+    private async Task CasterDeath()
+    {
+        var sw = Stopwatch.StartNew();
+        LabBotInfo? d = null;
+        while (sw.Elapsed.TotalSeconds < 120 && d is null)
+        {
+            d = LabBots.All().FirstOrDefault(b => b.InGame && b.Name == DeathBot && World.Position(b.Entity) is not null);
+            if (d is null) await Steps(15);
+        }
+        if (d is null) { Check(false, $"a second lab bot ({DeathBot}) joined"); return; }
+        var caster = d.Entity;
+        Check(await Cast(caster, "imp"), "death bot: imp cast");
+        Check(await Cast(caster, "imp-max"), "death bot: imp-max cast");
+        Check(await Cast(caster, "imp-free"), "death bot: imp-free cast");
+        var free = Summons.Of(caster, Group("imp-free"));
+        var linked = Summons.Of(caster).Except(free).ToList();
+        Check(linked.Count == 2 && free.Count == 1 && linked.Concat(free).All(World.Exists),
+            $"the death bot's summons: linked {string.Join(",", linked)}, never {string.Join(",", free)}");
+        HitResult? hit = null;
+        try { hit = await Combat.Kill(caster); } catch (Exception e) { Info($"death bot: kill threw {e.Message}"); }
+        var t = Stopwatch.StartNew();
+        while (t.Elapsed.TotalSeconds < 5 && linked.Any(World.Exists)) await Steps(1);
+        var health = Combat.TryGetHealth(caster, out var h) ? $"current {h.Current}, dead {h.Dead}, actor {h.HasActor}" : "none";
+        Info($"death bot {caster} killed ({hit?.ToString() ?? "no result"}); health {health}; in game " +
+             $"{LabBots.All().Any(b => b.Id == d.Id && b.InGame)}; summons gone after {t.Elapsed.TotalSeconds:F2} s");
+        Check(!linked.Any(World.Exists), $"every summon linked to the caster went when it died: {linked.Count(World.Exists)} of {linked.Count} left");
+        Check(free.Count == 1 && World.Exists(free[0]), $"the summon that never goes with its caster stays after its death: {string.Join(",", free)}");
+        Check(Summons.Count(caster) == 0, $"nothing is tracked for the dead caster: {Summons.Count(caster)}");
+        foreach (var e in free) Spawn.Destroy(e);
     }
 
     private async Task Run()
@@ -132,7 +189,7 @@ public sealed class SummonLifecycleTestMod : Mod
             LabBotInfo? found = null;
             while (sw.Elapsed.TotalSeconds < 900 && found is null)
             {
-                found = LabBots.All().FirstOrDefault(b => b.InGame && World.Position(b.Entity) is not null);
+                found = LabBots.All().FirstOrDefault(b => b.InGame && b.Name == MainBot && World.Position(b.Entity) is not null);
                 if (found is null) await Steps(15);
             }
             if (found is null) { Check(false, "a lab bot joined (none within 15 minutes)"); return; }
@@ -177,6 +234,9 @@ public sealed class SummonLifecycleTestMod : Mod
 
             // ---- what an allied summon leaves when it dies (orchestrator 12-11: loot or experience to farm?)
             await Deaths(bot);
+
+            // ---- a caster's death (review: unit-tested only before)
+            await CasterDeath();
 
             // ---- linked to the caster, and not
             Check(await Cast(bot, "imp"), "imp cast");

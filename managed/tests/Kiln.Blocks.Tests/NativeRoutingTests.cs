@@ -26,7 +26,8 @@ public sealed unsafe class NativeRoutingTests
     [Fact]
     public void The_routers_are_Kiln_owned_names_and_hashes()
     {
-        Assert.Equal(34, Abilities.Natives.KilnOwned.Length);  // kiln.AimPoint, kiln.Summon and kiln.Route0..31
+        Assert.Equal(34, Abilities.Natives.KilnOwned.Length);  // kiln.AimPoint, kiln.Summon, 32 routers
+        Assert.Equal(32, Abilities.Natives.Routers.Length);
         Assert.Equal(0xd3f59f27u, AbilitiesNative.Fnv("kiln.Route1"));  // natives_core.h router_hash(1)
         // an FNV-1a collision with kiln.Route1 (natives_core.h's test has the same): a program calling it would be routed
         Assert.Equal(AbilitiesNative.Fnv("kiln.Route1"), AbilitiesNative.Fnv("spoof.dFmadsX"));
@@ -36,7 +37,7 @@ public sealed unsafe class NativeRoutingTests
         Abilities.Natives.RefuseKilnOwned("mymod.Route1", "name");  // a name is fine; only the hash is Kiln's
     }
 
-    // the fake core: 3 natives of mod "spells", 2 of "pool", Kiln's kiln.AimPoint, a router, a game native
+    // the fake core: 3 natives of mod "spells", 2 of "pool", Kiln's kiln.AimPoint and kiln.Summon, a router, a game native
     static readonly (uint Hash, string Name, uint Argc, uint Kind)[] Listed =
     [
         (1, "applyDamage", 25, 0),
@@ -44,6 +45,7 @@ public sealed unsafe class NativeRoutingTests
         (5, "pool.A", 1, 4), (6, "pool.B", 0, 4),
         (7, "kiln.AimPoint", 4, 4),
         (8, "kiln.Route2", 2, 2),
+        (9, "kiln.Summon", 4, 4),  // review: the merge with native-pool's routers counted it as a router (KilnOwned.Skip(1))
     ];
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvCdecl)])]
@@ -100,7 +102,7 @@ public sealed unsafe class NativeRoutingTests
             Assert.Equal(17, u.RegistryKeysFree);
             Assert.Equal((1234L, 2L, 1L), (u.RoutedCalls, u.RouteMisses, u.RouteArgcRefused));
             // per mod id: the game's native and the router are no Kiln natives
-            Assert.Equal(new Dictionary<string, int> { ["kiln"] = 1, ["pool"] = 2, ["spells"] = 3 }, u.PerMod);
+            Assert.Equal(new Dictionary<string, int> { ["kiln"] = 2, ["pool"] = 2, ["spells"] = 3 }, u.PerMod);
             _older = true;
             Assert.Null(Abilities.Natives.Usage);
         }
