@@ -1267,11 +1267,10 @@ bool ring_here(std::string* why) {
     using QueryFn = HRESULT(WINAPI*)(void*);
     QueryFn query = nullptr;
     for (const wchar_t* dll : {L"kernelbase.dll", L"kernel32.dll"})
-        if (HMODULE m = GetModuleHandleW(dll); m && GetProcAddress(m, "CreateIoRing"))
-            if (FARPROC p = GetProcAddress(m, "QueryIoRingCapabilities")) {
-                query = reinterpret_cast<QueryFn>(reinterpret_cast<void*>(p));
-                break;
-            }
+        if (HMODULE m = GetModuleHandleW(dll); m && GetProcAddress(m, "CreateIoRing")) {
+            query = reinterpret_cast<QueryFn>(reinterpret_cast<void*>(GetProcAddress(m, "QueryIoRingCapabilities")));
+            if (query) break;
+        }
     if (!query) {
         *why = "Windows has no I/O ring here (Windows 10, Wine or Proton)";
         return false;
