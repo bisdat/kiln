@@ -128,8 +128,8 @@ internal static unsafe class ShieldBarsRuntime
     private static (int Amount, uint Rgba) _pushedOwn;
     private static uint _pushedOwnEntity;
     private static uint _clientSession;
-    private static Dictionary<uint, (int Amount, uint Rgba)> _shown = new();            // what this side shows (Get)
-    private static bool _dirtyServer, _dirtyClient, _started;
+    private static Dictionary<uint, (int Amount, uint Rgba)> _shown = new();            // what this side shows (Get): ShownNow
+    private static bool _dirtyServer, _dirtyClient, _started, _shownStale;
     private static NetChannel? _channel;
     private static IDisposable? _tick;
 
@@ -242,10 +242,23 @@ internal static unsafe class ShieldBarsRuntime
     internal static void RemoveOwnedBy(ModContext mod) => RemoveSource(SourceOf(mod));
 
     // Lock held.
+    // The totals are rebuilt when read (ShownNow), not here: a status shield changes on every hit it takes, and a rebuild walks
+    // every shielded entity (0.2.0-dev.32.37, hosted-hitches' 5000-holder bench: 20000 hits took 6 s rebuilding on each).
     private static void Changed()
     {
         _dirtyServer = _dirtyClient = true;
-        _shown = Shown();
+        _shownStale = true;
+    }
+
+    // Lock held: what this side shows, rebuilt once after any number of changes.
+    private static Dictionary<uint, (int Amount, uint Rgba)> ShownNow()
+    {
+        if (_shownStale)
+        {
+            _shown = Shown();
+            _shownStale = false;
+        }
+        return _shown;
     }
 
     // Lock held: the sum per entity of the local sources (and on a joined client its server's), the colour of the largest.
@@ -289,7 +302,7 @@ internal static unsafe class ShieldBarsRuntime
     internal static bool TryShown(uint entity, out int amount, out uint rgba)
     {
         Dictionary<uint, (int Amount, uint Rgba)> shown;
-        lock (Lock) shown = _shown;
+        lock (Lock) shown = ShownNow();
         if (shown.TryGetValue(entity, out var v))
         {
             amount = v.Amount;
@@ -496,7 +509,7 @@ internal static unsafe class ShieldBarsRuntime
     private static void PushToCore(ulong step)
     {
         lock (Lock)
-            if (_shown.Count == 0 && Pushed.Count == 0 && _pushedOwn.Amount == 0) return;  // nothing shown: kiln-core's hooks stay out
+            if (ShownNow().Count == 0 && Pushed.Count == 0 && _pushedOwn.Amount == 0) return;  // nothing shown: kiln-core's hooks stay out
         var t = PlayerBarsRuntime.ShieldTable();
         if (t == null) return;
         uint me;
@@ -515,7 +528,7 @@ internal static unsafe class ShieldBarsRuntime
         {
             if (!_dirtyClient && !full && me == _pushedOwnEntity) return;
             _dirtyClient = false;
-            var shown = _shown;
+            var shown = ShownNow();
             foreach (var (entity, v) in shown)
                 if (full || !Pushed.TryGetValue(entity, out var had) || had != v)
                     sets.Add((entity, v.Amount, v.Rgba));
@@ -547,6 +560,7 @@ internal static unsafe class ShieldBarsRuntime
             Pushed.Clear();
             Served.Clear();
             _shown = new Dictionary<uint, (int, uint)>();
+            _shownStale = false;
             _pushedOwn = default;
             _pushedOwnEntity = 0;
             _clientSession = 0;

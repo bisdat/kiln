@@ -50,9 +50,11 @@ public sealed class SpellBuilderTests
     [Fact]
     public void A_spell_like_a_game_spell_launches_a_kiln_delivery_from_its_cast()
     {
-        var (_, json) = Lower("bolt", new SpellBlock { Name = "Bolt", Like = Beam, Cast = new CastBlock { ManaCost = 5, ChargeSeconds = 0.5 }, Delivery = Bolt });
+        // not like a channel spell: one of those with a Kiln projectile is a held stream (channel-projectile), and a beam channel refuses one
+        const string pillar = "Ammo_T2_Spell_Fire_Pillar_lvl12";
+        var (_, json) = Lower("bolt", new SpellBlock { Name = "Bolt", Like = pillar, Cast = new CastBlock { ManaCost = 5, ChargeSeconds = 0.5 }, Delivery = Bolt });
         var item = Item(json, 0);
-        Assert.Equal(Beam, Text(item["base"]));
+        Assert.Equal(pillar, Text(item["base"]));
         var refs = item["refs"]!.AsObject();
         Assert.True(Guid.TryParse(Text(refs["equipment.placedEntity"]), out _), "the generated projectile template");
         Assert.False(refs.ContainsKey("equipment.visualEntity"));
