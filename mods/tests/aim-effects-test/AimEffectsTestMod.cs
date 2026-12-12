@@ -645,7 +645,8 @@ public sealed class AimEffectsTestMod : Mod
         var (m0, m1, m2) = (mults.GetValueOrDefault("fire 20 by the bot on a fresh Vukah"), mults.GetValueOrDefault("fire 20 by the bot with an ice-resist status on it"),
             mults.GetValueOrDefault("fire 20 by the bot with resist-fire -0.5 on it"));
         Check(Math.Abs(m1 - m0) < 0.01 && m0 > 0, $"a status that does not touch fire leaves the Vukah's fire multiplier as it was: {m0:F2} -> {m1:F2}");
-        Check(has && m0 > 0 && m2 > m0 && weak > 0, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: x{m0:F2} -> x{m2:F2} ({plain} -> {weak})");
+        // the multiplier, not the health: by then the Vukah is fighting the bot and may block the blast (12-11 run2: blocked, stamina paid)
+        Check(has && m0 > 0 && m2 > m0, $"a negative resist-fire in a status's modifies raises the fire damage an NPC takes: x{m0:F2} -> x{m2:F2} ({plain} -> {weak})");
         if (Spawn.Exists(c)) Spawn.Destroy(c);
     }
 
