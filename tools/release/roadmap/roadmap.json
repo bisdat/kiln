@@ -6660,6 +6660,12 @@
           "text": "Mod-set values written early in a server's start are sent to joining clients under one name, so clients no longer reset values they should keep.",
           "area": "servers",
           "kind": "fix"
+        },
+        {
+          "title": "Explosions hit the creature, not its parts",
+          "text": "A Kiln explosion no longer misses a creature when one of its attached parts (like a weak spot) is found first.",
+          "area": "content",
+          "kind": "fix"
         }
       ]
     },
