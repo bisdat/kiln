@@ -1286,7 +1286,8 @@ notes, `dev32/out/rea-explosions/REPORT.md`) and this lane's own disassembly of 
   (`6b696c6e-6578-706c-8000-000000000001`): forEachEntityWithFactionInRange(every faction, Radius) at the impact, skip the
   root unless HitsOwner, skip non-enemies of an owner (isEnemy) for NotFriends, applyDamage and applyBuff; the look is
   the carrier with `WaitTime` 60 s (it dies at its LifeTime before its hits). Only vanilla templates: colliders are shared
-  resources, and a cloned template crashes a vanilla client.
+  resources, and a cloned template crashes a vanilla client. A creature's parts without health of their own are skipped
+  (below, "A fresh creature and the exact path").
 - **Terrain.Damage** (Kiln.Terrain over Kiln.Abilities): RunImpact(`Base_Terraform_Explosion`, Root = owner) with the
   three configs written; kiln.abilities observes `terraforming` (`0x9aabd181`) and hands the call's error byte back (0
   ran, 6 the game's permission, 0x18 a Kiln zone inside the call). kiln.abilities records native calls only in a step
@@ -1300,6 +1301,30 @@ notes, `dev32/out/rea-explosions/REPORT.md`) and this lane's own disassembly of 
   `Flatten`, `FlattenHorizontal` and `OvergrowthAdd` run through `Base_Terraform_Explosion` (no root, no `rangeFlatten`)
   at the surface over a crater and 1 m under untouched open ground, whose cells stayed as they were; `DecayAdd` there
   answered 1 (paint: not in the cells' fill or material). `Terrain.Damage`'s `Reason` reports it.
+- **A fresh creature and the exact path (explosion-fresh, 12-11) [dis] [rt]:** the teleport-blink lab's fresh Kiln-spawned
+  Vukah took 0 from an exact 20 fire or blunt blast (owned or not, after a direct `Combat.Damage` that landed, with an
+  unrelated status on it), and 30 once a fire weakness was on it; `Combat.OnDamageCalculated` saw no landed hit on it.
+  Server 27235125:
+  - `forEachEntityWithFactionInRange` (`0x19143416`, registered at `0x23b69e`, function `0x187730`): range = |arg 5|,
+    nothing under an epsilon; `0x9a36c0` keeps a per-site state (by the ECALL's site, `queryCallIds`; none: 0x1F
+    NotFound). The first call starts an asynchronous spatial query (`0x5ff7c0`: the origin, the range, mask byte 0x40) and
+    answers 1 (suspend, retry next step); a later call fetches it (`0x658060`), releases it and keeps the entities that
+    have the component at accessor `+0x160` (`Faction`) with its bit in the mask (`bt ax, cx`: 16 bits, so `0xffff`
+    passes every faction) and the one at `+0x230` (their transform, handed out with the entity). Each call writes the
+    index back +1. So a creature's child entities (the Vukah's head weak spot, its VFX link on HandL, the hookshot anchor:
+    docs/re/spawn.md; `copyFaction`) are found as well as the creature.
+  - `impact_hit_conclusion` (`0x199000`): per root target (`rootTarget` `+0xa0` if set, else the target `+0x94`) and impact
+    (`+0xd4`) it keeps one hit, replacing the kept one only when the new |healthChange| is strictly larger (`0x1998e0`:
+    `cmp existing, new; jge keep`). So at equal damage the first applyDamage call wins. A part's hit first in the query
+    (no `handleHits`; a weak spot propagates to its creature, a VFX link or the anchor does not) took the creature's hit
+    and was lost; a fire weakness made the creature's own hit larger (30 > 20), so it won. Not a spawn or state issue: the
+    explosions-api labs saw the same flake on fresh Vukahs (lab1 no hit, lab6 a hurt event with health unchanged), and
+    the game's own TNT (its sphere's collision stream) hit them (labs 2-7).
+  - `getEntityParent` (`0xaf655170`, function `0x189c40`): the entity record's `+0x14` (the parent kiln.spawn reads), 0
+    for an entity without one or not found (`0x65f620`). `isSameEntity` (`0x18bfc0`) compares the two ids' words.
+  - Fix: `explosion_area` reads each found entity's parent; one with a parent is hit only when it has Health of its own
+    (`fetchOptionalAttribute`, non-zero), as Kiln.Blocks' areas skip what has no health. Model test:
+    `tools/impact/tests/test_explosion_program.py`; lab: `mods/tests/aim-effects-test` (TestResist).
 
 ## 17. The special ability full notification (0.2.0-dev.32.37, kiln#259) **[dis]**
 
