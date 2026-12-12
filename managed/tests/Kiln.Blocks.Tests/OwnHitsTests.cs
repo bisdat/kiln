@@ -87,6 +87,38 @@ public sealed class OwnHitsTests
         }
     }
 
+    // review (debuff-perkhits): the chain perk -> status -> its damaging tick -> perk. The perk's onHit applies a status whose ticks (and
+    // apply and expiry) deal damage; every one of those hits carries Other, which the perk's program skips, so the status never runs
+    // the perk again. A status's program is made with the plain constructor, so it stays marked even when it compiles inside a spell's
+    // own delivery (an inline status compiles where it is first used: BlockContext.Status).
+    private static StatusBlock Scorch() => new()
+    {
+        Name = "Scorch", Seconds = 4, TickEvery = 0.5,
+        OnApply = [new EffectBlock { Damage = new DamageBlock { Fire = 1 } }],
+        OnTick = [new EffectBlock { Damage = new DamageBlock { Fire = 3 } }, new EffectBlock { Damage = new DamageBlock { Cut = 2 } }],
+        OnExpire = [new EffectBlock { Damage = new DamageBlock { Fire = 4 } }],
+    };
+
+    [Fact]
+    public void A_perks_onHit_status_with_a_damaging_tick_never_runs_the_perk_again()
+    {
+        var ctx = Ctx();
+        using (EffectEmitter.OwnHits(true))
+        {
+            // the status's program: all four of its hits marked, even made while a spell's own delivery is lowered
+            var (_, _, status, _) = EffectEmitter.StatusProgram(ctx, "scorch", Scorch());
+            Assert.True(status.Marked);
+            Assert.Equal(new byte[] { Magic | Other, Magic | Other, Melee | Other, Magic | Other }, Kinds(status));
+            // the perk's onHit that applies it (and hits itself): its own hits marked, and it skips every marked hit it reads
+            // (the status by a game id here: an inline one commits its block, which needs a Kiln core)
+            var (_, _, perk, listing) = EffectEmitter.WielderProgram(ctx, "thirst",
+                [new EffectBlock { Damage = new DamageBlock { Ice = 2 }, Applies = new StatusApply { Status = "buff_25e2886a" } }], "onHit", null, null, null, null);
+            Assert.Equal(new byte[] { Magic | Other }, Kinds(perk));
+            Assert.Contains("applyBuff(", listing);
+            Assert.Contains("hasAttackCategory(marked, no, hitCategory)", listing);
+        }
+    }
+
     [Fact]
     public void A_held_beam_of_a_spell_is_the_spells_own()
     {

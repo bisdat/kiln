@@ -380,7 +380,8 @@ fn raw_mismatch(row: &Row, raw: &[Value], kiln: &Value, config_kind: Option<&str
         "rawEnum" => first.as_str().is_some() && first.as_str() == kiln.as_str(),
         // debuff-perkhits (32.37): a buff reference (the producer's GUID text of the 16 bytes) against the Kiln id of a game buff,
         // game:buff_<its 32-bit id>: the game finds the buff by the FNV-1a of the reference, so the reference names the buff when
-        // they agree (whatever 16 bytes Kiln chose); a buff of a mod (another id) is not judged here
+        // they agree (whatever 16 bytes Kiln chose); a Kiln value that names no game buff (a mod's) never agrees, so the producer
+        // probes with game buffs only (RegistryProofTestMod's buff mode)
         "buffRef" => first.as_str().and_then(buff_id_of_reference).zip(kiln.as_str().and_then(|k| k.strip_prefix("game:buff_")))
             .is_some_and(|(id, hex)| u32::from_str_radix(hex, 16).ok() == Some(id)),
         "flags" => {

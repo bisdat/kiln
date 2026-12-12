@@ -502,6 +502,9 @@ public sealed unsafe partial class RegistryProofTestMod : Mod
         if (leafName == "favoriteBait") all = all.Where(v => v.StartsWith("game:foodbait_", StringComparison.Ordinal));
         if (leafName == "placedTemplate") all = all.Where(v => v.StartsWith("game:projectile_player_staff_", StringComparison.Ordinal));
         if (leafName == "ability") all = all.Where(v => v.StartsWith("game:attack_player_staff_", StringComparison.Ordinal));
+        // review (debuff-perkhits): the game's buffs by their 32-bit id, the only Kiln ids kilnctl's buffRef compare can judge (a clone's
+        // or a mod's buff has a name of its own)
+        if (leafName == "debuff") all = all.Where(v => v.StartsWith("game:buff_", StringComparison.Ordinal));
         return all.Take(64).ToList();
     }
 
