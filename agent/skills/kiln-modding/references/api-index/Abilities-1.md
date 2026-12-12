@@ -452,3 +452,12 @@ enum: NotFriends, Everyone
 - `Kind { get; } -> GemDamageKind` — How the gem caused the damage (direct impact, lingering buff, spawned hazard, summoned creature, or mod trigger).
 - `OriginEntity { get; } -> EntityId` — The gem impact, buff entity, spawned hazard, or summoned creature directly behind the hit (`EntityId.None` when...
 - `Player { get; } -> EntityId` — The player wearing the gem that caused the effect.
+
+## GemConfigValue `0.2.5` — One config of a gem's impact program.
+- `GemConfigValue(uint Id, string? Alias, string Kind, double Value, double? ScaleFactor)`
+- `Alias { get; init; } -> string?` — The config's alias in the shared vocabulary (`ImpactConfigIds`); null when it has none.
+- `Id { get; init; } -> uint` — The config's id.
+- `Kind { get; init; } -> string` — The config type, for example `ScaledSint32` or `BuffType`.
+- `ScaleFactor { get; init; } -> double?` — The level scaling of a scaled config; null for an unscaled one.
+- `Text { get; init; } -> string?` — The value as kiln.gamedata writes it when it is not a number: a GUID (a buff, a template), an enum name (`Big`)...
+- `Value { get; init; } -> double` — The base value; 0 when the value is not a number (see `GemConfigValue.Text`).
