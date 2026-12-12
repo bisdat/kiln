@@ -138,6 +138,12 @@ engine's functionality also added to Kiln's own C#/native API, so Kiln mod autho
 - **Total:** L (about 4-6 days). **Risk:** low to medium; game updates go through Kiln's sigdb as today. **When EMF
   updates:** diff `emf_api.h` per release (it only grows by appending slots), add slots, bump the table version.
   Make it a CI check against the GitHub tag.
+- **Import of EMF's own download (0.2.0-dev.32.37):** a DLL mod of EMF's zip is in it twice, its `mod.json` in
+  `mods/<id>/` beside the sources and the built DLL in `game/emf/mods/<id>/`. When one import holds both (the zip or its
+  unpacked folder, under any root folder, in any case of the folder names), they are one EMF entry: the DLL's folder
+  with that `mod.json` (the DLL folder's own `mod.json` wins when it has one), which activation runs from the Library as
+  for any EMF DLL mod. `mods/<id>/` alone has no DLL, and the import says so: "the DLL is usually in EMF's
+  `game\emf\mods\<id>\` folder in the same download" (kiln_manage::library, `emf_split_for_manifest`).
 
 ### 2.2 EML: missing, the largest data-mod base
 

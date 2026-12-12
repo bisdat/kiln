@@ -22,6 +22,10 @@ Evidence, design and the mapping of each function: [docs/re/emf-compat.md](../re
    mod finds a Lua mod only by its folder in `emf/mods`, so activation copies each enabled one to
    `<game>/emf/mods/<id>/` with Kiln's marker, with or without EMF's own loader, and the profile names that copy (a
    folder of the same mod you put there yourself is used as it is). EMF's DLL mods still run from the Library.
+   EMF's zip keeps a DLL mod in two folders: its `mod.json` in `mods/<id>/` (beside the sources) and the built DLL in
+   `game/emf/mods/<id>/`. Add the zip, or its unpacked folder, and Kiln makes one entry of the two: the DLL's folder
+   with that `mod.json` (the DLL folder's own `mod.json` wins when it has one), without the sources. `mods/<id>/` on its
+   own has no DLL: the import says that the DLL is usually in EMF's `game\emf\mods\<id>\` folder in the same download.
    Kiln bundles EMF's unmodified Lua 1.43.0 host from EMF 0.6.23, built for the game's 2026-12-02 update (EMF
    0.6.22's host refuses `world:get`/`world:template` there: "has N bytes in the game"). `kiln-emf` uses it when an
    enabled Lua script needs a host and no `lua` mod was selected by the profile or allowed drop-ins.
