@@ -820,7 +820,7 @@
       "one": "{count} mod mis à jour",
       "other": "{count} mods mis à jour"
     },
-    "from_to": "{from} → {to}",
+    "from_to": "de {from} à {to}",
     "more_older": {
       "one": "et {count} version plus ancienne : voir ce mod sur la page Mods",
       "other": "et {count} versions plus anciennes : voir ce mod sur la page Mods"

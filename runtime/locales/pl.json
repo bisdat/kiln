@@ -1302,7 +1302,7 @@
       "many": "{count} modów zaktualizowanych",
       "other": "{count} moda zaktualizowanego"
     },
-    "from_to": "{from} → {to}",
+    "from_to": "z {from} na {to}",
     "more_older": {
       "one": "i jeszcze {count} starsza wersja: zobacz ten mod na stronie Mody",
       "few": "i jeszcze {count} starsze wersje: zobacz ten mod na stronie Mody",
