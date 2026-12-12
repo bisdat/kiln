@@ -42,6 +42,23 @@ public sealed class DeliveryChannelZoneTests
         Assert.Equal((string?)seq["name"], (string?)itemRules["sequences[0].sequence"]);
     }
 
+    // The beam's sphere is the beam's width, not the game's 0.2 m: with the game's Jolt hash (263046471) physics could keep the game beam's shape.
+    [Fact]
+    public void A_held_beam_has_a_collider_hash_of_its_own_that_follows_its_width()
+    {
+        const string Hash = "ColliderResourceComponent.colliders[0].joltObjects[0].hash";
+        double HashOf(string beam) => (double)Spell($$"""{ "name": "Lance", "cast": { "channel": { "manaPerSecond": 15 } }, "delivery": {{beam}} }""")["templates"]!.AsArray()
+            .Single(t => ((string?)t!["name"])!.EndsWith(".delivery"))!["fields"]![Hash]!;
+        var hash = HashOf(Beam);
+        Assert.NotEqual(263046471d, hash);
+        Assert.Equal(hash, HashOf(Beam));
+        Assert.NotEqual(hash, HashOf(Beam.Replace("\"width\": 1.5", "\"width\": 3")));
+        // the default width (1 m) too: it is not the game's 0.4 m either
+        Assert.NotEqual(263046471d, HashOf("""{ "type": "beam", "effects": [ { "heal": 2 } ] }"""));
+        // a tweak of its collider is another shape
+        Assert.NotEqual(hash, HashOf(Beam.Replace("\"tickEvery\"", "\"tweak\": { \"ColliderResourceComponent.colliders[0].dataArray[0].offset.z\": 1 }, \"tickEvery\"")));
+    }
+
     [Fact]
     public void A_held_beam_at_the_games_length_keeps_its_vfx_and_free_charges_turn_every_payment_off()
     {

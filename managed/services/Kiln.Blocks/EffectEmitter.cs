@@ -637,10 +637,12 @@ internal sealed partial class EffectEmitter
 
     /// <summary>A projectile's flight, for one with effects of its own: <paramref name="onCast"/> when it leaves, <paramref name="onHit"/> on what it
     /// strikes, then as the game's own projectile program (its configs too: the look's template sets them): the material's reaction, the
-    /// impact and second templates, the noise, gone. Of one step's collisions the creatures come first (struck, or flown through with
-    /// <paramref name="pierce"/>); anything else stops it where it first touched, once the step's creatures are done (since 0.2.0-dev.32.37).</summary>
-    /// <param name="creaturesFirst">False: the first touch that is not a creature stops it at once, as every flight did before 0.2.0-dev.32.37 (a homing
-    /// one still does: its template never checked a creature's outer shape).</param>
+    /// impact and second templates, the noise, gone. With <paramref name="creaturesFirst"/> the creatures of one step's collisions come first (struck,
+    /// or flown through with <paramref name="pierce"/>); anything else stops it where it first touched, once the step's creatures are done (since
+    /// 0.2.0-dev.32.37).</summary>
+    /// <param name="creaturesFirst">The flight collides as the game's direct hits do (<see cref="Compiler.DirectHitFlags"/>: OnHit, no homing). False:
+    /// the first touch that is not a creature stops it at once, as every flight did before 0.2.0-dev.32.37 (a homing one, whose template never checked
+    /// a creature's outer shape, and one with only onCast, which bursts where the look's bolt does).</param>
     public static (Guid Guid, byte[] Blob, EffectEmitter E, string Listing) ProjectileProgram(BlockContext ctx, string key, IReadOnlyList<EffectRef>? onCast, string onCastPath,
         IReadOnlyList<EffectRef>? onHit, string onHitPath, bool primary, int pierce = 0, bool creaturesFirst = true)
     {
@@ -669,9 +671,10 @@ internal sealed partial class EffectEmitter
         var water = b.V("water", ImpactType.Material, BitConverter.GetBytes(MaterialWater));
         var inMaterial = b.V("inMaterial", ImpactType.Material);
         var equalOp = b.VByte("equalOp", ImpactType.CompareOp, 0);
-        // where this collision is in the stream, and the touch that stops it once the stream is read: the stream gives a collision again by its index
-        var at = b.V("collisionAt", ImpactType.Uint32);
-        var back = b.V("collisionAgain", ImpactType.Uint32);
+        // where this collision is in the stream (Pierce, and the touch that stops it once the stream is read): the stream gives a collision again by its index
+        var again = pierce > 0 || creaturesFirst;
+        var at = again ? b.V("collisionAt", ImpactType.Uint32) : 0;
+        var back = again ? b.V("collisionAgain", ImpactType.Uint32) : 0;
         var stops = creaturesFirst ? b.VBool("stops", false) : 0;
         var stopsAt = creaturesFirst ? b.V("stopsAt", ImpactType.Uint32) : 0;
         var step = b.NewLabel();
@@ -702,7 +705,7 @@ internal sealed partial class EffectEmitter
         // creatures of the step are struck first, as the game's own direct-hit program (c0a8231a) reads its whole stream (since 0.2.0-dev.32.37).
         // stops is only set within a step: a step that sets it ends in the burst.
         b.Mark(next);
-        b.Set(at, i);
+        if (again) b.Set(at, i);
         b.Call("forEachCollisionInStream", null, null, struck, pos, normal, null, materialId, null, combat, null, i, notOurs);
         b.IfTrue(collision);
         if (creaturesFirst)

@@ -112,18 +112,94 @@ public sealed class ProjectileTests
         Assert.DoesNotContain(homing, f => f.Key.StartsWith("ColliderResourceComponent.", StringComparison.Ordinal));
     }
 
-    private static JsonObject FlightFields(string delivery, out string baseName)
+    [Fact]
+    public void Water_in_the_step_neither_stops_it_nor_hides_a_creature_behind_it()
+    {
+        var vm = Flight(0, [Water, 6]);
+        vm.Run();
+        Assert.Equal(new uint[] { 6 }, vm.Hits);
+        Assert.Equal(At(0, 1), vm.BurstAt);
+        // water alone: it flies on, and bursts on the ground of the next step
+        var on = Flight(0, [Water], [Water, 0]);
+        on.Run();
+        Assert.True(on.Destroyed);
+        Assert.Empty(on.Hits);
+        Assert.Equal(At(1, 1), on.BurstAt);
+    }
+
+    [Fact]
+    public void Of_several_touches_in_a_step_it_bursts_once_and_strikes_each_creature_once()
+    {
+        var vm = Flight(0, [0, 0, Outer(3), 3, 3]);
+        vm.Run();
+        Assert.Equal(new uint[] { 3 }, vm.Hits);
+        Assert.Equal(2, vm.Impacts);  // one burst
+        // with pierce, the creature's second shape in the step is the same creature, and the burst is where the world was first touched
+        var pierce = Flight(2, [0, 3, Outer(3), 3, 0]);
+        pierce.Run();
+        Assert.Equal(new uint[] { 3 }, pierce.Hits);
+        Assert.Equal(At(0, 0), pierce.BurstAt);
+        Assert.Equal(2, pierce.Impacts);
+    }
+
+    [Fact]
+    public void Only_a_flight_that_strikes_creatures_without_homing_reads_its_creatures_first()
+    {
+        // creatures first: the stream is read again for where the remembered touch was
+        Assert.Equal(2, Reads(FlightListing("""{ "type": "projectile", "onHit": [ { "damage": { "ice": 20 } } ] }""")));
+        // onImpact with the spell's onCast: a program of Kiln's, but it bursts where the look's bolt does, on the first touch
+        Assert.Equal(1, Reads(FlightListing("""{ "type": "projectile", "onImpact": [ { "area": { "radius": 3, "effects": [ { "damage": { "ice": 8 } } ] } } ] }""",
+            onCast: """[ { "heal": 2 } ]""")));
+        Assert.Equal(1, Reads(FlightListing("""{ "type": "projectile", "homing": { }, "onHit": [ { "damage": { "ice": 8 } } ] }""")));
+        // a homing one with pierce reads a creature again for its slot
+        Assert.Equal(2, Reads(FlightListing("""{ "type": "projectile", "homing": { }, "pierce": 1, "onHit": [ { "damage": { "ice": 8 } } ] }""")));
+        static int Reads(string listing) => listing.Split('\n').Count(l => l.Contains("forEachCollisionInStream(", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_flight_s_own_collider_hash_follows_its_spell_and_its_collider_only()
+    {
+        const string Hash = "ColliderResourceComponent.colliders[0].joltObjects[0].hash";
+        const string Shard = """{ "type": "projectile", "onHit": [ { "damage": { "ice": 20 } } ] }""";
+        var hash = (double)FlightFields(Shard, out _)[Hash]!;
+        // the game's: Ice Bolt's and Fireball's, the direct-hit 0.3 m sphere's, the wand bolts'
+        Assert.DoesNotContain(hash, new[] { 2813651968d, 720655210d, 3112698126d, 3606040066d });
+        // another spell, another hash; another mod, another hash
+        Assert.NotEqual(hash, (double)FlightFields(Shard, out _, name: "spark")[Hash]!);
+        Assert.NotEqual(hash, (double)FlightFields(Shard, out _, mod: "other-mod")[Hash]!);
+        // a tweak of its collider (a wider bolt) is another shape: another hash; a tweak of something else is not
+        const string Radius = "ColliderResourceComponent.colliders[0].dataArray[0].shape.radius";
+        var wide = FlightFields($$"""{ "type": "projectile", "onHit": [ { "damage": { "ice": 20 } } ], "tweak": { "{{Radius}}": 0.6 } }""", out _);
+        Assert.NotEqual(hash, (double)wide[Hash]!);
+        Assert.Equal(hash, (double)FlightFields("""{ "type": "projectile", "onHit": [ { "damage": { "ice": 20 } } ], "tweak": { "LifeTime.lifeTime": 3 } }""", out _)[Hash]!);
+        // a bursting flight with a tweaked collider gets one of its own too; untweaked it keeps the look's
+        var burst = FlightFields($$"""{ "type": "projectile", "onImpact": [ { "area": { "radius": 3, "effects": [ { "damage": { "ice": 8 } } ] } } ], "tweak": { "{{Radius}}": 0.6 } }""", out _);
+        Assert.NotNull(burst[Hash]);
+        Assert.Null(burst["ColliderResourceComponent.colliders[0].combinedFlags.checkAgainst"]);
+    }
+
+    private static JsonObject FlightFields(string delivery, out string baseName, string name = "shard", string mod = "flight-test")
     {
         var spell = BlockJson.Parse<SpellBlock>($$"""{ "name": "Shard", "cast": { "manaCost": 10 }, "delivery": {{delivery}} }""");
-        var json = Compiler.Lower(new ModBlocks("flight-test", 1) { ManifestClients = "mod" }, "shard", spell).Low.Json;
+        var json = Compiler.Lower(new ModBlocks(mod, 1) { ManifestClients = "mod" }, name, spell).Low.Json;
         var flight = json["templates"]!.AsArray().Single(t => ((string)t!["name"]!).EndsWith(".projectile", StringComparison.Ordinal))!;
         baseName = (string)flight["base"]!;
         return flight["fields"]!.AsObject();
     }
 
+    private static string FlightListing(string delivery, string? onCast = null)
+    {
+        var spell = BlockJson.Parse<SpellBlock>($$"""{ "name": "Shard", "cast": { "manaCost": 10 }, "delivery": {{delivery}}{{(onCast != null ? $", \"onCast\": {onCast}" : "")}} }""");
+        var mod = new ModBlocks("flight-test", 1) { ManifestClients = "mod" };
+        Compiler.Lower(mod, "shard", spell);
+        return mod.Programs.Values.Single(p => p.Key == "shard.projectile").Listing;
+    }
+
     // A collision on a creature that is not a combat target: its outer body shape (Solid, BlockCamera).
     private static uint Outer(uint entity) => entity | OuterBit;
     private const uint OuterBit = 0x8000_0000;
+    // A collision with water (the game's water material): the flight goes on through it.
+    private const uint Water = 0xffff_ffff, MaterialWater = 0x69ff9049;
     // Where a collision is, as the VM writes it into the position: its step and its index in that step's stream.
     private static uint At(int frame, int index) => (uint)(frame << 8 | index) + 1;
 
@@ -221,10 +297,10 @@ public sealed class ProjectileTests
                     var index = Get(args[9]);
                     if (index >= _frames[_frame].Length) return 0;
                     var raw = _frames[_frame][index];
-                    var entity = raw & ~OuterBit;
+                    var entity = raw == Water ? 0 : raw & ~OuterBit;
                     Put(args[1], entity);
                     Put(args[2], At(_frame, (int)index));
-                    Put(args[5], 1); // a material other than water
+                    Put(args[5], raw == Water ? MaterialWater : 1); // water, or a material other than water
                     Put(args[7], entity == 0 || (raw & OuterBit) != 0 ? 0u : 1u);
                     Put(args[9], index + 1);
                     return 1;

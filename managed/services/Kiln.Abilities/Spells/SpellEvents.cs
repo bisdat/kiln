@@ -790,14 +790,43 @@ public static unsafe class SpellEvents
 
     // After: a collision was fetched (value 1). A touch of the world (terrain, water, a wall, a prop) is one with no other
     // entity, or (where the program does not read the other entity, as the game's fireball does not) one the game says is no
-    // combat target (argument 7, isCombatTarget). A program that reads neither is not reported.
+    // combat target (argument 7, isCombatTarget). A program that reads neither is not reported. A delivery's touches of one step
+    // are one landing: a program that reads its whole stream (the game's wand bolts; Kiln's projectiles since 0.2.0-dev.32.37, which
+    // strike the step's creatures first) can read the ground and a wall in one step, and only the first is reported.
     private static void OnCollision(ref NativeCall call)
     {
         if (Impacts.Items.Length == 0 || call.ResultValue == 0) return;
         if (call.IsConnected(0) ? !call.GetEntity(0).IsNone : !call.IsConnected(7) || Mask(call.BytesCore(7)) != 0) return;
         if (!Identify(call, false, out var spell, out var staff, out var caster) || spell == 0) return;
+        var step = ImpactStep;
+        if (LandedAlready(call.Self, step)) return;
         var canceled = RunImpact(call, SpellImpactKind.Landed, caster, spell, staff);
         if (canceled) call.Return(0);  // the program's loop ends here for this step: the delivery passes through
+        else Landing(call.Self, step);
+    }
+
+    // The deliveries whose world touch was reported and let stand this step (cleared when the step moves on, as Seen is).
+    private static readonly HashSet<uint> LandedNow = new();
+    private static ulong _landedStep;
+
+    // True: a touch of this delivery was reported and let stand this step already, so this one is the same landing.
+    internal static bool LandedAlready(EntityId delivery, ulong step)
+    {
+        lock (LandedNow)
+        {
+            if (step != _landedStep)
+            {
+                LandedNow.Clear();
+                _landedStep = step;
+            }
+            return LandedNow.Contains(delivery.Value);
+        }
+    }
+
+    internal static void Landing(EntityId delivery, ulong step)
+    {
+        lock (LandedNow)
+            if (step == _landedStep) LandedNow.Add(delivery.Value);
     }
 
     internal static bool RunImpact(NativeCall call, SpellImpactKind kind, EntityId caster, uint spell, uint staff, EntityId target = default)
@@ -878,6 +907,11 @@ public static unsafe class SpellEvents
         {
             Seen.Clear();
             _seenStep = 0;
+        }
+        lock (LandedNow)
+        {
+            LandedNow.Clear();
+            _landedStep = 0;
         }
         RootOverride = null;
         StepOverride = null;
