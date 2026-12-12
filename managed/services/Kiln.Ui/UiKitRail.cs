@@ -4,7 +4,9 @@
 // and the controller scroll such a region through Dear ImGui as they always did; the player can also grab the thumb and drag
 // it (the list follows in proportion to the thumb's travel) and click the track above or below it (a page up or down), the
 // way kiln.ui.widgets' UiScrollList rail already works. The rail reads the pointer and the left button (UiDraw.Pointer,
-// UiDraw.ButtonHeld) rather than adding an item of its own, so navigation never lands on it. A press counts only while the
+// UiDraw.ButtonHeld) rather than drawing an item every frame, so navigation never lands on it; only on a press's frame it puts
+// an invisible item over the strip (ClaimPress), so Dear ImGui does not take the press for one on the window's background and
+// move a movable window (a mod's screen, the creative menu) instead of the thumb. A press counts only while the
 // window that draws the rail is the hovered one (UiNative.IsWindowHovered, kiln.ui's is_window_hovered), so a window lying
 // over the strip, such as a confirmation dialog, takes it; a kiln.ui without that slot leaves the raw pointer to decide, as
 // before. The rail scrolls the region through the one call kiln.ui has for that, SetScrollHereY: an empty one-pixel item is
@@ -112,6 +114,7 @@ public sealed partial class UiKit
         // (a confirmation dialog) takes it. Asked at the press, never on another frame. A kiln.ui without the slot cannot
         // say: the raw pointer decides, as it did before the slot existed.
         if (UiNative.IsWindowHovered() == false) return scroll;
+        ClaimPress(x - U(4), y0, x + w + U(4), y1);
         var top = ScrollRailMath.ThumbTop(y0, track, thumb, scroll, scrollMax);
         if (q.Y >= top && q.Y <= top + thumb)
         {
@@ -121,6 +124,27 @@ public sealed partial class UiKit
         var page = ScrollRailMath.Page(scroll, scrollMax, track, q.Y < top ? -1 : 1);
         return ScrollRegion(scroll, scrollMax, page) ? page : scroll;
     }
+
+    // The press the rail takes is an item's too: an invisible selectable over the strip, put down on the press's frame only,
+    // holds Dear ImGui's active id while the button is down. Without it ImGui sees a press on the window's empty background
+    // and starts moving the window (a mod's screen or window, the creative menu: anything not full screen), and the window
+    // follows the pointer instead of the thumb (HTR, 32.37). On the next frame it is not drawn, so ImGui lets the id go, and
+    // navigation never lands on it. The cursor stays after it (inside the view: the content does not grow), as an item
+    // must follow a moved cursor (Dear ImGui's SetCursorPos check).
+    private void ClaimPress(float x0, float y0, float x1, float y1)
+    {
+        var ui = Draw;
+        if (!ui.HasLayout) return;
+        At(x0, y0);
+        var clear = Color.Black.WithAlpha(0);
+        using (ui.PushColor(UiColorSlot.Header, clear))
+        using (ui.PushColor(UiColorSlot.HeaderHovered, clear))
+        using (ui.PushColor(UiColorSlot.HeaderActive, clear))
+        using (ui.PushColor(UiColorSlot.NavCursor, clear))
+            ui.Selectable(RailPressId, false, Math.Max(1, x1 - x0), Math.Max(1, y1 - y0), UiSelectableFlags.AllowOverlap);
+    }
+
+    internal const string RailPressId = "##kiln.kit.rail.press";
 
     // Scrolls the cursor's window to `target` when it is the rail's region (the range and the place the caller reads are the
     // window's); false when it is not.

@@ -48,6 +48,7 @@ public sealed unsafe class ScrollRailTests : IDisposable
         t3.SetCursorPos = &SetCursorPos;
         t3.SetScrollHereY = &ScrollHereY;
         t3.DrawRectIn = &DrawRectIn;
+        FakeUiTable.Table->Base.SelectableEx = &SelectableEx;
         FakeUiTable.Table->Base.Base.Base.Dummy = &Dummy;
         _drag = (UiNative.TableDrag*)NativeMemory.AllocZeroed((nuint)sizeof(UiNative.TableDrag));
         _drag->PointerFn = &PointerFn;
@@ -102,6 +103,14 @@ public sealed unsafe class ScrollRailTests : IDisposable
         lock (Calls) Calls.Add($"scrollhere {ratio}");
     }
 
+    // the press's claim (UiKit.ClaimPress): the invisible selectable over the rail's strip
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static byte SelectableEx(NativeStr label, byte selected, uint flags, float w, float h)
+    {
+        lock (Calls) Calls.Add($"claim {_anchorY} {w} {h} {flags}");
+        return 0;
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void DrawRectIn(uint layer, float x0, float y0, float x1, float y1, uint c, float r, float t) => Rects.Add((x0, y0, x1, y1));
 
@@ -146,9 +155,26 @@ public sealed unsafe class ScrollRailTests : IDisposable
         return _scroll;
     }
 
+    // what the rail asked of the window to scroll it (a press's claim and the cursor move before it left out: Claims)
     private static string[] Made()
     {
-        lock (Calls) return [.. Calls];
+        lock (Calls)
+        {
+            var made = new List<string>(Calls);
+            for (var i = made.Count - 1; i >= 0; i--)
+                if (made[i].StartsWith("claim ", StringComparison.Ordinal))
+                {
+                    var from = i > 0 && made[i - 1].StartsWith("cursor ", StringComparison.Ordinal) ? i - 1 : i;
+                    made.RemoveRange(from, i - from + 1);
+                    i = from;
+                }
+            return [.. made];
+        }
+    }
+
+    private static string[] Claims()
+    {
+        lock (Calls) return [.. Calls.Where(c => c.StartsWith("claim ", StringComparison.Ordinal))];
     }
 
     // the thumb as the frame drew it (the last 4-pixel-wide strip the rail filled)
@@ -395,6 +421,36 @@ public sealed unsafe class ScrollRailTests : IDisposable
         Frame(590, Y0 + 30, false);
         Frame(590, Y0 + 30, true);
         Assert.True(Frame(590, Y0 + 130, true) > 100);
+    }
+
+    [Fact]
+    public void APressOnTheRailIsAnItemsSoTheWindowDoesNotMove()
+    {
+        // HTR (32.37): in a window that can move (a mod's screen, the creative menu) a press on the rail moved the window, as
+        // Dear ImGui took it for a press on the window's background. The press's frame puts an invisible selectable over the
+        // strip (8 pixels wider than the rail), only then.
+        Frame(590, Y0 + 44, false);
+        Assert.Empty(Claims());                            // a hover claims nothing
+        Frame(590, Y0 + 44, true);                         // pressed on the thumb
+        // at the strip's corner, window-local; nothing scrolled (a grab)
+        lock (Calls)
+            Assert.Equal(["cursor 484 6", $"claim 6 12 {Track} {(uint)UiSelectableFlags.AllowOverlap}"], Calls);
+        Frame(590, Y0 + 144, true);                        // held and dragged: no claim again (ImGui keeps its active id)
+        Assert.Empty(Claims());
+        Frame(590, Y0 + 144, false);
+        Frame(590, 500, false);
+        Frame(590, 500, true);                             // a press on the track below the thumb (it pages)
+        Assert.Single(Claims());
+        Assert.Contains("scrollhere 0.5", Made());
+        // a press the rail does not take claims nothing: beside the strip, or with another window over it
+        Frame(540, 300, false);
+        Frame(540, 300, true);
+        Assert.Empty(Claims());
+        UiNative.WindowHoveredOverride = &HoverFn;
+        _hovered = false;
+        Frame(590, Y0 + 44, false);
+        Frame(590, Y0 + 44, true);
+        Assert.Empty(Claims());
     }
 }
 
