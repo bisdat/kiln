@@ -255,9 +255,11 @@ enum: Points, Share, Resist
 
 ## StatusBlock — A buff or debuff: its own block, made of effects.
 - `Absorbs { get; init; } -> AbsorbBlock?` `upcoming` — A shield: damage whoever has it takes is taken from this pool first, until it is used up or the status ends.
+- `BreakOnAction { get; init; } -> bool` `upcoming` — The status ends early when whoever has it acts: a player attacks, casts or uses an item (the game's primary, heavy...
 - `Controls { get; init; } -> StatusControl` `upcoming` — What it stops whoever has it doing: `StatusControl.Root` (no moving) or `StatusControl.Stun` (a creature stands and...
 - `Description { get; init; } -> string?` — What the status does, as players read it.
 - `Icon { get; init; } -> string?` — The icon, when it is not the look's: a `GameBuffs` constant, whose icon it takes, or a PNG in the mod's folder...
+- `Invisible { get; init; } -> bool` `upcoming` — A player who has it is invisible while it lasts: the game's own invisibility (`Players.SetInvisible`), so every...
 - `Kind { get; init; } -> StatusKind` — Whether it is a buff or a debuff: the slot it takes in the buff bar, and the look it gets when `StatusBlock.Look`...
 - `Look { get; init; } -> StatusLook?` — What it looks like: its icon and body effect.
 - `Modifies { get; init; } -> IDictionary<Stat, double>` — Stats changed on whoever has it, for as long as they have it: `Modifies = { [Stat.MoveSpeed] = -0.5 }` is half speed.
@@ -269,6 +271,9 @@ enum: Points, Share, Resist
 - `Refreshes { get; init; } -> bool` — Applied again while it runs: the timer starts over (true), or the new one replaces the old (false).
 - `Screen { get; init; } -> ScreenRef?` — A full-screen effect on the screen of the player who has it, from when it starts until it ends, then by its fade out.
 - `Seconds { get; init; } -> double` — Seconds it lasts unless whoever applies it says otherwise.
+- `Shelter { get; init; } -> bool` `upcoming` — A player who has it is no one's target while it lasts: `Combat.Shelter` (enemies lose track of them and pick another...
+- `StunDiminish { get; init; } -> StunDiminish?` `upcoming` — With `StatusBlock.Controls` = stun: each stun a creature gets within `StunDiminish.Window` seconds of its earlier...
+- `StunImmune { get; init; } -> StunImmunity` `upcoming` — With `StatusBlock.Controls` = stun: who shrugs it off.
 - `Tags { get; init; } -> IReadOnlyList<BuffTag>?` `upcoming` — What kind of status it is (`BuffTag`: `"poison"`, `"frost"`, a mod's own): what `BuffTags.Of` answers for it, and...
 - `TickEvery { get; init; } -> double` — Seconds between runs of `StatusBlock.OnTick`.
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the buff it makes: `Tweak = { { GameFields.Buffs.HideInUi, true } }`.
@@ -297,6 +302,13 @@ enum: Debuff, Buff
 - `static implicit operator StatusRef(string name) -> StatusRef` — A status by name: a block of this mod, or `"other-mod:name"` for another mod's.
 - `Inline { get; } -> StatusBlock?` — The status itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The status's name: `mod:name` when made from a handle.
+
+## StunDiminish `upcoming` — Diminishing returns on a stun (`StatusBlock.StunDiminish`): `"stunDiminish": { "window": 15, "factor": 0.5 }`.
+- `Factor { get; init; } -> double` — How long each stun lasts against the one before, from 0 (immune after the first, until the window has passed) to...
+- `Window { get; init; } -> double` — Seconds a stun counts against the next ones, from when it started.
+
+## StunImmunity `upcoming` — Who a stun does not hold (`StatusBlock.StunImmune`).
+enum: None, Boss, Elite
 
 ## TeleportBlock `upcoming` — A teleport (`EffectBlock.Teleport`): the effect's target, or with `EffectBlock.On` = caster the caster, is moved by the game's own teleport (as fast travel moves a...
 - `FindGround { get; init; } -> GroundSearch` — How it finds its footing (since 0.2.0-dev.32.37, teleport-blink): `GroundSearch.Below` (the default; JSON `"below"`...
@@ -358,6 +370,7 @@ enum: Local, Server
 - `static Game(string name) -> VfxRef` — One of the game's VFX, by its catalog name (`GameVfx`).
 - `static implicit operator VfxRef(BlockHandle handle) -> VfxRef` — The VFX block that `Blocks.Define` returned, by its `mod:name`.
 - `static implicit operator VfxRef(string name) -> VfxRef` — A VFX by name, as `Kiln.VfxRef` takes it.
+- `Loop { get; init; } -> bool` `upcoming` — On a zone (`ZoneBlock.Vfx`): it plays again each time it ends, until the zone does: a ring that fades after 1 s, a...
 - `Name { get; init; } -> string` — The block's name, `"mod:name"`, or `"game:name"`.
 - `Offset { get; init; } -> Vector3` — Metres from the slot, in the slot's own axes.
 - `Parameters { get; init; } -> Dictionary<string, VfxValue>?` — Named parameters.

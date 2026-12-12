@@ -482,3 +482,12 @@ enum: Backpack, Chest, All
 - `Pad { get; } -> bool` `0.2.14` — It gets a game controller's buttons (`KeyListenFlags.Pad`) as well.
 - `Pointer { get; } -> bool` `0.2.22` — It gets the left and right mouse buttons (`KeyListenFlags.Pointer`).
 - `Reason { get; } -> string?` — Why it gets none (no Kiln overlay here: a dedicated server, or kiln-ui.dll did not load); null when `KeyListener.Ok`.
+
+## KeyListenFlags `0.2.11` — What a key listener gets besides keyboard keys.
+enum: None, Mouse, Pad `0.2.14`, Own `0.2.22`, Pointer `0.2.22`
+
+## KeyMods — Modifier keys of a binding.
+enum: None, Ctrl, Shift, Alt, PadLB `0.2.14`, PadRB `0.2.14`, PadLT `0.2.14`, PadRT `0.2.14`
+
+## KeyOwnEnd `0.2.22` — Why a press a listener owned (`KeyListenFlags.Own`) ended without its release (`KeyPress.Ended`).
+enum: None, Focus, World, Lost

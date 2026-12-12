@@ -1,13 +1,5 @@
 # Ui (Kiln.Ui): part 3 of 4
 
-## Ui.AmmoList `0.2.15` — The HUD's ammunition (arrows) and spell lists: rows a mod adds or puts in place of the game's, and picks of rows the game cannot equip itself (`AmmoList.Picked`).
-- `static Available { get; } -> bool` — Whether `AmmoList.Provide` works on this game build (capability `ui.ammo.list`)...
-- `const ListCapability = "ui.ammo.list" -> string` — The capability row of `AmmoList.Provide`: the game build's list builder is measured.
-- `const PickCapability = "ui.ammo.pick" -> string` — The capability row of `AmmoList.Picked`: the build's pick of a list row is measured, so Kiln can keep the game from...
-- `static Picked -> Action<AmmoListPick>?` — One of this mod's rows that the game cannot equip itself (the item is not in the backpack) was selected: the game...
-- `static PicksAvailable { get; } -> bool` — Whether `AmmoList.Picked` works on this game build (capability `ui.ammo.pick`).
-- `static Provide(AmmoListKind kinds, Func<AmmoListContext, IReadOnlyList<AmmoListRow>> rows, AmmoListOptions? options = null) -> AmmoListProvider` — Adds rows to the lists in `kinds` (or puts them in place of the game's rows, `AmmoListOptions.Mode`) until the...
-
 ## Ui.Crafting — The game's crafting menus: `Ui.Crafting.Current`, `AddPanel`, `AddTab`, `AddSubcategory`.
 - `static AddPanel(UiText title, Action<UiDraw, CraftingScreen> draw, CraftingPanelOptions? options = null) -> IDisposable` — A panel drawn next to every open crafting menu (or those `CraftingPanelOptions.When` picks), with the menu's...
 - `static AddSubcategory(uint workshop, int tab, UiText label, IEnumerable<uint> recipes) -> CraftingMenuAddition?` — A new subcategory with its own label at the end of tab `tab` (index, -1 = the last) of `workshop`'s crafting menu.
@@ -406,14 +398,3 @@ enum: Default, Game, GameBold
 - `Ok { get; init; } -> bool` — True when a panel was captured.
 - `Reason { get; init; } -> string?` — Why not; null when `UiItemDetailResult.Ok`.
 - `Snapshot { get; init; } -> UiItemDetailSnapshot?` — The captured panel; null when not `UiItemDetailResult.Ok`.
-
-## UiItemDetailSnapshot `0.2.14` — An owned copy of the last completed panel for this item/variant.
-- `UiItemDetailSnapshot(ItemId Item, EntityId Entity, int Level, ItemRarity? Rarity, ulong Session, ulong Frame, ulong CaptureMs, IReadOnlyList<UiItemDetailLine> Lines)`
-- `CaptureMs { get; init; } -> ulong` — When it was captured, on the `Environment.TickCount64` clock.
-- `Entity { get; init; } -> EntityId` — The client entity of the item the panel was captured for.
-- `Frame { get; init; } -> ulong` — The game UI frame of the capture.
-- `Item { get; init; } -> ItemId` — The item's id.
-- `Level { get; init; } -> int` — The item's level.
-- `Lines { get; init; } -> IReadOnlyList<UiItemDetailLine>` — The panel's text lines in display order.
-- `Rarity { get; init; } -> ItemRarity?` — The item's rarity, when known.
-- `Session { get; init; } -> ulong` — The client session of the capture.

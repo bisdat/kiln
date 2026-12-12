@@ -111,8 +111,12 @@ enum: Enemy, Ally, AllyOrSelf, Self, Any
 - `AimRange { get; init; } -> float` `upcoming` — With `SummonBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
 - `At { get; init; } -> PlaceAt` `upcoming` — Where they are put: in front of the caster (`PlaceAt.Here`, `SummonBlock.Ahead`), or at the point the caster aims at...
 - `Count { get; init; } -> int` — 1 to 16, side by side.
+- `DespawnWith { get; init; } -> SummonDespawn` `upcoming` — When Kiln takes them away with their caster: `SummonDespawn.Caster` (the default) when the caster dies or leaves...
+- `Max { get; init; } -> int?` `upcoming` — The most a caster has of this block's summons at once (at least `SummonBlock.Count`).
+- `NoLoot { get; init; } -> bool?` `upcoming` — A kill of them gives no experience and their bodies no loot (Kiln sets the creature's XP factor to 0 and turns its...
 - `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — With `At = PlaceAt.Aim`: effects that run on the caster when there is no aim (the caster is no player, looked at the...
-- `Seconds { get; init; } -> double?` — When they are taken away.
+- `OnMax { get; init; } -> SummonOverflow` `upcoming` — With `SummonBlock.Max`: what a cast does when the caster has that many already.
+- `Seconds { get; init; } -> double?` — Their lifetime: seconds until they are taken away.
 - `Side { get; init; } -> Faction?` `upcoming` — Whose side they are on: a faction of the game's.
 - `Style { get; init; } -> SummonStyle?` `upcoming` — A look of its own: the summon is a copy of `SummonBlock.Template` with these changes, the template itself unchanged.
 - `Template { get; init; } -> TemplateRef` — What is spawned: a `GameTemplates` constant or a template's GUID.

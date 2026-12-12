@@ -1,14 +1,5 @@
 # Abilities (Kiln.Abilities): part 2 of 3
 
-## GemConfigValue `0.2.5` — One config of a gem's impact program.
-- `GemConfigValue(uint Id, string? Alias, string Kind, double Value, double? ScaleFactor)`
-- `Alias { get; init; } -> string?` — The config's alias in the shared vocabulary (`ImpactConfigIds`); null when it has none.
-- `Id { get; init; } -> uint` — The config's id.
-- `Kind { get; init; } -> string` — The config type, for example `ScaledSint32` or `BuffType`.
-- `ScaleFactor { get; init; } -> double?` — The level scaling of a scaled config; null for an unscaled one.
-- `Text { get; init; } -> string?` — The value as kiln.gamedata writes it when it is not a number: a GUID (a buff, a template), an enum name (`Big`)...
-- `Value { get; init; } -> double` — The base value; 0 when the value is not a number (see `GemConfigValue.Text`).
-
 ## GemCost `0.2.5` — An amount of one item: what a forge action costs, or what Recycle gives.
 - `GemCost()`
 - `GemCost(ItemId Item, int Count)`
@@ -491,3 +482,24 @@ enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
 
 ## ImpactOrphanReason `upcoming` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
 enum: None, EntityGone, ImpactGone, Replaced
+
+## ImpactPool `upcoming` — One reading of the server world's impact pool (`Impacts.Pool`).
+- `ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks)`
+- `CapacityBytes { get; init; } -> long` — The allocator's size in bytes (16 MiB per server world on every build seen; a client world has no pool).
+- `Live { get; init; } -> long` — Live impact instances.
+- `LivePeak { get; init; } -> long` — Their peak this world session.
+- `PeakBytes { get; init; } -> long` — Their peak.
+- `PeakPercent { get; } -> double` — The peak as a percentage of the capacity.
+- `Tracks { get; init; } -> int` — Tracks live now (every mod's).
+- `UsedBytes { get; init; } -> long` — Bytes of the impact allocator in use.
+- `UsedPercent { get; } -> double` — Bytes in use as a percentage of the capacity (0 to 100).
+
+## ImpactPoolPressureEvent `upcoming` — The server world's impact memory reached a mod's threshold (`Impacts.WatchPressure`).
+- `Pool { get; } -> ImpactPool` — The pool then.
+- `Threshold { get; } -> double` — The threshold it reached, in percent.
+
+## ImpactPressureWatch `upcoming` — A mod's watch of the impact pool's usage (`Impacts.WatchPressure`).
+- `Crossed -> Action<ImpactPoolPressureEvent>?` — The pool reached `ImpactPressureWatch.Percent` (also posted as `ImpactPoolPressureEvent`), in this mod's context.
+- `Dispose() -> void` — Stops the watch.
+- `Percent { get; } -> double` — The threshold, in percent of the pool's capacity.
+- `RearmBelow { get; } -> double` — The usage it must fall below before the watch fires again (0: it fires once).

@@ -1925,9 +1925,11 @@ A buff or debuff, shown in the game's buff bar. It lasts its seconds, or while a
 | Key | Type | Required | Notes |
 |---|---|---|---|
 | `absorbs` | object |  | A shield (since 0.2.0-dev.32.37): damage whoever has it takes comes out of this pool first, until it is used up or the status ends. |
+| `breakOnAction` | boolean |  | Since 0.2.0-dev.32.37: the status ends when whoever has it attacks, casts, uses an item or their special ability, or deals a hit (not the action that applied it). |
 | `controls` | `"none"` \| `"root"` \| `"stun"` |  | Since 0.2.0-dev.32.37: root (no moving: move-speed -1) or stun (a creature stands and does nothing; a player is rooted). |
 | `description` | string |  |  |
 | `icon` | string |  | The icon, when it is not the look's: a game status by its id, whose icon it takes, or a PNG in the mod's folder (square, 256x256 as the game's; then clients "mod"). |
+| `invisible` | boolean |  | Since 0.2.0-dev.32.37: a player who has it is invisible while it lasts (the game's own invisibility: every client, one without Kiln too, draws nothing of them; their own Kiln client draws them see-through). Only the look: add shelter for enemies. |
 | `kind` | `"debuff"` \| `"buff"` |  |  |
 | `look` | `"frost"` \| `"poison"` \| `"fire"` |  | Its icon and body effect. Default: a timer's icon for a debuff, a blessing's for a buff, and no body effect. |
 | `modifies` | object |  | Stats changed for as long as it runs. Whole-number stats take whole numbers; the rest are shares, 0.1 being 10%. A premade's key, any of the game's attributes by its GameAttributes name ("CritChance_Adder_Melee"; ":points", ":share" or ":resist" picks the kind) or id ("0xaca624c1"), a mod attribute by its key ("mymod:spell-echo", "mymod:spell-echo:base", ":multiplier" or ":adder"), or a GUID (as a share). |
@@ -1939,6 +1941,7 @@ A buff or debuff, shown in the game's buff bar. It lasts its seconds, or while a
 | `refreshes` | boolean |  | Applied again while it runs: the timer starts over (true, the default), or the new one replaces the old. |
 | `screen` | [screenRef](#screenref) |  | A full-screen effect on the screen of the player who has it, while they have it. |
 | `seconds` | number |  | How long it lasts unless whoever applies it says otherwise. Not needed with while. min 0 |
+| `shelter` | boolean |  | Since 0.2.0-dev.32.37: a player who has it is no one's target while it lasts (Combat.Shelter: enemies lose track of them, and no creature's hit or debuff lands). |
 | `stunDiminish` | object |  | With controls: stun, diminishing returns: each stun within window seconds of a creature's earlier ones lasts factor times the one before. Since 0.2.0-dev.32.37. |
 | `stunImmune` | `"none"` \| `"boss"` \| `"elite"` |  | With controls: stun, who shrugs it off: bosses, or elites and bosses; the status ends as it starts on them. Since 0.2.0-dev.32.37. |
 | `tags` | array of [buffTag](#bufftag) |  | What kind of status it is (since 0.2.0-dev.32.37): what cleanses and Abilities.RemoveBuffsTagged take off. |
