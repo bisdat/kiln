@@ -1,6 +1,6 @@
 # Blocks (Kiln.Blocks): core, part 1 of 2
 
-## AbsorbBlock `upcoming` — An absorb shield (temporary health) on a status: `Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }`, in JSON...
+## AbsorbBlock `0.2.56` — An absorb shield (temporary health) on a status: `Absorbs = new AbsorbBlock { Amount = 50, OnAbsorb = [Effects.Burn] }`, in JSON...
 - `Amount { get; init; } -> int` — The health points it absorbs in all, 1 or more.
 - `Color { get; init; } -> string?` — The colour of what is left of the pool on its holder's health bars (its own HUD bar and the over-head bars others...
 - `OnAbsorb { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever dealt a hit the shield absorbed part of: a thorns, a hit back.
@@ -149,7 +149,7 @@ enum: PendingContent, Applied, Refused, Removed
 - `static MovesStatus(BlockHandle<WeaponBlock> weapon) -> MoveApplicationResult` `0.2.3` — Where a weapon's moves with follow-ups are: waiting for the game's data, applied, refused (and why), or removed with...
 - `static RegisterKind<T>(BlockKindDescriptor descriptor, IBlockKind<T> compiler) -> BlockKindResult` `0.2.3` — Registers a block kind as the calling mod's: a record of the mod's own (`T`) and the pure compiler that turns it...
 - `static Report() -> IReadOnlyDictionary<string, (IReadOnlyList<string> Blocks, IReadOnlyList<string> Errors)>` — The mods with blocks, each with its block names and the errors of its data files.
-- `static StatusOn(EntityId entity, BlockHandle status) -> StatusHold?` `upcoming` — What Kiln keeps for `entity`'s `status` while it runs: what is left of its shield, whether a stun holds it (a HUD...
+- `static StatusOn(EntityId entity, BlockHandle status) -> StatusHold?` `0.2.56` — What Kiln keeps for `entity`'s `status` while it runs: what is left of its shield, whether a stun holds it (a HUD...
 - `static Warnings(string? mod = null) -> IReadOnlyList<string>` — What is not wrong but may not be what was meant: a block renamed without `Was`.
 
 ## BlockUi `0.2.17` — UI blocks at run time: a window's state (`WindowBlock.State`), a mod's own data for tables and trees (`Bindings`), the live game values windows show, and commands run...
@@ -200,13 +200,13 @@ enum: PendingContent, Applied, Refused, Removed
 ## BuiltInBlockProductKind `0.2.3` — The built-in blocks a kind may make.
 enum: Item, Weapon, Spell, Status, Effect
 
-## CastAim `upcoming` — How a spell is aimed (`CastBlock.Aim`).
+## CastAim `0.2.56` — How a spell is aimed (`CastBlock.Aim`).
 enum: View, Ground
 
 ## CastAnimation — A cast animation with its timing.
 - `CastAnimation(string Key, string Sequence, double ChargeSeconds)`
 - `Animation { get; init; } -> MoveAnimation?` — The state the cast plays, as `MoveBlock.Animation` takes it: the full-body cast state when the motion has one, else...
-- `static readonly Channel -> CastAnimation` `upcoming` — The held channel (Shroud Beam's): what a `CastBlock.Channel` plays, and only it.
+- `static readonly Channel -> CastAnimation` `0.2.56` — The held channel (Shroud Beam's): what a `CastBlock.Channel` plays, and only it.
 - `ChargeSeconds { get; init; } -> double` — The charge time the spell's tooltip shows, in seconds.
 - `static readonly FastBolt -> CastAnimation` — The quick bolt from the staff (Ice Bolt's).
 - `HitAt { get; init; } -> double?` — Seconds into the cast the spell leaves the staff, as `CastBlock.ReleaseAt` (give one of them, or the same number).
@@ -215,19 +215,19 @@ enum: View, Ground
 - `Sequence { get; init; } -> string` — The game's own cast sequence it plays, by name.
 
 ## CastBlock — How a spell is cast.
-- `Aim { get; init; } -> CastAim?` `upcoming` — How the player aims it (a spell only).
-- `AimRadius { get; init; } -> float?` `upcoming` — With `CastBlock.Aim` = ground: the ring's radius in metres (more than 0, at most 50).
-- `AimRange { get; init; } -> float?` `upcoming` — With `CastBlock.Aim` = ground: how far the ring reaches, in metres (more than 0, at most 200; the game's cursor...
+- `Aim { get; init; } -> CastAim?` `0.2.56` — How the player aims it (a spell only).
+- `AimRadius { get; init; } -> float?` `0.2.56` — With `CastBlock.Aim` = ground: the ring's radius in metres (more than 0, at most 50).
+- `AimRange { get; init; } -> float?` `0.2.56` — With `CastBlock.Aim` = ground: how far the ring reaches, in metres (more than 0, at most 200; the game's cursor...
 - `Animation { get; init; } -> CastAnimation?` — The motion.
-- `Channel { get; init; } -> ChannelBlock?` `upcoming` — Hold to cast: the spell plays the game's channel motion (`CastAnimation.Channel`), its delivery lasts for as long as...
+- `Channel { get; init; } -> ChannelBlock?` `0.2.56` — Hold to cast: the spell plays the game's channel motion (`CastAnimation.Channel`), its delivery lasts for as long as...
 - `Charges { get; init; } -> int?` — How many a cast takes of the spell's stack, or of an ability's item.
-- `ChargeSeconds { get; init; } -> double?` `upcoming` — A spell's charge time in seconds (its tooltip's Charge Time, the time the staff charges before it casts).
+- `ChargeSeconds { get; init; } -> double?` `0.2.56` — A spell's charge time in seconds (its tooltip's Charge Time, the time the staff charges before it casts).
 - `ManaCost { get; init; } -> int` — Mana one cast takes.
 - `ReleaseAt { get; init; } -> double?` — Seconds into the animation the spell leaves the staff (cost, sound and effects move with it).
 - `StaminaCost { get; init; } -> int` — Stamina one cast takes.
 - `Vfx { get; init; } -> VfxRef?` — A VFX on the caster's hand, when the animation has its own: it takes that one's place and moment.
 
-## ChannelBlock `upcoming` — A held cast (`CastBlock.Channel`): the game's own channel, as its Shroud Beam's.
+## ChannelBlock `0.2.56` — A held cast (`CastBlock.Channel`): the game's own channel, as its Shroud Beam's.
 - `ManaPerSecond { get; init; } -> int` — Mana each second the cast is held, 0 or more.
 
 ## ClientsLevel — What a mod asks of players' games, lowest first: nothing, Kiln (definitions by the content sync), the mod itself (its own assets).
@@ -264,7 +264,7 @@ enum: None, Kiln, Mod
 - `Total { get; } -> float` — The kinds that hurt, added up.
 - `Wood { get; init; } -> int` — Damage to wood, the game's own `woodDamage` in the hit's damage distribution.
 
-## DigBlock `upcoming` — A dig (`EffectBlock.Dig`): the ground at the effect's place is blasted out once, the way a bomb's crater is, by the game's own terraforming (its hardness rules, drops...
+## DigBlock `0.2.56` — A dig (`EffectBlock.Dig`): the ground at the effect's place is blasted out once, the way a bomb's crater is, by the game's own terraforming (its hardness rules, drops...
 - `Along { get; init; } -> bool` — True: a bore into the surface: from the place on, along the line from the caster's chest through it, blasts at most...
 - `Depth { get; init; } -> float` — With `DigBlock.Along`: how far past the place the bore reaches, in metres (0 to 32, default 4; at most 7...
 - `Keep { get; init; } -> bool` — True (the default): the crater stays after a restart outside a base, as a player's digging does.
@@ -275,37 +275,37 @@ enum: None, Kiln, Mod
 - `Sight { get; init; } -> LineOfSight?` — Null (the default, JSON `"off"`): no check.
 - `Strength { get; init; } -> DigStrength` — How hard it digs.
 
-## DigStrength `upcoming` — How hard a `DigBlock` digs: the game's own blasts (`TerrainStrength`'s presets).
+## DigStrength `0.2.56` — How hard a `DigBlock` digs: the game's own blasts (`TerrainStrength`'s presets).
 enum: Meteor, Soft, Tnt, TntT3, TntT4, Mine, Barrel
 
 ## EffectBlock — What happens.
-- `AimRange { get; init; } -> float?` `upcoming` — With `EffectBlock.At` = `PlaceAt.Aim` or `EffectBlock.Teleport` to the aim: how far the caster's view reaches, in...
+- `AimRange { get; init; } -> float?` `0.2.56` — With `EffectBlock.At` = `PlaceAt.Aim` or `EffectBlock.Teleport` to the aim: how far the caster's view reaches, in...
 - `Applies { get; init; } -> StatusApply?` — A status put on the target.
 - `Area { get; init; } -> AreaBlock?` — Everything around the place the effect happens gets `AreaBlock.Effects`.
-- `At { get; init; } -> PlaceAt` `upcoming` — Where the effect's place is: where it happens (`PlaceAt.Here`, the default), or the point the caster aims at...
+- `At { get; init; } -> PlaceAt` `0.2.56` — Where the effect's place is: where it happens (`PlaceAt.Here`, the default), or the point the caster aims at...
 - `Casts { get; init; } -> AbilityRef?` — An ability the target casts, as if from code: its costs and cooldown apply, and a cast that is refused does nothing.
 - `Chance { get; init; } -> double?` — 0..1: the whole effect happens this often.
-- `Cleanses { get; init; } -> IReadOnlyList<BuffTag>?` `upcoming` — Every debuff of these kinds taken off the target (`BuffTag`: `"poison"`, `"fire"`, `"frost"`, `"slow"`, `"bleed"`...
+- `Cleanses { get; init; } -> IReadOnlyList<BuffTag>?` `0.2.56` — Every debuff of these kinds taken off the target (`BuffTag`: `"poison"`, `"fire"`, `"frost"`, `"slow"`, `"bleed"`...
 - `Damage { get; init; } -> DamageBlock?` — Damage to the target.
-- `Dig { get; init; } -> DigBlock?` `upcoming` — The ground at the effect's place is dug out, the way a bomb's crater is (the game's terraforming), owned by the...
+- `Dig { get; init; } -> DigBlock?` `0.2.56` — The ground at the effect's place is dug out, the way a bomb's crater is (the game's terraforming), owned by the...
 - `Flinch { get; init; } -> Flinch` — How the target flinches.
-- `Gives { get; init; } -> GiveBlock?` `upcoming` — Items given to the target (with `EffectBlock.On` = caster, the caster)...
+- `Gives { get; init; } -> GiveBlock?` `0.2.56` — Items given to the target (with `EffectBlock.On` = caster, the caster)...
 - `Heal { get; init; } -> int?` — Health given to the target.
 - `Knockback { get; init; } -> Knockback` — How far the hit pushes the target.
-- `Leech { get; init; } -> LeechBlock?` `upcoming` — The caster gets back shares of the damage the hit that triggered this effect actually dealt (after armour, what the...
+- `Leech { get; init; } -> LeechBlock?` `0.2.56` — The caster gets back shares of the damage the hit that triggered this effect actually dealt (after armour, what the...
 - `On { get; init; } -> EffectOn` — Who it is for: what the trigger gives it (what was hit, who has the status), or the caster, whoever wields the...
-- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — Effects that run when this effect could not happen (since 0.2.0-dev.32.37): its `EffectBlock.Teleport` was refused...
+- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `0.2.56` — Effects that run when this effect could not happen (since 0.2.0-dev.32.37): its `EffectBlock.Teleport` was refused...
 - `Removes { get; init; } -> IReadOnlyList<StatusRef>?` — Statuses taken off the target: blocks of a mod, or `GameBuffs` constants.
 - `Restores { get; init; } -> RestoreBlock?` — Mana, stamina and health given to the target.
 - `Run { get; init; } -> NativeRef?` `0.2.4` — A mod's `[ImpactNative]` method, called first, in the effect's own program, the moment the effect happens...
 - `Screen { get; init; } -> ScreenRef?` — A full-screen effect for the target, when it is a player, or for the players near the place.
 - `Sound { get; init; } -> SoundRef?` — A sound at the target or the place, for everyone near it who has Kiln.
 - `Spawns { get; init; } -> TemplateRef?` — Spawned at the target, or at the place: a `GameTemplates` constant or a template's GUID.
-- `Teleport { get; init; } -> TeleportBlock?` `upcoming` — The target (with `EffectBlock.On` = caster, the caster) is moved: to the caster's aim, or to the effect's place, by...
+- `Teleport { get; init; } -> TeleportBlock?` `0.2.56` — The target (with `EffectBlock.On` = caster, the caster) is moved: to the caster's aim, or to the effect's place, by...
 - `Then { get; init; } -> IReadOnlyList<EffectRef>?` — More effects, run after this one on the same target.
 - `Vfx { get; init; } -> VfxRef?` — A VFX at the target or the place.
 
-## EffectFailedEvent `upcoming` — An effect of a mod's blocks did not happen (since 0.2.0-dev.32.37): a `TeleportBlock` or a sighted `DigBlock` was refused, or an effect at the caster's aim that has...
+## EffectFailedEvent `0.2.56` — An effect of a mod's blocks did not happen (since 0.2.0-dev.32.37): a `TeleportBlock` or a sighted `DigBlock` was refused, or an effect at the caster's aim that has...
 - `Blink { get; } -> BlinkResult?` — A teleport's checks and the game's teleport (`BlinkResult`); null for the rest.
 - `Block { get; } -> string` — The block the effect is in, as "kind name" (`"spell blink"`).
 - `Caster { get; } -> EntityId` — Who cast it (the effect's caster); `EntityId.None` when the server did not learn it.
@@ -314,7 +314,7 @@ enum: Meteor, Soft, Tnt, TntT3, TntT4, Mine, Barrel
 - `Reason { get; } -> string` — Why, in words.
 - `Target { get; } -> EntityId` — What it was for: the teleported target, or for a dig and an aim with no target, the caster.
 
-## EffectFailure `upcoming` — Why an effect did not happen (`EffectFailedEvent`, `EffectBlock.OnFail`).
+## EffectFailure `0.2.56` — Why an effect did not happen (`EffectFailedEvent`, `EffectBlock.OnFail`).
 enum: NoAim, Blocked, NoGround, OutOfBounds, NotKnown, NotMoved
 
 ## EffectOn — Who an `EffectBlock` is for.
@@ -327,12 +327,12 @@ enum: Target, Caster
 - `Inline { get; } -> EffectBlock?` — The effect itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The effect's name: `mod:name` when made from a handle.
 
-## EternalCast `upcoming` — An eternal twin's cast numbers (`EternalSpell.Cast`), each its own or the spell's times a factor.
+## EternalCast `0.2.56` — An eternal twin's cast numbers (`EternalSpell.Cast`), each its own or the spell's times a factor.
 - `ChargeSeconds { get; init; } -> EternalValue?` — Its charge time in seconds (the tooltip's Charge Time).
 - `ManaCost { get; init; } -> EternalValue?` — Mana one cast takes (whole, rounded).
 - `StaminaCost { get; init; } -> EternalValue?` — Stamina one cast takes (whole, rounded).
 
-## EternalDamage `upcoming` — An eternal twin's damage (`EternalSpell.Damage`): one of `EternalDamage.Kinds`, `EternalDamage.Amount` and `EternalDamage.Mul`.
+## EternalDamage `0.2.56` — An eternal twin's damage (`EternalSpell.Damage`): one of `EternalDamage.Kinds`, `EternalDamage.Amount` and `EternalDamage.Mul`.
 - `Amount { get; init; } -> double?` — The spell's main damage at this amount, in the same kinds and shares.
 - `static implicit operator EternalDamage(DamageBlock kinds) -> EternalDamage` — Its own main damage.
 - `static implicit operator EternalDamage(double amount) -> EternalDamage` — The spell's main damage at this amount.
@@ -340,7 +340,7 @@ enum: Target, Caster
 - `Mul { get; init; } -> double?` — The spell's damage times this factor (more than 0): its main damage, and every other hit of its delivery, flat ones...
 - `static Times(double factor) -> EternalDamage` — The spell's damage times `factor`: every hit of its delivery.
 
-## EternalRecipe `upcoming` — How an eternal twin is crafted (`EternalSpell.Recipe`): by default the game's rule for its eternals, 20 of the spell at the spell's recipe's station.
+## EternalRecipe `0.2.56` — How an eternal twin is crafted (`EternalSpell.Recipe`): by default the game's rule for its eternals, 20 of the spell at the spell's recipe's station.
 - `Comfort { get; init; } -> int?` — The comfort level it asks of whoever makes it.
 - `Extra { get; init; } -> IDictionary<ItemRef, int>?` — More items on top of `EternalRecipe.Needs` (or of the default 20 of the spell): `{ ["Material_T4_Shroud_Liquid"] = 5 }`.
 - `Makes { get; init; } -> int` — How many one craft gives.
@@ -349,7 +349,7 @@ enum: Target, Caster
 - `Sheltered { get; init; } -> bool?` — A player crafts it only under a roof.
 - `Station { get; init; } -> StationRef?` — Where it is crafted.
 
-## EternalSpell `upcoming` — The eternal twin of a `SpellBlock`: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity upgrades and perks stay with...
+## EternalSpell `0.2.56` — The eternal twin of a `SpellBlock`: the game's eternal spells are never used up, have an item of their own (rolled attributes, rarity upgrades and perks stay with...
 - `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` — What having it selected adds, as `SpellBlock.Bonus`.
 - `Cast { get; init; } -> EternalCast?` — Its cast's numbers: mana, charge time, stamina, each its own or the spell's times a factor.
 - `Damage { get; init; } -> EternalDamage?` — Its damage: its own main damage (a `DamageBlock`, at its own level), the spell's main damage at another amount (a...
@@ -369,23 +369,23 @@ enum: Target, Caster
 - `Recipe { get; init; } -> EternalRecipe?` — How it is crafted.
 - `const RecipeCount = 20 -> int` — How many of the spell the default recipe takes, as the game's eternal recipes do.
 
-## EternalValue `upcoming` — A number an eternal twin changes (`EternalSpell.Cast`, `EternalSpell.Delivery`): its own value (a number, in C# and JSON), or the spell's times a factor...
+## EternalValue `0.2.56` — A number an eternal twin changes (`EternalSpell.Cast`, `EternalSpell.Delivery`): its own value (a number, in C# and JSON), or the spell's times a factor...
 - `static implicit operator EternalValue(double value) -> EternalValue` — A value of its own.
 - `Mul { get; init; } -> double?` — The spell's value times this factor (more than 0).
 - `static Times(double factor) -> EternalValue` — The spell's value times `factor`.
 - `Value { get; init; } -> double?` — Its own value.
 
 ## Flinch — How hard a hit makes its target flinch: the game's hit reaction, by its number.
-enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming`, TrapStun `upcoming`, ThrowIntoAir `upcoming`
+enum: None, VeryLight, Light, Medium, Heavy, Boss `0.2.56`, LongStun `0.2.56`, TrapStun `0.2.56`, ThrowIntoAir `0.2.56`
 
-## GameDelivery `upcoming` — A spell's delivery that is the game's own: the projectile, beam or meteor of the game spell the spell is `SpellBlock.Like`, with its own hit (its damage kinds from...
+## GameDelivery `0.2.56` — A spell's delivery that is the game's own: the projectile, beam or meteor of the game spell the spell is `SpellBlock.Like`, with its own hit (its damage kinds from...
 - `static readonly Keep -> GameDelivery` — The one value: keep the game spell's delivery.
 
-## GiveBlock `upcoming` — Items an effect gives (`EffectBlock.Gives`): to the target, or with `EffectBlock.On` = caster to the caster.
+## GiveBlock `0.2.56` — Items an effect gives (`EffectBlock.Gives`): to the target, or with `EffectBlock.On` = caster to the caster.
 - `Count { get; init; } -> int` — How many, 1 to 65535.
 - `Item { get; init; } -> string` — The item: an item block of this mod by name, `"other-mod:name"`, or one of the game's items by its name...
 
-## HitsDealtBlock `upcoming` — A status's trigger on the hits its holder deals (`StatusBlock.OnHitDealt`): "the next 3 melee hits set the target on fire".
+## HitsDealtBlock `0.2.56` — A status's trigger on the hits its holder deals (`StatusBlock.OnHitDealt`): "the next 3 melee hits set the target on fire".
 - `Attacks { get; init; } -> AttackCategories` — Only hits of these kinds count: `AttackCategories.Melee`, `Melee | Magic`; in JSON `"melee"` or `"melee, magic"`.
 - `Consume { get; init; } -> bool` — True: the status ends with its last hit (the game's buffs have no stacks: it goes whole).
 - `CountKilnHits { get; init; } -> bool` — True: Kiln's own hits count too (`Combat.Damage` hits, and the hits of building-block triggered effects, statuses...
@@ -420,7 +420,7 @@ enum: None, VeryLight, Light, Medium, Heavy, Boss `upcoming`, LongStun `upcoming
 ## Knockback — How far a hit pushes its target: the game's push-back strength, by its number.
 enum: None, Small, Normal, Big, VeryBig, VerySmall, PullSmall, PullNormal
 
-## LeechBlock `upcoming` — Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back (`EffectBlock.Leech`): 0.25 is a quarter.
+## LeechBlock `0.2.56` — Shares of the damage a hit actually dealt (what the target lost, after armour) that the caster gets back (`EffectBlock.Leech`): 0.25 is a quarter.
 - `Health { get; init; } -> float` — Share given back as health.
 - `Mana { get; init; } -> float` — Share given back as mana.
 - `Stamina { get; init; } -> float` — Share given back as stamina.

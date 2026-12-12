@@ -325,7 +325,7 @@ enum: Ok, NotHarvestable, NotLoaded, WrongSide, Unavailable, NotAPlayer
 ## HitCauseKind `0.2.51` — Classification of how a hit or damage instance originated (`HitCause.Kind`).
 enum: Unknown, Direct, Summon, DoT, Proc, Skill, Gem, Mod
 
-## HitDealtOptions `upcoming` — What `Abilities.OnHitDealtWhile` counts and does.
+## HitDealtOptions `0.2.56` — What `Abilities.OnHitDealtWhile` counts and does.
 - `Attacks { get; init; } -> AttackCategories` — Only hits of these kinds count (`AttackCategories.Melee`, `Melee | Ranged`); none: every kind.
 - `Consume { get; init; } -> bool` — True: the buff is taken off its holder (the game's own removeBuff) when its last hit is used: after...
 - `CountKilnHits { get; init; } -> bool` — True: Kiln's own hits count too: `Combat.Damage` hits with the holder as attacker, and the hits of the building...
@@ -374,7 +374,7 @@ enum: Unknown, Direct, Summon, DoT, Proc, Skill, Gem, Mod
 - `Impact { get; } -> ImpactRef` — The instance that no longer exists.
 - `Step { get; } -> ulong` — The step in which Kiln saw that it was gone.
 
-## ImpactFate `upcoming` — What the game can still do with an impact instance (`ImpactInstanceInfo.Fate`).
+## ImpactFate `0.2.56` — What the game can still do with an impact instance (`ImpactInstanceInfo.Fate`).
 enum: Owned, Ending, Orphaned
 
 ## ImpactInstance — A live instance (tick thread: Pre/Post, handlers, OnLoad).
@@ -389,16 +389,16 @@ enum: Owned, Ending, Orphaned
 - `GetInt(string key) -> int?` — A 4-byte variable read as an int; null when there is none.
 - `GetTime(string key) -> TimeSpan?` — An 8-byte variable read as engine time (int64 nanoseconds); null when there is none.
 - `ImpactId { get; } -> uint` — The game's id of the instance.
-- `Info() -> ImpactInstanceInfo?` `upcoming` — A snapshot of the instance now (since 0.2.0-dev.32.37: `Impacts.Get`); null when it is gone.
+- `Info() -> ImpactInstanceInfo?` `0.2.56` — A snapshot of the instance now (since 0.2.0-dev.32.37: `Impacts.Get`); null when it is gone.
 - `Read(ImpactVariable v) -> byte[]?` — The variable's bytes now; null when the instance is gone or the read was refused.
-- `Release() -> ImpactReleaseResult` `upcoming` — Ends the instance through the game's end path when it is orphaned (since 0.2.0-dev.32.37: `Impacts.Release`); the...
+- `Release() -> ImpactReleaseResult` `0.2.56` — Ends the instance through the game's end path when it is orphaned (since 0.2.0-dev.32.37: `Impacts.Release`); the...
 - `Set(string key, object value) -> bool` — Sets a variable from a value (float, int, bool, TimeSpan, Guid, DamageSetup, byte[]), converted to the variable's type.
 - `SetFloat(string key, float value) -> bool` — `ImpactInstance.Set` with a float.
 - `SetInt(string key, int value) -> bool` — `ImpactInstance.Set` with an int.
 - `Variables { get; } -> IReadOnlyList<ImpactVariable>` — The instance's variables (read once, then kept).
 - `Write(ImpactVariable v, ReadOnlySpan<byte> bytes) -> bool` — Writes a variable.
 
-## ImpactInstanceInfo `upcoming` — A snapshot of one live impact instance of the server world (`Impacts.Live`, `Impacts.Get`, the impact events).
+## ImpactInstanceInfo `0.2.56` — A snapshot of one live impact instance of the server world (`Impacts.Live`, `Impacts.Get`, the impact events).
 - `Age { get; } -> TimeSpan?` — How long it has existed; null when Kiln did not note its creation (made before Kiln watched the pool).
 - `DisplayName { get; } -> string` — The name players would see for what made it, never null or empty: its template's name (`TemplateInfo.DisplayName`)...
 - `DisplayNameSource { get; } -> DisplayNameSource` — Where `ImpactInstanceInfo.DisplayName` comes from.
@@ -474,16 +474,16 @@ enum: Vanilla, Wrapped, Builtin, Managed, Sync `0.2.4`
 - `Track { get; init; } -> bool` — Record the entity in kiln.spawn's per-world list (default: no; impacts are short-lived and never saved: they always...
 - `YawDegrees { get; init; } -> float` — The spawned entity's yaw in degrees about the up axis.
 
-## ImpactOrphanedEvent `upcoming` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
+## ImpactOrphanedEvent `0.2.56` — A tracked instance was seen orphaned for the first time (`Impacts.Track`): nothing names it any more and the game will never end it.
 - `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln saw it orphaned.
 - `Reason { get; } -> ImpactOrphanReason` — Why it is orphaned.
 - `Step { get; } -> ulong` — The step Kiln saw it in.
 - `Template { get; } -> Guid` — Its template (`Guid.Empty` when not known).
 
-## ImpactOrphanReason `upcoming` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
+## ImpactOrphanReason `0.2.56` — Why an instance is orphaned (`ImpactInstanceInfo.Reason`).
 enum: None, EntityGone, ImpactGone, Replaced
 
-## ImpactPool `upcoming` — One reading of the server world's impact pool (`Impacts.Pool`).
+## ImpactPool `0.2.56` — One reading of the server world's impact pool (`Impacts.Pool`).
 - `ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks)`
 - `CapacityBytes { get; init; } -> long` — The allocator's size in bytes (16 MiB per server world on every build seen; a client world has no pool).
 - `Live { get; init; } -> long` — Live impact instances.
@@ -494,11 +494,11 @@ enum: None, EntityGone, ImpactGone, Replaced
 - `UsedBytes { get; init; } -> long` — Bytes of the impact allocator in use.
 - `UsedPercent { get; } -> double` — Bytes in use as a percentage of the capacity (0 to 100).
 
-## ImpactPoolPressureEvent `upcoming` — The server world's impact memory reached a mod's threshold (`Impacts.WatchPressure`).
+## ImpactPoolPressureEvent `0.2.56` — The server world's impact memory reached a mod's threshold (`Impacts.WatchPressure`).
 - `Pool { get; } -> ImpactPool` — The pool then.
 - `Threshold { get; } -> double` — The threshold it reached, in percent.
 
-## ImpactPressureWatch `upcoming` — A mod's watch of the impact pool's usage (`Impacts.WatchPressure`).
+## ImpactPressureWatch `0.2.56` — A mod's watch of the impact pool's usage (`Impacts.WatchPressure`).
 - `Crossed -> Action<ImpactPoolPressureEvent>?` — The pool reached `ImpactPressureWatch.Percent` (also posted as `ImpactPoolPressureEvent`), in this mod's context.
 - `Dispose() -> void` — Stops the watch.
 - `Percent { get; } -> double` — The threshold, in percent of the pool's capacity.

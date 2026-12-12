@@ -86,13 +86,13 @@ enum: Root, Head, Chest, Pelvis, FootL, FootR, FootRL, FootRR, HandR, HandL, Kne
 
 ## Vfx — Play any VFX from code, at a position or attached to an entity's slot.
 - `static Available { get; } -> bool` — Client: kiln.vfx can reach the game on this build (capabilities `kiln.vfx`, `vfx.play`).
-- `const EntityParametersComponent = "VfxParametersOverwriteComponent" -> string` `upcoming` — The per-entity component that overrides it: `useVfxDefaultParameters` (a bool at 0), then the block at 4.
-- `static GameLayouts { get; } -> IReadOnlyList<VfxLayout>` `upcoming` — Every game VFX that takes parameters, in GUID order (about 1,400): for a picker, or to find a VFX by its...
-- `static GameLayoutsSource { get; } -> string` `upcoming` — The game data the catalog of `Vfx.GameLayouts` was read from (its header line, with `svn=` its data build), and in a...
+- `const EntityParametersComponent = "VfxParametersOverwriteComponent" -> string` `0.2.56` — The per-entity component that overrides it: `useVfxDefaultParameters` (a bool at 0), then the block at 4.
+- `static GameLayouts { get; } -> IReadOnlyList<VfxLayout>` `0.2.56` — Every game VFX that takes parameters, in GUID order (about 1,400): for a picker, or to find a VFX by its...
+- `static GameLayoutsSource { get; } -> string` `0.2.56` — The game data the catalog of `Vfx.GameLayouts` was read from (its header line, with `svn=` its data build), and in a...
 - `static Info(VfxHandle h) -> VfxInfo?` — Details of a handle (client), null when unknown.
 - `static IsKnown(VfxId vfx) -> bool` — Client: the game has this VFX registered.
 - `static IsPlaying(VfxHandle h) -> bool` — True while the VFX is queued or held by the FxController (false once it ended, after `Vfx.Stop`, for unknown handles...
-- `static Layout(VfxId vfx) -> VfxLayout?` `upcoming` — What `vfx` takes: its parameters, their types and places, its defaults and a name for players.
+- `static Layout(VfxId vfx) -> VfxLayout?` `0.2.56` — What `vfx` takes: its parameters, their types and places, its defaults and a name for players.
 - `static Move(VfxHandle h, WorldPosition to, Quaternion? rotation = null) -> VfxMoveResult` `0.2.40` — Moves an effect played at a position (`Vfx.PlayAt`, `Vfx.PlayFor`) to `to`, turned to `rotation` (null keeps its...
 - `static MoveAvailable { get; } -> bool` `0.2.40` — True where `Vfx.Move` can move effects: in a game client, when its kiln.vfx can (capability `vfx.move`, the game's...
 - `static PlayAt(VfxId vfx, WorldPosition at, Quaternion? rotation = null, float scale = 1, VfxParams? parameters = null, TimeSpan? lifetime = null, float radius = 0) -> VfxHandle` — Plays `vfx` at `at`.
@@ -109,10 +109,10 @@ enum: Root, Head, Chest, Pelvis, FootL, FootR, FootRL, FootRR, HandR, HandL, Kne
 - `static StatusJson() -> string` — Diagnostics as JSON (status and recent handles, client).
 - `static Stop(VfxHandle h, bool immediate = false) -> void` — Stops a VFX (any thread on a client; tick thread for server handles).
 - `static StopAll(bool immediate = false) -> int` — Stops every VFX the calling mod started (client).
-- `const TemplateParametersComponent = "VfxParametersTemplateComponent" -> string` `upcoming` — The template component that gives every entity of a template its VFX's starting block.
+- `const TemplateParametersComponent = "VfxParametersTemplateComponent" -> string` `0.2.56` — The template component that gives every entity of a template its VFX's starting block.
 - `static readonly UntilStopped -> TimeSpan` — As a lifetime: runs until `Vfx.Stop`.
 
-## VfxCarried `upcoming` — A VFX's parameters on what carries it (K12, since 0.2.0-dev.32.37): a template (a clone, or any template with the parameter component) and an entity.
+## VfxCarried `0.2.56` — A VFX's parameters on what carries it (K12, since 0.2.0-dev.32.37): a template (a clone, or any template with the parameter component) and an entity.
 - `static ParametersOf(EntityId entity) -> uint[]?` — The block an entity's VFX starts with now: its `Vfx.EntityParametersComponent`'s when it has one and uses it, else...
 - `static SetParameter(EntityId entity, string name, Color value) -> Task<WorldWriteResult>` — One colour parameter of an entity's VFX.
 - `static SetParameter(EntityId entity, string name, Vector3 value) -> Task<WorldWriteResult>` — One three-number parameter of an entity's VFX.
@@ -129,7 +129,7 @@ enum: Root, Head, Chest, Pelvis, FootL, FootR, FootRL, FootRR, HandR, HandL, Kne
 - `static Tint(EntityId entity, Color color) -> Task<WorldWriteResult>` — Tints an entity's VFX (`VfxLayout.TintParameter`).
 - `static Tint(GameDataEntry template, Color color) -> int` — Tints a template's VFX: its `VfxLayout.TintParameter`, the parameter named `color` or else its first colour.
 
-## VfxCloneExtensions `upcoming` — A VFX's parameters on a template clone (K12, since 0.2.0-dev.32.37).
+## VfxCloneExtensions `0.2.56` — A VFX's parameters on a template clone (K12, since 0.2.0-dev.32.37).
 - `static WithVfxParameters(this GameDataClone clone, VfxId vfx, VfxParams? values = null) -> GameDataClone` — Makes the clone carry `vfx` with these parameters: its `VfxComponentResource.vfx`, and the block (the VFX's defaults...
 
 ## VfxEndReason — Why a VFX is `VfxState.Stopped` or `VfxState.Failed`.
@@ -174,7 +174,7 @@ enum: None, Finished, Stopped, EntityGone, UnknownVfx, StartFailed, TimedOut, Wo
 - `Thread { get; init; } -> int` — The id of the thread that made the game call.
 - `Unmatched { get; init; } -> bool` — The entity could not be verified near the position (a relayed `Vfx.PlayOn`): the effect played at `Position` without...
 
-## VfxLayout `upcoming` — The parameters a VFX takes and their defaults: the layout of its 64-byte parameter block (the game's `VfxUserEffectParameterDataBlock`), as clients read it from the VFX.
+## VfxLayout `0.2.56` — The parameters a VFX takes and their defaults: the layout of its 64-byte parameter block (the game's `VfxUserEffectParameterDataBlock`), as clients read it from the VFX.
 - `Apply(ReadOnlySpan<uint> start, VfxParams? values) -> uint[]` — `values` written over the block `start` (16 words; a template's or an entity's own).
 - `Block(VfxParams? values = null) -> uint[]` — The block with `values` over `VfxLayout.Defaults`: what a template, an entity or a play takes.
 - `CarrierTemplate { get; } -> string?` — A game template that carries this VFX (its `VfxComponentResource`), or null: many VFX are played only by sequences...
@@ -193,7 +193,7 @@ enum: None, Finished, Stopped, EntityGone, UnknownVfx, StartFailed, TimedOut, Wo
 ## VfxMoveResult `0.2.40` — What `Vfx.Move` did with a request (since 0.2.0-dev.32.12).
 enum: Moved, Sent, NotFound, Attached, Invalid, Unavailable
 
-## VfxParameterInfo `upcoming` — One parameter of a VFX: its name, its type and its bytes in the 64-byte block.
+## VfxParameterInfo `0.2.56` — One parameter of a VFX: its name, its type and its bytes in the 64-byte block.
 - `VfxParameterInfo(string Name, uint NameHash, VfxParameterType Type, uint TypeId, int Offset, int Size)`
 - `DisplayName { get; } -> string` — What a player reads for it, never null or empty: `"Light Radius"` for `light_radius`, `"Parameter 1a2b3c4d"` for an...
 - `Name { get; init; } -> string` — The name (`"color"`, `"radius"`), or `"#1a2b3c4d"` (the name's hash) for the game's parameters whose names are not...
@@ -203,17 +203,17 @@ enum: Moved, Sent, NotFound, Attached, Invalid, Unavailable
 - `Type { get; init; } -> VfxParameterType` — Its type.
 - `TypeId { get; init; } -> uint` — The game's DsTypeId of the type.
 
-## VfxParameterType `upcoming` — The type of a VFX parameter, as the game's data says it (its DsTypeId).
+## VfxParameterType `0.2.56` — The type of a VFX parameter, as the game's data says it (its DsTypeId).
 enum: Unknown, Float, Float2, Float3, Float4, Color, Int, UInt, Bool, Quaternion, Model, Mesh, JointCollection
 
 ## VfxParams — Named parameters of an effect, set when it starts.
-- `Count { get; } -> int` `upcoming` — How many values are set.
+- `Count { get; } -> int` `0.2.56` — How many values are set.
 - `Set(string name, Color value) -> VfxParams` — Adds a colour parameter.
-- `Set(string name, Quaternion value) -> VfxParams` `upcoming` — Adds a rotation parameter.
-- `Set(string name, Vector2 value) -> VfxParams` `upcoming` — Adds a two-number parameter (most often a min and a max).
+- `Set(string name, Quaternion value) -> VfxParams` `0.2.56` — Adds a rotation parameter.
+- `Set(string name, Vector2 value) -> VfxParams` `0.2.56` — Adds a two-number parameter (most often a min and a max).
 - `Set(string name, Vector3 value) -> VfxParams` — Adds a vector parameter.
-- `Set(string name, Vector4 value) -> VfxParams` `upcoming` — Adds a four-number parameter.
-- `Set(string name, bool value) -> VfxParams` `upcoming` — Adds a true-or-false parameter.
+- `Set(string name, Vector4 value) -> VfxParams` `0.2.56` — Adds a four-number parameter.
+- `Set(string name, bool value) -> VfxParams` `0.2.56` — Adds a true-or-false parameter.
 - `Set(string name, float value) -> VfxParams` — Adds a float parameter.
 - `Set(string name, int value) -> VfxParams` — Adds an integer parameter.
 

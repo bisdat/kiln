@@ -240,7 +240,7 @@ enum: Set, SetBatch, ClearSlot, ClearEntity, ClearOwner
 - `Serial { get; set; } -> bool` — The simulated pin-and-world-thread condition for ECS access (default true).
 - `SetGameNative(string native, TestKit.FakeGameNativeHandler? handler = null) -> void` — Makes `native` one of the game's natives (its node name, `"applyDamage"`, or "0x" and its hash) and says what it...
 
-## TestKit.HarnessImpacts `upcoming` — The fake impact instances of a harness (`KilnHarness.Impacts`): the test makes instances, orphans them or lets the game end them, and Kiln.Abilities'...
+## TestKit.HarnessImpacts `0.2.56` — The fake impact instances of a harness (`KilnHarness.Impacts`): the test makes instances, orphans them or lets the game end them, and Kiln.Abilities'...
 - `Add(Guid program, Guid template = default(Guid), uint self = 0, uint root = 0, uint parent = 0, uint target = 0) -> uint` — A new live instance of `program`, owned by its impact entity (a fresh fake entity id unless `self`).
 - `Available { get; set; } -> bool` — False: no server world's pool to read (a joined client, no world): the members answer unavailable.
 - `BytesPerInstance { get; set; } -> long` — Bytes each live instance takes (default 4096).
@@ -404,7 +404,7 @@ enum: DedicatedServer, HostingClient, JoinedClient
 - `Of(string template) -> IReadOnlyList<TestKit.FakeSpawned>` — The live spawned entities of a template (by name, ignoring case).
 - `const PickupTemplate = "Base_LootPickup_Generic_Gravity" -> string` — The name of the game's generic item pickup, the template of every item drop.
 
-## TestKit.HarnessSpecialAbility `upcoming` — Scripted focus updates for `Abilities.SpecialAbility` on `KilnHarness.SpecialAbility`.
+## TestKit.HarnessSpecialAbility `0.2.56` — Scripted focus updates for `Abilities.SpecialAbility` on `KilnHarness.SpecialAbility`.
 - `HarnessSpecialAbility(TestKit.KilnHarness harness)`
 - `PendingFires { get; } -> int` — Fire requests waiting.
 - `Step(params TestKit.FakeFocusStep[] steps) -> IReadOnlyList<TestKit.FakeFocusFull>` — Runs the game's test for each step (with the waiting fire requests) and returns the notifications sent.

@@ -249,12 +249,12 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_ui_input.h `KilnUiInputApi.disown` @24 `0.2.22` — Gives up the subscription's press of 'vk' on 'controller' (vk 0: every press it owns) without a callback...
 - kiln_ui_input.h `KilnUiInputApi.owns` @32 `0.2.22` — The subscription owns the press of 'vk' on 'controller' now.
 - kiln_ui_input.h `KilnUiInputApi.pad_state` @40 `0.2.22` — Controller 0..3 as the game's last poll read it (above; set out->size first).
-- kiln_ui_input.h `KilnUiInputApi.rumble_play` @48 `upcoming` — since 0.2.0-dev.32.37 (mod API 0.2.56): rumble (above); check header.size ---- Starts an effect; *out its...
-- kiln_ui_input.h `KilnUiInputApi.rumble_stop` @56 `upcoming` — Ends an effect at once (the motors follow the other effects on its controller, or stop).
-- kiln_ui_input.h `KilnUiInputApi.rumble_stop_owner` @64 `upcoming` — Ends every effect of 'owner'; returns how many.
-- kiln_ui_input.h `KilnUiInputApi.rumble_state` @72 `upcoming` — Controller 0..3's motors (set out->size first).
-- kiln_ui_input.h `KilnUiInputApi.set_game_rumble` @80 `upcoming` — The player's "Controller rumble" setting: on (1) or off (0), and its strength 0..2 (1: as the game's...
-- kiln_ui_input.h `KilnUiInputApi.game_rumble` @88 `upcoming` — The setting: 1 on, 0 off (the default: Enshrouded has rumble off on PC); *strength (may be NULL) its strength.
+- kiln_ui_input.h `KilnUiInputApi.rumble_play` @48 `0.2.56` — since 0.2.0-dev.32.37 (mod API 0.2.56): rumble (above); check header.size ---- Starts an effect; *out its...
+- kiln_ui_input.h `KilnUiInputApi.rumble_stop` @56 `0.2.56` — Ends an effect at once (the motors follow the other effects on its controller, or stop).
+- kiln_ui_input.h `KilnUiInputApi.rumble_stop_owner` @64 `0.2.56` — Ends every effect of 'owner'; returns how many.
+- kiln_ui_input.h `KilnUiInputApi.rumble_state` @72 `0.2.56` — Controller 0..3's motors (set out->size first).
+- kiln_ui_input.h `KilnUiInputApi.set_game_rumble` @80 `0.2.56` — The player's "Controller rumble" setting: on (1) or off (0), and its strength 0..2 (1: as the game's...
+- kiln_ui_input.h `KilnUiInputApi.game_rumble` @88 `0.2.56` — The setting: 1 on, 0 off (the default: Enshrouded has rumble off on PC); *strength (may be NULL) its strength.
 
 ## services/kiln_ui_inventory.h — service `kiln.ui.inventory`
 ### KilnUiInventoryApi — 48 bytes
@@ -270,15 +270,15 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 
 ## services/kiln_ui_playerbars.h — service `kiln.ui.playerbars`
 ### KilnUiPlayerBarsApi — 80 bytes
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.prepare` @8 `upcoming` — Checks the sigdb feature ui.player_bars and installs the hooks on first use; status is filled either way.
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.copy` @16 `upcoming` — Copies the four bars, indexed by KILN_UI_PLAYERBAR_* (capacity rows at most); out_frame may be NULL.
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_tick_spacing` @24 `upcoming` — spacing >= 0 and finite, in the bar's value units; 0 = no ticks (also: finer than max / MAX_TICKS at draw...
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.clear_tick_spacing` @32 `upcoming` — Drops this owner's spacing for the bar (the next most recent owner's, or the game's, applies).
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.get_tick_spacing` @40 `upcoming` — The spacing set by a mod (*out_set 1) or 0 with *out_set 0.
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.focus_full_cue` @48 `upcoming` — Queues the HUD's own focus-full event for the next UI frame.
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_own_shield` @56 `upcoming` — The shield on the local player's own HUD health bar, health points (0 or less = none), colour 0xRRGGBBAA.
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_shield` @64 `upcoming` — The shield on an entity's over-head bar, health points (0 or less = none), colour 0xRRGGBBAA.
-- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.clear_shields` @72 `upcoming` — Drops every over-head shield and the own bar's (a world change).
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.prepare` @8 `0.2.56` — Checks the sigdb feature ui.player_bars and installs the hooks on first use; status is filled either way.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.copy` @16 `0.2.56` — Copies the four bars, indexed by KILN_UI_PLAYERBAR_* (capacity rows at most); out_frame may be NULL.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_tick_spacing` @24 `0.2.56` — spacing >= 0 and finite, in the bar's value units; 0 = no ticks (also: finer than max / MAX_TICKS at draw...
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.clear_tick_spacing` @32 `0.2.56` — Drops this owner's spacing for the bar (the next most recent owner's, or the game's, applies).
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.get_tick_spacing` @40 `0.2.56` — The spacing set by a mod (*out_set 1) or 0 with *out_set 0.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.focus_full_cue` @48 `0.2.56` — Queues the HUD's own focus-full event for the next UI frame.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_own_shield` @56 `0.2.56` — The shield on the local player's own HUD health bar, health points (0 or less = none), colour 0xRRGGBBAA.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.set_shield` @64 `0.2.56` — The shield on an entity's over-head bar, health points (0 or less = none), colour 0xRRGGBBAA.
+- kiln_ui_playerbars.h `KilnUiPlayerBarsApi.clear_shields` @72 `0.2.56` — Drops every over-head shield and the own bar's (a world change).
 
 ## services/kiln_ui_screenrows.h — service `kiln.ui.screenrows`
 ### KilnUiScreenRowsApi — 32 bytes

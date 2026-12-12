@@ -1,19 +1,19 @@
 # Api (Kiln.Api): part 1 of 3
 
 ## ActionKind `0.2.28` — What an action speed applies to (`Kiln.ActionSpeed`, in Kiln.Combat), and the kind of a held item (`GameInputSample.HeldKind`, in Kiln.Client).
-enum: Melee, Bow, Tool, Staff `upcoming`, Wand `upcoming`
+enum: Melee, Bow, Tool, Staff `0.2.56`, Wand `0.2.56`
 
 ## AdvancedApiAttribute — An advanced API: the mod's manifest needs `advanced: true` (analyzer rule).
 
 ## AnyThreadAttribute — Safe to call from any thread.
 
-## AttributeFormat `upcoming` — What an attribute's number means, and so how it shows (`AttributeFormats.Display`, the way the game's Attributes screen shows it).
+## AttributeFormat `0.2.56` — What an attribute's number means, and so how it shows (`AttributeFormats.Display`, the way the game's Attributes screen shows it).
 enum: Number, Points, Share, Multiplier, Percent, Susceptibility, Milliseconds, Seconds, MetersPerSecond
 
-## AttributeFormats `upcoming` — Values as the game's Attributes screen shows them.
+## AttributeFormats `0.2.56` — Values as the game's Attributes screen shows them.
 - `static Display(AttributeFormat format, double value) -> string` — `value` in `format`: "120", "+10%", "+25%", "5%", "20%", "0.5 s", "4:00 min", "8 m/s".
 
-## AttributeId `upcoming` — One of the game's attributes: its id, FNV-1a-32 of the attribute's 16 GUID bytes (the number the game's attribute registry, its programs and `GameAttributes` carry).
+## AttributeId `0.2.56` — One of the game's attributes: its id, FNV-1a-32 of the attribute's 16 GUID bytes (the number the game's attribute registry, its programs and `GameAttributes` carry).
 - `AttributeId()`
 - `AttributeId(uint Value)`
 - `DisplayName { get; } -> string` — The name players see, never null or empty: the Attributes screen's label where the game has one (in the game's text...
@@ -35,7 +35,7 @@ enum: Number, Points, Share, Multiplier, Percent, Susceptibility, Milliseconds, 
 - `static TryParse(string? text, out AttributeId id) -> bool` — `AttributeId.Parse` that answers false instead of throwing.
 - `Value { get; init; } -> uint` — The id; 0 is none.
 
-## AttributeInfo `upcoming` — One of the game's attributes as Kiln's catalog knows it (`GameAttributes`, generated from the game by tools/typegen/attributes.py).
+## AttributeInfo `0.2.56` — One of the game's attributes as Kiln's catalog knows it (`GameAttributes`, generated from the game by tools/typegen/attributes.py).
 - `DisplayName { get; } -> string` — The name players see, never null or empty: the Attributes screen's label (the game's text, in its text language on a...
 - `DisplayNameIn(string? language) -> string` — The name in `language` ("de-de"; null or "" for the game's text language): the game's text of the screen label in...
 - `DisplayNameSource { get; } -> DisplayNameSource` — Where `AttributeInfo.DisplayName` comes from.
@@ -55,7 +55,7 @@ enum: Number, Points, Share, Multiplier, Percent, Susceptibility, Milliseconds, 
 - `Slot { get; } -> int` — The attribute's slot in its group's component (0 is the group's own attribute, often computed from the others by...
 - `ValueType { get; } -> AttributeValueType` — How the game stores the value.
 
-## AttributeValueType `upcoming` — How the game stores an attribute's value: its group's value type (every attribute of a group has the same).
+## AttributeValueType `0.2.56` — How the game stores an attribute's value: its group's value type (every attribute of a group has the same).
 enum: Int32, UInt32, Float32
 
 ## BootContext `0.2.3` — What `Mod.OnBoot` gets: the mod's boot-author frame.
@@ -102,7 +102,7 @@ enum: DedicatedServer, HostedServer, Client
 
 ## BootThreadOnlyAttribute `0.2.3` — Call this only inside `Mod.OnBoot`, on the boot thread, before the game's entry point (a boot-author frame); no tick, world or player exists there.
 
-## BuffId `upcoming` — A buff or debuff type: the game's BuffTypeId, FNV-1a-32 of the buff's 16 GUID bytes (the id the game's buff slots, saves and network carry, `GameBuffs.Ids.X`...
+## BuffId `0.2.56` — A buff or debuff type: the game's BuffTypeId, FNV-1a-32 of the buff's 16 GUID bytes (the id the game's buff slots, saves and network carry, `GameBuffs.Ids.X`...
 - `BuffId()`
 - `BuffId(uint Value)`
 - `DisplayName { get; } -> string` — The name players see for the buff, never null or empty: the game's text of its name (in the game's text language on...
@@ -119,7 +119,7 @@ enum: DedicatedServer, HostedServer, Client
 - `static TryParse(string? text, out BuffId id) -> bool` — `BuffId.Parse` that answers false instead of throwing.
 - `Value { get; init; } -> uint` — The id; 0 is none.
 
-## BuffSlots `upcoming` — Where buffs sit on a character, as flags (the game's BuffSlotType: a food slot, the buffs, the debuffs, the rested slot, the terrain debuff slot).
+## BuffSlots `0.2.56` — Where buffs sit on a character, as flags (the game's BuffSlotType: a food slot, the buffs, the debuffs, the rested slot, the terrain debuff slot).
 enum: None, Food, Buff, Debuff, Rested, TerrainDebuff, All
 
 ## CancelableEvent — An event whose default outcome a handler can stop by setting `CancelableEvent.Canceled`.
@@ -208,7 +208,7 @@ enum: Server, Client
 
 ## ClientOnlyAttribute — Works on a game client only.
 
-## Color `upcoming` — An RGBA colour.
+## Color `0.2.56` — An RGBA colour.
 - `Color()`
 - `Color(byte R, byte G, byte B, byte A = 255)`
 - `A { get; init; } -> byte` — Alpha (opacity), 0 to 255.
@@ -265,7 +265,7 @@ enum: File, Api, Server, World
 - `Options { get; init; } -> IReadOnlyList<string>` — The names an enum entry (or a list of enums) accepts; empty for any other entry.
 - `Path { get; init; } -> string` — The dotted key path ("pvp.enabled").
 - `PendingRestart { get; } -> bool` — True when the file's value differs from the running one, so the change waits for a reload or restart.
-- `Personal { get; init; } -> string?` `upcoming` — The author's `PersonalAttribute` hint on the entry, a section around it or the config class: null when there is...
+- `Personal { get; init; } -> string?` `0.2.56` — The author's `PersonalAttribute` hint on the entry, a section around it or the config class: null when there is...
 - `RequiresRestart { get; init; } -> bool` — The entry has `RequiresRestartAttribute`.
 - `SoftMax { get; init; } -> bool` `0.2.26` — The high end of the entry's `RangeAttribute` is soft (`RangeAttribute.SoftMax`): `ConfigEntry.Max` is where a slider...
 - `SoftMin { get; init; } -> bool` `0.2.26` — The low end of the entry's `RangeAttribute` is soft (`RangeAttribute.SoftMin`): `ConfigEntry.Min` is where a slider...

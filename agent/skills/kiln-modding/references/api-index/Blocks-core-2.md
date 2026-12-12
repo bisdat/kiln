@@ -1,10 +1,10 @@
 # Blocks (Kiln.Blocks): core, part 2 of 2
 
-## PlaceAt `upcoming` — Where an effect's place, a zone or a summon is (`EffectBlock.At`, `ZoneBlock.At`, `SummonBlock.At`).
+## PlaceAt `0.2.56` — Where an effect's place, a zone or a summon is (`EffectBlock.At`, `ZoneBlock.At`, `SummonBlock.At`).
 enum: Here, Aim
 
 ## ProjectileBlock — A projectile: it flies, and where it stops `ProjectileBlock.OnImpact` happens.
-- `Count { get; init; } -> int` `upcoming` — How many fly at each shot, fanned out by `ProjectileBlock.Spread` around the aim: a staff spell's, a wand attack's...
+- `Count { get; init; } -> int` `0.2.56` — How many fly at each shot, fanned out by `ProjectileBlock.Spread` around the aim: a staff spell's, a wand attack's...
 - `Gravity { get; init; } -> float` — 0 flies straight, 1 falls like a thrown stone.
 - `Homing { get; init; } -> HomingBlock?` — It turns toward what it was aimed at.
 - `Look { get; init; } -> ProjectileLook` — What the projectile and its impact look and sound like.
@@ -13,7 +13,7 @@ enum: Here, Aim
 - `Pierce { get; init; } -> int` — How many creatures it flies through, each struck once (`ProjectileBlock.OnHit` on each), before the next one stops it.
 - `Range { get; init; } -> float` — Metres before it fizzles.
 - `Speed { get; init; } -> float` — Metres per second.
-- `Spread { get; init; } -> float` `upcoming` — Degrees between the extra ones (`ProjectileBlock.Count`): the first turns by +Spread, the second by -Spread, the...
+- `Spread { get; init; } -> float` `0.2.56` — Degrees between the extra ones (`ProjectileBlock.Count`): the first turns by +Spread, the second by -Spread, the...
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the template it flies as...
 - `Vfx { get; init; } -> VfxRef?` — A VFX on the projectile while it flies, in place of the `ProjectileBlock.Look`'s.
 
@@ -109,28 +109,28 @@ enum: Here, Aim
 - `Value { get; init; } -> string` — A cue's name or `"other-mod:name"`, or a cue's GUID as text.
 
 ## SpellBlock — A staff spell: an item in the stack per charge.
-- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` `upcoming` — What having it selected adds, as `WeaponStats.Bonus`: `{ [EquipBonus.MagicDamage] = 0.05 }`, with the game's tooltip...
+- `Bonus { get; init; } -> IDictionary<EquipBonus, double>?` `0.2.56` — What having it selected adds, as `WeaponStats.Bonus`: `{ [EquipBonus.MagicDamage] = 0.05 }`, with the game's tooltip...
 - `Cast { get; init; } -> CastBlock` — How it is cast: animation, timing, costs.
-- `Damage { get; init; } -> DamageBlock?` `upcoming` — The kinds of damage a `SpellBlock.Like` spell's own hit deals (its power follows from `SpellBlock.Level`), when it...
+- `Damage { get; init; } -> DamageBlock?` `0.2.56` — The kinds of damage a `SpellBlock.Like` spell's own hit deals (its power follows from `SpellBlock.Level`), when it...
 - `Delivery { get; init; } -> IDeliveryBlock` — How it gets there, and what it does when it does.
 - `Description { get; init; } -> string?` — What the spell does, as players read it on its item.
-- `Eternal { get; init; } -> EternalSpell?` `upcoming` — Its eternal twin: `<name>-eternal`, a spell that is never used up, has one item of its own (its rolled attributes...
+- `Eternal { get; init; } -> EternalSpell?` `0.2.56` — Its eternal twin: `<name>-eternal`, a spell that is never used up, has one item of its own (its rolled attributes...
 - `Level { get; init; } -> int` — The spell's item level.
-- `Like { get; init; } -> string?` `upcoming` — The game spell it starts from, by item name (`"Ammo_T5_Spell_Fog_Beam_Channel_lvl30"`, a `GameItems` constant) or...
+- `Like { get; init; } -> string?` `0.2.56` — The game spell it starts from, by item name (`"Ammo_T5_Spell_Fog_Beam_Channel_lvl30"`, a `GameItems` constant) or...
 - `MaxCharges { get; init; } -> int` — Charges in one stack.
 - `Name { get; init; } -> string` — The spell's name, as players read it on its item.
 - `OnCast { get; init; } -> IReadOnlyList<EffectRef>?` — What happens to the caster the moment it leaves the staff.
-- `Perks { get; init; } -> IReadOnlyList<PerkRef>?` `upcoming` — Its enhancements, as `WeaponBlock.Perks`: a game perk by name or GUID, a `PerkBlock` of this mod, `none`.
-- `Rarity { get; init; } -> Rarity?` `upcoming` — Its rarity: the colour and how many enhancements it has (one more than the rank).
+- `Perks { get; init; } -> IReadOnlyList<PerkRef>?` `0.2.56` — Its enhancements, as `WeaponBlock.Perks`: a game perk by name or GUID, a `PerkBlock` of this mod, `none`.
+- `Rarity { get; init; } -> Rarity?` `0.2.56` — Its rarity: the colour and how many enhancements it has (one more than the rank).
 - `Recipe { get; init; } -> RecipeBlock?` — How it is crafted.
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the item it makes: `Tweak = { { GameFields.Items.MaxStackSize, 5 } }`.
 - `Was { get; init; } -> string?` — The name this block had before a rename.
 
-## SpellHandle `upcoming` — What `Spells.Define` (or `Blocks.Define` with a `SpellBlock`) made: the spell's item, as any block handle names it (`BlockHandle.Id` is its item id), and its eternal...
+## SpellHandle `0.2.56` — What `Spells.Define` (or `Blocks.Define` with a `SpellBlock`) made: the spell's item, as any block handle names it (`BlockHandle.Id` is its item id), and its eternal...
 - `DisplayName { get; } -> string` — The spell's name as players read it on its item (`SpellBlock.Name`).
 - `Eternal { get; } -> SpellItem?` — The eternal twin's item (`SpellBlock.Eternal`); null for a spell without one.
 
-## SpellItem `upcoming` — One item a spell made (its eternal twin): its GUID, the game's debug name, its registry id and the name players read.
+## SpellItem `0.2.56` — One item a spell made (its eternal twin): its GUID, the game's debug name, its registry id and the name players read.
 - `SpellItem(Guid Guid, string GameName, string RegistryId, string DisplayName)`
 - `DisplayName { get; init; } -> string` — Its name as players read it (`EternalSpell.Name`, by default "Eternal " and the spell's name).
 - `GameName { get; init; } -> string` — The item's debug name in the game (`<mod>.<name>-eternal`): what an `ItemRef` takes.
@@ -139,67 +139,67 @@ enum: Here, Aim
 - `static implicit operator ItemRef(SpellItem item) -> ItemRef` — The item, for a recipe's or a loot table's `ItemRef`.
 - `RegistryId { get; init; } -> string` — Its id in the items registry (`<mod>:<name>-eternal`).
 
-## Spells `upcoming` — Spells as one definition: `Spells.Define("ember", new SpellBlock { ... })` makes the spell's item, its cast, what it launches and what that does, its perks and...
+## Spells `0.2.56` — Spells as one definition: `Spells.Define("ember", new SpellBlock { ... })` makes the spell's item, its cast, what it launches and what that does, its perks and...
 - `static Define(string name, SpellBlock spell) -> SpellHandle` — Defines a spell as the calling mod's (see `SpellBlock`).
 
 ## Stat — A stat of a character: one of the game's attributes, and how a modifier of it applies.
 - `Stat(string Key, Guid Attribute, bool Whole = false, bool Subtract = false)`
 - `Attribute { get; init; } -> Guid` — The GUID of the game's attribute it changes (for an attribute no game data names, a stand-in with the same FNV-1a...
-- `static readonly BackstabDamage -> Stat` `upcoming` — Backstab damage (DamageModBackstab_Adder), as a share: 0.1 is 10 points more.
+- `static readonly BackstabDamage -> Stat` `0.2.56` — Backstab damage (DamageModBackstab_Adder), as a share: 0.1 is 10 points more.
 - `static readonly Block -> Stat` — Block, in whole points.
-- `static readonly BowDamage -> Stat` `upcoming` — Bow damage (WeaponCategoryDamageMod_Bow), as a share: 0.1 is 10% more.
+- `static readonly BowDamage -> Stat` `0.2.56` — Bow damage (WeaponCategoryDamageMod_Bow), as a share: 0.1 is 10% more.
 - `static readonly Constitution -> Stat` — The constitution attribute, in whole points.
 - `static readonly CritChance -> Stat` — Critical hit chance, as a share: 0.1 is 10% more.
-- `static readonly CritChanceMagic -> Stat` `upcoming` — Magical critical strike chance (CritChance_Adder_Magic), as a share: 0.05 is 5 points more on wand and staff hits.
-- `static readonly CritChanceMelee -> Stat` `upcoming` — Melee critical strike chance (CritChance_Adder_Melee), as a share: 0.05 is 5 points more on melee hits.
-- `static readonly CritChanceRanged -> Stat` `upcoming` — Ranged critical strike chance (CritChance_Adder_Ranged), as a share: 0.05 is 5 points more on bow hits.
+- `static readonly CritChanceMagic -> Stat` `0.2.56` — Magical critical strike chance (CritChance_Adder_Magic), as a share: 0.05 is 5 points more on wand and staff hits.
+- `static readonly CritChanceMelee -> Stat` `0.2.56` — Melee critical strike chance (CritChance_Adder_Melee), as a share: 0.05 is 5 points more on melee hits.
+- `static readonly CritChanceRanged -> Stat` `0.2.56` — Ranged critical strike chance (CritChance_Adder_Ranged), as a share: 0.05 is 5 points more on bow hits.
 - `static readonly CritDamage -> Stat` — Critical hit damage, as a share: 0.1 is 10% more.
-- `static readonly CritDamageBonus -> Stat` `upcoming` — Critical strike damage bonus (CritDamageMod_Adder, where the game's crit damage perks add), as a share: 0.1 is 10...
-- `static readonly DaggerDamage -> Stat` `upcoming` — Dagger damage (WeaponCategoryDamageMod_Dagger), as a share: 0.1 is 10% more.
-- `static readonly DamageVsAncients -> Stat` `upcoming` — Damage against the Ancients (DamageModAgainst_Faction_Ancients; the Attributes screen has no row for it), as a...
-- `static readonly DamageVsDrak -> Stat` `upcoming` — Damage against the Drak (DamageModAgainst_Faction_Drak), as a share: 0.1 is 10% more.
-- `static readonly DamageVsFell -> Stat` `upcoming` — Damage against the Fell (DamageModAgainst_Faction_Fogger), as a share: 0.1 is 10% more.
-- `static readonly DamageVsFlying -> Stat` `upcoming` — Damage against flying enemies (DamageModAgainst_Flying), as a share: 0.1 is 10% more.
-- `static readonly DamageVsHollow -> Stat` `upcoming` — Damage against the Hollow (DamageModAgainst_Faction_Skeleton), as a share: 0.1 is 10% more.
-- `static readonly DamageVsMagical -> Stat` `upcoming` — Damage against magical enemies (DamageModAgainst_Mage), as a share: 0.1 is 10% more.
-- `static readonly DamageVsMelee -> Stat` `upcoming` — Damage against melee enemies (DamageModAgainst_Melee), as a share: 0.1 is 10% more.
-- `static readonly DamageVsRanged -> Stat` `upcoming` — Damage against ranged enemies (DamageModAgainst_Ranged), as a share: 0.1 is 10% more.
-- `static readonly DamageVsScavenger -> Stat` `upcoming` — Damage against Scavengers (DamageModAgainst_Faction_Scavenger), as a share: 0.1 is 10% more.
-- `static readonly DamageVsVukah -> Stat` `upcoming` — Damage against the Vukah (DamageModAgainst_Faction_Vukah), as a share: 0.1 is 10% more.
-- `static readonly DamageVsWildlife -> Stat` `upcoming` — Damage against wildlife (DamageModAgainst_Faction_Wildlife_Wildbeast), as a share: 0.1 is 10% more.
+- `static readonly CritDamageBonus -> Stat` `0.2.56` — Critical strike damage bonus (CritDamageMod_Adder, where the game's crit damage perks add), as a share: 0.1 is 10...
+- `static readonly DaggerDamage -> Stat` `0.2.56` — Dagger damage (WeaponCategoryDamageMod_Dagger), as a share: 0.1 is 10% more.
+- `static readonly DamageVsAncients -> Stat` `0.2.56` — Damage against the Ancients (DamageModAgainst_Faction_Ancients; the Attributes screen has no row for it), as a...
+- `static readonly DamageVsDrak -> Stat` `0.2.56` — Damage against the Drak (DamageModAgainst_Faction_Drak), as a share: 0.1 is 10% more.
+- `static readonly DamageVsFell -> Stat` `0.2.56` — Damage against the Fell (DamageModAgainst_Faction_Fogger), as a share: 0.1 is 10% more.
+- `static readonly DamageVsFlying -> Stat` `0.2.56` — Damage against flying enemies (DamageModAgainst_Flying), as a share: 0.1 is 10% more.
+- `static readonly DamageVsHollow -> Stat` `0.2.56` — Damage against the Hollow (DamageModAgainst_Faction_Skeleton), as a share: 0.1 is 10% more.
+- `static readonly DamageVsMagical -> Stat` `0.2.56` — Damage against magical enemies (DamageModAgainst_Mage), as a share: 0.1 is 10% more.
+- `static readonly DamageVsMelee -> Stat` `0.2.56` — Damage against melee enemies (DamageModAgainst_Melee), as a share: 0.1 is 10% more.
+- `static readonly DamageVsRanged -> Stat` `0.2.56` — Damage against ranged enemies (DamageModAgainst_Ranged), as a share: 0.1 is 10% more.
+- `static readonly DamageVsScavenger -> Stat` `0.2.56` — Damage against Scavengers (DamageModAgainst_Faction_Scavenger), as a share: 0.1 is 10% more.
+- `static readonly DamageVsVukah -> Stat` `0.2.56` — Damage against the Vukah (DamageModAgainst_Faction_Vukah), as a share: 0.1 is 10% more.
+- `static readonly DamageVsWildlife -> Stat` `0.2.56` — Damage against wildlife (DamageModAgainst_Faction_Wildlife_Wildbeast), as a share: 0.1 is 10% more.
 - `static readonly Dexterity -> Stat` — The dexterity attribute, in whole points.
-- `DisplayChange(double value) -> string` `upcoming` — A change of this stat as a tooltip writes it, by its attribute's `AttributeFormat` and the stat's kind: "+5"...
-- `DisplayName { get; } -> string` `upcoming` — The stat's name in a tooltip, never null or empty: its attribute's `AttributeId.DisplayName` ("Melee Critical Strike...
-- `static readonly DrawTime -> Stat` `upcoming` — Bow draw time (RangedCombat_Arrow_ChargeDurationMod), as a share: -0.2 draws 20% faster.
+- `DisplayChange(double value) -> string` `0.2.56` — A change of this stat as a tooltip writes it, by its attribute's `AttributeFormat` and the stat's kind: "+5"...
+- `DisplayName { get; } -> string` `0.2.56` — The stat's name in a tooltip, never null or empty: its attribute's `AttributeId.DisplayName` ("Melee Critical Strike...
+- `static readonly DrawTime -> Stat` `0.2.56` — Bow draw time (RangedCombat_Arrow_ChargeDurationMod), as a share: -0.2 draws 20% faster.
 - `static readonly Endurance -> Stat` — The endurance attribute, in whole points.
-- `static readonly GreatswordDamage -> Stat` `upcoming` — Greatsword damage (WeaponCategoryDamageMod_GreatSword), as a share: 0.1 is 10% more.
+- `static readonly GreatswordDamage -> Stat` `0.2.56` — Greatsword damage (WeaponCategoryDamageMod_GreatSword), as a share: 0.1 is 10% more.
 - `static readonly Healing -> Stat` — Healing, as a share: 0.1 is 10% more.
-- `static HealingReceived { get; } -> Stat` `upcoming` — Healing received, as a share: 0.25 is a quarter more, -0.5 half, -1 none, on the heals its holder receives (healing...
+- `static HealingReceived { get; } -> Stat` `0.2.56` — Healing received, as a share: 0.25 is a quarter more, -0.5 half, -1 none, on the heals its holder receives (healing...
 - `static readonly HealthRegen -> Stat` — Health regeneration, in whole points.
-- `static readonly HealthRegenDelay -> Stat` `upcoming` — The delay before health regenerates (Health_RechargeTimeout), in whole milliseconds (the player's is 500).
-- `Id { get; } -> AttributeId` `upcoming` — The game's attribute this stat changes (FNV-1a of `Stat.Attribute`): its catalog record, display name and format are...
+- `static readonly HealthRegenDelay -> Stat` `0.2.56` — The delay before health regenerates (Health_RechargeTimeout), in whole milliseconds (the player's is 500).
+- `Id { get; } -> AttributeId` `0.2.56` — The game's attribute this stat changes (FNV-1a of `Stat.Attribute`): its catalog record, display name and format are...
 - `static readonly Intelligence -> Stat` — The intelligence attribute, in whole points.
 - `Key { get; init; } -> string` — The name JSON gives this stat (`"max-health"`).
-- `Kind { get; } -> StatKind` `upcoming` — How a modifier applies: `StatKind.Points` when `Stat.Whole`, `StatKind.Resist` when `Stat.Subtract`, else...
+- `Kind { get; } -> StatKind` `0.2.56` — How a modifier applies: `StatKind.Points` when `Stat.Whole`, `StatKind.Resist` when `Stat.Subtract`, else...
 - `static readonly MagicalArmor -> Stat` — Magical armour, in whole points.
 - `static readonly MagicDamage -> Stat` — Magic damage, as a share: 0.1 is 10% more.
-- `static readonly ManaCost -> Stat` `upcoming` — Mana cost (ManaCostMod), as a share: -0.1 makes spells 10% cheaper.
+- `static readonly ManaCost -> Stat` `0.2.56` — Mana cost (ManaCostMod), as a share: -0.1 makes spells 10% cheaper.
 - `static readonly ManaRegen -> Stat` — Mana regeneration, in whole points.
-- `static readonly ManaRegenDelay -> Stat` `upcoming` — The delay before mana regenerates (Mana_RechargeTimeout), in whole milliseconds: -200 starts it 0.2 s sooner (the...
+- `static readonly ManaRegenDelay -> Stat` `0.2.56` — The delay before mana regenerates (Mana_RechargeTimeout), in whole milliseconds: -200 starts it 0.2 s sooner (the...
 - `static readonly MaxHealth -> Stat` — Maximum health, in whole points.
 - `static readonly MaxMana -> Stat` — Maximum mana, in whole points.
 - `static readonly MaxOxygen -> Stat` — Maximum oxygen (Oxygen_MaxAdder), in whole seconds.
 - `static readonly MaxStamina -> Stat` — Maximum stamina, in whole points.
 - `static readonly MeleeDamage -> Stat` — Melee damage, as a share: 0.1 is 10% more.
-- `static readonly MercilessDamage -> Stat` `upcoming` — Merciless attack damage (DamageModMerciless_Adder), as a share: 1 is 100 points more on top of the base 600%.
+- `static readonly MercilessDamage -> Stat` `0.2.56` — Merciless attack damage (DamageModMerciless_Adder), as a share: 1 is 100 points more on top of the base 600%.
 - `static readonly MoveSpeed -> Stat` — Movement speed, as a share: 0.1 is 10% more, -0.5 is half.
-- `static Of(AttributeId attribute) -> Stat` `upcoming` — Any of the game's attributes as a stat, with the kind its value type asks for: `StatKind.Resist` for a...
-- `static Of(AttributeId attribute, StatKind kind) -> Stat` `upcoming` — Any of the game's attributes as a stat of the given kind (a premade of the same attribute and kind when there is one).
-- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> Stat` `upcoming` — A mod's own attribute as a stat (`Attributes.Define`): a perk, a status, a talent, an affix or a skill node that...
-- `static readonly OneHandedDamage -> Stat` `upcoming` — One-handed melee damage: axes, clubs and swords (WeaponCategoryDamageMod_Single), as a share: 0.1 is 10% more.
+- `static Of(AttributeId attribute) -> Stat` `0.2.56` — Any of the game's attributes as a stat, with the kind its value type asks for: `StatKind.Resist` for a...
+- `static Of(AttributeId attribute, StatKind kind) -> Stat` `0.2.56` — Any of the game's attributes as a stat of the given kind (a premade of the same attribute and kind when there is one).
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> Stat` `0.2.56` — A mod's own attribute as a stat (`Attributes.Define`): a perk, a status, a talent, an affix or a skill node that...
+- `static readonly OneHandedDamage -> Stat` `0.2.56` — One-handed melee damage: axes, clubs and swords (WeaponCategoryDamageMod_Single), as a share: 0.1 is 10% more.
 - `static readonly Parry -> Stat` — Parry power's base (ParryProficiency_Base), added as a flat amount: 0.1 is 0.1 more power on top of a weapon's 0.7...
-- `static readonly ParryBase -> Stat` `upcoming` — Parry power's base (ParryProficiency_Base, where a weapon's or shield's own parry power goes: 0.7 on two-handed...
-- `static readonly ParryPower -> Stat` `upcoming` — Parry power as a share (ParryProficiency_Multiplier, the Power Parry skill's): 0.1 is 10% more of the weapon's or...
+- `static readonly ParryBase -> Stat` `0.2.56` — Parry power's base (ParryProficiency_Base, where a weapon's or shield's own parry power goes: 0.7 on two-handed...
+- `static readonly ParryPower -> Stat` `0.2.56` — Parry power as a share (ParryProficiency_Multiplier, the Power Parry skill's): 0.1 is 10% more of the weapon's or...
 - `static readonly PhysicalArmor -> Stat` — Physical armour, in whole points.
 - `static readonly RangedDamage -> Stat` — Ranged damage, as a share: 0.1 is 10% more.
 - `static readonly ResistBlunt -> Stat` — Resistance to blunt damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).
@@ -213,31 +213,31 @@ enum: Here, Aim
 - `static readonly ResistPoison -> Stat` — Resistance to poison damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).
 - `static readonly ResistShroud -> Stat` — Resistance to shroud damage: the share of it taken away (0.25 takes a quarter less, -0.25 a quarter more).
 - `static readonly ShroudTime -> Stat` — Time in the Shroud (FogResistance_MaxAdder), in whole seconds.
-- `static readonly SkillshotDamage -> Stat` `upcoming` — Skillshot damage, hits on weak points (DamageModSkillShot_Adder), as a share: 0.1 is 10 points more.
-- `static readonly SneakDamage -> Stat` `upcoming` — Sneak attack damage (DamageModSneak_Adder), as a share: 1 is 100 points more on top of the base 1000%.
-- `static readonly SpellChargeTime -> Stat` `upcoming` — Spell charge time (RangedCombat_Spell_ChargeDurationMod), as a share: -0.2 charges 20% faster.
+- `static readonly SkillshotDamage -> Stat` `0.2.56` — Skillshot damage, hits on weak points (DamageModSkillShot_Adder), as a share: 0.1 is 10 points more.
+- `static readonly SneakDamage -> Stat` `0.2.56` — Sneak attack damage (DamageModSneak_Adder), as a share: 1 is 100 points more on top of the base 1000%.
+- `static readonly SpellChargeTime -> Stat` `0.2.56` — Spell charge time (RangedCombat_Spell_ChargeDurationMod), as a share: -0.2 charges 20% faster.
 - `static readonly Spirit -> Stat` — The spirit attribute, in whole points.
 - `static readonly SprintSpeed -> Stat` — Sprint speed (Movement_Sprint), in metres per second, added: 0.1 is 0.1 m/s, about 1% of the player's 8 m/s.
-- `static readonly SprintSpeedMetersPerSecond -> Stat` `upcoming` — Sprint speed in metres per second (Movement_Sprint), added: 0.8 is 0.8 m/s faster, about 10% of the player's 8 m/s.
-- `static readonly StaffDamage -> Stat` `upcoming` — Staff damage (WeaponCategoryDamageMod_Staff), as a share: 0.1 is 10% more.
-- `static readonly Stagger -> Stat` `upcoming` — Stagger with every attack (StaminaDamageMod), as a share: 0.1 is 10% more damage to the enemy's stamina.
-- `static readonly StaggerMagic -> Stat` `upcoming` — Stagger with magic attacks (StaminaDamageMod_Magic), as a share: 0.1 is 10% more.
-- `static readonly StaggerMelee -> Stat` `upcoming` — Stagger with melee attacks (StaminaDamageMod_Melee, the Heavy Handed skill's), as a share: 0.1 is 10% more.
-- `static readonly StaggerRanged -> Stat` `upcoming` — Stagger with ranged attacks (StaminaDamageMod_Range), as a share: 0.1 is 10% more.
+- `static readonly SprintSpeedMetersPerSecond -> Stat` `0.2.56` — Sprint speed in metres per second (Movement_Sprint), added: 0.8 is 0.8 m/s faster, about 10% of the player's 8 m/s.
+- `static readonly StaffDamage -> Stat` `0.2.56` — Staff damage (WeaponCategoryDamageMod_Staff), as a share: 0.1 is 10% more.
+- `static readonly Stagger -> Stat` `0.2.56` — Stagger with every attack (StaminaDamageMod), as a share: 0.1 is 10% more damage to the enemy's stamina.
+- `static readonly StaggerMagic -> Stat` `0.2.56` — Stagger with magic attacks (StaminaDamageMod_Magic), as a share: 0.1 is 10% more.
+- `static readonly StaggerMelee -> Stat` `0.2.56` — Stagger with melee attacks (StaminaDamageMod_Melee, the Heavy Handed skill's), as a share: 0.1 is 10% more.
+- `static readonly StaggerRanged -> Stat` `0.2.56` — Stagger with ranged attacks (StaminaDamageMod_Range), as a share: 0.1 is 10% more.
 - `static readonly StaminaRegen -> Stat` — Stamina regeneration, in whole points.
-- `static readonly StaminaRegenDelay -> Stat` `upcoming` — The delay before stamina regenerates (Stamina_RechargeTimeout), in whole milliseconds (the player's is 500).
+- `static readonly StaminaRegenDelay -> Stat` `0.2.56` — The delay before stamina regenerates (Stamina_RechargeTimeout), in whole milliseconds (the player's is 500).
 - `static readonly StaminaUseClimb -> Stat` — Stamina used for climbing, as a share: -0.1 is 10% less.
 - `static readonly StaminaUseGlide -> Stat` — Stamina used for gliding, as a share: -0.1 is 10% less.
 - `static readonly StaminaUseSprint -> Stat` — Stamina used for sprinting, as a share: -0.1 is 10% less.
 - `static readonly Strength -> Stat` — The strength attribute, in whole points.
 - `Subtract { get; init; } -> bool` — True: the game applies a modifier as a subtraction, as the resistances do (0.25 takes a quarter of that damage away).
-- `static readonly ThrowingDamage -> Stat` `upcoming` — Damage with thrown explosives (WeaponCategoryDamageMod_Throwable), as a share: 0.1 is 10% more.
-- `static readonly TwoHandedDamage -> Stat` `upcoming` — Two-handed melee damage: axes, clubs and hammers (WeaponCategoryDamageMod_TwoHand), as a share: 0.1 is 10% more.
-- `static readonly UnarmedDamage -> Stat` `upcoming` — Unarmed damage (WeaponCategoryDamageMod_Unarmed), as a share: 0.1 is 10% more.
-- `static readonly WandDamage -> Stat` `upcoming` — Wand damage (WeaponCategoryDamageMod_Wand), as a share: 0.1 is 10% more.
+- `static readonly ThrowingDamage -> Stat` `0.2.56` — Damage with thrown explosives (WeaponCategoryDamageMod_Throwable), as a share: 0.1 is 10% more.
+- `static readonly TwoHandedDamage -> Stat` `0.2.56` — Two-handed melee damage: axes, clubs and hammers (WeaponCategoryDamageMod_TwoHand), as a share: 0.1 is 10% more.
+- `static readonly UnarmedDamage -> Stat` `0.2.56` — Unarmed damage (WeaponCategoryDamageMod_Unarmed), as a share: 0.1 is 10% more.
+- `static readonly WandDamage -> Stat` `0.2.56` — Wand damage (WeaponCategoryDamageMod_Wand), as a share: 0.1 is 10% more.
 - `Whole { get; init; } -> bool` — True: whole points (strength, maximum health, armour), so a modifier takes whole numbers.
 
-## StatKind `upcoming` — How a modifier of a `Stat` is applied (`Stat.Of`).
+## StatKind `0.2.56` — How a modifier of a `Stat` is applied (`Stat.Of`).
 enum: Points, Share, Resist
 
 ## StatusApply — A status to apply: the status, and optionally for how long.
@@ -249,34 +249,34 @@ enum: Points, Share, Resist
 - `Status { get; init; } -> StatusRef` — The status to put on.
 
 ## StatusBlock — A buff or debuff: its own block, made of effects.
-- `Absorbs { get; init; } -> AbsorbBlock?` `upcoming` — A shield: damage whoever has it takes is taken from this pool first, until it is used up or the status ends.
-- `BreakOnAction { get; init; } -> bool` `upcoming` — The status ends early when whoever has it acts: a player attacks, casts or uses an item (the game's primary, heavy...
-- `Controls { get; init; } -> StatusControl` `upcoming` — What it stops whoever has it doing: `StatusControl.Root` (no moving) or `StatusControl.Stun` (a creature stands and...
+- `Absorbs { get; init; } -> AbsorbBlock?` `0.2.56` — A shield: damage whoever has it takes is taken from this pool first, until it is used up or the status ends.
+- `BreakOnAction { get; init; } -> bool` `0.2.56` — The status ends early when whoever has it acts: a player attacks, casts or uses an item (the game's primary, heavy...
+- `Controls { get; init; } -> StatusControl` `0.2.56` — What it stops whoever has it doing: `StatusControl.Root` (no moving) or `StatusControl.Stun` (a creature stands and...
 - `Description { get; init; } -> string?` — What the status does, as players read it.
 - `Icon { get; init; } -> string?` — The icon, when it is not the look's: a `GameBuffs` constant, whose icon it takes, or a PNG in the mod's folder...
-- `Invisible { get; init; } -> bool` `upcoming` — A player who has it is invisible while it lasts: the game's own invisibility (`Players.SetInvisible`), so every...
+- `Invisible { get; init; } -> bool` `0.2.56` — A player who has it is invisible while it lasts: the game's own invisibility (`Players.SetInvisible`), so every...
 - `Kind { get; init; } -> StatusKind` — Whether it is a buff or a debuff: the slot it takes in the buff bar, and the look it gets when `StatusBlock.Look`...
 - `Look { get; init; } -> StatusLook?` — What it looks like: its icon and body effect.
 - `Modifies { get; init; } -> IDictionary<Stat, double>` — Stats changed on whoever has it, for as long as they have it: `Modifies = { [Stat.MoveSpeed] = -0.5 }` is half speed.
 - `Name { get; init; } -> string` — The status's name, as players read it in the buff bar.
 - `OnApply { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever has it when it starts.
 - `OnExpire { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever has it when it ends.
-- `OnHitDealt { get; init; } -> HitsDealtBlock?` `upcoming` — Runs on what whoever has it hits: the next `HitsDealtBlock.Hits` hits they deal (every hit when it says none), of...
+- `OnHitDealt { get; init; } -> HitsDealtBlock?` `0.2.56` — Runs on what whoever has it hits: the next `HitsDealtBlock.Hits` hits they deal (every hit when it says none), of...
 - `OnTick { get; init; } -> IReadOnlyList<EffectRef>?` — Runs on whoever has it every `StatusBlock.TickEvery` seconds.
 - `Refreshes { get; init; } -> bool` — Applied again while it runs: the timer starts over (true), or the new one replaces the old (false).
 - `Screen { get; init; } -> ScreenRef?` — A full-screen effect on the screen of the player who has it, from when it starts until it ends, then by its fade out.
 - `Seconds { get; init; } -> double` — Seconds it lasts unless whoever applies it says otherwise.
-- `Shelter { get; init; } -> bool` `upcoming` — A player who has it is no one's target while it lasts: `Combat.Shelter` (enemies lose track of them and pick another...
-- `StunDiminish { get; init; } -> StunDiminish?` `upcoming` — With `StatusBlock.Controls` = stun: each stun a creature gets within `StunDiminish.Window` seconds of its earlier...
-- `StunImmune { get; init; } -> StunImmunity` `upcoming` — With `StatusBlock.Controls` = stun: who shrugs it off.
-- `Tags { get; init; } -> IReadOnlyList<BuffTag>?` `upcoming` — What kind of status it is (`BuffTag`: `"poison"`, `"frost"`, a mod's own): what `BuffTags.Of` answers for it, and...
+- `Shelter { get; init; } -> bool` `0.2.56` — A player who has it is no one's target while it lasts: `Combat.Shelter` (enemies lose track of them and pick another...
+- `StunDiminish { get; init; } -> StunDiminish?` `0.2.56` — With `StatusBlock.Controls` = stun: each stun a creature gets within `StunDiminish.Window` seconds of its earlier...
+- `StunImmune { get; init; } -> StunImmunity` `0.2.56` — With `StatusBlock.Controls` = stun: who shrugs it off.
+- `Tags { get; init; } -> IReadOnlyList<BuffTag>?` `0.2.56` — What kind of status it is (`BuffTag`: `"poison"`, `"frost"`, a mod's own): what `BuffTags.Of` answers for it, and...
 - `TickEvery { get; init; } -> double` — Seconds between runs of `StatusBlock.OnTick`.
 - `Tweak { get; init; } -> FieldValues` — Game fields this block does not cover, set on the buff it makes: `Tweak = { { GameFields.Buffs.HideInUi, true } }`.
 - `Vfx { get; init; } -> VfxRef?` — A VFX on whoever has it, for as long as they have it.
 - `Was { get; init; } -> string?` — The name this block had before a rename.
 - `While { get; init; } -> PlayerStateRef?` — A player has it for as long as they are in this state: any of the game's, `PlayerStateId.Gliding`, in JSON a name...
 
-## StatusControl `upcoming` — What a status stops its holder doing (`StatusBlock.Controls`).
+## StatusControl `0.2.56` — What a status stops its holder doing (`StatusBlock.Controls`).
 enum: None, Root, Stun
 
 ## StatusKind — Whether a status is a buff or a debuff.
@@ -298,14 +298,14 @@ enum: Debuff, Buff
 - `Inline { get; } -> StatusBlock?` — The status itself, when the reference was made from a block or a handle.
 - `Name { get; } -> string?` — The status's name: `mod:name` when made from a handle.
 
-## StunDiminish `upcoming` — Diminishing returns on a stun (`StatusBlock.StunDiminish`): `"stunDiminish": { "window": 15, "factor": 0.5 }`.
+## StunDiminish `0.2.56` — Diminishing returns on a stun (`StatusBlock.StunDiminish`): `"stunDiminish": { "window": 15, "factor": 0.5 }`.
 - `Factor { get; init; } -> double` — How long each stun lasts against the one before, from 0 (immune after the first, until the window has passed) to...
 - `Window { get; init; } -> double` — Seconds a stun counts against the next ones, from when it started.
 
-## StunImmunity `upcoming` — Who a stun does not hold (`StatusBlock.StunImmune`).
+## StunImmunity `0.2.56` — Who a stun does not hold (`StatusBlock.StunImmune`).
 enum: None, Boss, Elite
 
-## TeleportBlock `upcoming` — A teleport (`EffectBlock.Teleport`): the effect's target, or with `EffectBlock.On` = caster the caster, is moved by the game's own teleport (as fast travel moves a...
+## TeleportBlock `0.2.56` — A teleport (`EffectBlock.Teleport`): the effect's target, or with `EffectBlock.On` = caster the caster, is moved by the game's own teleport (as fast travel moves a...
 - `FindGround { get; init; } -> GroundSearch` — How it finds its footing (since 0.2.0-dev.32.37, teleport-blink): `GroundSearch.Below` (the default; JSON `"below"`...
 - `MaxGroundOffset { get; init; } -> float` — Metres, 0 to 100 (default 10): how far below `GroundSearch.Below` looks.
 - `Point { get; init; } -> WorldPosition?` — With `TeleportBlock.To` = `TeleportTo.Point`: the world point, in metres (finite numbers).
@@ -313,7 +313,7 @@ enum: None, Boss, Elite
 - `StopShort { get; init; } -> bool` — True (the default): with something in the way, the move stops 0.6 m short of it (refused only when that leaves less...
 - `To { get; init; } -> TeleportTo` — Where to: the caster's aim (the default), the effect's place, where the target respawns, or a fixed...
 
-## TeleportTo `upcoming` — Where a `TeleportBlock` moves its target to.
+## TeleportTo `0.2.56` — Where a `TeleportBlock` moves its target to.
 enum: Aim, Place, Respawn, Point
 
 ## TemplateRef — Something to spawn: a `GameTemplates` constant, or a template's GUID.
@@ -366,14 +366,14 @@ enum: Local, Server
 - `static Game(string name) -> VfxRef` — One of the game's VFX, by its catalog name (`GameVfx`).
 - `static implicit operator VfxRef(BlockHandle handle) -> VfxRef` — The VFX block that `Blocks.Define` returned, by its `mod:name`.
 - `static implicit operator VfxRef(string name) -> VfxRef` — A VFX by name, as `Kiln.VfxRef` takes it.
-- `Loop { get; init; } -> bool` `upcoming` — On a zone (`ZoneBlock.Vfx`): it plays again each time it ends, until the zone does: a ring that fades after 1 s, a...
+- `Loop { get; init; } -> bool` `0.2.56` — On a zone (`ZoneBlock.Vfx`): it plays again each time it ends, until the zone does: a ring that fades after 1 s, a...
 - `Name { get; init; } -> string` — The block's name, `"mod:name"`, or `"game:name"`.
 - `Offset { get; init; } -> Vector3` — Metres from the slot, in the slot's own axes.
 - `Parameters { get; init; } -> Dictionary<string, VfxValue>?` — Named parameters.
 - `Seconds { get; init; } -> double?` — On an effect, how long it plays.
-- `Size { get; init; } -> float?` `upcoming` — How big it draws: a Kiln VFX's `size` factor, a game VFX's size parameter (`VfxLayout.SizeParameter`...
+- `Size { get; init; } -> float?` `0.2.56` — How big it draws: a Kiln VFX's `size` factor, a game VFX's size parameter (`VfxLayout.SizeParameter`...
 - `Slot { get; init; } -> VfxSlot?` — Where on the body it shows, where there is a body.
-- `Tint { get; init; } -> string?` `upcoming` — A colour (`"#rrggbb"` or `"#rrggbbaa"`) for the VFX: a Kiln VFX's `color`, a game VFX's colour parameter...
+- `Tint { get; init; } -> string?` `0.2.56` — A colour (`"#rrggbb"` or `"#rrggbbaa"`) for the VFX: a Kiln VFX's `color`, a game VFX's colour parameter...
 
 ## VfxSlot — A place on a body: the game's attachment slots.
 enum: Root, Head, Chest, LeftHand, RightHand, Feet, Weapon

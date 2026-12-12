@@ -20,12 +20,12 @@
 - `Root { get; init; } -> EntityId` — The entity's ImpactHierarchy root: the caster of a player ability; none when it has none.
 - `Self { get; init; } -> EntityId` — The entity the program runs on.
 
-## ImpactReleasedEvent `upcoming` — Kiln put an instance on the game's end list for a mod: a track's clean-up (`ImpactReleasedEvent.Track` is that tracker) or a mod's `Impacts.Release`...
+## ImpactReleasedEvent `0.2.56` — Kiln put an instance on the game's end list for a mod: a track's clean-up (`ImpactReleasedEvent.Track` is that tracker) or a mod's `Impacts.Release`...
 - `Instance { get; } -> ImpactInstanceInfo` — The instance when Kiln ended it.
 - `Step { get; } -> ulong` — The step it was ended in.
 - `Track { get; } -> ImpactTracker?` — The tracker whose clean-up ended it; null for a `Impacts.Release`.
 
-## ImpactReleaseResult `upcoming` — What `Impacts.Release` did.
+## ImpactReleaseResult `0.2.56` — What `Impacts.Release` did.
 enum: Released, AlreadyEnding, Owned, EntityAlive, NotSetUp, NotFound
 
 ## ImpactSignalEvent — A program called kiln.Signal(value, tag): Kiln's bridge from Impact programs to mods (fire and forget; posted in the next Pre).
@@ -63,7 +63,7 @@ enum: Released, AlreadyEnding, Owned, EntityAlive, NotSetUp, NotFound
 - `Step { get; } -> ulong` — The step the instance was created in.
 - `TemplateName { get; } -> string?` — The entity's template name (looked up now); null when the entity is gone.
 
-## ImpactTracker `upcoming` — A mod's track of an impact program's or template's instances (`Impacts.Track`).
+## ImpactTracker `0.2.56` — A mod's track of an impact program's or template's instances (`Impacts.Track`).
 - `Active { get; } -> bool` — False once disposed (or once its mod unloaded).
 - `AutoRelease { get; } -> bool` — Kiln ends this track's orphans whose impact entity is gone by itself.
 - `AutoReleaseAfter { get; } -> TimeSpan` — After how long.
@@ -74,7 +74,7 @@ enum: Released, AlreadyEnding, Owned, EntityAlive, NotSetUp, NotFound
 - `Orphaned -> Action<ImpactOrphanedEvent>?` — One of its instances was seen orphaned (`ImpactOrphanedEvent`), in this mod's context.
 - `Released -> Action<ImpactReleasedEvent>?` — Its clean-up ended one of its instances (`ImpactReleasedEvent`), in this mod's context.
 
-## ImpactTrackOptions `upcoming` — Options of a track (`Impacts.Track`).
+## ImpactTrackOptions `0.2.56` — Options of a track (`Impacts.Track`).
 - `AutoRelease { get; init; } -> bool` — True: Kiln ends this track's orphans whose impact entity is gone by itself, through the game's end path (the track's...
 - `AutoReleaseAfter { get; init; } -> TimeSpan` — How long an instance must have been orphaned before `ImpactTrackOptions.AutoRelease` ends it (0: as soon as Kiln...
 
@@ -216,7 +216,7 @@ enum: None, Waiting, Live, Refused, Dead
 ## NativeSyncHandler `0.2.4` — A synchronous Kiln native (`Natives.RegisterSync`): runs inside the program's ECALL, on the thread that runs the game's Impact programs, and returns the value the...
 - `Invoke(ref NativeCall call) -> byte`
 
-## NativeUsage `upcoming` — How Kiln's natives stand in the game's native registry (`Natives.Usage`, since 0.2.0-dev.32.37).
+## NativeUsage `0.2.56` — How Kiln's natives stand in the game's native registry (`Natives.Usage`, since 0.2.0-dev.32.37).
 - `NativeUsage(int KilnNatives, int KilnNativeLimit, int Routers, int Routes, int RegistryKeys, int RegistryKeyLimit, int GameKeys, IReadOnlyDictionary<string, int> PerMod, long RoutedCalls, long RouteMisses, long RouteArgcRefused)`
 - `GameKeys { get; init; } -> int` — The game's own natives among them (107).
 - `KilnNativeLimit { get; init; } -> int` — The slots Kiln has for them (3936), for every mod together; no limit per mod.
@@ -272,7 +272,7 @@ enum: None, NotMapped, NotApplicable
 - `Value { get; init; } -> double?` — The number; null when `Gap` says why not.
 - `Why { get; init; } -> string?` — The reason in words; null when there is a number.
 
-## PushBack `upcoming` — How hard a hit pushes what it hits back.
+## PushBack `0.2.56` — How hard a hit pushes what it hits back.
 enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 
 ## RawAttribute `0.2.4` — On a `uint` parameter of an `ImpactNativeAttribute` method: the program may pass a raw integer (a literal) as well as a variable.
@@ -301,7 +301,7 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 - `Gem { get; init; } -> ItemId` — The gem item in the socket.
 - `Level { get; init; } -> int` — The gem's level.
 
-## SpecialAbilityFull `upcoming` — One "special ability full" notification the game sent (or was made to send by `SpecialAbility.Fire`).
+## SpecialAbilityFull `0.2.56` — One "special ability full" notification the game sent (or was made to send by `SpecialAbility.Fire`).
 - `DisplayName { get; } -> string` — A readable summary for tools and logs.
 - `Entity { get; init; } -> EntityId` — The entity whose focus filled (`EntityId.None` when the game reported none).
 - `Equals(SpecialAbilityFull other) -> bool`
@@ -314,13 +314,13 @@ enum: None, VerySmall, Small, Normal, Big, VeryBig, PullSmall, PullNormal
 - `Value { get; init; } -> int` — Focus after the step's gains (as the game wrote it).
 - `World { get; init; } -> SpecialAbilityWorld` — Where the game's update ran.
 
-## SpecialAbilityFullEvent `upcoming` — Posted on the tick thread for each `SpecialAbilityFull` since the last tick (observe only), while anyone subscribes.
+## SpecialAbilityFullEvent `0.2.56` — Posted on the tick thread for each `SpecialAbilityFull` since the last tick (observe only), while anyone subscribes.
 - `Full { get; } -> SpecialAbilityFull` — The notification.
 
-## SpecialAbilityWorld `upcoming` — Where the game's focus update ran.
+## SpecialAbilityWorld `0.2.56` — Where the game's focus update ran.
 enum: Server, Prediction
 
-## SpellCastEvent `upcoming` — A spell is released (`SpellEvents.OnCast`): one release event of the spell's sequence fires, before anything is spawned.
+## SpellCastEvent `0.2.56` — A spell is released (`SpellEvents.OnCast`): one release event of the spell's sequence fires, before anything is spawned.
 - `Aim { get; } -> PlayerAim?` — Where the caster looked at the start of this step (players; null when unknown).
 - `Cancel() -> void` — Launches nothing for this release (`SpellCastEvent.Count` 0; with `SpellCastEvent.Refund` its costs of this step are...
 - `Caster { get; } -> EntityId` — The actor whose sequence releases the spell: the player, or a creature casting with a spell item.
@@ -342,10 +342,10 @@ enum: Server, Prediction
 - `Staff { get; } -> ItemId` — The staff (the sequence's used item; `ItemId.None` when it has none).
 - `StaffName { get; } -> string` — The staff's name (never null; "Nothing" when the sequence has no used item).
 
-## SpellCastHandler `upcoming` — A handler of `SpellEvents.OnCast`.
+## SpellCastHandler `0.2.56` — A handler of `SpellEvents.OnCast`.
 - `Invoke(ref SpellCastEvent cast) -> void`
 
-## SpellCastReadyEvent `upcoming` — A staff spell is charged and about to be released (`SpellEvents.OnCastReady`): its charge time has passed and the staff goes to fire; the spell's sequence then plays...
+## SpellCastReadyEvent `0.2.56` — A staff spell is charged and about to be released (`SpellEvents.OnCastReady`): its charge time has passed and the staff goes to fire; the spell's sequence then plays...
 - `Abort() -> void` — Ends the cast: back to aiming, nothing released or spent (see the remarks).
 - `Aim { get; } -> PlayerAim?` — Where the caster looked at the start of this step (null when unknown).
 - `Cancel() -> void` — Holds the charge for this step (see the remarks).
@@ -360,10 +360,10 @@ enum: Server, Prediction
 - `Staff { get; } -> ItemId` — The staff.
 - `StaffName { get; } -> string` — The staff's name (never null).
 
-## SpellCastReadyHandler `upcoming` — A handler of `SpellEvents.OnCastReady`.
+## SpellCastReadyHandler `0.2.56` — A handler of `SpellEvents.OnCastReady`.
 - `Invoke(ref SpellCastReadyEvent cast) -> void`
 
-## SpellCastStartEvent `upcoming` — A staff spell begins to charge (`SpellEvents.OnCastStart`): the player holds the button with a spell in the staff and the staff's state machine is about to enter its...
+## SpellCastStartEvent `0.2.56` — A staff spell begins to charge (`SpellEvents.OnCastStart`): the player holds the button with a spell in the staff and the staff's state machine is about to enter its...
 - `Aim { get; } -> PlayerAim?` — Where the caster looked at the start of this step (their camera, as their client sent it; null when no camera has...
 - `Cancel() -> void` — Refuses the start for this step (see the remarks).
 - `Caster { get; } -> EntityId` — The player who casts.
@@ -377,7 +377,7 @@ enum: Server, Prediction
 - `Staff { get; } -> ItemId` — The staff the spell is cast with.
 - `StaffName { get; } -> string` — The staff's name (never null).
 
-## SpellCastStartHandler `upcoming` — A handler of `SpellEvents.OnCastStart`.
+## SpellCastStartHandler `0.2.56` — A handler of `SpellEvents.OnCastStart`.
 - `Invoke(ref SpellCastStartEvent cast) -> void`
 
 ## SpellCombatPreview `0.2.34` — What `CombatPreview.PreviewSpell` found: the numbers Kiln has mapped, each with its unit, and the others as gaps with their reason; the inputs it took into account...
@@ -412,7 +412,7 @@ enum: Server, Prediction
 - `Damage { get; init; } -> double` — Damage points per hit of that kind.
 - `Kind { get; init; } -> GearDamageKind` — The kind (cut to poison).
 
-## SpellEvents `upcoming` — A staff spell's lifecycle as four cancellable events: `SpellEvents.OnCastStart` (the charge begins), `SpellEvents.OnCastReady` (charged, the release follows)...
+## SpellEvents `0.2.56` — A staff spell's lifecycle as four cancellable events: `SpellEvents.OnCastStart` (the charge begins), `SpellEvents.OnCastReady` (charged, the release follows)...
 - `static IsSpell(ItemId item) -> bool` — True when `item` is in the game's Spell equipment slot: a staff's spell (or a creature's spell ammunition).
 - `static OnCast(SpellCastHandler handler, int priority = 0) -> IDisposable` — Runs `handler` for each release of a spell, before anything is spawned (see `SpellCastEvent`).
 - `static OnCastReady(SpellCastReadyHandler handler, int priority = 0) -> IDisposable` — Runs `handler` when a staff spell is charged, before it is released (see `SpellCastReadyEvent`).
@@ -420,7 +420,7 @@ enum: Server, Prediction
 - `static OnImpact(SpellImpactHandler handler, int priority = 0, bool eachPart = false) -> IDisposable` — Runs `handler` for each impact of a spell's delivery, before the game applies it (see `SpellImpactEvent`).
 - `static Status { get; } -> SpellEventsStatus` — What SpellEvents can do here and what it has done.
 
-## SpellEventsStatus `upcoming` — What `SpellEvents` can do on this build and what it has done (`SpellEvents.Status`).
+## SpellEventsStatus `0.2.56` — What `SpellEvents` can do on this build and what it has done (`SpellEvents.Status`).
 - `SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, bool Refunds, string Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults, ulong Refunded, ulong PaymentsSkipped)`
 - `Canceled { get; init; } -> ulong` — Of them refused, held or aborted.
 - `CastPhases { get; init; } -> bool` — Start and ready (`SpellEvents.OnCastStart`, `SpellEvents.OnCastReady`): kiln.combat.cast's state machine link resolved.
@@ -435,7 +435,7 @@ enum: Server, Prediction
 - `Refunded { get; init; } -> ulong` — Cancelled releases whose costs of the step were given back.
 - `Refunds { get; init; } -> bool` — A cancelled release's costs can be given back (`SpellCastEvent.Refund`; capability `combat.cast_refund`, its payment...
 
-## SpellImpactEvent `upcoming` — One impact of a spell (`SpellEvents.OnImpact`): a hit, a heal or a buff on a creature, or the delivery touching the world.
+## SpellImpactEvent `0.2.56` — One impact of a spell (`SpellEvents.OnImpact`): a hit, a heal or a buff on a creature, or the delivery touching the world.
 - `Apply() -> SpellImpactOutcome` — Runs the game's effect now (once) and tells what happened; later handlers see it done.
 - `AttackCategoryMask { get; } -> uint` — The hit's attack categories (bit n is the game's AttackCategory n; hits only).
 - `Buff { get; } -> Guid` — The buff's GUID (buffs only).
@@ -458,13 +458,13 @@ enum: Server, Prediction
 - `StaffName { get; } -> string` — The staff's name (never null; "Nothing" when the delivery has none).
 - `Target { get; } -> EntityId` — The creature hit or buffed: for a hit on a weak spot (or another of its parts), the creature it belongs to (the part...
 
-## SpellImpactHandler `upcoming` — A handler of `SpellEvents.OnImpact`.
+## SpellImpactHandler `0.2.56` — A handler of `SpellEvents.OnImpact`.
 - `Invoke(ref SpellImpactEvent impact) -> void`
 
-## SpellImpactKind `upcoming` — What a spell impact is (`SpellImpactEvent.Kind`).
+## SpellImpactKind `0.2.56` — What a spell impact is (`SpellImpactEvent.Kind`).
 enum: Hit, Heal, Buff, Landed
 
-## SpellImpactOutcome `upcoming` — What happened when a spell impact ran (`SpellImpactEvent.Apply`).
+## SpellImpactOutcome `0.2.56` — What happened when a spell impact ran (`SpellImpactEvent.Apply`).
 - `SpellImpactOutcome()`
 - `SpellImpactOutcome(bool Ran, bool Landed, bool Blocked)`
 - `Blocked { get; init; } -> bool` — The target blocked the hit (hits only).
@@ -474,7 +474,7 @@ enum: Hit, Heal, Buff, Landed
 ## SpellPreviewStatus `0.2.34` — How a `CombatPreview.PreviewSpell` ended.
 enum: Ok, StaleContext, StaleStaff, NotOwned, NotAStaff, NotASpell, NotAPlayer
 
-## SpellReleaseKind `upcoming` — How a spell's release spawns what it delivers (`SpellCastEvent.Kind`).
+## SpellReleaseKind `0.2.56` — How a spell's release spawns what it delivers (`SpellCastEvent.Kind`).
 enum: Projectile, Entity, Impact
 
 ## SpellTargetKind `0.2.34` — The target a preview assumes.
@@ -485,18 +485,18 @@ enum: Neutral
 - `Kind { get; init; } -> SpellTargetKind` — The kind of target.
 - `static Neutral { get; } -> SpellTargetProfile` — One eligible, dry, neutral target (no armour, no susceptibility).
 
-## SummonDespawn `upcoming` — When Kiln takes a summon away with its caster (`SummonOptions.DespawnWith`, `SummonBlock.DespawnWith`).
+## SummonDespawn `0.2.56` — When Kiln takes a summon away with its caster (`SummonOptions.DespawnWith`, `SummonBlock.DespawnWith`).
 enum: Caster, Never
 
-## SummonOptions `upcoming` — How `Summons.Track` keeps a summon.
+## SummonOptions `0.2.56` — How `Summons.Track` keeps a summon.
 - `DespawnWith { get; init; } -> SummonDespawn` — When Kiln takes it away with its caster.
 - `Group { get; init; } -> string?` — What it is counted with for its caster (`Summons.Count`, `Summons.MakeRoom`): any name, such as "skeletons".
 - `Lifetime { get; init; } -> double?` — Seconds it lives, counted from now (more than 0).
 
-## SummonOverflow `upcoming` — What a cap does when the caster has as many as it allows (`Summons.MakeRoom`, `SummonBlock.OnMax`).
+## SummonOverflow `0.2.56` — What a cap does when the caster has as many as it allows (`Summons.MakeRoom`, `SummonBlock.OnMax`).
 enum: ReplaceOldest, Refuse
 
-## Summons `upcoming` — Summons and their casters, on the server: Kiln takes a tracked summon away when its caster dies (the game's dead state) or leaves, when the mod that tracked it...
+## Summons `0.2.56` — Summons and their casters, on the server: Kiln takes a tracked summon away when its caster dies (the game's dead state) or leaves, when the mod that tracked it...
 - `static Count(EntityId owner, string? group = null) -> int` — How many tracked summons `owner` has (in `group`; null: in all).
 - `static Despawn(EntityId owner, string? group = null) -> int` — Takes `owner`'s tracked summons (in `group`; null: all) away now; returns how many.
 - `static MakeRoom(EntityId owner, string group, int max, int incoming = 1, SummonOverflow onMax = SummonOverflow.ReplaceOldest) -> bool` — A cap of `max` on `owner`'s summons in `group`, before `incoming` new ones: with `SummonOverflow.ReplaceOldest` the...
@@ -505,14 +505,14 @@ enum: ReplaceOldest, Refuse
 - `static Release(EntityId summon) -> bool` — Stops tracking `summon` and leaves it in the world.
 - `static Track(EntityId summon, EntityId owner, SummonOptions? options = null) -> bool` — Starts tracking `summon` as `owner`'s (its caster).
 
-## TerrainBlast `upcoming` — A crater for `ExplosionSpec.Terrain`: a terrain blast at the explosion's centre.
+## TerrainBlast `0.2.56` — A crater for `ExplosionSpec.Terrain`: a terrain blast at the explosion's centre.
 - `TerrainBlast(float Radius, TerrainStrength Strength)`
 - `Keep { get; init; } -> bool` — As `TerrainDamageOptions.Keep`.
 - `Radius { get; init; } -> float` — The crater's radius in metres (0.25 to `Explosions.MaxRadius`).
 - `RespectKilnZones { get; init; } -> bool` — As `TerrainDamageOptions.RespectKilnZones`.
 - `Strength { get; init; } -> TerrainStrength` — How hard it hits each hardness of material (`TerrainStrength.Tnt` ...); not all 0 (a crater with no damage digs...
 
-## TerrainDamageOptions `upcoming` — Options of `Terrain.Damage` (Kiln.Terrain).
+## TerrainDamageOptions `0.2.56` — Options of `Terrain.Damage` (Kiln.Terrain).
 - `AllowLargeRadius { get; init; } -> bool` — Lets the radius go past `Explosions.MaxRadius` up to `Explosions.LargeRadiusLimit`.
 - `Edit { get; init; } -> TerrainEdit` — What the blast does.
 - `Keep { get; init; } -> bool` — Keep the crater over restarts (`Build.Keep` over the sphere's box).
@@ -520,7 +520,7 @@ enum: ReplaceOldest, Refuse
 - `Owner { get; init; } -> EntityId` — Who the blast is for.
 - `RespectKilnZones { get; init; } -> bool` — Kiln's protection zones that deny terraforming refuse the blast when they reach into its sphere (true, the default...
 
-## TerrainDamageResult `upcoming` — What a terrain blast did.
+## TerrainDamageResult `0.2.56` — What a terrain blast did.
 - `TerrainDamageResult(bool Ran, TerrainRefusal Refusal)`
 - `Confirmed { get; init; } -> bool` — True when Kiln saw the game's answer (the terraforming call of the blast's impact).
 - `Impact { get; init; } -> EntityId` — The blast's impact entity (it removes itself after two seconds); none when nothing was spawned.
@@ -529,13 +529,13 @@ enum: ReplaceOldest, Refuse
 - `Refusal { get; init; } -> TerrainRefusal` — Why it did not, or `TerrainRefusal.None`.
 - `ZoneId { get; init; } -> uint` — The zone that refused it (`TerrainRefusal.KilnZone`), else 0.
 
-## TerrainEdit `upcoming` — What a terrain blast does to the ground (the game's terraforming kinds).
+## TerrainEdit `0.2.56` — What a terrain blast does to the ground (the game's terraforming kinds).
 enum: Remove, Flatten, FlattenHorizontal, OvergrowthAdd, OvergrowthRemove, DecayAdd, DecayRemove
 
-## TerrainRefusal `upcoming` — Why an explosion or a terrain blast did not happen, or did only in part.
+## TerrainRefusal `0.2.56` — Why an explosion or a terrain blast did not happen, or did only in part.
 enum: None, KilnZone, GamePermission, NotLoaded, Budget, Failed
 
-## TerrainStrength `upcoming` — How hard a terrain blast hits each hardness of material: the damage it deals to one cell of that hardness (the game's `DamageTerraformingSetup`).
+## TerrainStrength `0.2.56` — How hard a terrain blast hits each hardness of material: the damage it deals to one cell of that hardness (the game's `DamageTerraformingSetup`).
 - `TerrainStrength()`
 - `TerrainStrength(int Soft, int SlightlyHard, int ModeratelyHard, int Hard, int VeryHard)`
 - `static readonly Barrel -> TerrainStrength` — An explosive barrel: 6000, 5500, 5000, 4500, 100.

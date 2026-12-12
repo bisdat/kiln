@@ -394,7 +394,7 @@ enum: Applied, Conflict, NotFound, Unavailable
 ## PacingSites — Which of the game's waits this build lets mods pace.
 enum: None, LoopWait, MessageWait, ServerWait, TaskWorkers
 
-## PersonalAttribute `upcoming` — The author's hint that an entry (or a whole section or config class) is the player's own choice, such as something that only changes what that player sees.
+## PersonalAttribute `0.2.56` — The author's hint that an entry (or a whole section or config class) is the player's own choice, such as something that only changes what that player sees.
 - `PersonalAttribute(string? why = null)`
 - `Why { get; } -> string` — The reason as given, trimmed; "" when there is none.
 

@@ -1,5 +1,8 @@
 # Ui (Kiln.Ui): part 2 of 4
 
+## KeyOwnEnd `0.2.22` — Why a press a listener owned (`KeyListenFlags.Own`) ended without its release (`KeyPress.Ended`).
+enum: None, Focus, World, Lost
+
 ## KeyPress `0.2.11` — One press or release of a key or a mouse input, as Kiln's overlay got it from the game's window (before the game sees it).
 - `KeyPress()`
 - `KeyPress(uint VirtualKey, uint ScanCode, KeyMods Mods, bool Down, bool Repeat, bool TextInput, bool Captured)`
@@ -66,7 +69,7 @@ enum: None, Up, Down, Left, Right, Start, Back, LeftStick, RightStick, LB, RB, A
 - `const Controllers = 4 -> int` — How many controllers XInput has: 0 to 3.
 - `static Read(int controller = 0) -> PadState` — Controller `controller` (0 to 3) as the game's last poll read it; not `PadState.Connected` before a poll, when it is...
 
-## PadRumble `upcoming` — The game controllers' rumble motors: a mod plays effects (both motors at a strength, for a time, optionally fading out).
+## PadRumble `0.2.56` — The game controllers' rumble motors: a mod plays effects (both motors at a strength, for a time, optionally fading out).
 - `const ActiveController = -1 -> int` — The controller the player last moved (a stick off centre, a button, a trigger); controller 0 before any moved, and...
 - `static Available { get; } -> bool` — True where effects reach the motors: a game client whose Kiln has kiln.ui.input's rumble (0.2.0-dev.32.37) and an...
 - `static GameRumble { get; } -> bool` — The player's "Controller rumble" setting (Settings, Kiln): Kiln turns the game's own vibration sounds into rumble.
@@ -75,7 +78,7 @@ enum: None, Up, Down, Left, Right, Start, Back, LeftStick, RightStick, LB, RB, A
 - `static Stop(RumbleHandle effect) -> bool` — Ends `effect` at once: its controller's motors follow its other effects, or stop.
 - `static StopAll() -> int` — Ends every effect the calling mod plays; how many.
 
-## PadRumbleState `upcoming` — A controller's motors as Kiln last set them (`PadRumble.State`).
+## PadRumbleState `0.2.56` — A controller's motors as Kiln last set them (`PadRumble.State`).
 - `PadRumbleState()`
 - `PadRumbleState(int Controller, float Low, float High, int Effects, uint LastResult, ulong Sets)`
 - `Controller { get; init; } -> int` — The controller, 0 to 3 (XInput's user index).
@@ -104,10 +107,10 @@ enum: None, Up, Down, Left, Right, Start, Back, LeftStick, RightStick, LB, RB, A
 - `RightStick { get; init; } -> Vector2` — The right stick, likewise (dead zone 8689).
 - `RightTrigger { get; init; } -> float` — The right trigger, likewise.
 
-## PlayerBar `upcoming` — One of the local player's own HUD bars.
+## PlayerBar `0.2.56` — One of the local player's own HUD bars.
 enum: Health, Mana, Stamina, Focus
 
-## PlayerBarAnchor `upcoming` — Where and how the game drew one of the player's bars in the latest UI frame.
+## PlayerBarAnchor `0.2.56` — Where and how the game drew one of the player's bars in the latest UI frame.
 - `Bar { get; init; } -> PlayerBar` — Which bar.
 - `CanvasPosition { get; init; } -> Vector2` — The bar's top-left corner in the game's UI canvas units.
 - `CanvasSize { get; init; } -> Vector2` — The bar's width and height in canvas units (at the current resolution, UI scale and HUD layout).
@@ -272,7 +275,7 @@ enum: Waiting, Ready, Ended, Failed, Unavailable
 - `Live { get; init; } -> int` — Live textures, all mods.
 - `Pending { get; init; } -> int` — Captures waiting for one of Kiln's overlay frames.
 
-## RumbleHandle `upcoming` — An effect `PadRumble.Play` started: pass it to `PadRumble.Stop`.
+## RumbleHandle `0.2.56` — An effect `PadRumble.Play` started: pass it to `PadRumble.Stop`.
 - `RumbleHandle()`
 - `RumbleHandle(ulong Value)`
 - `IsValid { get; } -> bool` — The handle names an effect that was started (it may have ended since).

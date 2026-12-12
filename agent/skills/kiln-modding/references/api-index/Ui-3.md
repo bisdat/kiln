@@ -91,7 +91,7 @@
 - `static Available { get; } -> bool` — The game-menu entries work on this build (features ui.main_menu / ui.system_menu).
 - `static KilnEntryVisible { set; }` — Kiln's own "Mods" entry (both menus; opens the Kiln menu).
 
-## Ui.PlayerBars `upcoming` — The local player's own HUD bars: each bar's rectangle as the game laid it out this frame (canvas units and window pixels), whether the game drew it, its value and...
+## Ui.PlayerBars `0.2.56` — The local player's own HUD bars: each bar's rectangle as the game laid it out this frame (canvas units and window pixels), whether the game drew it, its value and...
 - `static Available { get; } -> bool` — True on a game client whose bar hooks resolved and installed (`PlayerBars.Capability`).
 - `const Capability = "ui.player_bars" -> string` — The capability row of the anchors and tick spacing: `ui.player_bars`.
 - `static ClearTickSpacing(PlayerBar bar) -> void` — Drops your mod's tick spacing for `bar`: another mod's, or the game's own, applies.
@@ -110,7 +110,7 @@
 - `static Current { get; } -> GameScreen` — The screen kiln.ui reads from the game's UI (any thread).
 - `static UiTick -> Action<GameScreen>?` — Every game UI frame on the game's UI thread (menus included).
 
-## Ui.ShieldBars `upcoming` — Shields (absorbs, temporary health) drawn on health bars: a segment of the shield's own colour right after the current health, the shield's health points long.
+## Ui.ShieldBars `0.2.56` — Shields (absorbs, temporary health) drawn on health bars: a segment of the shield's own colour right after the current health, the shield's health points long.
 - `static Available { get; } -> bool` — True on a game client that draws shields on the local player's own HUD health bar (the bar's fields are measured on...
 - `static Clear(EntityId entity) -> void` — Takes your mod's shield off `entity` (others' stay).
 - `static ClearAll() -> void` — Takes every shield your mod set off.

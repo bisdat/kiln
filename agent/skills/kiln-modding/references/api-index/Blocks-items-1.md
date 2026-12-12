@@ -122,137 +122,137 @@ enum: Head, UpperBody, Arms, LowerBody, Feet
 
 ## EquipBonus — A stat a piece of gear adds while it is worn or held: one of the item configs the game's equipment program turns into the wearer's attributes (all 117 of them...
 - `EquipBonus(string Key, string Config, uint Row, string Format, bool Whole)`
-- `static readonly ArrowFireTime -> EquipBonus` `upcoming` — Bow shot time after the draw (negative: faster), a share: 0.05 is 5%.
-- `Attribute { get; init; } -> Guid` `upcoming` — The mod attribute this bonus grants (`EquipBonus.Of`); `Guid.Empty` for a bonus of the game's equipment program...
-- `Attributes { get; init; } -> IReadOnlyList<AttributeId>` `upcoming` — The game's attributes the value goes to (`GameAttributes`: `GameAttributes.CritChance_Adder_Melee`); three for the...
-- `static readonly BackstabDamage -> EquipBonus` `upcoming` — Backstab damage, a share: 0.05 is 5%.
-- `static readonly Block -> EquipBonus` `upcoming` — Block, points.
-- `static readonly BluntDamage -> EquipBonus` `upcoming` — Blunt damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
-- `static readonly BowDamage -> EquipBonus` `upcoming` — Bow damage, a share: 0.05 is 5%.
+- `static readonly ArrowFireTime -> EquipBonus` `0.2.56` — Bow shot time after the draw (negative: faster), a share: 0.05 is 5%.
+- `Attribute { get; init; } -> Guid` `0.2.56` — The mod attribute this bonus grants (`EquipBonus.Of`); `Guid.Empty` for a bonus of the game's equipment program...
+- `Attributes { get; init; } -> IReadOnlyList<AttributeId>` `0.2.56` — The game's attributes the value goes to (`GameAttributes`: `GameAttributes.CritChance_Adder_Melee`); three for the...
+- `static readonly BackstabDamage -> EquipBonus` `0.2.56` — Backstab damage, a share: 0.05 is 5%.
+- `static readonly Block -> EquipBonus` `0.2.56` — Block, points.
+- `static readonly BluntDamage -> EquipBonus` `0.2.56` — Blunt damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
+- `static readonly BowDamage -> EquipBonus` `0.2.56` — Bow damage, a share: 0.05 is 5%.
 - `Config { get; init; } -> string` — The id of the item config the value goes into, as `0x` and eight hex digits.
-- `ConfigId { get; } -> uint` `upcoming` — The config's id as a number; 0 for a bonus that is no item config.
-- `static readonly Constitution -> EquipBonus` `upcoming` — Constitution, points.
+- `ConfigId { get; } -> uint` `0.2.56` — The config's id as a number; 0 for a bonus that is no item config.
+- `static readonly Constitution -> EquipBonus` `0.2.56` — Constitution, points.
 - `static readonly CritChance -> EquipBonus` — Critical hit chance, a share: 0.05 is 5%.
-- `static readonly CritChanceMagic -> EquipBonus` `upcoming` — Magical critical hit chance, a share: 0.05 is 5%.
-- `static readonly CritChanceMelee -> EquipBonus` `upcoming` — Melee critical hit chance, a share: 0.05 is 5%.
-- `static readonly CritChanceRanged -> EquipBonus` `upcoming` — Ranged critical hit chance, a share: 0.05 is 5%.
-- `static readonly CritChanceVsSoaked -> EquipBonus` `upcoming` — Critical hit chance against soaked enemies, a share: 0.05 is 5%.
+- `static readonly CritChanceMagic -> EquipBonus` `0.2.56` — Magical critical hit chance, a share: 0.05 is 5%.
+- `static readonly CritChanceMelee -> EquipBonus` `0.2.56` — Melee critical hit chance, a share: 0.05 is 5%.
+- `static readonly CritChanceRanged -> EquipBonus` `0.2.56` — Ranged critical hit chance, a share: 0.05 is 5%.
+- `static readonly CritChanceVsSoaked -> EquipBonus` `0.2.56` — Critical hit chance against soaked enemies, a share: 0.05 is 5%.
 - `static readonly CritDamage -> EquipBonus` — Critical hit damage, a share: 0.05 is 5%.
-- `static readonly CritDamageVsSoaked -> EquipBonus` `upcoming` — Critical hit damage against soaked enemies, a share: 0.05 is 5%.
-- `static readonly CutDamage -> EquipBonus` `upcoming` — Cutting damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
-- `static readonly DaggerDamage -> EquipBonus` `upcoming` — Dagger damage, a share: 0.05 is 5%.
-- `static readonly DamageVsAncients -> EquipBonus` `upcoming` — Damage against the Ancients, a share: 0.05 is 5%.
-- `static readonly DamageVsDrak -> EquipBonus` `upcoming` — Damage against Drak, a share: 0.05 is 5%.
-- `static readonly DamageVsFell -> EquipBonus` `upcoming` — Damage against the Fell, a share: 0.05 is 5%.
-- `static readonly DamageVsFlying -> EquipBonus` `upcoming` — Damage against flying enemies, a share: 0.05 is 5%.
-- `static readonly DamageVsMagical -> EquipBonus` `upcoming` — Damage against magical enemies, a share: 0.05 is 5%.
-- `static readonly DamageVsMelee -> EquipBonus` `upcoming` — Damage against melee enemies, a share: 0.05 is 5%.
-- `static readonly DamageVsRanged -> EquipBonus` `upcoming` — Damage against ranged enemies, a share: 0.05 is 5%.
-- `static readonly DamageVsScavenger -> EquipBonus` `upcoming` — Damage against Scavengers, a share: 0.05 is 5%.
-- `static readonly DamageVsVukah -> EquipBonus` `upcoming` — Damage against Vukah, a share: 0.05 is 5%.
-- `static readonly DamageVsWildlife -> EquipBonus` `upcoming` — Damage against wildlife and wild beasts, a share: 0.05 is 5%.
-- `static readonly Dexterity -> EquipBonus` `upcoming` — Dexterity, points.
-- `DisplayName { get; init; } -> string` `upcoming` — What players call it: the label of its tooltip row where the game has one, else a plain description.
-- `static readonly DrawTime -> EquipBonus` `upcoming` — Bow draw time (negative: faster), a share: 0.05 is 5%.
-- `static readonly Endurance -> EquipBonus` `upcoming` — Endurance, points.
-- `static Find(string key) -> EquipBonus?` `upcoming` — The bonus JSON names `key` (`"crit-chance-melee"`), or null.
-- `static readonly FireDamage -> EquipBonus` `upcoming` — Fire damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
+- `static readonly CritDamageVsSoaked -> EquipBonus` `0.2.56` — Critical hit damage against soaked enemies, a share: 0.05 is 5%.
+- `static readonly CutDamage -> EquipBonus` `0.2.56` — Cutting damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
+- `static readonly DaggerDamage -> EquipBonus` `0.2.56` — Dagger damage, a share: 0.05 is 5%.
+- `static readonly DamageVsAncients -> EquipBonus` `0.2.56` — Damage against the Ancients, a share: 0.05 is 5%.
+- `static readonly DamageVsDrak -> EquipBonus` `0.2.56` — Damage against Drak, a share: 0.05 is 5%.
+- `static readonly DamageVsFell -> EquipBonus` `0.2.56` — Damage against the Fell, a share: 0.05 is 5%.
+- `static readonly DamageVsFlying -> EquipBonus` `0.2.56` — Damage against flying enemies, a share: 0.05 is 5%.
+- `static readonly DamageVsMagical -> EquipBonus` `0.2.56` — Damage against magical enemies, a share: 0.05 is 5%.
+- `static readonly DamageVsMelee -> EquipBonus` `0.2.56` — Damage against melee enemies, a share: 0.05 is 5%.
+- `static readonly DamageVsRanged -> EquipBonus` `0.2.56` — Damage against ranged enemies, a share: 0.05 is 5%.
+- `static readonly DamageVsScavenger -> EquipBonus` `0.2.56` — Damage against Scavengers, a share: 0.05 is 5%.
+- `static readonly DamageVsVukah -> EquipBonus` `0.2.56` — Damage against Vukah, a share: 0.05 is 5%.
+- `static readonly DamageVsWildlife -> EquipBonus` `0.2.56` — Damage against wildlife and wild beasts, a share: 0.05 is 5%.
+- `static readonly Dexterity -> EquipBonus` `0.2.56` — Dexterity, points.
+- `DisplayName { get; init; } -> string` `0.2.56` — What players call it: the label of its tooltip row where the game has one, else a plain description.
+- `static readonly DrawTime -> EquipBonus` `0.2.56` — Bow draw time (negative: faster), a share: 0.05 is 5%.
+- `static readonly Endurance -> EquipBonus` `0.2.56` — Endurance, points.
+- `static Find(string key) -> EquipBonus?` `0.2.56` — The bonus JSON names `key` (`"crit-chance-melee"`), or null.
+- `static readonly FireDamage -> EquipBonus` `0.2.56` — Fire damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
 - `Format { get; init; } -> string` — How the tooltip row shows it: `"Normal"` (a number), `"Percentage"` (a share times 100), `"Duration"` (seconds) or...
 - `static readonly FrostResist -> EquipBonus` — Frost resistance, points.
-- `static readonly GreatswordDamage -> EquipBonus` `upcoming` — Greatsword damage, a share: 0.05 is 5%.
-- `static readonly Healing -> EquipBonus` `upcoming` — Healing done, a share: 0.05 is 5%.
+- `static readonly GreatswordDamage -> EquipBonus` `0.2.56` — Greatsword damage, a share: 0.05 is 5%.
+- `static readonly Healing -> EquipBonus` `0.2.56` — Healing done, a share: 0.05 is 5%.
 - `static readonly Health -> EquipBonus` — Health, points.
 - `static readonly HealthRegen -> EquipBonus` — Health regeneration, points.
-- `static readonly HealthRegenDelay -> EquipBonus` `upcoming` — Health regeneration delay (negative: sooner), milliseconds.
-- `static readonly IceDamage -> EquipBonus` `upcoming` — Ice damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
-- `static readonly Intelligence -> EquipBonus` `upcoming` — Intelligence, points.
+- `static readonly HealthRegenDelay -> EquipBonus` `0.2.56` — Health regeneration delay (negative: sooner), milliseconds.
+- `static readonly IceDamage -> EquipBonus` `0.2.56` — Ice damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
+- `static readonly Intelligence -> EquipBonus` `0.2.56` — Intelligence, points.
 - `Key { get; init; } -> string` — The name JSON gives this bonus (`"health"`, `"melee-damage"`).
-- `static readonly LightningDamage -> EquipBonus` `upcoming` — Lightning (shock) damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
-- `static readonly MagicalArmor -> EquipBonus` `upcoming` — Magical armour points, points.
-- `static readonly MagicalArmorMod -> EquipBonus` `upcoming` — Magical armour, as a share of the armour the wearer has, a share: 0.05 is 5%.
-- `static readonly MagicalBlowthrough -> EquipBonus` `upcoming` — The share of a magical hit that goes through armour, a share: 0.05 is 5%.
-- `static readonly MagicBluntDamage -> EquipBonus` `upcoming` — Blunt damage dealt with magic, a share: 0.05 is 5%.
-- `static readonly MagicCutDamage -> EquipBonus` `upcoming` — Cutting damage dealt with magic, a share: 0.05 is 5%.
+- `static readonly LightningDamage -> EquipBonus` `0.2.56` — Lightning (shock) damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
+- `static readonly MagicalArmor -> EquipBonus` `0.2.56` — Magical armour points, points.
+- `static readonly MagicalArmorMod -> EquipBonus` `0.2.56` — Magical armour, as a share of the armour the wearer has, a share: 0.05 is 5%.
+- `static readonly MagicalBlowthrough -> EquipBonus` `0.2.56` — The share of a magical hit that goes through armour, a share: 0.05 is 5%.
+- `static readonly MagicBluntDamage -> EquipBonus` `0.2.56` — Blunt damage dealt with magic, a share: 0.05 is 5%.
+- `static readonly MagicCutDamage -> EquipBonus` `0.2.56` — Cutting damage dealt with magic, a share: 0.05 is 5%.
 - `static readonly MagicDamage -> EquipBonus` — Magic damage, a share: 0.05 is 5%.
-- `static readonly MagicFireDamage -> EquipBonus` `upcoming` — Fire damage dealt with magic, a share: 0.05 is 5%.
-- `static readonly MagicIceDamage -> EquipBonus` `upcoming` — Ice damage dealt with magic, a share: 0.05 is 5%.
-- `static readonly MagicLightningDamage -> EquipBonus` `upcoming` — Lightning (shock) damage dealt with magic, a share: 0.05 is 5%.
-- `static readonly MagicPierceDamage -> EquipBonus` `upcoming` — Piercing damage dealt with magic, a share: 0.05 is 5%.
-- `static readonly MagicShroudDamage -> EquipBonus` `upcoming` — Shroud damage dealt with magic, a share: 0.05 is 5%.
+- `static readonly MagicFireDamage -> EquipBonus` `0.2.56` — Fire damage dealt with magic, a share: 0.05 is 5%.
+- `static readonly MagicIceDamage -> EquipBonus` `0.2.56` — Ice damage dealt with magic, a share: 0.05 is 5%.
+- `static readonly MagicLightningDamage -> EquipBonus` `0.2.56` — Lightning (shock) damage dealt with magic, a share: 0.05 is 5%.
+- `static readonly MagicPierceDamage -> EquipBonus` `0.2.56` — Piercing damage dealt with magic, a share: 0.05 is 5%.
+- `static readonly MagicShroudDamage -> EquipBonus` `0.2.56` — Shroud damage dealt with magic, a share: 0.05 is 5%.
 - `static readonly Mana -> EquipBonus` — Mana, points.
 - `static readonly ManaRegen -> EquipBonus` — Mana regeneration, points.
-- `static readonly ManaRegenDelay -> EquipBonus` `upcoming` — Mana regeneration delay (negative: sooner), milliseconds.
-- `static readonly MaxOxygen -> EquipBonus` `upcoming` — Maximum oxygen, seconds.
-- `static readonly MeleeBluntDamage -> EquipBonus` `upcoming` — Blunt damage dealt in melee, a share: 0.05 is 5%.
-- `static readonly MeleeCutDamage -> EquipBonus` `upcoming` — Cutting damage dealt in melee, a share: 0.05 is 5%.
+- `static readonly ManaRegenDelay -> EquipBonus` `0.2.56` — Mana regeneration delay (negative: sooner), milliseconds.
+- `static readonly MaxOxygen -> EquipBonus` `0.2.56` — Maximum oxygen, seconds.
+- `static readonly MeleeBluntDamage -> EquipBonus` `0.2.56` — Blunt damage dealt in melee, a share: 0.05 is 5%.
+- `static readonly MeleeCutDamage -> EquipBonus` `0.2.56` — Cutting damage dealt in melee, a share: 0.05 is 5%.
 - `static readonly MeleeDamage -> EquipBonus` — Melee damage, a share: 0.05 is 5%.
-- `static readonly MeleeFireDamage -> EquipBonus` `upcoming` — Fire damage dealt in melee, a share: 0.05 is 5%.
-- `static readonly MeleeIceDamage -> EquipBonus` `upcoming` — Ice damage dealt in melee, a share: 0.05 is 5%.
-- `static readonly MeleeLightningDamage -> EquipBonus` `upcoming` — Lightning (shock) damage dealt in melee, a share: 0.05 is 5%.
-- `static readonly MeleePierceDamage -> EquipBonus` `upcoming` — Piercing damage dealt in melee, a share: 0.05 is 5%.
-- `static readonly MeleeShroudDamage -> EquipBonus` `upcoming` — Shroud damage dealt in melee, a share: 0.05 is 5%.
-- `static readonly MercilessDamage -> EquipBonus` `upcoming` — Merciless attack damage, a share: 0.05 is 5%.
-- `static readonly MetalMining -> EquipBonus` `upcoming` — Metal mining strength, a share: 0.05 is 5%.
-- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> EquipBonus` `upcoming` — A mod's own attribute as a gear bonus (`Attributes.Define`): data on the item, as the game's own bonuses are.
-- `static readonly OneHandedDamage -> EquipBonus` `upcoming` — One-handed melee damage, a share: 0.05 is 5%.
-- `static readonly ParryBase -> EquipBonus` `upcoming` — Parry power, the base the parry multiplier scales, a number (the game's weapons: 0.12 to 1.2).
-- `static readonly PhysicalArmor -> EquipBonus` `upcoming` — Physical armour points, points.
-- `static readonly PhysicalArmorMod -> EquipBonus` `upcoming` — Physical armour, as a share of the armour the wearer has, a share: 0.05 is 5%.
-- `static readonly PhysicalBlowthrough -> EquipBonus` `upcoming` — The share of a physical hit that goes through armour, a share: 0.05 is 5%.
-- `static readonly PierceDamage -> EquipBonus` `upcoming` — Piercing damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
-- `static readonly RangedBluntDamage -> EquipBonus` `upcoming` — Blunt damage dealt at range, a share: 0.05 is 5%.
-- `static readonly RangedCutDamage -> EquipBonus` `upcoming` — Cutting damage dealt at range, a share: 0.05 is 5%.
+- `static readonly MeleeFireDamage -> EquipBonus` `0.2.56` — Fire damage dealt in melee, a share: 0.05 is 5%.
+- `static readonly MeleeIceDamage -> EquipBonus` `0.2.56` — Ice damage dealt in melee, a share: 0.05 is 5%.
+- `static readonly MeleeLightningDamage -> EquipBonus` `0.2.56` — Lightning (shock) damage dealt in melee, a share: 0.05 is 5%.
+- `static readonly MeleePierceDamage -> EquipBonus` `0.2.56` — Piercing damage dealt in melee, a share: 0.05 is 5%.
+- `static readonly MeleeShroudDamage -> EquipBonus` `0.2.56` — Shroud damage dealt in melee, a share: 0.05 is 5%.
+- `static readonly MercilessDamage -> EquipBonus` `0.2.56` — Merciless attack damage, a share: 0.05 is 5%.
+- `static readonly MetalMining -> EquipBonus` `0.2.56` — Metal mining strength, a share: 0.05 is 5%.
+- `static Of(ModAttribute attribute, ModAttributeSlot slot = ModAttributeSlot.Value) -> EquipBonus` `0.2.56` — A mod's own attribute as a gear bonus (`Attributes.Define`): data on the item, as the game's own bonuses are.
+- `static readonly OneHandedDamage -> EquipBonus` `0.2.56` — One-handed melee damage, a share: 0.05 is 5%.
+- `static readonly ParryBase -> EquipBonus` `0.2.56` — Parry power, the base the parry multiplier scales, a number (the game's weapons: 0.12 to 1.2).
+- `static readonly PhysicalArmor -> EquipBonus` `0.2.56` — Physical armour points, points.
+- `static readonly PhysicalArmorMod -> EquipBonus` `0.2.56` — Physical armour, as a share of the armour the wearer has, a share: 0.05 is 5%.
+- `static readonly PhysicalBlowthrough -> EquipBonus` `0.2.56` — The share of a physical hit that goes through armour, a share: 0.05 is 5%.
+- `static readonly PierceDamage -> EquipBonus` `0.2.56` — Piercing damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
+- `static readonly RangedBluntDamage -> EquipBonus` `0.2.56` — Blunt damage dealt at range, a share: 0.05 is 5%.
+- `static readonly RangedCutDamage -> EquipBonus` `0.2.56` — Cutting damage dealt at range, a share: 0.05 is 5%.
 - `static readonly RangedDamage -> EquipBonus` — Ranged damage, a share: 0.05 is 5%.
-- `static readonly RangedFireDamage -> EquipBonus` `upcoming` — Fire damage dealt at range, a share: 0.05 is 5%.
-- `static readonly RangedIceDamage -> EquipBonus` `upcoming` — Ice damage dealt at range, a share: 0.05 is 5%.
-- `static readonly RangedLightningDamage -> EquipBonus` `upcoming` — Lightning (shock) damage dealt at range, a share: 0.05 is 5%.
-- `static readonly RangedPierceDamage -> EquipBonus` `upcoming` — Piercing damage dealt at range, a share: 0.05 is 5%.
-- `static readonly RangedShroudDamage -> EquipBonus` `upcoming` — Shroud damage dealt at range, a share: 0.05 is 5%.
-- `static readonly ResistBlunt -> EquipBonus` `upcoming` — Blunt resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistCut -> EquipBonus` `upcoming` — Cutting resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistFire -> EquipBonus` `upcoming` — Fire resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistIce -> EquipBonus` `upcoming` — Ice resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistLightning -> EquipBonus` `upcoming` — Lightning (shock) resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistMagical -> EquipBonus` `upcoming` — Resistance to all magical damage, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistPhysical -> EquipBonus` `upcoming` — Resistance to all physical damage, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistPierce -> EquipBonus` `upcoming` — Piercing resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistPoison -> EquipBonus` `upcoming` — Poison resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly ResistShroud -> EquipBonus` `upcoming` — Shroud resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
-- `static readonly RestedMinDuration -> EquipBonus` `upcoming` — The shortest Rested time, seconds.
-- `static readonly ReviveHealing -> EquipBonus` `upcoming` — Health a revived player gets back, a share: 0.05 is 5%.
-- `static readonly ReviveTime -> EquipBonus` `upcoming` — Time to revive another player (negative: faster), seconds.
+- `static readonly RangedFireDamage -> EquipBonus` `0.2.56` — Fire damage dealt at range, a share: 0.05 is 5%.
+- `static readonly RangedIceDamage -> EquipBonus` `0.2.56` — Ice damage dealt at range, a share: 0.05 is 5%.
+- `static readonly RangedLightningDamage -> EquipBonus` `0.2.56` — Lightning (shock) damage dealt at range, a share: 0.05 is 5%.
+- `static readonly RangedPierceDamage -> EquipBonus` `0.2.56` — Piercing damage dealt at range, a share: 0.05 is 5%.
+- `static readonly RangedShroudDamage -> EquipBonus` `0.2.56` — Shroud damage dealt at range, a share: 0.05 is 5%.
+- `static readonly ResistBlunt -> EquipBonus` `0.2.56` — Blunt resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistCut -> EquipBonus` `0.2.56` — Cutting resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistFire -> EquipBonus` `0.2.56` — Fire resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistIce -> EquipBonus` `0.2.56` — Ice resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistLightning -> EquipBonus` `0.2.56` — Lightning (shock) resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistMagical -> EquipBonus` `0.2.56` — Resistance to all magical damage, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistPhysical -> EquipBonus` `0.2.56` — Resistance to all physical damage, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistPierce -> EquipBonus` `0.2.56` — Piercing resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistPoison -> EquipBonus` `0.2.56` — Poison resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly ResistShroud -> EquipBonus` `0.2.56` — Shroud resistance, a share: 0.05 is 5% (a resistance: the game subtracts it from the damage taken).
+- `static readonly RestedMinDuration -> EquipBonus` `0.2.56` — The shortest Rested time, seconds.
+- `static readonly ReviveHealing -> EquipBonus` `0.2.56` — Health a revived player gets back, a share: 0.05 is 5%.
+- `static readonly ReviveTime -> EquipBonus` `0.2.56` — Time to revive another player (negative: faster), seconds.
 - `Row { get; init; } -> uint` — The id of the tooltip row that shows the bonus; 0: the game has no row for it, and the tooltip shows nothing.
-- `Scale { get; init; } -> double` `upcoming` — The item holds the value times this: 1 for all but `EquipBonus.SprintSpeed`, whose config holds metres per second...
-- `static readonly ShroudDamage -> EquipBonus` `upcoming` — Shroud damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
-- `static readonly ShroudTime -> EquipBonus` `upcoming` — Time in the Shroud, seconds.
-- `Signed { get; init; } -> bool` `upcoming` — The tooltip row shows a sign (`+5%`), as the game's gear shows it.
-- `static readonly SkillshotDamage -> EquipBonus` `upcoming` — Skillshot (weak spot) damage, a share: 0.05 is 5%.
-- `static readonly SneakDamage -> EquipBonus` `upcoming` — Sneak attack damage, a share: 0.05 is 5%.
-- `static readonly SneakSpeed -> EquipBonus` `upcoming` — Sneaking speed, a share: 0.05 is 5%.
-- `static readonly Spirit -> EquipBonus` `upcoming` — Spirit, points.
+- `Scale { get; init; } -> double` `0.2.56` — The item holds the value times this: 1 for all but `EquipBonus.SprintSpeed`, whose config holds metres per second...
+- `static readonly ShroudDamage -> EquipBonus` `0.2.56` — Shroud damage, in melee, ranged and magic alike, a share: 0.05 is 5%.
+- `static readonly ShroudTime -> EquipBonus` `0.2.56` — Time in the Shroud, seconds.
+- `Signed { get; init; } -> bool` `0.2.56` — The tooltip row shows a sign (`+5%`), as the game's gear shows it.
+- `static readonly SkillshotDamage -> EquipBonus` `0.2.56` — Skillshot (weak spot) damage, a share: 0.05 is 5%.
+- `static readonly SneakDamage -> EquipBonus` `0.2.56` — Sneak attack damage, a share: 0.05 is 5%.
+- `static readonly SneakSpeed -> EquipBonus` `0.2.56` — Sneaking speed, a share: 0.05 is 5%.
+- `static readonly Spirit -> EquipBonus` `0.2.56` — Spirit, points.
 - `static readonly SprintSpeed -> EquipBonus` — Sprint speed, a share of the player's base of 8 metres per second: 0.05 is 5% (the item holds metres per second, so...
-- `static readonly StaffDamage -> EquipBonus` `upcoming` — Staff damage, a share: 0.05 is 5%.
-- `static readonly StaggerMagic -> EquipBonus` `upcoming` — Stamina (stun) damage of magic hits, a share: 0.05 is 5%.
-- `static readonly StaggerMelee -> EquipBonus` `upcoming` — Stamina (stun) damage of melee hits, a share: 0.05 is 5%.
-- `static readonly StaggerRanged -> EquipBonus` `upcoming` — Stamina (stun) damage of ranged hits, a share: 0.05 is 5%.
+- `static readonly StaffDamage -> EquipBonus` `0.2.56` — Staff damage, a share: 0.05 is 5%.
+- `static readonly StaggerMagic -> EquipBonus` `0.2.56` — Stamina (stun) damage of magic hits, a share: 0.05 is 5%.
+- `static readonly StaggerMelee -> EquipBonus` `0.2.56` — Stamina (stun) damage of melee hits, a share: 0.05 is 5%.
+- `static readonly StaggerRanged -> EquipBonus` `0.2.56` — Stamina (stun) damage of ranged hits, a share: 0.05 is 5%.
 - `static readonly Stamina -> EquipBonus` — Stamina, points.
 - `static readonly StaminaRegen -> EquipBonus` — Stamina regeneration, points.
-- `static readonly StaminaRegenDelay -> EquipBonus` `upcoming` — Stamina regeneration delay (negative: sooner), milliseconds.
-- `static readonly StaminaUseClimb -> EquipBonus` `upcoming` — Stamina use while climbing (negative: less), a share: 0.05 is 5%.
-- `static readonly StaminaUseGlide -> EquipBonus` `upcoming` — Stamina use while gliding (negative: less), a share: 0.05 is 5%.
-- `static readonly StaminaUseSprint -> EquipBonus` `upcoming` — Stamina use while sprinting (negative: less), a share: 0.05 is 5%.
-- `static readonly StaminaUseSwimSprint -> EquipBonus` `upcoming` — Stamina use while sprint-swimming (negative: less), a share: 0.05 is 5%.
-- `static readonly StoneMining -> EquipBonus` `upcoming` — Stone mining strength, a share: 0.05 is 5%.
-- `static readonly Strength -> EquipBonus` `upcoming` — Strength, points.
-- `static readonly SwimSprintSpeed -> EquipBonus` `upcoming` — Swimming and diving sprint speed, a share: 0.05 is 5%.
-- `static readonly ThrowingDamage -> EquipBonus` `upcoming` — Throwing damage, a share: 0.05 is 5%.
-- `static readonly TwoHandedDamage -> EquipBonus` `upcoming` — Two-handed melee damage, a share: 0.05 is 5%.
-- `static readonly UnarmedDamage -> EquipBonus` `upcoming` — Unarmed melee damage, a share: 0.05 is 5%.
-- `static Values { get; } -> IReadOnlyList<EquipBonus>` `upcoming` — Every bonus the game's equipment program reads: what a picker offers, in the table's order.
-- `static readonly WandDamage -> EquipBonus` `upcoming` — Wand damage, a share: 0.05 is 5%.
-- `static readonly WetTimeReduction -> EquipBonus` `upcoming` — How much sooner the wearer dries, seconds.
+- `static readonly StaminaRegenDelay -> EquipBonus` `0.2.56` — Stamina regeneration delay (negative: sooner), milliseconds.
+- `static readonly StaminaUseClimb -> EquipBonus` `0.2.56` — Stamina use while climbing (negative: less), a share: 0.05 is 5%.
+- `static readonly StaminaUseGlide -> EquipBonus` `0.2.56` — Stamina use while gliding (negative: less), a share: 0.05 is 5%.
+- `static readonly StaminaUseSprint -> EquipBonus` `0.2.56` — Stamina use while sprinting (negative: less), a share: 0.05 is 5%.
+- `static readonly StaminaUseSwimSprint -> EquipBonus` `0.2.56` — Stamina use while sprint-swimming (negative: less), a share: 0.05 is 5%.
+- `static readonly StoneMining -> EquipBonus` `0.2.56` — Stone mining strength, a share: 0.05 is 5%.
+- `static readonly Strength -> EquipBonus` `0.2.56` — Strength, points.
+- `static readonly SwimSprintSpeed -> EquipBonus` `0.2.56` — Swimming and diving sprint speed, a share: 0.05 is 5%.
+- `static readonly ThrowingDamage -> EquipBonus` `0.2.56` — Throwing damage, a share: 0.05 is 5%.
+- `static readonly TwoHandedDamage -> EquipBonus` `0.2.56` — Two-handed melee damage, a share: 0.05 is 5%.
+- `static readonly UnarmedDamage -> EquipBonus` `0.2.56` — Unarmed melee damage, a share: 0.05 is 5%.
+- `static Values { get; } -> IReadOnlyList<EquipBonus>` `0.2.56` — Every bonus the game's equipment program reads: what a picker offers, in the table's order.
+- `static readonly WandDamage -> EquipBonus` `0.2.56` — Wand damage, a share: 0.05 is 5%.
+- `static readonly WetTimeReduction -> EquipBonus` `0.2.56` — How much sooner the wearer dries, seconds.
 - `Whole { get; init; } -> bool` — True: whole points (or seconds, milliseconds), so the value must be a whole number.
-- `static readonly WoodChopping -> EquipBonus` `upcoming` — Wood chopping strength, a share: 0.05 is 5%.
+- `static readonly WoodChopping -> EquipBonus` `0.2.56` — Wood chopping strength, a share: 0.05 is 5%.
 
 ## FishingBlock — How a fishing rod fights a fish.
 - `Endurance { get; init; } -> double?` — How long it holds out: the tooltip's Endurance (30 and 45).

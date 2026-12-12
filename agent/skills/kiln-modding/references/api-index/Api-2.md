@@ -1,6 +1,6 @@
 # Api (Kiln.Api): part 2 of 3
 
-## GameAttributes `upcoming` — The game's 307 attributes in 59 groups (keen::AttributeContainerResource of client 27234833 (data 1321983)), by debug name: `GameAttributes.CritChance_Adder_Melee` is...
+## GameAttributes `0.2.56` — The game's 307 attributes in 59 groups (keen::AttributeContainerResource of client 27234833 (data 1321983)), by debug name: `GameAttributes.CritChance_Adder_Melee` is...
 - `static All { get; } -> IReadOnlyList<AttributeInfo>` — Every attribute of the catalog, in the game's order (group by group, slot by slot).
 - `static readonly AllyAggroMultiplier -> AttributeId` — Ally Aggro Multiplier: AllyAggroMultiplier slot 0, float32, Number; = AllyAggroMultiplier; player default 0; 0x536df537.
 - `static readonly Armor -> AttributeId` — Armor: Armor slot 0, float32, Number; player default 0; 0x74f1714f (stand-in GUID: no game data names it).
@@ -314,10 +314,10 @@
 - `static readonly WeaponCategoryDamageMod_Wand -> AttributeId` — Wand Damage: WeaponCategoryDamageMod slot 3, float32, Multiplier; player default 1; Attributes screen...
 - `static readonly WetDurationReduction -> AttributeId` — Wet Duration Reduction: WetDurationReduction slot 0, sint32, Seconds; player default 0; Attributes screen...
 
-## GameAttributes.Guids `upcoming` — The attribute GUIDs as text, the form game data and blocks reference an attribute by.
+## GameAttributes.Guids `0.2.56` — The attribute GUIDs as text, the form game data and blocks reference an attribute by.
 - 307 `const string` members, one for each `GameAttributes` member of the same name (`GameAttributes.Guids.AllyAggroMultiplier`)
 
-## GameAttributes.Ids `upcoming` — The attribute ids as numbers (constants: for `switch` cases and attribute arguments).
+## GameAttributes.Ids `0.2.56` — The attribute ids as numbers (constants: for `switch` cases and attribute arguments).
 - 307 `const uint` members, one for each `GameAttributes` member of the same name (`GameAttributes.Ids.AllyAggroMultiplier`)
 
 ## GameEvents — The game's ECS events of one step, and posting events into its queue (kiln.types).

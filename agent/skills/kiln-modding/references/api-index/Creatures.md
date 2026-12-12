@@ -20,18 +20,18 @@
 - `Set(string path, double value) -> void` — Sets a numeric field (as `AiAccess.Set` does, with the number written as text).
 - `Set(string path, string value) -> void` — Sets a field (text: numbers, true/false, enum names, flags "A|B" or "+A -B", GUIDs, seconds for keen::Time).
 
-## AnimalBedLostEvent `upcoming` — A tamed animal lost its bed: it had one and has none now (the game let go of it, a path check failed, the bed went, another animal was given it, a mod took it).
+## AnimalBedLostEvent `0.2.56` — A tamed animal lost its bed: it had one and has none now (the game let go of it, a path check failed, the bed went, another animal was given it, a mod took it).
 - `Animal { get; } -> EntityId` — The animal.
 - `Bed { get; } -> EntityId` — The bed it had (it may be gone).
 - `Involves(EntityId entity) -> bool` — About `AnimalBedLostEvent.Animal` or `AnimalBedLostEvent.Bed` (an `EventFilter.Entities` filter).
 
-## AnimalHungryChangedEvent `upcoming` — A tamed animal turned hungry, or was fed and is no longer (the game's Food need, the hungry icon).
+## AnimalHungryChangedEvent `0.2.56` — A tamed animal turned hungry, or was fed and is no longer (the game's Food need, the hungry icon).
 - `Animal { get; } -> EntityId` — The animal.
 - `Hungry { get; } -> bool` — It is hungry now (`AnimalNeeds.Food` is set); false: it ate.
 - `Involves(EntityId entity) -> bool` — About `AnimalHungryChangedEvent.Animal` (an `EventFilter.Entities` filter).
 - `Needs { get; } -> AnimalNeeds` — All its unmet needs now.
 
-## AnimalInfo `upcoming` — One tamed animal or pet as the game keeps it now (`Animals.Find`, `Animals.List`): its needs, its feeders, its bed and its home.
+## AnimalInfo `0.2.56` — One tamed animal or pet as the game keeps it now (`Animals.Find`, `Animals.List`): its needs, its feeders, its bed and its home.
 - `Baby { get; init; } -> bool` — It is a baby that grows up later.
 - `Bed { get; init; } -> EntityId` — Its bed (the animal's side of the link); `EntityId.None` when it has none.
 - `BedRadius { get; init; } -> float` — How far from `AnimalInfo.Home` its bed search looks, in metres (its template's); 0 when unknown.
@@ -56,13 +56,13 @@
 - `TemplateName { get; init; } -> string?` — Its template's name (`Animal_Pet_Cat_01_Black`); null when Kiln could not read it.
 - `UnreachableBeds { get; init; } -> IReadOnlyList<EntityId>` — Beds its last path checks could not reach (up to 4).
 
-## AnimalKind `upcoming` — What kind of animal the game says it is (its template's animal type), by the game's names.
+## AnimalKind `0.2.56` — What kind of animal the game says it is (its template's animal type), by the game's names.
 enum: Unknown, None, Fish, FarmAnimal, Bunny, Catdeer, Goat, SandDigger, Turkey, Yak, Capybara, Pet, Cat, Dog, Panda
 
-## AnimalNeeds `upcoming` — The needs the game counts as unmet for a tamed animal: what its icons show (the game's own needs bits, sent to every player).
+## AnimalNeeds `0.2.56` — The needs the game counts as unmet for a tamed animal: what its icons show (the game's own needs bits, sent to every player).
 enum: None, Shelter, Sleep, Food
 
-## AnimalResult `upcoming` — The answer to a write of `Animals`, after the game took it (a step or two; `Animals.Reset` a few more).
+## AnimalResult `0.2.56` — The answer to a write of `Animals`, after the game took it (a step or two; `Animals.Reset` a few more).
 - `Animal { get; init; } -> EntityId` — The animal.
 - `Bed { get; init; } -> EntityId` — The bed it was given (`Animals.AssignBed`); `EntityId.None` otherwise.
 - `Displaced { get; init; } -> EntityId` — The animal that lost `AnimalResult.Bed` to it; `EntityId.None` when the bed was free.
@@ -70,7 +70,7 @@ enum: None, Shelter, Sleep, Food
 - `Reason { get; init; } -> string?` — Why not, when not `AnimalResult.Ok`; null otherwise.
 - `Writes { get; init; } -> IReadOnlyList<WorldWriteResult>` — The game's answer to each write, in the order they were asked.
 
-## Animals `upcoming` — The game's tamed farm animals and pets: their needs (the hungry icon), the feeders they eat from, their beds and their homes; and the repairs a mod can make...
+## Animals `0.2.56` — The game's tamed farm animals and pets: their needs (the hungry icon), the feeders they eat from, their beds and their homes; and the repairs a mod can make...
 - `static AssignBed(EntityId animal, EntityId bed) -> Task<AnimalResult>` — Gives the animal `bed`, the way the game links an animal to the bed its search found (both ends: the animal's bed...
 - `static AutoRepair(TimeSpan? stuckFor = null) -> IDisposable` — Turns Kiln's automatic repair on: every tamed animal whose feeder search has waited on one query for `stuckFor` or...
 - `static AutoRepairAfter { get; } -> TimeSpan?` — The threshold `Animals.AutoRepair` works with now: the shortest any mod or admin asked for; null when it is off.
@@ -88,13 +88,13 @@ enum: None, Shelter, Sleep, Food
 - `static UnassignBed(EntityId animal) -> Task<AnimalResult>` — Takes the animal's bed from it (both ends).
 - `const WriteCapability = "animals.write" -> string` — The capability of the writes (`Animals.Reset`, `Animals.AssignBed`, `Animals.UnassignBed`, `Animals.SetHome`): the...
 
-## AnimalSearch `upcoming` — Where a tamed animal's search for feeders stands (its food source search and the path checks after it).
+## AnimalSearch `0.2.56` — Where a tamed animal's search for feeders stands (its food source search and the path checks after it).
 enum: Idle, Running, Ending
 
-## AnimalState `upcoming` — What a tamed animal's behaviour is doing now (the game's animal states, by their names).
+## AnimalState `0.2.56` — What a tamed animal's behaviour is doing now (the game's animal states, by their names).
 enum: Unknown, Invalid, Init, Start, Idle, Roam, Sitting, Sleep, Wakeup, Eating, Interested, GreetPlayer, AvoidBuildingCursor, AvoidWater, DrinkWater, SwimInPlace, FinishTask
 
-## AnimalTargetInfo `upcoming` — One bed or feeder for tamed animals (`Animals.Target`, `Animals.Targets`): what it serves and who uses it.
+## AnimalTargetInfo `0.2.56` — One bed or feeder for tamed animals (`Animals.Target`, `Animals.Targets`): what it serves and who uses it.
 - `Available { get; init; } -> bool` — The game counts it usable (false while it stands in water).
 - `DisplayName { get; init; } -> string` — The name players see for it, never null or empty.
 - `DisplayNameSource { get; init; } -> DisplayNameSource` — Where `AnimalTargetInfo.DisplayName` comes from.
@@ -295,7 +295,7 @@ enum: None, Boss, Phases, Saved, GuardsPlayer, Ally, Weakspot, BossHealthBar, Ca
 ## CreatureKind — What a creature template is (by the AI program its entities run).
 enum: None, Enemy, Wildlife, Animal, Villager
 
-## CreatureRanks `upcoming` — Which creature templates are elites.
+## CreatureRanks `0.2.56` — Which creature templates are elites.
 - `static AddElite(string pattern) -> IDisposable` — Counts the templates named like `pattern` as elites, until the returned handle is disposed or the mod unloads.
 - `static AddNotElite(string pattern) -> IDisposable` — Counts the templates named like `pattern` as no elites, whatever the rule says, until the returned handle is...
 - `static IsElite(CreatureTemplate template) -> bool` — Whether `template` is an elite: the mods' `CreatureRanks.AddNotElite` patterns say no, their...
@@ -339,10 +339,10 @@ enum: None, Enemy, Wildlife, Animal, Villager
 ## CreatureRef.LootAccess — The loot of one creature (`CreatureRef.Loot`): its random loot, and what its death loot fills with.
 - `Disabled { get; set; } -> bool` — No random loot at all.
 - `Labels { get; set; } -> Guid` — RandomLoot.defaultLabels: the loot label collection its drops are rolled from.
-- `Level { get; set; } -> int?` `upcoming` — The level its death loot fills at, or null for the game's (the container takes the creature's level as it appears)...
-- `Node { get; set; } -> uint?` `upcoming` — The scene loot node its death loot rolls with, or null for the game's: the place whose random-loot table...
+- `Level { get; set; } -> int?` `0.2.56` — The level its death loot fills at, or null for the game's (the container takes the creature's level as it appears)...
+- `Node { get; set; } -> uint?` `0.2.56` — The scene loot node its death loot rolls with, or null for the game's: the place whose random-loot table...
 - `Slots { get; set; } -> (int Min, int Max)` — How many loot slots are rolled (min, max).
-- `Tier { get; set; } -> int?` `upcoming` — The tier its death loot drops, or null for the game's (the area's): tier N is the N-th group of the container's drop...
+- `Tier { get; set; } -> int?` `0.2.56` — The tier its death loot drops, or null for the game's (the area's): tier N is the N-th group of the container's drop...
 
 ## CreatureRef.ResistanceAccess — Damage susceptibility of one creature, per `DamageKind` (`CreatureRef.Resistance`).
 - `Reset(DamageKind kind) -> void` — Drops the calling mod's change of one kind.
@@ -437,7 +437,7 @@ enum: None, Enemy, Wildlife, Animal, Villager
 - `Flags { get; init; } -> CreatureFlags` — What the catalog knows about the template (boss, phases, saved, loaded, ...).
 - `Id { get; init; } -> Guid` — The template's GUID.
 - `IsBoss { get; } -> bool` — The template is a boss (`CreatureFlags.Boss`).
-- `IsElite { get; } -> bool` `upcoming` — The template is an elite: `CreatureRanks.IsElite` (the game marks elites only in a creature template's name; a mod...
+- `IsElite { get; } -> bool` `0.2.56` — The template is an elite: `CreatureRanks.IsElite` (the game marks elites only in a creature template's name; a mod...
 - `IsLoaded { get; } -> bool` — The running game has the template (`CreatureFlags.Loaded`).
 - `IsRuntime { get; } -> bool` — Found in the engine only (kiln.content clones): `CreatureFlags.Runtime`.
 - `IsSaved { get; } -> bool` — Entities of the template can reach the save (`CreatureFlags.Saved`).

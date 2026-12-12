@@ -8,14 +8,14 @@
 - `static ClearCategory(EntityId player, WeaponCategory category) -> void` `0.2.37` — Removes this mod's value for one player and weapon class (its default of that class applies again).
 - `static ClearCategoryDefault(WeaponCategory category) -> void` `0.2.37` — Removes this mod's default for one weapon class.
 - `static ClearDefault(ActionKind kind) -> void` — Removes this mod's default for `kind`.
-- `static ClearItem(ItemId item) -> void` `upcoming` — Removes this mod's multiplier for one item.
+- `static ClearItem(ItemId item) -> void` `0.2.56` — Removes this mod's multiplier for one item.
 - `static GameComboSpeedOf(EntityId player, ItemId weapon) -> GameComboSpeed?` `0.2.37` — How much the player's unlocked skill nodes speed up `weapon`'s light-attack combo in the game's own data (Heavy...
 - `static GameComboSpeedWith(ItemId weapon, IEnumerable<uint> skillNodes) -> GameComboSpeed?` `0.2.37` — The same for any set of skill nodes (skill node ids, unlocked or not): what those nodes would do to the weapon's combo.
 - `static Get(EntityId player, ActionKind kind) -> double` — The effective multiplier: every mod's value multiplied, clamped to [`ActionSpeed.Min`, `ActionSpeed.Max`].
 - `static GetCategory(EntityId player, WeaponCategory category) -> double` `0.2.37` — The effective multiplier of one weapon class for a player: every mod's value multiplied, clamped.
 - `static GetEffective(EntityId player, ActionKind kind, WeaponCategory category) -> double` `0.2.37` — The multiplier an action of `kind` with an item of `category` runs at: the kind's effective multiplier times the...
-- `static GetEffectiveForItem(EntityId player, ActionKind kind, ItemId item) -> double` `upcoming` — The multiplier an action of `kind` with `item` runs at for a player: the kind's effective multiplier times the...
-- `static GetItem(ItemId item) -> double` `upcoming` — The effective factor of one item: every mod's value and the items registry's `attackSpeed` factor multiplied...
+- `static GetEffectiveForItem(EntityId player, ActionKind kind, ItemId item) -> double` `0.2.56` — The multiplier an action of `kind` with `item` runs at for a player: the kind's effective multiplier times the...
+- `static GetItem(ItemId item) -> double` `0.2.56` — The effective factor of one item: every mod's value and the items registry's `attackSpeed` factor multiplied...
 - `const Max = 10 -> double` — The largest effective multiplier.
 - `const MeleeSamplingAbove = 2 -> double` — Kiln samples melee contacts between frames while a player's effective melee multiplier is above this.
 - `const Min = 0.5 -> double` — The smallest effective multiplier.
@@ -23,7 +23,7 @@
 - `static SetCategory(EntityId player, WeaponCategory category, double multiplier) -> void` `0.2.37` — Sets this mod's multiplier for one weapon class and one player; it overrides this mod's default of that class for...
 - `static SetCategoryDefault(WeaponCategory category, double multiplier) -> void` `0.2.37` — Sets this mod's multiplier for one weapon class for every player, now and later joins.
 - `static SetDefault(ActionKind kind, double multiplier) -> void` — Sets this mod's multiplier for `kind` for every player, now and later joins.
-- `static SetItem(ItemId item, double multiplier) -> void` `upcoming` — Sets this mod's multiplier for one item for every player, now and later joins.
+- `static SetItem(ItemId item, double multiplier) -> void` `0.2.56` — Sets this mod's multiplier for one item for every player, now and later joins.
 - `static Status { get; } -> ActionSpeedStatus` — Which parts work here, with the reason for any that don't.
 - `static WeaponCategories { get; } -> IReadOnlyList<WeaponCategory>` `0.2.37` — The game's weapon classes known here, in the game's order: read from the game's data with the item catalog (a server...
 - `static WeaponCategoryOf(ItemId item) -> WeaponCategory?` `0.2.37` — The weapon class of an item (its weapon category in the game's data), or null when it has none or the classes are...
@@ -38,7 +38,7 @@
 ## ActionSpeedStatus `0.2.28` — Which parts of `ActionSpeed` work in this game.
 - `ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming, bool MeleeSampling, bool Prediction, string? Reason)`
 - `BowTiming { get; init; } -> bool` — Bow charge and fire durations are scaled (staffs and wands: `ActionSpeedStatus.CastTiming`).
-- `CastTiming { get; init; } -> bool` `upcoming` — Staff and wand charge and fire durations are scaled (`ActionKind.Staff`, `ActionKind.Wand`; capability...
+- `CastTiming { get; init; } -> bool` `0.2.56` — Staff and wand charge and fire durations are scaled (`ActionKind.Staff`, `ActionKind.Wand`; capability...
 - `Graph { get; init; } -> bool` — The animation graph delta is scaled (visible and collision poses).
 - `MeleeSampling { get; init; } -> bool` — Melee contacts are sampled between frames above `ActionSpeed.MeleeSamplingAbove`.
 - `Prediction { get; init; } -> bool` — A joined client applies the rates to its own actor's prediction and presentation.
@@ -46,16 +46,16 @@
 - `Sequence { get; init; } -> bool` — The action sequence clock is scaled (hit events, combos, recovery).
 - `WeaponCategories { get; init; } -> bool` `0.2.37` — The game's weapon classes are known here, so class layers apply (`ActionSpeed.WeaponCategories`; since 0.2.0-dev.32.9).
 
-## AttackCategories `upcoming` — The kinds of attack a hit belongs to: the game's AttackCategoryMask, a bit per kind (most hits carry one).
+## AttackCategories `0.2.56` — The kinds of attack a hit belongs to: the game's AttackCategoryMask, a bit per kind (most hits carry one).
 enum: None, Melee, Ranged, Magic, Tool, Other, Area, SkillShot
 
-## AttackCategoryNames `upcoming` — Names of `AttackCategories` for players.
+## AttackCategoryNames `0.2.56` — Names of `AttackCategories` for players.
 - `static DisplayName(this AttackCategories attacks) -> string` — The kinds as players read them, in English, never null or empty: "Melee", "Magic, Area", "None".
 
-## AttributeFormula `upcoming` — Makes a mod attribute's effective value: `i => i.Value + 0.01 * i.Get(GameAttributes.Strength)`.
+## AttributeFormula `0.2.56` — Makes a mod attribute's effective value: `i => i.Value + 0.01 * i.Get(GameAttributes.Strength)`.
 - `Invoke(in AttributeFormulaInput input) -> double`
 
-## AttributeFormulaInput `upcoming` — What an `AttributeFormula` works from.
+## AttributeFormulaInput `0.2.56` — What an `AttributeFormula` works from.
 - `Attribute { get; } -> ModAttribute` — The attribute whose value is made.
 - `Entity { get; } -> EntityId` — The entity the value is for.
 - `Get(AttributeId attribute) -> double` — Another attribute of `AttributeFormulaInput.Entity`: a mod attribute's effective value, or one of the game's (its...
@@ -89,38 +89,38 @@ enum: None, Melee, Ranged, Magic, Tool, Other, Area, SkillShot
 - `static Add(EntityId entity, GameAttribute attribute, int delta) -> int` — Adds `delta` (negative to spend) to the current value, clamped like Set.
 - `static Add(EntityId entity, uint attributeId, int delta) -> int` — Add by the game's attribute id of a pair's current value.
 - `static Available { get; } -> bool` — True when the attribute functions work on this build and a world has started (capability `combat.attributes`).
-- `static BonusItems(EntityId entity) -> IReadOnlyList<ItemId>` `upcoming` — The items whose mod attribute bonuses count for `entity` now: the game's 11 equipment impact slots in order (the...
-- `static Define(string name, ModAttributeOptions? options = null) -> ModAttribute` `upcoming` — Defines a mod attribute (or, for the same name, defines it again with new options: its ids and every value stay).
-- `static FindMod(AttributeId id) -> ModAttribute?` `upcoming` — The mod attribute with this id (its effective value's or one of its slots'); null when none.
-- `static FindMod(string key) -> ModAttribute?` `upcoming` — The mod attribute with this key (`"mymod:spell-echo"`); null when none.
+- `static BonusItems(EntityId entity) -> IReadOnlyList<ItemId>` `0.2.56` — The items whose mod attribute bonuses count for `entity` now: the game's 11 equipment impact slots in order (the...
+- `static Define(string name, ModAttributeOptions? options = null) -> ModAttribute` `0.2.56` — Defines a mod attribute (or, for the same name, defines it again with new options: its ids and every value stay).
+- `static FindMod(AttributeId id) -> ModAttribute?` `0.2.56` — The mod attribute with this id (its effective value's or one of its slots'); null when none.
+- `static FindMod(string key) -> ModAttribute?` `0.2.56` — The mod attribute with this key (`"mymod:spell-echo"`); null when none.
 - `static Get(EntityId entity, GameAttribute attribute) -> AttributeReading?` — The current value of a pair with its bounds, or null when the entity has no such attribute (a creature without mana...
 - `static Get(EntityId entity, uint attributeId) -> AttributeReading?` — Any attribute of the five components by its id (current, minimum, maximum, recharge...), with its pair's current...
-- `static HealingReceived { get; } -> ModAttribute` `upcoming` — Kiln's own attribute for the healing an entity receives, `"kiln:healing-received"` (display name "Healing Received"...
+- `static HealingReceived { get; } -> ModAttribute` `0.2.56` — Kiln's own attribute for the healing an entity receives, `"kiln:healing-received"` (display name "Healing Received"...
 - `static Ids(GameAttribute attribute) -> AttributeIds?` — The game's ids of a pair, or null before the first server world runs or when this build has no attribute resource...
-- `static ItemBonuses(ItemId item) -> IReadOnlyList<ModAttributeBonus>` `upcoming` — The mod attribute bonuses `item` carries (the items registry's and gear blocks', summed per attribute), in attribute...
-- `static Mods { get; } -> IReadOnlyList<ModAttribute>` `upcoming` — Every mod attribute of the mods loaded now, in the order they were defined (a mod that unloads takes its own out).
-- `static ModValue(EntityId entity, AttributeId id) -> double?` `upcoming` — The value of a mod attribute's id for `entity`, as `ModAttribute.Get` reads it (the effective value for its...
+- `static ItemBonuses(ItemId item) -> IReadOnlyList<ModAttributeBonus>` `0.2.56` — The mod attribute bonuses `item` carries (the items registry's and gear blocks', summed per attribute), in attribute...
+- `static Mods { get; } -> IReadOnlyList<ModAttribute>` `0.2.56` — Every mod attribute of the mods loaded now, in the order they were defined (a mod that unloads takes its own out).
+- `static ModValue(EntityId entity, AttributeId id) -> double?` `0.2.56` — The value of a mod attribute's id for `entity`, as `ModAttribute.Get` reads it (the effective value for its...
 - `static Set(EntityId entity, GameAttribute attribute, int value) -> int` — Sets the current value, clamped to the pair's [min, max].
 - `static Set(EntityId entity, uint attributeId, int value) -> int` — Set by the game's attribute id of a pair's current value (see `Attributes.Ids`).
 - `static TryAdd(EntityId entity, GameAttribute attribute, int delta, out AttributeReading result) -> bool` — Like `Attributes.Add`, false instead of throwing when the entity lacks the attribute or attributes are unavailable.
 - `static TrySet(EntityId entity, GameAttribute attribute, int value, out AttributeReading result) -> bool` — Like `Attributes.Set`, false instead of throwing when the entity lacks the attribute or attributes are unavailable.
 
 ## Combat — Health, damage, healing, kills and god mode on the server world, through the engine's own paths: health writes go through the attribute system (the game copies Health...
-- `static AddHealingReceived(EntityId entity, double share) -> IDisposable` `upcoming` — Changes the healing `entity` receives by `share`: 0.25 is a quarter more, -0.5 half, -1 none.
+- `static AddHealingReceived(EntityId entity, double share) -> IDisposable` `0.2.56` — Changes the healing `entity` receives by `share`: 0.25 is a quarter more, -0.5 half, -1 none.
 - `static Available { get; } -> bool` — True when health access works on this build and a server world runs.
 - `static Damage(EntityId target, int amount, EntityId attacker = default(EntityId), DamageOptions? options = null) -> Task<HitResult>` — Deals `amount` damage to `target` as an engine hit from `attacker` (kill credit and XP go to the attacker when it is...
 - `static GetHealth(EntityId entity) -> Health?` — The entity's health, or null when it has none (props without Health, unknown ids).
 - `static GetMaxHealth(EntityId entity) -> MaxHealthResult` `0.2.39` — The entity's maximum health with Kiln's raise of it (`MaxHealthResult.Natural`, `MaxHealthResult.Bonus`, the targets).
 - `static Heal(EntityId entity, int amount) -> int` — Heals up to max, silently (no HitEvent).
-- `static HealingReceivedOf(EntityId entity) -> double` `upcoming` — The multiplier the heals `entity` receives get now: 1 + the sum of its healing-received shares...
+- `static HealingReceivedOf(EntityId entity) -> double` `0.2.56` — The multiplier the heals `entity` receives get now: 1 + the sum of its healing-received shares...
 - `static HitsAvailable { get; } -> bool` — True when Damage/Kill (the engine hit path) work.
 - `static IsInvulnerable(EntityId entity) -> bool` — Kiln god mode is on for the entity (`Combat.SetInvulnerable`, any mod).
 - `static IsSheltered(EntityId entity) -> bool` `0.2.34` — The player is sheltered now (`Combat.Shelter`, any mod).
 - `static Kill(EntityId target, EntityId attacker = default(EntityId), DamageOptions? options = null) -> Task<HitResult>` — Kills `target` with a hit of exactly its current health (a killing blow; kill credit for `attacker`).
-- `static OnCost(CostHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` on every usage cost the game reads (stamina, mana, fuel, special ability) for an action: it may...
+- `static OnCost(CostHandler handler, int priority = 0) -> IDisposable` `0.2.56` — Runs `handler` on every usage cost the game reads (stamina, mana, fuel, special ability) for an action: it may...
 - `static OnDamageCalculated(DamageCalculationHandler handler, int priority = 0) -> IDisposable` `0.2.37` — Runs `handler` once for every hit that lands, with the parts the game's damage computation built it from...
-- `static OnRegen(RegenHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` on every regeneration step of health, stamina, mana and body heat: it may change the...
-- `static OnRelease(ReleaseHandler handler, int priority = 0) -> IDisposable` `upcoming` — Runs `handler` once for every spawn event of a shot that fires (a bow's arrow, a wand's bolt, a staff's spell, a...
+- `static OnRegen(RegenHandler handler, int priority = 0) -> IDisposable` `0.2.56` — Runs `handler` on every regeneration step of health, stamina, mana and body heat: it may change the...
+- `static OnRelease(ReleaseHandler handler, int priority = 0) -> IDisposable` `0.2.56` — Runs `handler` once for every spawn event of a shot that fires (a bow's arrow, a wand's bolt, a staff's spell, a...
 - `static RaiseMaxHealth(EntityId entity, int atLeast) -> MaxHealthResult` `0.2.39` — Raises `entity`'s maximum health to at least `atLeast`, server side, through the game's own max-health modifier (the...
 - `static ReleaseMaxHealth(EntityId entity) -> MaxHealthResult` `0.2.39` — Ends the calling mod's `Combat.RaiseMaxHealth` of `entity`: its maximum falls back to another mod's raise or to its...
 - `static SetHealth(EntityId entity, int value) -> int` — Sets current health (clamped to 0..max) silently.
@@ -176,7 +176,7 @@ enum: Game, Kiln, Other
 - `RegenSeen { get; init; } -> ulong` — Natural regeneration events kiln.combat saw (see `EntityHealEvent`).
 - `RepeatHits { get; init; } -> ulong` — Held hits not reported because they repeat an impact on a target that the engine skips.
 
-## CostEvent `upcoming` — One usage cost as the game reads it (`Combat.OnCost`): who pays, from which pool, the game's amount, and the `CostEvent.Amount` the game pays or checks.
+## CostEvent `0.2.56` — One usage cost as the game reads it (`Combat.OnCost`): who pays, from which pool, the game's amount, and the `CostEvent.Amount` the game pays or checks.
 - `Amount { get; set; } -> int` — What the game pays or checks: starts at `CostEvent.GameAmount`, or at what the handler before this one left.
 - `ConfigId { get; } -> uint` — The game's config id of the cost (the impactValues entry: ManaCost 0xaf236ece, StaminaCost 0x727d7f78, ...): what...
 - `Entity { get; } -> EntityId` — Who pays: the payer's entity on a payment; on a check, the player whose pools the game checks (among the world's...
@@ -186,13 +186,13 @@ enum: Game, Kiln, Other
 - `Item { get; } -> ItemId` — The cost item on a payment the handlers decide (`CostEvent.IsPayment`: the spell a staff casts, the wand, an...
 - `Resource { get; } -> CostResource` — The pool the cost takes from.
 
-## CostHandler `upcoming` — A handler of `Combat.OnCost`: reads one usage cost the game is about to pay or check and may change its `CostEvent.Amount`.
+## CostHandler `0.2.56` — A handler of `Combat.OnCost`: reads one usage cost the game is about to pay or check and may change its `CostEvent.Amount`.
 - `Invoke(ref CostEvent cost) -> void`
 
-## CostResource `upcoming` — Which pool a usage cost takes from (`CostEvent.Resource`).
+## CostResource `0.2.56` — Which pool a usage cost takes from (`CostEvent.Resource`).
 enum: Other, Stamina, Mana, Fuel, FuelCharges, SpecialAbility
 
-## CostResources `upcoming` — The `CostResource` values and their names.
+## CostResources `0.2.56` — The `CostResource` values and their names.
 Extension members (C# 14): call them on the receiver (`CostResource.X`), not on `CostResources`.
 - `static All { get; } -> IReadOnlyList<CostResource>` — Every cost resource.
 - `CostResource.DisplayName { get; } -> string`
@@ -204,7 +204,7 @@ Extension members (C# 14): call them on the receiver (`CostResource.X`), not on 
 - `Unattributed { get; } -> int` — Points without known type proportions (Kiln true damage, an older runtime, or a zero engine vector changed to a...
 
 ## DamageCalculation `0.2.37` — One hit at the end of the game's damage computation (`Combat.OnDamageCalculated`): every part the game built it from, and the two things a handler may change...
-- `Ammunition { get; } -> ItemId` `upcoming` — The ammunition the hit came from: the arrow of a bow shot, the spell of a staff's cast (the item that says the element).
+- `Ammunition { get; } -> ItemId` `0.2.56` — The ammunition the hit came from: the arrow of a bow shot, the spell of a staff's cast (the item that says the element).
 - `Amount { get; set; } -> int` — The health points the hit changes, positive: damage, or health restored for a healing hit.
 - `AttackCategoryMask { get; } -> uint` — The game's attack category mask after its own adjustments: bit n is the game's AttackCategory n (Melee 0, Ranged 1...
 - `Attacker { get; } -> EntityId` — The hit's root attacker: the player behind a swing, a projectile or a spell's zone; the creature for a creature's...
@@ -235,13 +235,13 @@ Extension members (C# 14): call them on the receiver (`CostResource.X`), not on 
 - `ProgramId { get; } -> uint` — The Impact program that made the hit (FNV-1a-32 of its GUID).
 - `Raw { get; } -> DamageVector` — The call's damage config: the weapon's or spell's power times its type distribution.
 - `RawAmount { get; } -> int` — The game's amount of `DamageCalculation.Raw` (health points, positive).
-- `Source { get; } -> EntityId` `upcoming` — The hit's direct source: the swing's impact entity, the arrow or spell projectile, the explosion or zone it spawned...
+- `Source { get; } -> EntityId` `0.2.56` — The hit's direct source: the swing's impact entity, the arrow or spell projectile, the explosion or zone it spawned...
 - `StatScale { get; } -> float` — 1 + the hit's damage-scale attribute (Strength, Intelligence, ...) times the balancing table's damage per point; 1...
 - `Susceptible { get; } -> DamageVector` — PreTarget times the target's damage susceptibility per type.
 - `Target { get; } -> EntityId` — The entity hit.
 - `TargetFactor(DamageType type) -> float` — What the target did to one type: `DamageCalculation.Final` / `DamageCalculation.PreTarget` (its susceptibility and...
 - `TargetImmune { get; } -> bool` — The game makes the target immune to this hit: it takes 0 whatever `DamageCalculation.Amount` says.
-- `Weapon { get; } -> ItemId` `upcoming` — The item the hit came from, as the game made `DamageCalculation.Source`: the held weapon of a melee swing, the bow...
+- `Weapon { get; } -> ItemId` `0.2.56` — The item the hit came from, as the game made `DamageCalculation.Source`: the held weapon of a melee swing, the bow...
 - `WeaponScale { get; } -> float` — The attacker's attribute the hit's weapon category names; 1 without.
 
 ## DamageCalculationHandler `0.2.37` — A handler of `Combat.OnDamageCalculated`: reads the parts of one hit and may change its `DamageCalculation.Amount` and `DamageCalculation.Crit`.
@@ -287,9 +287,9 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 
 ## EntityDamagedEvent — A hit changed an entity's health (after the fact; observe only).
 - `Amount { get; } -> int` — Health lost (positive) or gained (negative).
-- `AttackCategory { get; } -> byte` `upcoming` — The engine's attack category of the hit, as the raw number the game uses: its AttackCategoryMask, the same byte as...
+- `AttackCategory { get; } -> byte` `0.2.56` — The engine's attack category of the hit, as the raw number the game uses: its AttackCategoryMask, the same byte as...
 - `Attacker { get; } -> EntityId` — The root attacker (the player for player hits, the creature for creature hits); None if unknown.
-- `Attacks { get; } -> AttackCategories` `upcoming` — The kinds of attack the hit belongs to: melee, ranged (a bow, a thrown weapon) or magic (a staff, a wand, a spell)...
+- `Attacks { get; } -> AttackCategories` `0.2.56` — The kinds of attack the hit belongs to: melee, ranged (a bow, a thrown weapon) or magic (a staff, a wand, a spell)...
 - `DamageByType { get; } -> DamageAmounts` `0.2.51` — Read-only whole damage points per type, scaled from post-armour proportions to actual health lost...
 - `Flags { get; } -> HitFlags` — The engine's hit flags of the hit.
 - `HealthAfter { get; } -> int` — The target's health after the hit.
@@ -298,7 +298,7 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 - `ImpactId { get; } -> uint` `0.2.51` — The engine's impact instance id (one swing or projectile); 0 when none.
 - `Involves(EntityId entity) -> bool` `0.2.2` — For event filters (`EventFilter`): the target, the attacker or the source.
 - `IsPlayer { get; } -> bool` — True when the target is a player.
-- `IsWeakSpot { get; } -> bool` `upcoming` — This event is a weak spot's (or another body part's) own: `EntityDamagedEvent.Target` is the part that was hit and...
+- `IsWeakSpot { get; } -> bool` `0.2.56` — This event is a weak spot's (or another body part's) own: `EntityDamagedEvent.Target` is the part that was hit and...
 - `KillingBlow { get; } -> bool` — This hit took the target from above 0 to 0 or below.
 - `Origin { get; } -> CombatOrigin` — Where the hit came from: the engine or a `Combat` call.
 - `OwnerPlayer { get; } -> EntityId` `0.2.51` — Player entity responsible for the hit (`EntityDamagedEvent.Attacker` when it is a player, or a resolved summon...
@@ -306,7 +306,7 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 - `ProgramId { get; } -> uint` `0.2.51` — Program hash for the engine damage calculation call when `kiln.combat.damage` is active; 0 for Kiln true damage or...
 - `PushBack { get; } -> int` — The push-back force the hit applied with (after `EntityKnockbackEvent` handlers).
 - `Reaction { get; } -> HitReaction` — The hit reaction the hit applied with (after `EntityKnockbackEvent` handlers).
-- `RootTarget { get; } -> EntityId` `upcoming` — The creature the hit belongs to: the root of the weak spot or body part that was hit, `EntityDamagedEvent.Target`...
+- `RootTarget { get; } -> EntityId` `0.2.56` — The creature the hit belongs to: the root of the weak spot or body part that was hit, `EntityDamagedEvent.Target`...
 - `Source { get; } -> EntityId` — The direct source: weapon, projectile, spell or the attacker itself.
 - `Step { get; } -> ulong` — The sim step the hit was reported for.
 - `Target { get; } -> EntityId` — The entity whose health changed: the creature, or for a hit on a weak spot with health of its own, the weak spot in...
@@ -325,13 +325,13 @@ enum: Cut, Pierce, Blunt, Fire, Ice, Fog, Lightning, Healing, Poison, Wood, Ston
 
 ## EntityDropsEvent — A loot container appeared at a corpse (Forge: LivingDropsEvent, one event per container): an entity of a LootContainer_* template with the game's DestroyOnLoot tag...
 - `Container { get; } -> EntityId` — The loot container entity (may equal `EntityDropsEvent.Victim` when the corpse itself became loot).
-- `Filled { get; } -> bool` `upcoming` — The container has filled its items already: it filled when it appeared (it does not wait for a player), or a player...
+- `Filled { get; } -> bool` `0.2.56` — The container has filled its items already: it filled when it appeared (it does not wait for a player), or a player...
 - `Involves(EntityId entity) -> bool` `0.2.2` — For event filters (`EventFilter`): the victim, the container or the killer.
 - `Killer { get; } -> EntityId` — The root attacker of the killing blow when Kiln saw one; None otherwise.
-- `LootLevel { get; set; } -> int` `upcoming` — The container's level (its Level), 0 when it has none: the item level of its drop-table items, and the level its...
-- `LootNode { get; set; } -> uint` `upcoming` — The scene loot node the container rolls with (a `LootContainerId`), 0 when it has none: the place whose random-loot...
-- `LootTier { get; set; } -> int` `upcoming` — The tier (1 to `EntityDropsEvent.LootTiers`) the container's loot node picks, 0 when it picks none (or the label...
-- `LootTiers { get; } -> int` `upcoming` — How many tiers the container's drop table has: its groups that drop only where the loot node's table carries one of...
+- `LootLevel { get; set; } -> int` `0.2.56` — The container's level (its Level), 0 when it has none: the item level of its drop-table items, and the level its...
+- `LootNode { get; set; } -> uint` `0.2.56` — The scene loot node the container rolls with (a `LootContainerId`), 0 when it has none: the place whose random-loot...
+- `LootTier { get; set; } -> int` `0.2.56` — The tier (1 to `EntityDropsEvent.LootTiers`) the container's loot node picks, 0 when it picks none (or the label...
+- `LootTiers { get; } -> int` `0.2.56` — How many tiers the container's drop table has: its groups that drop only where the loot node's table carries one of...
 - `Position { get; } -> WorldPosition` — Where the container is (metres).
 - `Step { get; } -> ulong` — The sim step the container was reported for.
 - `Victim { get; } -> EntityId` — The entity whose death produced the container.
@@ -454,7 +454,7 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `Refusal { get; init; } -> MaxHealthRefusal` — Why the call did nothing; `MaxHealthRefusal.None` when it worked.
 - `Target { get; init; } -> int` — The highest "at least" any mod holds on the entity, 0 when none.
 
-## ModAttribute `upcoming` — A mod's own attribute (`Attributes.Define`): a value every entity has, which the game's gear, buffs, food, perks, talents and skill nodes grant exactly like its own...
+## ModAttribute `0.2.56` — A mod's own attribute (`Attributes.Define`): a value every entity has, which the game's gear, buffs, food, perks, talents and skill nodes grant exactly like its own...
 - `Add(EntityId entity, double delta, ModAttributeSlot slot = ModAttributeSlot.Adder) -> double` — Adds `delta` to a slot of `entity` (default the Adder): a change from code that lasts while the entity is in the...
 - `Default { get; } -> double` — The Base slot's start.
 - `Description { get; } -> string?` — What it does, for the Kiln Attributes panel; null when the mod gave none.
@@ -480,7 +480,7 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `Shown { get; } -> bool` — True when the Kiln Attributes panel beside the character screen shows it (`ModAttributeOptions.Shown`).
 - `Whole { get; } -> bool` — True when its modifiers take whole numbers (`AttributeFormat.Points`).
 
-## ModAttributeBonus `upcoming` — One mod attribute bonus an item carries: the attribute (or one of its slots) and the amount added while the item is active (in hand, worn, or the ammunition the...
+## ModAttributeBonus `0.2.56` — One mod attribute bonus an item carries: the attribute (or one of its slots) and the amount added while the item is active (in hand, worn, or the ammunition the...
 - `Attribute { get; } -> AttributeId` — The attribute id: a mod attribute's own id (its value: adds to the Adder) or one of its slots' (`ModAttribute.IdOf`).
 - `DisplayName { get; } -> string` — The attribute's name as players see it ("Spell Echo", "Spell Echo (Base)" for a slot); never null.
 - `Equals(ModAttributeBonus other) -> bool`
@@ -491,13 +491,13 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `Text { get; } -> string` — The bonus as an item's tooltip line says it: "+15% Spell Echo" (an attribute whose format is a share or a percent)...
 - `Value { get; } -> double` — The amount, in the attribute's units (0.15 is 0.15 on the value: "15%" for a Percent attribute): what Kiln applies.
 
-## ModAttributeChangedEvent `upcoming` — A mod attribute's effective value changed for an entity (`ModAttribute`): gear put on or taken off, a buff that started or ended, a skill, a formula's inputs, code.
+## ModAttributeChangedEvent `0.2.56` — A mod attribute's effective value changed for an entity (`ModAttribute`): gear put on or taken off, a buff that started or ended, a skill, a formula's inputs, code.
 - `Attribute { get; } -> ModAttribute` — The attribute.
 - `Entity { get; } -> EntityId` — The entity.
 - `Involves(EntityId entity) -> bool` — Whether the event is about `entity`.
 - `Value { get; } -> double` — The effective value now.
 
-## ModAttributeOptions `upcoming` — How a mod attribute is shown and how its value is made (`Attributes.Define`).
+## ModAttributeOptions `0.2.56` — How a mod attribute is shown and how its value is made (`Attributes.Define`).
 - `Default { get; init; } -> double` — The value every entity starts with: its Base slot before any modifier.
 - `Description { get; init; } -> string?` — What it does, in a sentence, for the Kiln Attributes panel.
 - `DisplayName { get; init; } -> string?` — The name players see (the Kiln Attributes panel, tooltips).
@@ -508,10 +508,10 @@ enum: None, NoHealth, Player, InvalidValue, Unavailable, TooMany, NoWorld, NoIde
 - `Replicated { get; init; } -> bool` — Kiln clients get every player's value (the Kiln Attributes panel, your mod's client code).
 - `Shown { get; init; } -> bool` — Shown in the Kiln Attributes panel beside the game's Attributes screen.
 
-## ModAttributeSlot `upcoming` — Which value of a `ModAttribute` a modifier changes or a read returns: the game's own "mod" shape, `Value = clamp(Base x Multiplier + Adder)`.
+## ModAttributeSlot `0.2.56` — Which value of a `ModAttribute` a modifier changes or a read returns: the game's own "mod" shape, `Value = clamp(Base x Multiplier + Adder)`.
 enum: Value, Base, Multiplier, Adder
 
-## ModAttributeValues `upcoming` — One entity's values of a `ModAttribute` (`ModAttribute.GetValues`).
+## ModAttributeValues `0.2.56` — One entity's values of a `ModAttribute` (`ModAttribute.GetValues`).
 - `ModAttributeValues()`
 - `ModAttributeValues(double Base, double Multiplier, double Adder, double Slots, double Value, bool Own)`
 - `Adder { get; init; } -> double` — The Adder slot.
@@ -525,7 +525,7 @@ enum: Value, Base, Multiplier, Adder
 - `Amount { get; set; } -> int` — Health points the hit changes, as a positive number.
 - `AttackCategory { get; } -> byte` — The engine's attack category of the hit, as the raw number the game uses: its AttackCategoryMask (typed...
 - `Attacker { get; } -> EntityId` — The root attacker (the player for player hits, the creature for creature hits); None if unknown.
-- `Attacks { get; } -> AttackCategories` `upcoming` — The kinds of attack the hit belongs to (melee, ranged, magic, ...): `PendingHitEvent.AttackCategory` typed.
+- `Attacks { get; } -> AttackCategories` `0.2.56` — The kinds of attack the hit belongs to (melee, ranged, magic, ...): `PendingHitEvent.AttackCategory` typed.
 - `DamageTypes { get; } -> ushort` — The engine's damage type mask (Cut, Pierce, Blunt, Fire, Ice, ...; bit order of DamageSetup).
 - `Flags { get; } -> HitFlags` — The engine's hit flags: what kind of hit this is (blocked, critical, backstab and so on).
 - `HealthBefore { get; } -> int` — The target's health when the event was built (-1 unknown, e.g. a destructible prop without Health yet).
@@ -573,26 +573,26 @@ enum: Value, Base, Multiplier, Adder
 - `Position { get; } -> WorldPosition` — Where the player is (metres).
 - `Step { get; } -> ulong` — The sim step the respawn was reported for.
 
-## RegenEvent `upcoming` — One step of a pool's regeneration (`Combat.OnRegen`): whose pool, the game's rate now, and the `RegenEvent.Rate` the game applies.
+## RegenEvent `0.2.56` — One step of a pool's regeneration (`Combat.OnRegen`): whose pool, the game's rate now, and the `RegenEvent.Rate` the game applies.
 - `DeltaSeconds { get; } -> float` — The step's length in seconds (the game multiplies `RegenEvent.Rate` by it).
 - `Entity { get; } -> EntityId` — Whose pool regenerates.
 - `GameRate { get; } -> float` — The game's rate this step, in points per second (the ramp, the pool's RechargeMod and the balancing factor included).
 - `Pool { get; } -> RegenPool` — Which pool.
 - `Rate { get; set; } -> float` — The rate the game applies this step, in points per second: starts at `RegenEvent.GameRate`, or at what the handler...
 
-## RegenHandler `upcoming` — A handler of `Combat.OnRegen`: reads one regeneration step and may change its `RegenEvent.Rate`.
+## RegenHandler `0.2.56` — A handler of `Combat.OnRegen`: reads one regeneration step and may change its `RegenEvent.Rate`.
 - `Invoke(ref RegenEvent step) -> void`
 
-## RegenPool `upcoming` — A pool the game regenerates (`RegenEvent.Pool`).
+## RegenPool `0.2.56` — A pool the game regenerates (`RegenEvent.Pool`).
 enum: Health, Stamina, Mana, BodyHeat
 
-## RegenPools `upcoming` — The `RegenPool` values and their names.
+## RegenPools `0.2.56` — The `RegenPool` values and their names.
 Extension members (C# 14): call them on the receiver (`RegenPool.X`), not on `RegenPools`.
 - `static All { get; } -> IReadOnlyList<RegenPool>` — Every pool `Combat.OnRegen` sees.
 - `RegenPool.DisplayName { get; } -> string`
 - `static DisplayNameOf(RegenPool pool) -> string` — The pool's readable name ("Health", "Body heat"); never null: a value outside the enum reads "Pool n".
 
-## ReleaseEvent `upcoming` — One spawn event of a shot (`Combat.OnRelease`): who fires, with which weapon and ammunition, from which sequence and event, how many projectiles the game rolled, and...
+## ReleaseEvent `0.2.56` — One spawn event of a shot (`Combat.OnRelease`): who fires, with which weapon and ammunition, from which sequence and event, how many projectiles the game rolled, and...
 - `Ammo { get; } -> ItemId` — The ammunition: the arrow, or the staff's spell.
 - `Chance { get; } -> float` — The event's chance (1: it always fires; the Multi Shot events' 0.2 and 0.25).
 - `Consume { get; set; } -> bool` — Whether the extra projectiles spend the used item as the game's own do.
@@ -617,7 +617,7 @@ Extension members (C# 14): call them on the receiver (`RegenPool.X`), not on `Re
 - `Spread { get; set; } -> float` — Degrees of yaw between the extra projectiles: the first extra turns by +Spread, the second by -Spread, the third by...
 - `Weapon { get; } -> ItemId` — The weapon the shot is made with: the held bow, wand or staff, or the thrown item (the game's used item).
 
-## ReleaseHandler `upcoming` — A handler of `Combat.OnRelease`: reads one shot's spawn event and may change its `ReleaseEvent.Count`, `ReleaseEvent.Spread`, `ReleaseEvent.Consume`...
+## ReleaseHandler `0.2.56` — A handler of `Combat.OnRelease`: reads one shot's spawn event and may change its `ReleaseEvent.Count`, `ReleaseEvent.Spread`, `ReleaseEvent.Consume`...
 - `Invoke(ref ReleaseEvent release) -> void`
 
 ## WeaponCategory `0.2.37` — One of the game's weapon classes, which the game calls weapon categories: one-handed swords, greatswords, daggers, bows and the others the game's data has...

@@ -211,14 +211,14 @@ enum: Apply, Update, End
 - `Scale { get; init; } -> float` — Widget scale multiplier.
 - `ScreenPosition { get; init; } -> Vector2` — Screen position in swapchain pixels.
 
-## TestKit.FakeFocusFull `upcoming` — One notification the scripted game sent in `HarnessSpecialAbility.Step`.
+## TestKit.FakeFocusFull `0.2.56` — One notification the scripted game sent in `HarnessSpecialAbility.Step`.
 - `FakeFocusFull(EntityId Entity, TestKit.FakeFocusWorld World, bool Fired, int Value)`
 - `Entity { get; init; } -> EntityId` — The entity.
 - `Fired { get; init; } -> bool` — True when a fire request made the test pass.
 - `Value { get; init; } -> int` — The game's value (unchanged by a fire).
 - `World { get; init; } -> TestKit.FakeFocusWorld` — Where.
 
-## TestKit.FakeFocusStep `upcoming` — One run of the game's focus test in `HarnessSpecialAbility.Step`.
+## TestKit.FakeFocusStep `0.2.56` — One run of the game's focus test in `HarnessSpecialAbility.Step`.
 - `FakeFocusStep(EntityId Entity, TestKit.FakeFocusWorld World, int Previous, int Value, int Max)`
 - `Entity { get; init; } -> EntityId` — The entity.
 - `Max { get; init; } -> int` — The max.
@@ -226,7 +226,7 @@ enum: Apply, Update, End
 - `Value { get; init; } -> int` — Focus after the step's gains.
 - `World { get; init; } -> TestKit.FakeFocusWorld` — Where the update runs.
 
-## TestKit.FakeFocusWorld `upcoming` — The world a scripted focus update runs in (`FakeFocusStep`).
+## TestKit.FakeFocusWorld `0.2.56` — The world a scripted focus update runs in (`FakeFocusStep`).
 enum: Server, Prediction
 
 ## TestKit.FakeGameNativeCall `0.2.4` — The call a game native answers in the fake (valid only while its handler runs).
@@ -296,7 +296,7 @@ enum: Queued, Held, Applied, Dropped
 - `Step { get; init; } -> ulong` — The harness step.
 - `Value { get; init; } -> byte` — What it pushed.
 
-## TestKit.FakeImpactOrphan `upcoming` — Why the test orphans a fake impact instance (`HarnessImpacts.Orphan`): the values of `KILN_IMPACT_ORPHAN_*` and of Kiln.Abilities' `ImpactOrphanReason`.
+## TestKit.FakeImpactOrphan `0.2.56` — Why the test orphans a fake impact instance (`HarnessImpacts.Orphan`): the values of `KILN_IMPACT_ORPHAN_*` and of Kiln.Abilities' `ImpactOrphanReason`.
 enum: EntityGone, ImpactGone, Replaced
 
 ## TestKit.FakeImpactResult `0.2.4` — What an ECALL answered (`HarnessImpactNatives.Call`).
@@ -343,7 +343,7 @@ enum: EntityGone, ImpactGone, Replaced
 - `Status { get; } -> ItemsStatus` — The result's status.
 - `Step { get; } -> ulong` — The step whose start ran the transaction (the step after the request).
 
-## TestKit.FakeNativeContext `upcoming` — A `NativeContext` with fields the test sets, for calling an `[ImpactNative]` method directly in a unit test, with no harness and no game...
+## TestKit.FakeNativeContext `0.2.56` — A `NativeContext` with fields the test sets, for calling an `[ImpactNative]` method directly in a unit test, with no harness and no game...
 - `FakeNativeContext(EntityId self = default(EntityId), uint impactId = 0, uint program = 0, uint site = 0)` — A context with these fields (each can be changed later).
 - `Context { get; } -> NativeContext` — The context an `[ImpactNative]` method takes as its first parameter (`in NativeContext ctx`).
 - `Dispose() -> void` — Frees the record the context reads.
@@ -416,7 +416,7 @@ enum: GameFirst, ModsFirst, Off
 - `SteamId { get; } -> ulong` — SteamID64 (the one given to `HarnessPlayers.Join`, or a made-up one).
 - `UserGroupId { get; } -> uint` — The game's raw user-group id (0: unknown).
 
-## TestKit.FakePlayerBar `upcoming` — One bar the scripted HUD draws in `HarnessUiPlayerBars.Frame`.
+## TestKit.FakePlayerBar `0.2.56` — One bar the scripted HUD draws in `HarnessUiPlayerBars.Frame`.
 - `Bar { get; init; } -> PlayerBar` — Which bar.
 - `CanvasPosition { get; init; } -> Vector2` — The bar's top-left corner in canvas units.
 - `CanvasSize { get; init; } -> Vector2` — The bar's size in canvas units.

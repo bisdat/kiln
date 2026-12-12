@@ -488,6 +488,3 @@ enum: None, Mouse, Pad `0.2.14`, Own `0.2.22`, Pointer `0.2.22`
 
 ## KeyMods — Modifier keys of a binding.
 enum: None, Ctrl, Shift, Alt, PadLB `0.2.14`, PadRB `0.2.14`, PadLT `0.2.14`, PadRT `0.2.14`
-
-## KeyOwnEnd `0.2.22` — Why a press a listener owned (`KeyListenFlags.Own`) ended without its release (`KeyPress.Ended`).
-enum: None, Focus, World, Lost

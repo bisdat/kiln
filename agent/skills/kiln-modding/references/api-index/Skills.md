@@ -84,12 +84,12 @@ enum: Unknown, Queued, Sent, Consumed, Applied, Delivered, Superseded, TimedOut,
 - `static Unlocked { get; } -> IReadOnlyList<ClientSkillNode>` — The nodes the local player has (level above 0), by tree index.
 
 ## GameNodeDefinition — A node for the game's own skill tree (drawn by the game's skill-tree screen, unlocked with the game's skill points, effects run by the game).
-- `Amount { get; init; } -> double?` `upcoming` — The amount of the node's effect (its `0x0a0c87e7` config: +n of `GameNodeDefinition.Attribute`, a passive's share).
-- `Attribute { get; init; } -> Guid?` `upcoming` — The attribute the node raises, by the attribute's GUID (kiln#236).
+- `Amount { get; init; } -> double?` `0.2.56` — The amount of the node's effect (its `0x0a0c87e7` config: +n of `GameNodeDefinition.Attribute`, a passive's share).
+- `Attribute { get; init; } -> Guid?` `0.2.56` — The attribute the node raises, by the attribute's GUID (kiln#236).
 - `Class { get; init; } -> string?` — "Warrior", "Mage", "Ranger" or "Neutral" (default: the like node's).
 - `Configs { get; init; } -> IReadOnlyDictionary<uint, double>?` — Number configs of the like node to change: config id (0x...) -> value.
 - `Cost { get; init; } -> int` — Skill points (per level for nodes with levels).
-- `Entry { get; init; } -> bool` `upcoming` — A mod section's start (kiln#236): it needs no link, and a player can take it as one next to a root of the game's tree.
+- `Entry { get; init; } -> bool` `0.2.56` — A mod section's start (kiln#236): it needs no link, and a player can take it as one next to a root of the game's tree.
 - `From { get; init; } -> IReadOnlyList<string>` — Nodes that lead to this one ("0x\<id>" of a game node, a node GUID, or a Kiln node's `GameNodeDefinition.Name`).
 - `Guid { get; init; } -> Guid` — The node's fixed GUID.
 - `Icon { get; init; } -> Guid?` — A UiTexture GUID (e.g. an icon kiln.assets serves, from assets/assets.json) or null.
@@ -102,14 +102,14 @@ enum: Unknown, Queued, Sent, Consumed, Applied, Delivered, Superseded, TimedOut,
 - `Offset { get; init; } -> (float X, float Y)?` — Where to put the node relative to `GameNodeDefinition.Near`, in the game's tree units, when...
 - `Position { get; init; } -> (float X, float Y)?` — Absolute position in the game's tree units (the game's tree spans about 1700..6500); null = near...
 - `Program { get; init; } -> Guid?` — An ImpactProgram to run instead of the like node's (tools/impact, a Kiln program).
-- `References { get; init; } -> IReadOnlyDictionary<uint, Guid>?` `upcoming` — GUID configs of the effect to change (kiln#236): config id -> GUID, e.g. the AttributeReference `0x36f0ee47` of an...
+- `References { get; init; } -> IReadOnlyDictionary<uint, Guid>?` `0.2.56` — GUID configs of the effect to change (kiln#236): config id -> GUID, e.g. the AttributeReference `0x36f0ee47` of an...
 - `Scales { get; init; } -> IReadOnlyDictionary<uint, double>?` — Scale factors of the like node's scaled configs.
 - `Texts { get; init; } -> IReadOnlyDictionary<string, (string Name, string Description, string? PerLevel)>?` — language ("en", "de", "*") -> (name, description, perLevel).
 - `To { get; init; } -> IReadOnlyList<string>` — Nodes this one leads to, written like the entries of `GameNodeDefinition.From`.
 - `Type { get; init; } -> string?` — "PassiveSkill" (default: the like node's), "Attribute" or "ActiveSkill".
 - `UnlocksAbility { get; init; } -> Guid?` — The Ability_* item the node unlocks (its activeSkillUnlockRef).
 
-## GameNodeEdit `upcoming` — An edit of one node of the game's own skill tree, in place (kiln#236).
+## GameNodeEdit `0.2.56` — An edit of one node of the game's own skill tree, in place (kiln#236).
 - `GameNodeEdit()` — An edit of no node yet: set `GameNodeEdit.Node`.
 - `GameNodeEdit(uint node)` — An edit of the game node `node`.
 - `AddLinks { get; set; } -> IReadOnlyList<GameNodeRef>?` — Links to add (each one to this node; a pair linked already either way stays as it is).
@@ -137,7 +137,7 @@ enum: Unknown, Queued, Sent, Consumed, Applied, Delivered, Superseded, TimedOut,
 - `Type { get; set; } -> string?` — "PassiveSkill", "Attribute" or "ActiveSkill" (never "Root": the game never stores a root in a character's list).
 - `UnlocksAbility { get; set; } -> Guid?` — The Ability_* item the node unlocks; `Guid.Empty`: none.
 
-## GameNodeEditInfo `upcoming` — An edit of a game node as kiln.skills holds it.
+## GameNodeEditInfo `0.2.56` — An edit of a game node as kiln.skills holds it.
 - `GameNodeEditInfo(uint Node, string Owner, string Source, string State, string? Error, IReadOnlyList<string> Notes, bool Hidden)`
 - `DisplayName { get; } -> string` — The name players see for the node, never null or empty: the game's text of its name, else one made from its id.
 - `DisplayNameSource { get; } -> DisplayNameSource` — Where `GameNodeEditInfo.DisplayName` comes from.
@@ -163,7 +163,7 @@ enum: Unknown, Queued, Sent, Consumed, Applied, Delivered, Superseded, TimedOut,
 - `Source { get; init; } -> string` — Where the definition came from: `"code"` for `GameTree.Define` and `GameTree.DefineJson`; otherwise how kiln.skills...
 - `State { get; init; } -> string` — `"defined"`, `"redefined"` (in a `GameTree.Define` report), `"pending"` (waits for the next world), `"in-tree"`...
 
-## GameNodeRef `upcoming` — A node of the game's skill tree as an edit or a definition names it: a game node's id (`0x81d8b64f`), the same written `"0x81d8b64f"`, a node's GUID, or a Kiln node's...
+## GameNodeRef `0.2.56` — A node of the game's skill tree as an edit or a definition names it: a game node's id (`0x81d8b64f`), the same written `"0x81d8b64f"`, a node's GUID, or a Kiln node's...
 - `GameNodeRef()`
 - `GameNodeRef(string Value)`
 - `DisplayName { get; } -> string` — The name players see for the node, never null or empty: the game's text of its name, else one made from the reference.
@@ -194,11 +194,11 @@ enum: Unknown, Queued, Sent, Consumed, Applied, Delivered, Superseded, TimedOut,
 - `static DefineJson(string json) -> IReadOnlyList<GameNodeInfo>` — Defines nodes from JSON (one node object, an array, or {"nodes": [...]}), as in skills/*.json.
 - `static Definitions { get; } -> IReadOnlyList<GameNodeInfo>` — Every definition (all mods, files and code) with its state and tree index.
 - `static Dump(bool addedOnly = false) -> string` — The server world's tree as the game holds it (JSON: nodes by index through the game's own lookup, map counts).
-- `static Edit(params GameNodeEdit[] edits) -> IReadOnlyList<GameNodeEditInfo>` `upcoming` — Edits game nodes in place as the calling mod's (kiln#236): moved, re-linked, re-costed, given levels or another...
-- `static Edit(uint node, Action<GameNodeEdit> change) -> GameNodeEditInfo` `upcoming` — Edits one game node...
-- `static Edits { get; } -> IReadOnlyList<GameNodeEditInfo>` `upcoming` — Every edit of a game node (all mods, files and code) with its state.
+- `static Edit(params GameNodeEdit[] edits) -> IReadOnlyList<GameNodeEditInfo>` `0.2.56` — Edits game nodes in place as the calling mod's (kiln#236): moved, re-linked, re-costed, given levels or another...
+- `static Edit(uint node, Action<GameNodeEdit> change) -> GameNodeEditInfo` `0.2.56` — Edits one game node...
+- `static Edits { get; } -> IReadOnlyList<GameNodeEditInfo>` `0.2.56` — Every edit of a game node (all mods, files and code) with its state.
 - `static GameRequest(EntityId player, int op, uint node = 0) -> bool` — Asks the game's input handler to unlock (0) / unlearn (1) a node or reset the tree (2) for a clientless server-world...
-- `static Hide(params uint[] nodes) -> IReadOnlyList<GameNodeEditInfo>` `upcoming` — Hides game nodes: they leave the tree the next world loads (the SKILLS page draws them no more, their links go).
+- `static Hide(params uint[] nodes) -> IReadOnlyList<GameNodeEditInfo>` `0.2.56` — Hides game nodes: they leave the tree the next world loads (the SKILLS page draws them no more, their links go).
 - `static PointsSpent(EntityId player) -> int?` — The game's own PointsSpent for a player's real components (the shadow table answers inside it).
 - `static Query(EntityId player, uint node) -> (bool Unlocked, bool Reachable)?` — The game's own IsUnlocked and Reachable for a node of a player (the shadow table answers inside them).
 - `static Resource(int which, out string check) -> byte[]` — The resource kiln.skills serves (or would serve now): `which` 0 = expanded, 1 = the game's own, 2 = the copy path...

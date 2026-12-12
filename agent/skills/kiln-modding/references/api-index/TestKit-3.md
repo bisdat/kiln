@@ -115,7 +115,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `ViewportHeight { get; set; } -> float` — The display's height in pixels (1080 unless the test says).
 - `ViewportWidth { get; set; } -> float` — The display's width in pixels (1920 unless the test says).
 
-## TestKit.HarnessUiPlayerBars `upcoming` — Scripted HUD frames for `PlayerBars` on `KilnHarness.UiPlayerBars`.
+## TestKit.HarnessUiPlayerBars `0.2.56` — Scripted HUD frames for `PlayerBars` on `KilnHarness.UiPlayerBars`.
 - `HarnessUiPlayerBars(TestKit.KilnHarness harness)`
 - `CuesPlayed { get; } -> int` — How many focus-full cues the scripted HUD played.
 - `Frame(params TestKit.FakePlayerBar[] bars) -> ulong` — One UI frame in which the HUD draws `bars` (bars not listed are not visible this frame).
@@ -217,7 +217,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `GameTexts { get; } -> TestKit.HarnessGameTexts` `0.2.22` — The game's texts per language and the items' text tags this harness's game has (the kit's content lookups, since...
 - `HasLog(string text, string? modId = null) -> bool` — Whether a line contains `text`, optionally only one of mod `modId`.
 - `ImpactNatives { get; } -> TestKit.HarnessImpactNatives` `0.2.4` — The kit's fake kiln.abilities natives of this harness: the game's programs and natives a test declares, and the...
-- `Impacts { get; } -> TestKit.HarnessImpacts` `upcoming` — The kit's fake impact instances of this harness's server world (Kiln.Abilities' `Abilities.Impacts`).
+- `Impacts { get; } -> TestKit.HarnessImpacts` `0.2.56` — The kit's fake impact instances of this harness's server world (Kiln.Abilities' `Abilities.Impacts`).
 - `Input { get; } -> TestKit.HarnessInput` `0.2.22` — The fake kiln.ui.input of this harness: the player's presses and releases for listeners that own them...
 - `Items { get; } -> TestKit.HarnessItems` `0.2.2` — The items and inventories of this server as the kit's fake of kiln.items keeps them: the items the game has (the...
 - `Kill() -> void` — Ends the server the way `kill -9` does, as far as the world goes: the game makes no shutdown save, a save that is...
@@ -260,7 +260,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `RunTests(TestKit.ModHandle mod, TestKit.KilnTestOptions? options = null) -> IReadOnlyList<TestKit.KilnTestResult>` — Runs every `[KilnTest]` of `mod`, one `KilnHarness.RunTest` each, in the runner's order.
 - `ServerDirectory { get; } -> string` — The temp server folder (the game's install folder in a real server).
 - `Spawned { get; } -> TestKit.HarnessSpawn` `0.2.2` — What Kiln.Spawn (`Spawn`) did in this server's fake world: the templates the game has, the entities mods spawned...
-- `SpecialAbility { get; } -> TestKit.HarnessSpecialAbility` `upcoming` — Drives scripted focus updates against `Abilities.SpecialAbility` offline.
+- `SpecialAbility { get; } -> TestKit.HarnessSpecialAbility` `0.2.56` — Drives scripted focus updates against `Abilities.SpecialAbility` offline.
 - `State { get; } -> TestKit.HarnessState` — Where the server is.
 - `StateDirectory { get; } -> string` — `kiln/state`: `mods.json` for the launcher.
 - `Step(int steps = 1) -> void` — Runs `steps` server steps, each in the order of Kiln.Host's Pre: the first one loads the mods waiting in `kiln/mods`...
@@ -277,7 +277,7 @@ enum: AddBackpackMaterials, Everything, NoTombstone
 - `UiItemDetail { get; } -> TestKit.HarnessUiItemDetail` `0.2.14` — Recordings of the game's item-detail text and values (no game renderer is simulated).
 - `UiNativeTints { get; } -> TestKit.HarnessUiNativeTints` `0.2.17` — Offline native-background tint rules; no game drawing.
 - `UiPlacement { get; } -> TestKit.HarnessUiPlacement` `0.2.20` — Where a mod's screens and windows sit: play an overlay frame for one (`HarnessUiPlacement.Frame`), move it as the...
-- `UiPlayerBars { get; } -> TestKit.HarnessUiPlayerBars` `upcoming` — Drives scripted HUD frames against `PlayerBars` offline.
+- `UiPlayerBars { get; } -> TestKit.HarnessUiPlayerBars` `0.2.56` — Drives scripted HUD frames against `PlayerBars` offline.
 - `UiSnapshot { get; } -> TestKit.HarnessUiSnapshot` `0.2.17` — The fake kiln.ui.snapshot of this harness (since 0.2.0-dev.31): publish the live game values that BlockUi.ReadWorld...
 - `UiValues { get; } -> TestKit.HarnessUiValues` `0.2.3` — The fake kiln.ui.values of this harness: draw a value or an item detail view through the registered Ui.Values providers.
 - `Unload(TestKit.ModHandle mod, bool checkCollected = true) -> void` — Unloads `mod`, and first every mod that depends on it (reverse order), as the control command `unload` does.

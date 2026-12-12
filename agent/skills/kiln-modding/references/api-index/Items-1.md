@@ -518,7 +518,7 @@ enum: Done, Stale, Full
 ## GiveOptions — Options of `Items.Give` and the calls like it.
 enum: None, Notify, AllOrNothing, NoMerge, DryRun
 
-## GiveOrDropResult `upcoming` — What `Items.GiveOrDrop` did.
+## GiveOrDropResult `0.2.56` — What `Items.GiveOrDrop` did.
 - `GiveOrDropResult(ItemsResult Given, int Dropped, EntityId Drop, string? Reason)`
 - `DisplayName { get; } -> string` — The item's name, never null or empty (the game's name, or Kiln's name for an item it does not know).
 - `Drop { get; init; } -> EntityId` — The pickup that dropped; none when nothing dropped.

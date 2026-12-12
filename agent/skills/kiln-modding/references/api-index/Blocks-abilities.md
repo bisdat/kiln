@@ -23,7 +23,7 @@
 - `static implicit operator AbilityRef(string value) -> AbilityRef` — An ability by name: its name in this mod, or `"other-mod:name"`.
 - `Value { get; init; } -> string` — The ability as written: its name in this mod, or `"other-mod:name"`.
 
-## AreaShape `upcoming` — The shape of a `ZoneBlock`.
+## AreaShape `0.2.56` — The shape of a `ZoneBlock`.
 enum: Circle, Line, Ring
 
 ## AroundBlock — Everyone around the caster.
@@ -46,16 +46,16 @@ enum: Circle, Line, Ring
 - `JumpRange { get; init; } -> float` — Metres from one to the next.
 - `Jumps { get; init; } -> int` — How many more after the first: 0 to 8.
 - `Range { get; init; } -> float` — Metres to the first.
-- `Targets { get; init; } -> DeliveryTargets?` `upcoming` — Whom it reaches, the caster included or not, in place of `ChainBlock.Affects`: `DeliveryTargets.AllyOrSelf` heals...
+- `Targets { get; init; } -> DeliveryTargets?` `0.2.56` — Whom it reaches, the caster included or not, in place of `ChainBlock.Affects`: `DeliveryTargets.AllyOrSelf` heals...
 
 ## ConeBlock — Everyone in a cone in front of the caster.
 - `Affects { get; init; } -> AreaAffects` — Whom it reaches: enemies of the caster (the default) or its friends, as the game's own enemy and friend checks tell.
 - `Angle { get; init; } -> float` — The cone's whole aperture, in degrees: more than 0 and at most 360.
 - `Effects { get; init; } -> IReadOnlyList<EffectRef>` — What each one in the cone gets.
 - `Range { get; init; } -> float` — Metres.
-- `VfxAhead { get; init; } -> float?` `upcoming` — Where its `PlacedDelivery.Vfx` shows, in metres along the aim from the hand (0 to `ConeBlock.Range`), facing the aim.
+- `VfxAhead { get; init; } -> float?` `0.2.56` — Where its `PlacedDelivery.Vfx` shows, in metres along the aim from the hand (0 to `ConeBlock.Range`), facing the aim.
 
-## DeliveryTargets `upcoming` — Whom a `ChainBlock` reaches first; the jumps after it go to the same kind (to allies, never the caster, after the caster or an ally).
+## DeliveryTargets `0.2.56` — Whom a `ChainBlock` reaches first; the jumps after it go to the same kind (to allies, never the caster, after the caster or an ally).
 enum: Enemy, Ally, AllyOrSelf, Self, Any
 
 ## EatRule — When a player can use a consumable.
@@ -108,20 +108,20 @@ enum: Enemy, Ally, AllyOrSelf, Self, Any
 
 ## SummonBlock — Something spawned in front of the caster: a `GameTemplates` constant or a template's GUID, as a child of the caster, at its level and of its faction (or the...
 - `Ahead { get; init; } -> float` — Metres in front of the caster.
-- `AimRange { get; init; } -> float` `upcoming` — With `SummonBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
-- `At { get; init; } -> PlaceAt` `upcoming` — Where they are put: in front of the caster (`PlaceAt.Here`, `SummonBlock.Ahead`), or at the point the caster aims at...
+- `AimRange { get; init; } -> float` `0.2.56` — With `SummonBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
+- `At { get; init; } -> PlaceAt` `0.2.56` — Where they are put: in front of the caster (`PlaceAt.Here`, `SummonBlock.Ahead`), or at the point the caster aims at...
 - `Count { get; init; } -> int` — 1 to 16, side by side.
-- `DespawnWith { get; init; } -> SummonDespawn` `upcoming` — When Kiln takes them away with their caster: `SummonDespawn.Caster` (the default) when the caster dies or leaves...
-- `Max { get; init; } -> int?` `upcoming` — The most a caster has of this block's summons at once (at least `SummonBlock.Count`).
-- `NoLoot { get; init; } -> bool?` `upcoming` — A kill of them gives no experience and their bodies no loot (Kiln sets the creature's XP factor to 0 and turns its...
-- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — With `At = PlaceAt.Aim`: effects that run on the caster when there is no aim (the caster is no player, looked at the...
-- `OnMax { get; init; } -> SummonOverflow` `upcoming` — With `SummonBlock.Max`: what a cast does when the caster has that many already.
+- `DespawnWith { get; init; } -> SummonDespawn` `0.2.56` — When Kiln takes them away with their caster: `SummonDespawn.Caster` (the default) when the caster dies or leaves...
+- `Max { get; init; } -> int?` `0.2.56` — The most a caster has of this block's summons at once (at least `SummonBlock.Count`).
+- `NoLoot { get; init; } -> bool?` `0.2.56` — A kill of them gives no experience and their bodies no loot (Kiln sets the creature's XP factor to 0 and turns its...
+- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `0.2.56` — With `At = PlaceAt.Aim`: effects that run on the caster when there is no aim (the caster is no player, looked at the...
+- `OnMax { get; init; } -> SummonOverflow` `0.2.56` — With `SummonBlock.Max`: what a cast does when the caster has that many already.
 - `Seconds { get; init; } -> double?` — Their lifetime: seconds until they are taken away.
-- `Side { get; init; } -> Faction?` `upcoming` — Whose side they are on: a faction of the game's.
-- `Style { get; init; } -> SummonStyle?` `upcoming` — A look of its own: the summon is a copy of `SummonBlock.Template` with these changes, the template itself unchanged.
+- `Side { get; init; } -> Faction?` `0.2.56` — Whose side they are on: a faction of the game's.
+- `Style { get; init; } -> SummonStyle?` `0.2.56` — A look of its own: the summon is a copy of `SummonBlock.Template` with these changes, the template itself unchanged.
 - `Template { get; init; } -> TemplateRef` — What is spawned: a `GameTemplates` constant or a template's GUID.
 
-## SummonStyle `upcoming` — How a `SummonBlock`'s copy of its template looks.
+## SummonStyle `0.2.56` — How a `SummonBlock`'s copy of its template looks.
 - `Scale { get; init; } -> double?` — Its size, as a factor of the template's (its `ScaleComponent.uniformScale`).
 - `Tweak { get; init; } -> FieldValues` — Game fields of the copy this does not cover: another model (`ModelResource.model`), another material.
 - `Vfx { get; init; } -> VfxRef?` — A VFX it carries while it lives, in place of the template's own (its `VfxComponentResource`): a template that has...
@@ -179,27 +179,27 @@ enum: Enemy, Ally, AllyOrSelf, Self, Any
 ## ZoneBlock — A place that keeps hitting whoever is in it: a circle (the default), a line or a ring, where it was put, moving on its own, or going with the caster.
 - `Affects { get; init; } -> AreaAffects` — Whom it reaches: enemies of the caster (the default) or its friends, as the game's own enemy and friend checks tell.
 - `Ahead { get; init; } -> float` — Metres in front of the caster.
-- `AimRange { get; init; } -> float` `upcoming` — With `ZoneBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
-- `At { get; init; } -> PlaceAt` `upcoming` — Where it is put: in front of the caster (`PlaceAt.Here`, `ZoneBlock.Ahead`), or at the point the caster aims at...
+- `AimRange { get; init; } -> float` `0.2.56` — With `ZoneBlock.At` = aim: how far the caster's view reaches, in metres (more than 0, at most 200).
+- `At { get; init; } -> PlaceAt` `0.2.56` — Where it is put: in front of the caster (`PlaceAt.Here`, `ZoneBlock.Ahead`), or at the point the caster aims at...
 - `Effects { get; init; } -> IReadOnlyList<EffectRef>` — What each one in the place gets, at every hit.
-- `FollowsCaster { get; init; } -> bool` `upcoming` — It goes with the caster, at their place and facing theirs (`ZoneBlock.Ahead` in front of them) at each hit: an aura.
-- `Inner { get; init; } -> float` `upcoming` — A ring's inside, in metres from its middle: who stands closer than this is not in it.
-- `Length { get; init; } -> float` `upcoming` — A line's length in metres, from where it is put along where it faces (a wall of fire ahead of the caster).
-- `Moves { get; init; } -> ZoneMotion?` `upcoming` — It moves while it lasts: on along where it faces, or after the nearest enemy.
-- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — With `At = PlaceAt.Aim`: effects that run on the caster when there is no aim (the caster is no player, looked at the...
-- `OnStart { get; init; } -> IReadOnlyList<EffectRef>?` `upcoming` — What each one in it gets when it starts, at its first hit, before that hit's `ZoneBlock.Effects`: a storm's first...
+- `FollowsCaster { get; init; } -> bool` `0.2.56` — It goes with the caster, at their place and facing theirs (`ZoneBlock.Ahead` in front of them) at each hit: an aura.
+- `Inner { get; init; } -> float` `0.2.56` — A ring's inside, in metres from its middle: who stands closer than this is not in it.
+- `Length { get; init; } -> float` `0.2.56` — A line's length in metres, from where it is put along where it faces (a wall of fire ahead of the caster).
+- `Moves { get; init; } -> ZoneMotion?` `0.2.56` — It moves while it lasts: on along where it faces, or after the nearest enemy.
+- `OnFail { get; init; } -> IReadOnlyList<EffectRef>?` `0.2.56` — With `At = PlaceAt.Aim`: effects that run on the caster when there is no aim (the caster is no player, looked at the...
+- `OnStart { get; init; } -> IReadOnlyList<EffectRef>?` `0.2.56` — What each one in it gets when it starts, at its first hit, before that hit's `ZoneBlock.Effects`: a storm's first...
 - `Radius { get; init; } -> float` — Metres: a circle's or a ring's.
 - `Seconds { get; init; } -> double` — How long the place keeps hitting, in seconds.
-- `Shape { get; init; } -> AreaShape` `upcoming` — Its shape.
+- `Shape { get; init; } -> AreaShape` `0.2.56` — Its shape.
 - `TickEvery { get; init; } -> double` — Seconds between hits on whoever is in it.
-- `VfxSpacing { get; init; } -> float?` `upcoming` — Metres between copies of its `PlacedDelivery.Vfx`: a line shows one at the middle of each stretch this long (null...
-- `Width { get; init; } -> float` `upcoming` — A line's width in metres.
+- `VfxSpacing { get; init; } -> float?` `0.2.56` — Metres between copies of its `PlacedDelivery.Vfx`: a line shows one at the middle of each stretch this long (null...
+- `Width { get; init; } -> float` `0.2.56` — A line's width in metres.
 
-## ZoneMotion `upcoming` — How a `ZoneBlock` moves while it lasts: a step at each of its hits.
+## ZoneMotion `0.2.56` — How a `ZoneBlock` moves while it lasts: a step at each of its hits.
 - `AimRange { get; init; } -> float` — With `ZoneToward.Aim`: how far from the caster, in metres, their aim point is looked for (as `ZoneBlock.AimRange`).
 - `SeekRange { get; init; } -> float` — With `ZoneToward.NearestEnemy`: how far from it, in metres, it looks for the caster's enemies.
 - `Speed { get; init; } -> float` — Metres per second.
 - `Toward { get; init; } -> ZoneToward` — Where it goes.
 
-## ZoneToward `upcoming` — Where a moving `ZoneBlock` goes.
+## ZoneToward `0.2.56` — Where a moving `ZoneBlock` goes.
 enum: Forward, NearestEnemy, Aim

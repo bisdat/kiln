@@ -85,8 +85,8 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_playerstate.h `KilnPlayerStateApi.client_action_decide` @152 `0.2.9` — cancel 0: let it run; 1: cancel it.
 - kiln_playerstate.h `KilnPlayerStateApi.aim` @160 `0.2.9` — since 0.2.0-dev.27: check header.size ---- The player's camera (KilnPlayerAim).
 - kiln_playerstate.h `KilnPlayerStateApi.client_action_interest` @168 `0.2.9` — since 0.2.0-dev.29: check header.size ---- A selective hold (kiln.decisions' typed equipment verdict)...
-- kiln_playerstate.h `KilnPlayerStateApi.attributes_field` @176 `upcoming` — since 0.2.0-dev.32.37: check header.size ---- The game's Attributes screen...
-- kiln_playerstate.h `KilnPlayerStateApi.attributes_bytes` @184 `upcoming`
+- kiln_playerstate.h `KilnPlayerStateApi.attributes_field` @176 `0.2.56` — since 0.2.0-dev.32.37: check header.size ---- The game's Attributes screen...
+- kiln_playerstate.h `KilnPlayerStateApi.attributes_bytes` @184 `0.2.56`
 
 ## services/kiln_preview.h — service `kiln.preview`
 ### KilnPreviewApi — 64 bytes
@@ -370,13 +370,13 @@ One line per row: header, `Table.row`, @offset, mod API, comment (native.md says
 - kiln_spawn.h `KilnSpawnApi.spawner_of` @176 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.owner_info` @184 `0.2.51`
 - kiln_spawn.h `KilnSpawnApi.set_owner_listener` @192 `0.2.51`
-- kiln_spawn.h `KilnSpawnApi.owner_items` @200 `upcoming` — Appended since 0.2.0-dev.32.37 (check header.size): the items a game-spawned entity was made with, from...
+- kiln_spawn.h `KilnSpawnApi.owner_items` @200 `0.2.56` — Appended since 0.2.0-dev.32.37 (check header.size): the items a game-spawned entity was made with, from...
 
 ## services/kiln_special_ability.h — service `kiln.special_ability`
 ### KilnSpecialAbilityApi — 32 bytes
-- kiln_special_ability.h `KilnSpecialAbilityApi.status` @8 `upcoming`
-- kiln_special_ability.h `KilnSpecialAbilityApi.copy_recent` @16 `upcoming` — Records with seq > after_seq, oldest first (capacity at most); *out_last_seq = the newest seq so far.
-- kiln_special_ability.h `KilnSpecialAbilityApi.fire` @24 `upcoming` — entity 0 = the first entity the world's test runs for (the prediction storage predicts one character: the...
+- kiln_special_ability.h `KilnSpecialAbilityApi.status` @8 `0.2.56`
+- kiln_special_ability.h `KilnSpecialAbilityApi.copy_recent` @16 `0.2.56` — Records with seq > after_seq, oldest first (capacity at most); *out_last_seq = the newest seq so far.
+- kiln_special_ability.h `KilnSpecialAbilityApi.fire` @24 `0.2.56` — entity 0 = the first entity the world's test runs for (the prediction storage predicts one character: the...
 
 ## services/kiln_station_menus.h — service `kiln.stationmenus`
 ### KilnStationMenusApi — 72 bytes

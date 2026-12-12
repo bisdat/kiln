@@ -1,6 +1,6 @@
 # Audio (Kiln.Audio)
 
-## Audio `upcoming` — The game's audio as events: what the game's sounds do that a mod may follow.
+## Audio `0.2.56` — The game's audio as events: what the game's sounds do that a mod may follow.
 - `static GamepadVibrationAvailable { get; } -> bool` — True where `Audio.OnGamepadVibration` reports: a game client whose Kiln has kiln.audio's vibration report...
 - `static OnGamepadVibration(Action<GamepadVibrationEvent> handler) -> IDisposable` — Calls `handler` for every sound the game sends to a controller's vibration output (a hit, a heavy landing, a...
 
@@ -40,7 +40,7 @@
 - `Override { get; init; } -> bool` — True when the cook wrote the cue as an override of an existing game cue (mode `override`) instead of a new one.
 - `Volume { get; init; } -> float` — The cue's own volume from the cook, 0..1 (1 when none is written).
 
-## GamepadVibrationEvent `upcoming` — A game sound the game would send to a controller's vibration output (`Audio.OnGamepadVibration`): on a console the controller plays it as haptics; on PC nothing does...
+## GamepadVibrationEvent `0.2.56` — A game sound the game would send to a controller's vibration output (`Audio.OnGamepadVibration`): on a console the controller plays it as haptics; on PC nothing does...
 - `GamepadVibrationEvent(Guid Sound, string DisplayName, float Intensity, TimeSpan Duration, bool Positional, WorldPosition Position, float MinDistance, float MaxDistance, bool ExtraRumble, int Controller, WorldPosition? Listener)`
 - `Controller { get; init; } -> int` — The controller the player last moved: `PadRumble.ActiveController`; pass it to `PadRumble.Play`.
 - `DisplayName { get; init; } -> string` — The clip's name in the game's data, else the text of `Sound`; never null.

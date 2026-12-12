@@ -5,7 +5,7 @@
 - `const ChannelVersion = "1" -> string` — The version of the config sync channel.
 - `static CheckRoundTrip(ConfigFile file) -> string` — A self-check of the client side on one config of this process (tick thread; a lab / diagnostic tool): takes the...
 - `static LastReceived { get; } -> (uint StateId, int Configs)?` — Client: the last state the server sent (id, configs), or null.
-- `static LockedReceived { get; } -> (uint StateId, int Configs)?` `upcoming` — Client: the server's locked settings are in use (the lock state id and its configs), or null.
+- `static LockedReceived { get; } -> (uint StateId, int Configs)?` `0.2.56` — Client: the server's locked settings are in use (the lock state id and its configs), or null.
 - `static ServerConfigs { get; } -> int` — Client: the server's config state is in use (configs with server values right now).
 - `static Serving { get; } -> (uint StateId, int Configs)?` — Server: configs with [Synced] entries being sent, and the state id.
 

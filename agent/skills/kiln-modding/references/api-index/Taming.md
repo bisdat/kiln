@@ -1,6 +1,6 @@
 # Taming (Kiln.Taming)
 
-## AnimalProduce `upcoming` — Farm-animal produce: the game's own refill of milk, wool, eggs and the like into a tamed animal's inventory (and of fruit into a player-planted fruit tree), as mechanism.
+## AnimalProduce `0.2.56` — Farm-animal produce: the game's own refill of milk, wool, eggs and the like into a tamed animal's inventory (and of fruit into a player-planted fruit tree), as mechanism.
 - `static All(ProducerKinds kinds = ProducerKinds.TamedAnimals) -> IReadOnlyList<ProduceState>` — Every producer in the loaded world of `kinds` (default: tamed animals).
 - `static Available { get; } -> bool` — True when produce can be read and driven here (`AnimalProduce.Capability` is on).
 - `const Capability = "taming.produce" -> string` — The capability: `"taming.produce"`.
@@ -90,7 +90,7 @@ enum: Wild, PursuingBait, EatingBait, Tamed, Dead
 - `Tameable { get; init; } -> bool` — Its template allows taming (the Wildlife template's Tameable feature).
 - `TamedBy { get; init; } -> PlayerRef?` — Who made the step that tamed it (the last counted step before the farm transformation): the player the game's own...
 
-## ProduceItem `upcoming` — One item a producer yields: `PerCycle` of it at the end of each cycle, until it holds `Max`.
+## ProduceItem `0.2.56` — One item a producer yields: `PerCycle` of it at the end of each cycle, until it holds `Max`.
 - `ProduceItem(ItemId Item, int PerCycle, int Max)`
 - `DisplayName { get; } -> string` — The item's name for players, never null or empty (the game's text, Kiln's catalog, or one made from its id).
 - `DisplayNameSource { get; } -> DisplayNameSource` — Where `ProduceItem.DisplayName` comes from.
@@ -99,10 +99,10 @@ enum: Wild, PursuingBait, EatingBait, Tamed, Dead
 - `PerCycle { get; init; } -> int` — How many the game adds at the end of a cycle (the template's refill count).
 - `Stored { get; init; } -> int?` — How many of it the producer holds now (all its inventory slots); null in a template's list and when its inventory...
 
-## ProducerKinds `upcoming` — Which producers `AnimalProduce.All` lists.
+## ProducerKinds `0.2.56` — Which producers `AnimalProduce.All` lists.
 enum: None, TamedAnimals, WildAnimals, Other, All, Animals
 
-## ProduceState `upcoming` — One producer as the game has it now (`AnimalProduce.Read`).
+## ProduceState `0.2.56` — One producer as the game has it now (`AnimalProduce.Read`).
 - `ProduceState(EntityId Entity, Guid Template, TimeSpan Cycle, TimeSpan TimeLeft, IReadOnlyList<ProduceItem> Items)`
 - `Cycle { get; init; } -> TimeSpan` — The time between two refills this producer reads: its own cycle (`AnimalProduce.SetCycle`) or its template's.
 - `DisplayName { get; init; } -> string` — Its name for players, never null or empty (its template's).
@@ -120,7 +120,7 @@ enum: None, TamedAnimals, WildAnimals, Other, All, Animals
 - `TemplateCycle { get; init; } -> TimeSpan?` — Its template's cycle; null when it cannot be read here (kiln.gamedata is off).
 - `TimeLeft { get; init; } -> TimeSpan` — Time to the next refill, as the game counts it now (what `AnimalProduce.SetTimeLeft` wrote too).
 
-## ProduceTemplate `upcoming` — A template's produce: what every producer of it yields and its cycle, as the game reads them now (with every mod's and pack's template edits).
+## ProduceTemplate `0.2.56` — A template's produce: what every producer of it yields and its cycle, as the game reads them now (with every mod's and pack's template edits).
 - `ProduceTemplate(Guid Template, TimeSpan Cycle, IReadOnlyList<ProduceItem> Items)`
 - `Cycle { get; init; } -> TimeSpan` — The time between two refills.
 - `DisplayName { get; init; } -> string` — The template's name for players, never null or empty.

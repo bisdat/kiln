@@ -1,6 +1,6 @@
 # Players (Kiln.Players)
 
-## AimTarget `upcoming` — The point a player aims at (`Players.AimPoint`).
+## AimTarget `0.2.56` — The point a player aims at (`Players.AimPoint`).
 - `AimTarget(WorldPosition Position, AimTargetKind Kind, double Distance, PlayerAim Aim, WorldPosition From)`
 - `Aim { get; init; } -> PlayerAim` — The camera the point was found from (`PlayerStates.AimOf`).
 - `DisplayName { get; } -> string` — The point in words, never null or empty: what it is and how far, e.g. "Surface, 12.1 m away".
@@ -14,10 +14,10 @@
 - `Position { get; init; } -> WorldPosition` — The point, in world metres.
 - `YawDegrees { get; } -> float` — The heading from the player to the point, in degrees about +Y (0 = +Z, 90 = +X, 0..360), counted as...
 
-## AimTargetKind `upcoming` — What `Players.AimPoint` found along a player's view.
+## AimTargetKind `0.2.56` — What `Players.AimPoint` found along a player's view.
 enum: Surface, Ground, Air, Reticle, Entity
 
-## AttributeRow `upcoming` — One row of the game's Attributes screen (`PlayerAttributeSheet`).
+## AttributeRow `0.2.56` — One row of the game's Attributes screen (`PlayerAttributeSheet`).
 - `AttributeRow()`
 - `AttributeRow(string Key, string Label, double Value, AttributeFormat Format, AttributeId Attribute, string Field, AttributeTab Tab, bool IsKnown)`
 - `Attribute { get; init; } -> AttributeId` — The attribute behind the row; `AttributeId.None` for a row the screen computes.
@@ -30,10 +30,10 @@ enum: Surface, Ground, Air, Reticle, Entity
 - `Tab { get; init; } -> AttributeTab` — The screen's tab.
 - `Value { get; init; } -> double` — The number: the screen's value in game units (points, a factor, seconds, m/s); NaN when `IsKnown` is false.
 
-## AttributeTab `upcoming` — The tabs of the game's Attributes screen, and where a `AttributeRow` sits.
+## AttributeTab `0.2.56` — The tabs of the game's Attributes screen, and where a `AttributeRow` sits.
 enum: Overview, Basics, Damage, Protection, Other
 
-## AttributeValue `upcoming` — One attribute of an entity as the game holds it now (`AttributeValues.Read`, `Player.Attribute`).
+## AttributeValue `0.2.56` — One attribute of an entity as the game holds it now (`AttributeValues.Read`, `Player.Attribute`).
 - `AttributeValue()`
 - `AttributeValue(AttributeId Attribute, double Value, AttributeValueType Type, uint Bits, AttributeId Group, int Slot)`
 - `Attribute { get; init; } -> AttributeId` — The attribute.
@@ -44,14 +44,14 @@ enum: Overview, Basics, Damage, Protection, Other
 - `Type { get; init; } -> AttributeValueType` — How the game stores it.
 - `Value { get; init; } -> double` — The value: the slot after the game's formulas, so gear, skills, buffs and the Flame level are in it.
 
-## AttributeValues `upcoming` — Any of the game's attributes (`GameAttributes`, all 307) of any entity, players and creatures alike, read through the game's own attribute registry: the effective...
+## AttributeValues `0.2.56` — Any of the game's attributes (`GameAttributes`, all 307) of any entity, players and creatures alike, read through the game's own attribute registry: the effective...
 - `static Available { get; } -> bool` — True when reads work here now: kiln.attributes is loaded and a server world has read the game's attribute groups...
 - `static Read(EntityId entity, AttributeId attribute) -> AttributeValue?` — One attribute of an entity now; null when the entity does not carry the attribute's group (a creature without mana...
 - `static ReadMany(EntityId entity, ReadOnlySpan<AttributeId> attributes) -> AttributeValue?[]` — Several attributes of one entity in one call: one entry per id, null where `AttributeValues.Read` would give null or...
 - `static ReadMany(EntityId entity, ReadOnlySpan<AttributeId> attributes, Span<AttributeValue?> into) -> int` — `AttributeValues.ReadMany` into `into`: entry i for attribute i, null where it could not be read.
 - `static Status { get; } -> AttributeValuesStatus` — What kiln.attributes says about itself.
 
-## AttributeValuesStatus `upcoming` — What kiln.attributes says about itself (`AttributeValues.Status`).
+## AttributeValuesStatus `0.2.56` — What kiln.attributes says about itself (`AttributeValues.Status`).
 - `AttributeValuesStatus(bool Ready, int Groups, int Attributes, string Detail)`
 - `Attributes { get; init; } -> int` — Attributes in them (307 on game build 27234833).
 - `Detail { get; init; } -> string` — Why not ready; "" when ready.
@@ -104,8 +104,8 @@ enum: Server, Prediction
 ## Player — A player as kiln.players saw them at the last server-world step.
 - `AccountId { get; init; } -> ulong` — The game's account id for the player; 0 when unknown.
 - `Aim { get; } -> PlayerAim?` `0.2.2` — Where the player's camera is and where it looks (`PlayerStates.AimOf`); null before the player's client sent a camera.
-- `Attribute(AttributeId attribute) -> AttributeValue?` `upcoming` — One of the game's attributes of this player now, after the game's formulas: gear, skills, buffs, food and the Flame...
-- `Attributes() -> PlayerAttributeSheet?` `upcoming` — Everything the game's Attributes screen shows for this player (`PlayerAttributeSheet`): the left panel and the...
+- `Attribute(AttributeId attribute) -> AttributeValue?` `0.2.56` — One of the game's attributes of this player now, after the game's formulas: gear, skills, buffs, food and the Flame...
+- `Attributes() -> PlayerAttributeSheet?` `0.2.56` — Everything the game's Attributes screen shows for this player (`PlayerAttributeSheet`): the left panel and the...
 - `Buffs { get; } -> IReadOnlyList<PlayerBuff>` — The buffs on the player.
 - `Can(PlayerPermissions p) -> bool` — True when the player's user group has every right in `p` (see `Player.PermissionsKnown`).
 - `CharacterId { get; } -> Guid` — The game's id of the character this player plays (`keen::CharacterId`: a GUID in the header of `character<N>.ksd`...
@@ -209,7 +209,7 @@ enum: Server, Prediction
 - `Source { get; init; } -> PlayerStateOrigin` — Server: read in the server world (any player); ClientPrediction: a joined client's own player.
 - `YawDegrees { get; } -> float` — The look direction's heading about +Y in degrees, 0..360 (0 = +Z, 90 = +X), counted as `EntityTransform.YawDegrees`...
 
-## PlayerAttributeSheet `upcoming` — Everything the game's Attributes screen shows for a player, at one moment (`Player.Attributes`): every row of the left panel and of the Basics, Damage and Protection...
+## PlayerAttributeSheet `0.2.56` — Everything the game's Attributes screen shows for a player, at one moment (`Player.Attributes`): every row of the left panel and of the Basics, Damage and Protection...
 - `BackstabDamage { get; } -> AttributeRow` — Backstab damage, a factor.
 - `Block { get; } -> AttributeRow` — Block: the Block attribute (what gear and perks add) on the server and a host; not known on a joined client.
 - `BluntArmor { get; } -> AttributeRow` — Extra armour against blunt damage.
@@ -340,14 +340,14 @@ enum: Server, Prediction
 
 ## PlayerBuff — A buff on a player, or one an item gives.
 - `PlayerBuff(uint Id, string Slot, TimeSpan? Remaining = null, int Level = 0)`
-- `Buff { get; } -> BuffId` `upcoming` — The buff as a typed handle (`BuffId`: its `BuffId.DisplayName`, the same id as `PlayerBuff.Id`).
+- `Buff { get; } -> BuffId` `0.2.56` — The buff as a typed handle (`BuffId`: its `BuffId.DisplayName`, the same id as `PlayerBuff.Id`).
 - `DisplayName { get; } -> string` `0.2.32` — The name players see for the buff, never null or empty (since 0.2.0-dev.31.35): the game's text of its name (in the...
 - `DisplayNameIn(string? language) -> string` `0.2.32` — The buff's name in `language` ("de-de"; null or "" for the game's text language), as `PlayerBuff.DisplayName`: a...
 - `DisplayNameSource { get; } -> DisplayNameSource` `0.2.32` — Where `PlayerBuff.DisplayName` comes from.
 - `Id { get; init; } -> uint` — The game's BuffTypeId (`GameBuffs.Ids.X`).
 - `Is(string idText) -> bool` — True for this id, given as a number or as a `GameBuffs.X` constant ("0x..").
 - `Is(uint id) -> bool` — True for this id.
-- `IsIn(BuffSlots slots) -> bool` `upcoming` — True when the buff sits in one of `slots` (`IsIn(BuffSlots.Debuff)`).
+- `IsIn(BuffSlots slots) -> bool` `0.2.56` — True when the buff sits in one of `slots` (`IsIn(BuffSlots.Debuff)`).
 - `Level { get; init; } -> int` — Its level, when known.
 - `Remaining { get; init; } -> TimeSpan?` — Time left, when known (only on a buff that is on a player).
 - `Slot { get; init; } -> string` — The game's BuffSlotType name: "Food", "Buff", "Debuff", "Rested", "TerrainDebuff".
@@ -534,29 +534,29 @@ enum: None, KickBan, AccessInventories, EditBase, EditWorld, ExtendBase, Receive
 - `What { get; } -> string` — `Experience` or `SkillPoints`.
 
 ## Players — Who is on the server (kiln.players).
-- `static AimPoint(EntityId player, double maxRange = 50) -> AimTarget?` `upcoming` — The point `player` aims at, as a ground-target spell picks it (since 0.2.0-dev.32.37): the first voxel surface...
+- `static AimPoint(EntityId player, double maxRange = 50) -> AimTarget?` `0.2.56` — The point `player` aims at, as a ground-target spell picks it (since 0.2.0-dev.32.37): the first voxel surface...
 - `static All { get; } -> IReadOnlyList<Player>` — Players in game, in slot order.
 - `static Available { get; } -> bool` — True when kiln.players is loaded and works on this game build (capability `kiln.players`).
 - `static CharacterName(EntityId player) -> string?` `0.2.47` — The custom character name sent by this player's game, read now from the server's string table, not their platform name.
 - `static Connected { get; } -> IReadOnlyList<Player>` — Every connection: joining, in game and leaving.
 - `static Count { get; } -> int` — How many players are in game.
-- `const DefaultAimRange = 50 -> double` `upcoming` — The default reach of `Players.AimPoint`, in metres.
+- `const DefaultAimRange = 50 -> double` `0.2.56` — The default reach of `Players.AimPoint`, in metres.
 - `static Find(EntityId entity) -> Player?` — The player with this entity id (any state), or null.
 - `static Find(string name) -> Player?` — The player with this name, or null.
 - `static FindBySteamId(ulong steamId) -> Player?` — The player with this SteamID64, or null.
 - `static FindPerson(PlayerRef person) -> Player?` `0.2.2` — The person `person` as a player in game now (their current session, whatever slot it has), or null while they are...
 - `static InGameplayAvailable { get; } -> bool` `0.2.45` — True when kiln.players reads each in-game player's ready flag (`Player.IsInGameplay`): the capability row...
-- `static IsInvisible(EntityId player) -> bool` `upcoming` — The player is held invisible now (`Players.SetInvisible` of any mod, or a status).
+- `static IsInvisible(EntityId player) -> bool` `0.2.56` — The player is held invisible now (`Players.SetInvisible` of any mod, or a status).
 - `static IsPlayer(EntityId entity) -> bool` — True if the entity is a player in game.
 - `static Joined -> Action<Player>` — A player logged in (their entity exists).
 - `static JoinedOrPresent -> Action<Player>` `0.2.30` — Every player in game, once: first those already in game when you subscribe (a hot reload, a mod that starts late, a...
 - `static Kick(PlayerRef player, string reason) -> Task<KickResult>` `0.2.2` — Kicks a player who is in game: Kiln sends a Kiln client the reason (its overlay shows it), then the game's login...
 - `static Left -> Action<Player>` — A player left (disconnect, kick, shutdown).
-- `const MaxAimRange = 200 -> double` `upcoming` — The longest reach `Players.AimPoint` takes, in metres.
+- `const MaxAimRange = 200 -> double` `0.2.56` — The longest reach `Players.AimPoint` takes, in metres.
 - `static OnJumpSelecting(JumpSelectingHandler handler) -> IDisposable` `0.2.35` — Changes a candidate jump type before the caller consumes it.
 - `static PositionOf(EntityId entity) -> WorldPosition?` — The player's position now (tick thread) or at the last step (other threads); null if the entity is not a player in...
-- `static RespawnPointOf(EntityId player) -> RespawnPoint?` `upcoming` — Where `player` respawns (since 0.2.0-dev.32.37): the respawn point the game keeps for the character (a Flame Altar...
-- `static SetInvisible(EntityId player, bool invisible) -> void` `upcoming` — Makes `player` invisible to everyone, or visible again (since 0.2.0-dev.32.37): the game's own invisibility, so...
+- `static RespawnPointOf(EntityId player) -> RespawnPoint?` `0.2.56` — Where `player` respawns (since 0.2.0-dev.32.37): the respawn point the game keeps for the character (a Flame Altar...
+- `static SetInvisible(EntityId player, bool invisible) -> void` `0.2.56` — Makes `player` invisible to everyone, or visible again (since 0.2.0-dev.32.37): the game's own invisibility, so...
 - `static Source { get; } -> PlayerSource` — Where the data comes from on this build.
 
 ## Players.Diagnostics — Diagnostics and testing: status, raw records, the log tracker.
@@ -810,10 +810,10 @@ enum: SetLevel, AddExperience, SetExperience, GiveSkillPoints, Unlock, Lock, Res
 - `TreeNodes { get; init; } -> int` — How many nodes the skill tree has.
 - `World { get; init; } -> bool` — The server world's singletons were found.
 
-## RespawnKind `upcoming` — What kind of respawn point a player has (the game's `keen::ecs::PlayerSpawnType`, mapped by name).
+## RespawnKind `0.2.56` — What kind of respawn point a player has (the game's `keen::ecs::PlayerSpawnType`, mapped by name).
 enum: StartLocation, SavePoint, Base, NoRespawn
 
-## RespawnPoint `upcoming` — Where a player respawns (`Players.RespawnPointOf`).
+## RespawnPoint `0.2.56` — Where a player respawns (`Players.RespawnPointOf`).
 - `RespawnPoint(RespawnKind Kind, uint SceneId, EntityId SpawnPoint, WorldPosition Position)`
 - `DisplayName { get; } -> string` — The respawn point's kind in words, never null or empty: "Start location", "Save point", "Base", "No respawn".
 - `IsDefault { get; } -> bool` — True when the player has no respawn point of their own and returns to the start location.
