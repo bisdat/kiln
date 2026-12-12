@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// self_invisible_logic.h: the thread rule (the blink of the first 32.37 builds), whose an attached entity is, the
+// self_invisible_logic.h: whose an attached entity is, the
 // attachment stage's choice per entity, the shared step tables, and a few client steps of an invisible player whose
 // weapons a mod's client program shows again after the game drew them (Dressed to Kill's hotbar copies).
 #include "../self_invisible_logic.h"
@@ -19,19 +19,6 @@ static int g_failed = 0;
             ++g_failed;                                                  \
         }                                                                \
     } while (0)
-
-static void thread_rule() {
-    // local_player_hide runs on the game's task workers too (flags 0x1): the body's unhide must run there, every step
-    CHECK(inv::may_run(inv::Work::UnhideBody, false));
-    CHECK(inv::may_run(inv::Work::UnhideBody, true));
-    CHECK(inv::may_run(inv::Work::HideAttachments, false));
-    CHECK(inv::may_run(inv::Work::HideAttachments, true));
-    CHECK(inv::may_run(inv::Work::Detect, false));
-    CHECK(inv::may_run(inv::Work::Detect, true));
-    // the renderer only where the game calls it
-    CHECK(!inv::may_run(inv::Work::Dissolve, false));
-    CHECK(inv::may_run(inv::Work::Dissolve, true));
-}
 
 static void owners() {
     CHECK(inv::is_player(1) && inv::is_player(1023));
@@ -188,6 +175,16 @@ static void local_player() {
     hidden = 0;  // a mod shows it after the draw
     CHECK(inv::attach_entity(t, 4000, 5, 5, 2, 3, [&]() -> uint8_t* { return &hidden; }) == inv::Done::Hid && hidden == 1);
     CHECK(inv::attach_entity(t, 4000, 5, 0, 3, 3, [&]() -> uint8_t* { return &hidden; }) == inv::Done::Shown && hidden == 0);
+    // The attachment stage never owns a player's Hide, even with a link to another invisible player
+    // or a stale note. Only the game should show the body again when the status expires.
+    uint8_t body = 1;
+    t.hid.put(5, 7, 3);
+    CHECK(inv::attach_entity(t, 5, 7, 0, 4, 3, [&]() -> uint8_t* { return &body; }) == inv::Done::Nothing);
+    CHECK(body == 1);
+    body = 0;
+    CHECK(inv::attach_entity(t, 5, 7, 7, 5, 3, [&]() -> uint8_t* { return &body; }) == inv::Done::Nothing);
+    CHECK(body == 0);
+    t.clear();
     // no Hide byte here: nothing written, nothing noted
     CHECK(inv::attach_entity(t, 4001, 5, 5, 4, 3, []() -> uint8_t* { return nullptr; }) == inv::Done::Nothing);
     CHECK(t.hid.count() == 0);
@@ -263,7 +260,6 @@ static void two_players() {
 }
 
 int main() {
-    thread_rule();
     owners();
     decisions();
     tables();

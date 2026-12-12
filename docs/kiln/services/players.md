@@ -44,18 +44,14 @@ Players.SetInvisible(player, true);   // gone from sight, for every client
 Players.SetInvisible(player, false);  // this mod's hold ends; visible again when no other mod or status holds them
 ```
 
-It is the game's own invisibility, so every client sees it, one without Kiln too: Kiln writes the player's
-`Actor.defaultVisibleState` false, the game then sets the `Invisible` state every step and hides the player on every
-client (its replicated `Hide`). Not drawn: the body, head, hair, armour, rings, shield, the VFX on the player; not played:
-their sounds. The held weapons and the items on the back or hip are entities of their own that the game's state does not
-reach: Kiln hides them too, for every client: a replicated write of their `Hide` (every step while held, so a weapon drawn
-or swapped goes as well), and of the entities linked under them (the two daggers of a pair). A Kiln client also hides
-every entity drawn on the player in its own world (a mod's copy of a weapon and what hangs under it too, such as Dressed
-to Kill's hotbar weapons), after every mod's client program, so a mod that shows them there does not undo it. The
-player's **own** Kiln client draws their body, head, hair and armour faintly with the game's own dissolve
-(the one it fades an invisible creature out with) so they can play, and hides their weapons, shield and back items
-(feature `ui.self_invisible`); a client without Kiln shows them nothing of themselves. When the hold ends, Kiln shows
-again only what it hid.
+Kiln sets `Actor.defaultVisibleState` to false. The game sets the `Invisible` state every step and replicates `Hide`
+to every client, including the player's **own**. The body, hair, armour, rings, shield and attached effects disappear,
+and the player's sounds go quiet. The game restores body visibility when the last hold ends.
+
+Held weapons and items on the back or hip are separate entities. Kiln hides them and their linked parts (including
+both daggers of a pair) on the server every step so drawing or swapping an item keeps it hidden. On Kiln clients,
+`ui.self_invisible` also hides attached items that mods show locally, including Dressed to Kill's hotbar copies.
+Kiln restores only what it hid.
 
 | | |
 |---|---|

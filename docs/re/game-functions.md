@@ -1267,7 +1267,7 @@ Sets the see-through amount (0 opaque) of a span of render model instance handle
 
 ### `render.outlineSetDissolve`
 
-Sets one render model instance's dissolve amount (1 whole, 0 dissolved away), the game's own fade of an Invisible entity; skips the write when the value equals the instance's dissolve edge. Kiln's self view of an invisible player.
+Sets one render model instance's dissolve amount (1 whole, 0 dissolved away), the game's own fade of an Invisible entity; skips the write when the value equals the instance's dissolve edge. Only materials with EnableDissolve use this effect.
 
 - Stable id: `0x0036024d`
 - Symbol: `outline/SetDissolve` (client, clientMain, win64)
@@ -1277,7 +1277,7 @@ Sets one render model instance's dissolve amount (1 whole, 0 dissolved away), th
 
 ### `render.outlineSetDissolveEdge`
 
-Sets one render model instance's dissolve edge brightness (1 the default). Kiln's self view of an invisible player.
+Sets one render model instance's dissolve edge brightness (1 the default). Only materials with EnableDissolve use this effect.
 
 - Stable id: `0x0036024e`
 - Symbol: `outline/SetDissolveEdge` (client, clientMain, win64)

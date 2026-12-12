@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// self_invisible.cpp's plain logic (no game, no Windows): which part of a stage may run on a game worker, whose an
+// self_invisible.cpp's plain logic (no game, no Windows): whose an
 // attached entity is, what the attachment stage does with one entity, and the small lock-free tables the stages share.
 // Tests: tests/self_invisible_test.cpp (self_invisible_test.sh).
 #pragma once
@@ -13,21 +13,6 @@ namespace kui::invisible {
 // kiln-game-value: kept: the game's player entity range, 1 to 1023 (docs/re/world.md: the live-player mask, ids 1..1023)
 constexpr uint32_t kPlayerFirst = 1, kPlayerLast = 1023;
 constexpr bool is_player(uint32_t e) { return e >= kPlayerFirst && e <= kPlayerLast; }
-
-// ---- the thread rule ----
-// The game runs local_player_hide and local_visual_equipment_hide (descriptor flags 0x1: not pinned) on its task workers
-// or the client world's thread, whichever takes the slice, and render_equipment_models_ag2 (0x601: PINNED) on the world's
-// thread only (docs/re/world.md "Parallel selection and affinity"). What each stage does:
-enum class Work {
-    UnhideBody,       // local_player_hide: the local player's own Hide.isHidden back to 0 (its slice's WRITE slot)
-    Detect,           // render_equipment_models_ag2: a player's ClientActor Invisible bit into a table (READ slot, atomics)
-    HideAttachments,  // local_visual_equipment_hide: an attached entity's Hide.isHidden (its slice's WRITE slot, atomics)
-    Dissolve,         // render_equipment_models_ag2: the renderer's SetDissolve / SetDissolveEdge on model instances
-};
-// Only the renderer calls need the world's thread, where the game itself makes them. The rest touches its own slice and
-// atomics, so it must run wherever the game runs the slice: a stage that skipped worker slices left the body hidden on
-// the steps a worker ran local_player_hide and shown on the others (the blink of 0.2.0-dev.32.37's first builds).
-constexpr bool may_run(Work w, bool thread_is_world) { return w != Work::Dissolve || thread_is_world; }
 
 // ---- whose an attached entity is ----
 // The player an attached entity (VisualEquipment: a weapon, shield, back or hip item, a mod's copy of one) belongs to: its
@@ -211,6 +196,8 @@ enum class Done { Nothing, Hid, Shown, Forgot, Full };
 template <uint32_t NInv, uint32_t NLink, uint32_t NHid, class HideByte>
 Done attach_entity(Shared<NInv, NLink, NHid>& t, uint32_t e, uint32_t parent, uint32_t local, uint64_t step, uint64_t fresh,
                    HideByte&& hide_byte) {
+    // Only VisualEquipment may be restored here. A player's Hide always belongs to the game.
+    if (is_player(e)) return Done::Nothing;
     uint32_t note = 0, depth = 1;
     if (parent && !is_player(parent) && t.link.get(parent, step, fresh, &note)) depth = note_depth(note) + 1;
     const uint32_t owner = depth <= kMaxDepth ? owner_of(e, parent, note_owner(note)) : 0;

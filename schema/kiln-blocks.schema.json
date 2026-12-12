@@ -751,7 +751,7 @@
           }
         },
         "controls": { "enum": ["none", "root", "stun"], "description": "Since 0.2.0-dev.32.37: root (no moving: move-speed -1) or stun (a creature stands and does nothing; a player is rooted)." },
-        "invisible": { "type": "boolean", "description": "Since 0.2.0-dev.32.37: a player who has it is invisible while it lasts (the game's own invisibility: every client, one without Kiln too, draws nothing of them; their own Kiln client draws them see-through). Only the look: add shelter for enemies." },
+        "invisible": { "type": "boolean", "description": "Since 0.2.0-dev.32.37. Hides the player on every client, including their own, for the duration of the status. Add shelter to prevent enemies from targeting them." },
         "shelter": { "type": "boolean", "description": "Since 0.2.0-dev.32.37: a player who has it is no one's target while it lasts (Combat.Shelter: enemies lose track of them, and no creature's hit or debuff lands)." },
         "breakOnAction": { "type": "boolean", "description": "Since 0.2.0-dev.32.37: the status ends when whoever has it attacks, casts, uses an item or their special ability, or deals a hit (not the action that applied it)." },
         "stunImmune": { "enum": ["none", "boss", "elite"], "description": "With controls: stun, who shrugs it off: bosses, or elites and bosses; the status ends as it starts on them. Since 0.2.0-dev.32.37." },

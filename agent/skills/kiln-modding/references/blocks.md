@@ -244,9 +244,9 @@ makes each stun within the window last factor x the one before (Kiln takes the s
 Stats: `modifies` acts on NPC holders too (where their kind has the attribute group); `healing` is healing done;
 negative `resist-*` = more damage taken; fall damage = C# `EntityFallEvent.Damage`. Docs: `docs/kiln/modding/blocks.md`
 "Statuses".
-`"invisible": true` (player holder) = the game's own invisibility (`Players.SetInvisible`): every client, vanilla too, draws
-nothing of them (body, armour, weapons, back items, VFX, sounds; mods' attached copies on Kiln clients); their own Kiln client
-draws the body faintly (dissolve), weapons/back items hidden. Look only: enemies still see them; add `"shelter": true` (= `Combat.Shelter`: no one's target, no creature hit lands). `"breakOnAction": true`
+`"invisible": true` uses `Players.SetInvisible` to hide a player even on their own client. Their body, armour, weapons,
+back items, attached effects and sounds disappear. Kiln clients also hide copies attached by mods.
+Add `"shelter": true` for `Combat.Shelter` to stop enemies targeting and hitting the player. `"breakOnAction": true`
 takes the status off when the holder attacks/casts/uses an item or special ability or deals a hit (not the applying action;
 `onExpire` runs). All end with the status, death, leave, mod unload. Name plate still shows (not hidden yet).
 
