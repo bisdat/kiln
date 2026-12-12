@@ -238,8 +238,9 @@ no damage a stun that hurts nothing.
 
 **Invisible, shelter, break on action** (since 0.2.0-dev.32.37). `Invisible = true` (`"invisible": true`) makes a player who
 has it invisible while it lasts: the game's own invisibility (`Players.SetInvisible`, [players.md](../services/players.md#invisible-players-020-dev3237)),
-so every client draws nothing of them, a game without Kiln too: body, armour, weapons, back items, the VFX on them, their sounds.
-Their own Kiln client draws them faintly so they can play. It is only the look: enemies still see them. `Shelter = true`
+so every client draws nothing of them, a game without Kiln too: body, armour, weapons, back items (on Kiln clients a mod's
+copies too), the VFX on them, their sounds. Their own Kiln client draws their body faintly so they can play; their weapons and
+back items stay hidden. It is only the look: enemies still see them. `Shelter = true`
 (`"shelter": true`) is the enemy side: the player is no one's target while it lasts (`Combat.Shelter`: enemies let go of them,
 and no creature's hit or debuff lands on them). The two are apart on purpose: a cloak that only hides, or a calm zone that only
 shelters. Both end with the status, at the holder's death or leaving, and when the mod unloads; a creature that has the status is

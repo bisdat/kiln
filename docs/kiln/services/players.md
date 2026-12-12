@@ -48,10 +48,14 @@ It is the game's own invisibility, so every client sees it, one without Kiln too
 `Actor.defaultVisibleState` false, the game then sets the `Invisible` state every step and hides the player on every
 client (its replicated `Hide`). Not drawn: the body, head, hair, armour, rings, shield, the VFX on the player; not played:
 their sounds. The held weapons and the items on the back or hip are entities of their own that the game's state does not
-reach: Kiln hides them too (a replicated write of their `Hide`, every step while held, so a weapon drawn or swapped goes
-as well), for every client. The player's **own** Kiln client draws all of them faintly, evenly, with the game's own
-dissolve (the one it fades an invisible creature out with) so they can play (feature `ui.self_invisible`); a client
-without Kiln shows them nothing of themselves.
+reach: Kiln hides them too, for every client: a replicated write of their `Hide` (every step while held, so a weapon drawn
+or swapped goes as well), and of the entities linked under them (the two daggers of a pair). A Kiln client also hides
+every entity drawn on the player in its own world (a mod's copy of a weapon and what hangs under it too, such as Dressed
+to Kill's hotbar weapons), after every mod's client program, so a mod that shows them there does not undo it. The
+player's **own** Kiln client draws their body, head, hair and armour faintly with the game's own dissolve
+(the one it fades an invisible creature out with) so they can play, and hides their weapons, shield and back items
+(feature `ui.self_invisible`); a client without Kiln shows them nothing of themselves. When the hold ends, Kiln shows
+again only what it hid.
 
 | | |
 |---|---|
@@ -62,6 +66,7 @@ without Kiln shows them nothing of themselves.
 | Hits, movement | unchanged: the player's "invisible" colliders are their normal ones |
 | Name plate | still shown above the player for other players (the game draws it from its player list, not the body) |
 | Flight, mounts | Kiln's character flight keeps its pose (only the drawing is off); a mount is its own creature and stays visible |
+| Your mod's attachments | on Kiln clients, an entity you draw on a player is hidden with them when it has `VisualEquipment`, `Hide` and a `DespawnLink` to the player or to another such entity (up to 4 links). A client without Kiln shows it as your server side sets its `Hide`: the server can't tell it from anything else linked to the player (`VisualEquipment` is client-only). Kiln shows again only what it hid: a hidden one you show while the player is invisible is hidden again, and what you hide stays hidden after |
 
 How it works and what was checked: `docs/re/player-state.md` "Invisible players".
 
