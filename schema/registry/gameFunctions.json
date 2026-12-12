@@ -3,7 +3,7 @@
   "registrySchema": 1,
   "registry": "gameFunctions",
   "typeName": "GameFunctions",
-  "version": "0.1.17",
+  "version": "0.1.18",
   "stability": "experimental",
   "experimentalId": "KILNX035",
   "kind": "function",
@@ -2097,7 +2097,7 @@
         "call"
       ],
       "capability": "ui.self_invisible",
-      "doc": "Sets the see-through amount (0 opaque) of a span of render model instance handles, as the game's camera fade of props does; Kiln's self view of an invisible player.",
+      "doc": "Sets the see-through amount (0 opaque) of a span of render model instance handles: the build-placement ghost's look (on a character's skinned armour a dark silhouette, so Kiln's self view of an invisible player no longer uses it).",
       "params": [
         {
           "name": "renderer",
@@ -2113,6 +2113,70 @@
           "name": "values",
           "type": "constOpaquePtr",
           "reg": "r8"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "id": "render.outlineSetDissolve",
+      "displayName": "Outline Set Dissolve",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "outline/SetDissolve",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "ui.self_invisible",
+      "doc": "Sets one render model instance's dissolve amount (1 whole, 0 dissolved away), the game's own fade of an Invisible entity; skips the write when the value equals the instance's dissolve edge. Kiln's self view of an invisible player.",
+      "params": [
+        {
+          "name": "renderer",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "handle",
+          "type": "u32",
+          "reg": "edx"
+        },
+        {
+          "name": "visible",
+          "type": "f32",
+          "reg": "xmm2"
+        }
+      ],
+      "returns": "void"
+    },
+    {
+      "id": "render.outlineSetDissolveEdge",
+      "displayName": "Outline Set Dissolve Edge",
+      "side": "client",
+      "thread": "clientMain",
+      "symbol": "outline/SetDissolveEdge",
+      "callingConvention": "win64",
+      "stability": "internal",
+      "modes": [
+        "call"
+      ],
+      "capability": "ui.self_invisible",
+      "doc": "Sets one render model instance's dissolve edge brightness (1 the default). Kiln's self view of an invisible player.",
+      "params": [
+        {
+          "name": "renderer",
+          "type": "opaquePtr",
+          "reg": "rcx"
+        },
+        {
+          "name": "handle",
+          "type": "u32",
+          "reg": "edx"
+        },
+        {
+          "name": "brightness",
+          "type": "f32",
+          "reg": "xmm2"
         }
       ],
       "returns": "void"

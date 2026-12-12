@@ -126,7 +126,7 @@
       ],
       "evidence": [
         "native/core/abi/services/kiln_players.h:35",
-        "native/services/players/players.cpp:912-939"
+        "native/services/players/players.cpp:913-940"
       ],
       "confidence": "guess",
       "note": "the table reads records, positions and the admin bit; kick and ban go through Kiln.Network (players.bans), not this table, as far as players.cpp shows"
@@ -251,8 +251,8 @@
         "Player.IsAdmin"
       ],
       "evidence": [
-        "native/services/players/players.cpp:928-931",
-        "native/services/players/players.cpp:353"
+        "native/services/players/players.cpp:929-932",
+        "native/services/players/players.cpp:354"
       ],
       "confidence": "checked",
       "note": "the admin bit read from BasicPlayerInfos (info.stride must be 0xA0, a compiled-in check); players/IsAdmin is only the pattern its constants are captured from (never called or hooked). Split 12-01 (owner: read vs write): this row only reads and reports the bit (Player.IsAdmin, Kiln.Admin's player list). A write the bit chooses waits for a write row that lists players.admin: players.admin_rights (class 3) for EMF's admin commands and mod messages and Kiln.Skills' /talents grant, which check it in code; kiln.gameplay and kiln.gameplay.protect for zones and protected objects that let admins in. Kick and ban are players.kick and players.bans (class 3) and do not read the bit."
@@ -283,8 +283,8 @@
             "players/info.max_index"
           ],
           "literals": [
-            "native/services/players/players.cpp:348 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
-            "native/services/players/players.cpp:352 the entry names its entity at +0 (not info.handle)"
+            "native/services/players/players.cpp:349 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
+            "native/services/players/players.cpp:353 the entry names its entity at +0 (not info.handle)"
           ],
           "at": "native/plugins/emf/src/commands.cpp:242"
         },
@@ -297,8 +297,8 @@
             "players/info.max_index"
           ],
           "literals": [
-            "native/services/players/players.cpp:348 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
-            "native/services/players/players.cpp:352 the entry names its entity at +0 (not info.handle)"
+            "native/services/players/players.cpp:349 a BasicPlayerInfo entry is copied as 0xA0 bytes (info.stride must equal it)",
+            "native/services/players/players.cpp:353 the entry names its entity at +0 (not info.handle)"
           ],
           "at": "managed/services/Kiln.Skills/TreeNet.cs:269"
         }
@@ -310,8 +310,8 @@
         "/talents grant"
       ],
       "evidence": [
-        "native/services/players/players.cpp:997",
-        "native/services/players/players.cpp:1065",
+        "native/services/players/players.cpp:1014",
+        "native/services/players/players.cpp:1082",
         "native/plugins/emf/src/commands.cpp:235",
         "native/plugins/emf/src/commands.cpp:414",
         "native/plugins/emf/src/commands.cpp:555",
@@ -400,8 +400,8 @@
         "KILN_PLAYER_IN_GAMEPLAY"
       ],
       "evidence": [
-        "native/services/players/players.cpp:368-380",
-        "native/services/players/players.cpp:528-529",
+        "native/services/players/players.cpp:369-381",
+        "native/services/players/players.cpp:529-530",
         "native/services/players/playerstate.cpp:521-526",
         "native/services/players/playerstate.cpp:603-611"
       ],
@@ -424,7 +424,11 @@
       "writes": [
         {
           "what": "a held player's Actor.defaultVisibleState (0 while held, 1 again after) and the Invisible bit of Actor.currentState cleared when it ends",
-          "at": "managed/services/Kiln.Players/PlayerInvisible.cs:266"
+          "at": "managed/services/Kiln.Players/PlayerInvisible.cs:313"
+        },
+        {
+          "what": "Hide.isHidden of a held player's weapon and back-item entities (Equipment.equipmentVisuals), a tracked write under kiln.players' declared name: 1 while held, 0 again for the ones Kiln hid",
+          "at": "managed/services/Kiln.Players/PlayerInvisible.cs:350"
         }
       ],
       "api": [
@@ -433,8 +437,8 @@
         "StatusBlock.Invisible"
       ],
       "evidence": [
-        "managed/services/Kiln.Players/PlayerInvisible.cs:24",
-        "managed/services/Kiln.Players/PlayerInvisible.cs:95"
+        "managed/services/Kiln.Players/PlayerInvisible.cs:31",
+        "managed/services/Kiln.Players/PlayerInvisible.cs:121"
       ],
       "confidence": "guess",
       "note": "the game's own invisibility (actor_simulation_start sets Invisible while defaultVisibleState is false; actor_hide's Hide replicates to every client); layout from kiln.types; not run in a game yet"
@@ -691,8 +695,8 @@
         "Players.Get"
       ],
       "evidence": [
-        "native/services/players/players.cpp:912-927",
-        "native/services/players/players.cpp:221-226"
+        "native/services/players/players.cpp:913-928",
+        "native/services/players/players.cpp:222-227"
       ],
       "confidence": "checked",
       "note": "reads the server's player records (copied, every read offset checked inside the copy and the stride); players/RegisterSingleton is detoured only to note the singleton (calls on, result unchanged: see players.singleton_map)"
@@ -744,16 +748,16 @@
         {
           "symbol": "players/RegisterSingleton",
           "mode": "observe",
-          "at": "native/services/players/players.cpp:1053"
+          "at": "native/services/players/players.cpp:1070"
         }
       ],
       "api": [
         "Players"
       ],
       "evidence": [
-        "native/services/players/players.cpp:221-226",
-        "native/services/players/players.cpp:932-936",
-        "native/services/players/players.cpp:1052-1059"
+        "native/services/players/players.cpp:222-227",
+        "native/services/players/players.cpp:933-937",
+        "native/services/players/players.cpp:1069-1076"
       ],
       "confidence": "checked",
       "note": "the detour calls the game's RegisterSingleton unchanged and records the world's singleton map; the map is read through its captured layout"

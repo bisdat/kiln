@@ -5,16 +5,23 @@
 // The game's path: Actor.defaultVisibleState false makes actor_simulation_start OR the Invisible state flag
 // (keen::actor::StateFlag.Invisible, 47) into Actor.currentState every step. actor_hide (server and every client's
 // prediction) sets Hide.isHidden from that flag, and Hide is a replicated component (a server program writes it and the
-// client world's render programs read it), so every client hides the body, the armour and the held weapon
+// client world's render programs read it), so every client hides the body, head, hair and armour
 // (render_equipment_models_ag2 draws all 24 visual slots from RenderEquipment), the VFX (update_vfx) and the entity's
-// sounds (play_audio_component) of that player. NetworkActor carries currentState, so clients also see the flag in
-// ClientActor. actor_collider_from_state picks ColliderMode.Invisible, whose colliders are the player's Default ones on
-// the 1_Player template (Combat, Solid + BlockCamera, Steering): nothing about hits or movement changes. The game
-// never clears the flag itself for a player (its template's defaultVisibleState is true): Kiln clears it when it lets
-// go. No AI program reads the flag: enemies still see an invisible player (Combat.Shelter is the enemy side).
+// sounds (play_audio_component) of that player. The held weapons and the items on the back or hip are entities of
+// their own (Equipment.equipmentVisuals: VisualEquipment, a DespawnLink to the player, drawn by dynamic_render_model)
+// without an Actor, so actor_hide leaves them drawn: Kiln hides them with a tracked write of their Hide.isHidden
+// (replicated, so every client), under kiln.players' own declared name (native/services/players/players.cpp), every
+// step while held (a weapon drawn or swapped is a new entity), and shows the ones it hid again at the end.
+// NetworkActor carries currentState, so clients also see the flag in ClientActor. actor_collider_from_state picks
+// ColliderMode.Invisible, whose colliders are the player's Default ones on the 1_Player template (Combat, Solid +
+// BlockCamera, Steering): nothing about hits or movement changes. The game never clears the flag itself for a player
+// (its template's defaultVisibleState is true): Kiln clears it when it lets go. No AI program reads the flag: enemies
+// still see an invisible player (Combat.Shelter is the enemy side).
 //
 // Kiln writes defaultVisibleState raw (the game neither saves nor sends it; it reads it in the coming step) from the
 // service tick at the start of a step, and again every 30 steps in case something put it back.
+using System.Buffers.Binary;
+
 namespace Kiln;
 
 public static partial class Players
@@ -27,8 +34,12 @@ public static partial class Players
     // who holds each player invisible (a loaded mod "mod:<owner>", a status "status:<tag>"), and who they were when it started:
     // an entity id names another player after a leave and a join
     private static readonly Dictionary<uint, InvisibleHold> InvisibleHolds = new();
-    // players whose hold ended: made visible again at the next step (if they are still the same player)
-    private static readonly Dictionary<uint, (ulong SteamId, string Name)> InvisibleEnding = new();
+    // players whose hold ended: made visible again at the next step (if they are still the same player), with the weapon
+    // and back-item entities Kiln hid
+    private static readonly Dictionary<uint, (ulong SteamId, string Name, uint[] Visuals)> InvisibleEnding = new();
+    // kiln.players' declared name for its tracked writes (native/services/players/players.cpp declare_invisible_writes)
+    private const string InvisibleWho = "kiln.players";
+    private static bool _visualsSaid, _visualsOff;
     private static readonly HashSet<ModContext> InvisibleMods = new(ReferenceEqualityComparer.Instance);
     private static IDisposable? _invisibleTick;
     private static InvisibleLayout? _invisibleLayout;
@@ -42,11 +53,18 @@ public static partial class Players
         public readonly string Name = name;
         public bool Applied;
         public ulong LastWrite;
+        // the weapon and back-item entities Kiln hid, and the step of the last write asked for each
+        public readonly Dictionary<uint, ulong> Visuals = new();
     }
 
     /// <summary>Where the game keeps what Kiln writes, from the running build's reflection (never a fixed offset).</summary>
     internal sealed record InvisibleLayout(int DefaultVisible, int CurrentState, int InvisibleBit)
     {
+        /// <summary>The weapon and back-item entities: Equipment.equipmentVisuals (Count entries of Stride bytes from
+        /// Offset, the entity id at Entity in each) and Hide.isHidden; null when this build's reflection differs (the body
+        /// alone is hidden then).</summary>
+        internal VisualsLayout? Visuals { get; init; }
+
         internal static InvisibleLayout? Resolve(Func<string, GameType?> find, out string why)
         {
             if (find("keen::ecs::Actor") is not { Kind: GameTypeKind.Struct } actor)
@@ -71,9 +89,17 @@ public static partial class Players
                 return null;
             }
             why = "";
-            return new InvisibleLayout(visible.Offset, state.Offset, (int)bit.Value);
+            VisualsLayout? visuals = null;
+            if (find("keen::ecs::Equipment") is { Kind: GameTypeKind.Struct } equipment && equipment.Field("equipmentVisuals") is { } list &&
+                list.Type.Resolved is { Kind: GameTypeKind.StaticArray, ArrayLength: > 0 } array && array.Inner?.Resolved is { Size: > 0 } item &&
+                item.Field("entityId") is { } id && id.Type.Size == 4 &&
+                find("keen::ecs::Hide") is { Kind: GameTypeKind.Struct } hide && hide.Field("isHidden") is { } hidden && hidden.Type.Size == 1)
+                visuals = new VisualsLayout(list.Offset, array.ArrayLength, item.Size, id.Offset, hidden.Offset);
+            return new InvisibleLayout(visible.Offset, state.Offset, (int)bit.Value) { Visuals = visuals };
         }
     }
+
+    internal sealed record VisualsLayout(int Offset, int Count, int Stride, int Entity, int Hidden);
 
     private static InvisibleLayout? LayoutForInvisible()
     {
@@ -115,10 +141,10 @@ public static partial class Players
     }
 
     /// <summary>Makes <paramref name="player"/> invisible to everyone, or visible again (since 0.2.0-dev.32.37): the
-    /// game's own invisibility, so every client sees it, a game without Kiln included. The body, the armour, the held
-    /// weapon and shield, the VFX on the player and their sounds are not drawn or played; the player's own Kiln client
-    /// still draws them faintly (a see-through body) so they can play, and a client without Kiln shows them nothing of
-    /// themselves either.</summary>
+    /// game's own invisibility, so every client sees it, a game without Kiln included. The body, head, hair, armour,
+    /// held weapons, shield and the items on the back or hip, the VFX on the player and their sounds are not drawn or
+    /// played; the player's own Kiln client still draws all of them faintly (the game's dissolve, evenly over every part)
+    /// so they can play, and a client without Kiln shows them nothing of themselves either.</summary>
     /// <remarks>
     /// <para>Each mod has its own say: the player is invisible while any mod (or a status with <c>"invisible": true</c>)
     /// holds them so. <c>SetInvisible(player, true)</c> twice is one hold; <c>false</c> lets go of the calling mod's.
@@ -187,7 +213,9 @@ public static partial class Players
                 if (!InvisibleHolds.TryGetValue(player.Value, out var h) || h.SteamId != who.SteamId || h.Name != who.Name)
                     InvisibleHolds[player.Value] = h = new InvisibleHold(who.SteamId, who.Name);
                 h.Keys.Add(key);
-                InvisibleEnding.Remove(player.Value);
+                // held again before the end was applied: the weapons and back items Kiln hid are this hold's to show again
+                if (InvisibleEnding.Remove(player.Value, out var ending))
+                    foreach (var visual in ending.Visuals) h.Visuals.TryAdd(visual, 0);
                 _invisibleTick ??= ServiceTick.Add("kiln.players invisible", InvisibleTick);
             }
             return;
@@ -196,7 +224,7 @@ public static partial class Players
         {
             if (!InvisibleHolds.TryGetValue(player.Value, out var h) || !h.Keys.Remove(key) || h.Keys.Count > 0) return;
             InvisibleHolds.Remove(player.Value);
-            if (h.Applied) InvisibleEnding[player.Value] = (h.SteamId, h.Name);
+            if (h.Applied) InvisibleEnding[player.Value] = (h.SteamId, h.Name, [.. h.Visuals.Keys]);
         }
     }
 
@@ -210,7 +238,7 @@ public static partial class Players
             {
                 if (!h.Keys.Remove(key) || h.Keys.Count > 0) continue;
                 InvisibleHolds.Remove(entity);
-                if (h.Applied) InvisibleEnding[entity] = (h.SteamId, h.Name);
+                if (h.Applied) InvisibleEnding[entity] = (h.SteamId, h.Name, [.. h.Visuals.Keys]);
             }
         }
     }
@@ -228,6 +256,7 @@ public static partial class Players
     {
         List<uint> hide = [];
         List<uint> show = [];
+        List<uint> showVisuals = [];
         lock (InvisibleGate)
         {
             if (InvisibleHolds.Count == 0 && InvisibleEnding.Count == 0)
@@ -254,10 +283,28 @@ public static partial class Players
             foreach (var (entity, was) in InvisibleEnding.ToList())
             {
                 InvisibleEnding.Remove(entity);
-                if (Find(new EntityId(entity)) is { InGame: true } p && p.SteamId == was.SteamId && p.Name == was.Name) show.Add(entity);
+                if (Find(new EntityId(entity)) is { InGame: true } p && p.SteamId == was.SteamId && p.Name == was.Name)
+                {
+                    show.Add(entity);
+                    showVisuals.AddRange(was.Visuals);
+                }
             }
         }
         if (LayoutForInvisible() is not { } l) return;
+        if (l.Visuals is { } v && !_visualsOff)
+        {
+            // every step: a weapon drawn, sheathed or swapped is a new entity; the write is asked only for one still shown
+            lock (InvisibleGate)
+                foreach (var (entity, h) in InvisibleHolds)
+                    if (h.Applied) HideVisuals(new EntityId(entity), h, v, tick.Step);
+            foreach (var visual in showVisuals) WriteHidden(new EntityId(visual), v, 0, onlyIf: 1);
+        }
+        else if (l.Visuals is null && !_visualsSaid)
+        {
+            _visualsSaid = true;
+            Backend.Current.Log(0, LogLevel.Info, "kiln.players: an invisible player's weapons and back items stay drawn: this build's " +
+                                                  "reflection has no Equipment.equipmentVisuals[].entityId or Hide.isHidden as Kiln knows them");
+        }
         var bit = 1UL << l.InvisibleBit;
         foreach (var entity in hide)
         {
@@ -272,6 +319,53 @@ public static partial class Players
             if (World.ReadBytes(e, "Actor") is { } actor && actor.Length >= l.CurrentState + sizeof(ulong) &&
                 System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(actor.AsSpan(l.CurrentState)) is var state && (state & bit) != 0)
                 World.WriteRaw(e, "Actor", l.CurrentState, state & ~bit);
+        }
+    }
+
+    // The tick thread, under InvisibleGate: the player's weapon and back-item entities still shown get Hide.isHidden 1.
+    private static void HideVisuals(EntityId player, InvisibleHold h, VisualsLayout v, ulong step)
+    {
+        if (World.ReadBytes(player, "Equipment") is not { } equipment) return;
+        for (var i = 0; i < v.Count; i++)
+        {
+            var at = v.Offset + i * v.Stride + v.Entity;
+            if (at + sizeof(uint) > equipment.Length) break;
+            var id = BinaryPrimitives.ReadUInt32LittleEndian(equipment.AsSpan(at));
+            if (id == 0 || id == player.Value) continue;
+            // asked within the last steps: the write lands one step later (two when the game writes Hide too)
+            if (h.Visuals.TryGetValue(id, out var last) && step - last < 4) continue;
+            if (WriteHidden(new EntityId(id), v, 1, onlyIf: 0)) h.Visuals[id] = step;
+        }
+    }
+
+    // A tracked write of one entity's Hide.isHidden, when it holds onlyIf now. True when a write was asked for.
+    private static unsafe bool WriteHidden(EntityId entity, VisualsLayout v, byte value, byte onlyIf)
+    {
+        Span<byte> now = stackalloc byte[1];
+        if (!World.TryReadAt(entity, "Hide", v.Hidden, now) || now[0] != onlyIf) return false;
+        try
+        {
+            var t = WorldWrites.Use("Players.SetInvisible", entity);
+            ReadOnlySpan<byte> bytes = [value];
+            var answer = WorldWrites.Submit(t, entity, "Hide", v.Hidden, bytes, whole: false, change: null, who: InvisibleWho);
+            if (!_visualsSaid)
+            {
+                _visualsSaid = true;
+                answer.ContinueWith(r =>
+                {
+                    var why = r.IsCompletedSuccessfully ? r.Result.Ok ? null : $"{r.Result.Status}: {r.Result.Reason}" : r.Exception?.GetBaseException().Message;
+                    Backend.Current.Log(0, why is null ? LogLevel.Info : LogLevel.Warn, why is null
+                        ? "kiln.players: an invisible player's weapons and back items are hidden for everyone (tracked writes of Hide)"
+                        : $"kiln.players: an invisible player's weapons and back items could not be hidden ({why})");
+                }, TaskScheduler.Default);
+            }
+            return true;
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+        {
+            _visualsOff = true;
+            Backend.Current.Log(0, LogLevel.Warn, $"kiln.players: an invisible player's weapons and back items stay drawn: {e.Message}");
+            return false;
         }
     }
 }

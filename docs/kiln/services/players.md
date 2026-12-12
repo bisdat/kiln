@@ -46,9 +46,12 @@ Players.SetInvisible(player, false);  // this mod's hold ends; visible again whe
 
 It is the game's own invisibility, so every client sees it, one without Kiln too: Kiln writes the player's
 `Actor.defaultVisibleState` false, the game then sets the `Invisible` state every step and hides the player on every
-client (its replicated `Hide`). Not drawn: the body, the armour, the rings, the held weapon and shield, the VFX on the
-player; not played: their sounds. The player's **own** Kiln client draws them see-through so they can play (feature
-`ui.self_invisible`); a client without Kiln shows them nothing of themselves.
+client (its replicated `Hide`). Not drawn: the body, head, hair, armour, rings, shield, the VFX on the player; not played:
+their sounds. The held weapons and the items on the back or hip are entities of their own that the game's state does not
+reach: Kiln hides them too (a replicated write of their `Hide`, every step while held, so a weapon drawn or swapped goes
+as well), for every client. The player's **own** Kiln client draws all of them faintly, evenly, with the game's own
+dissolve (the one it fades an invisible creature out with) so they can play (feature `ui.self_invisible`); a client
+without Kiln shows them nothing of themselves.
 
 | | |
 |---|---|
