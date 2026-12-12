@@ -29,8 +29,7 @@ public enum AimTargetKind
 
 /// <summary>The point a player aims at (<see cref="Players.AimPoint"/>). Since 0.2.0-dev.32.37.</summary>
 /// <param name="Position">The point, in world metres.</param>
-/// <param name="Kind">What it is: on a surface the view ray met, the ground below the ray's end, or the ray's end in the
-/// air.</param>
+/// <param name="Kind">The aim is on a surface, the ground, a ground ring or an entity, or ends in the air.</param>
 /// <param name="Distance">Metres from the player's chest (1.5 m above where the player stands) to <paramref name="Position"/>.</param>
 /// <param name="Aim">The camera the point was found from (<see cref="PlayerStates.AimOf"/>).</param>
 /// <param name="From">The player's chest: where the ray was measured from.</param>
@@ -87,8 +86,8 @@ public static partial class Players
     /// <summary>Height of the chest above where a player stands: where <see cref="AimPoint"/> measures from.</summary>
     internal const double ChestHeight = 1.5;
 
-    /// <summary>The point <paramref name="player"/> aims at, as a ground-target spell picks it (since 0.2.0-dev.32.37): the
-    /// first voxel surface (terrain or a building) along the camera's view ray within <paramref name="maxRange"/> metres;
+    /// <summary>Where <paramref name="player"/> aims, including the ground ring and creatures or other players in the way.
+    /// The camera's view ray finds the first voxel surface (terrain or a building) within <paramref name="maxRange"/> metres;
     /// when the ray meets nothing, the ground below the ray's end (<see cref="AimTargetKind.Ground"/>), or the ray's end in
     /// the air when there is no ground within 100 m below it (<see cref="AimTargetKind.Air"/>). The camera is third person
     /// (<see cref="PlayerAim"/>): the ray starts where it passes the player's chest, so a wall behind the player is never
