@@ -536,8 +536,8 @@ public sealed class DeliveryChannelZoneTests
         SummonLoot.Died(new EntityId(7001));
         Assert.True(SummonLoot.Takes(new EntityId(7001), table));
         Assert.False(SummonLoot.Takes(new EntityId(7001), table));  // once: the id may be another entity's later
-        Assert.Equal((Action<EntityId>)SummonLoot.Died, Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly }, "ability bodies")
-            .Vm is not null ? SummonRuntime.Table.OnNoLootDied : null);
+        Summoned(new SummonBlock { Template = Imp, Side = Faction.PlayerAlly }, "ability bodies");
+        Assert.Equal((Action<EntityId>)SummonLoot.Died, SummonRuntime.Table.OnNoLootDied);  // the table hands dead NoLoot summons over
     }
 
     private sealed class NoWorld : ISummonWorld
