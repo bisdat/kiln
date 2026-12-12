@@ -454,7 +454,8 @@ public sealed class WriterPoolTests : IDisposable
             Bundles(20);
             Dispatch(SavesNative.EvSaving, 200, 2);
             Assert.True(reached.Wait(Long), "the own thread never got there");
-            // a crash now (kill -9) leaves revision 1's data: no torn file, the half-written staging is a temp file
+            // a crash now (kill -9) leaves revision 1's data: no torn file, the half-written staging is a temp file (copied
+            // now, loaded at the end)
             var crash = Path.Combine(AppContext.BaseDirectory, "instance-tests", "own-crash-" + Guid.NewGuid().ToString("N"));
             _copies.Add(crash);
             foreach (var f in Directory.EnumerateFiles(_h.Root, "*", SearchOption.AllDirectories))
@@ -463,9 +464,6 @@ public sealed class WriterPoolTests : IDisposable
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
                 File.Copy(f, to);
             }
-            var afterCrash = StartOn(crash, "instances-unit", 1);
-            Assert.Equal(DataMatch.Exact, afterCrash.Match);
-            Assert.Equal(5, ValueIn(afterCrash, 4));
             // the shutdown save: the tick thread writes it itself, after the frozen job (nothing would wait for the own
             // thread at the exit); the freeze ends while it waits
             var tick = Environment.CurrentManagedThreadId;
@@ -503,6 +501,11 @@ public sealed class WriterPoolTests : IDisposable
             WorldStore.IoHook = _hook;
             Assert.Equal(DataMatch.Exact, _h.Restart(3, new FakeInstanceWorld()));
             Assert.Equal(34, ValueIn(Store, 4));
+            // the crash copy is loaded only now: a load reads the folder only while the writer writes nothing (TryExclusive,
+            // the shared writer), and while it was frozen that load would have been deferred, not read
+            var afterCrash = StartOn(crash, "instances-unit", 1);
+            Assert.Equal(DataMatch.Exact, afterCrash.Match);
+            Assert.Equal(5, ValueIn(afterCrash, 4));
         }
         finally
         {
