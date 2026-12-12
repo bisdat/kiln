@@ -499,13 +499,18 @@ void on_io_create_override(gf::assets::asyncIoCreate::OverrideEvent& ev) {
 using CreateFileWFn = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateIoCompletionPortFn = HANDLE(WINAPI*)(HANDLE, HANDLE, ULONG_PTR, DWORD);
 using ReadFileFn = BOOL(WINAPI*)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
+using CloseHandleFn = BOOL(WINAPI*)(HANDLE);
 using GetProcAddressFn = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 CreateFileWFn g_CreateFileW = nullptr;
 CreateIoCompletionPortFn g_CreateIoCompletionPort = nullptr;
 ReadFileFn g_ReadFile = nullptr;
+CloseHandleFn g_CloseHandle = nullptr;
 GetProcAddressFn g_GetProcAddress = nullptr;
 std::atomic<uint32_t> g_ioring_refused{0};
 bool g_ioring_gate = false;  // the GetProcAddress slot is hk_GetProcAddress's (install_content_hooks)
+// The open of Kiln's container that joined the async IO queue's completion port: the only handle hk_ReadFile answers, until
+// the game closes it. An open of the path that never joins (the game opens each container once before the queue, and
+// closes it; client 27234833: flags 0x2000080) is never answered: its handle value goes back to Windows at the close.
 std::atomic<HANDLE> g_file{nullptr};
 std::atomic<HANDLE> g_port{nullptr};
 std::atomic<ULONG_PTR> g_port_key{0};
@@ -535,24 +540,59 @@ bool same_path(LPCWSTR a, const std::wstring& b) {
     return true;
 }
 
+// The game's open handles of Kiln's container that have not joined a completion port (yet): candidates, never answered.
+constexpr size_t kOpenSlots = 8;
+std::atomic<HANDLE> g_opened[kOpenSlots] = {};
+
+bool take_opened(HANDLE h) {
+    for (auto& s : g_opened) {
+        HANDLE cur = h;
+        if (s.compare_exchange_strong(cur, nullptr)) return true;
+    }
+    return false;
+}
+
 HANDLE WINAPI hk_CreateFileW(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp,
                              DWORD flags, HANDLE tmpl) {
     HANDLE h = g_CreateFileW(name, access, share, sa, disp, flags, tmpl);
-    if (h != INVALID_HANDLE_VALUE && same_path(name, g_container_path)) {
-        g_file.store(h);
-        LOGI("assets: the game opened Kiln's container (handle %p, flags 0x%lx)", h, flags);
+    if (h && h != INVALID_HANDLE_VALUE && same_path(name, g_container_path)) {
+        bool kept = false;
+        for (auto& s : g_opened) {
+            HANDLE none = nullptr;
+            if (s.compare_exchange_strong(none, h)) {
+                kept = true;
+                break;
+            }
+        }
+        LOGI("assets: the game opened Kiln's container (handle %p, flags 0x%lx)%s", h, flags,
+             kept ? "" : "; more opens than Kiln keeps: this one is not answered");
     }
     return h;
 }
 
+// Only an open of Kiln's container that joins a completion port is answered (the game's ReadFile + IOCP queue).
 HANDLE WINAPI hk_CreateIoCompletionPort(HANDLE file, HANDLE port, ULONG_PTR key, DWORD threads) {
     HANDLE r = g_CreateIoCompletionPort(file, port, key, threads);
-    if (file && file == g_file.load() && r) {
-        g_port.store(r);
-        g_port_key.store(key);
+    if (file && file != INVALID_HANDLE_VALUE && r && take_opened(file)) {
+        g_port.store(r, std::memory_order_release);
+        g_port_key.store(key, std::memory_order_release);
+        g_file.store(file, std::memory_order_release);
         LOGI("assets: Kiln's container joined the IO completion port %p (key %llu)", r, static_cast<unsigned long long>(key));
     }
     return r;
+}
+
+// A handle the game closes is forgotten before Windows can give its value to another object: a read of a later file that
+// gets the same value is the game's, never Kiln's.
+BOOL WINAPI hk_CloseHandle(HANDLE h) {
+    if (h && h != INVALID_HANDLE_VALUE) {
+        (void)take_opened(h);
+        HANDLE cur = h;
+        if (g_file.compare_exchange_strong(cur, nullptr)) LOGI("assets: the game closed Kiln's container (handle %p)", h);
+        cur = h;
+        g_port.compare_exchange_strong(cur, nullptr);
+    }
+    return g_CloseHandle(h);
 }
 
 // The parts of Kiln's container a read covers. Worked out under a ReadGuard, copied after it: the copy into the game's buffer runs under
@@ -1048,6 +1088,16 @@ bool install_content_hooks(std::string* why) {
         if (c) g_ReadFile = reinterpret_cast<ReadFileFn>(c);
         ok = a && b && c && g_CreateFileW && g_CreateIoCompletionPort && g_ReadFile;
         if (!ok) w = "import slots CreateFileW / CreateIoCompletionPort / ReadFile not found";
+    }
+    if (ok) {
+        // So a closed container handle is forgotten before its value is reused (hk_CloseHandle). Without this slot Kiln
+        // still answers only the handle that joined the port.
+        g_CloseHandle = reinterpret_cast<CloseHandleFn>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CloseHandle"));
+        void* e = g_CloseHandle ? patch_iat("KERNEL32.dll", "CloseHandle", reinterpret_cast<void*>(&hk_CloseHandle)) : nullptr;
+        if (e)
+            g_CloseHandle = reinterpret_cast<CloseHandleFn>(e);
+        else
+            LOGW("assets: the game's CloseHandle import slot was not found: a closed handle of Kiln's container stays known");
     }
     if (ok) {
         auto& s = subs();
