@@ -6648,6 +6648,12 @@
           "title": "Warning for mixed Kiln builds",
           "text": "Kiln warns at startup when its core and Kiln.Host come from different builds, naming both.",
           "area": "core"
+        },
+        {
+          "title": "Importing EMF's example mods from its zip",
+          "text": "The launcher pairs an EMF mod's mod.json and its DLL when EMF's download keeps them in separate folders (reported by Mr. Knight).",
+          "area": "launcher",
+          "kind": "fix"
         }
       ]
     },
