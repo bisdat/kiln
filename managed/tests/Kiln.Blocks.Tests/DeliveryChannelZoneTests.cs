@@ -491,7 +491,9 @@ public sealed class DeliveryChannelZoneTests
     {
         // review: asked before the aim, a failed aim's halt left the room reserved (SummonTable.ReservationMs) and a quick recast refused
         var block = new SummonBlock { Template = Imp, Max = 1, OnMax = SummonOverflow.Refuse, At = PlaceAt.Aim, OnFail = [] };
-        var lines = Summoned(block, "ability aimed").Listing.Split('\n', StringSplitOptions.TrimEntries);
+        var ctx = new BlockContext(new ModBlocks("summon-test", 1), "ability aimed");
+        var lines = EffectEmitter.DeliveryProgram(ctx, "aimed", block, "delivery", null, "onCast", false).Listing
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var aim = Array.FindIndex(lines, l => l.StartsWith("kiln.AimPoint(", StringComparison.Ordinal));
         var room = Array.FindIndex(lines, l => l.StartsWith("kiln.Summon(summonOpRoom,", StringComparison.Ordinal));
         var spawn = Array.FindIndex(lines, l => l.StartsWith("spawnEntity(", StringComparison.Ordinal));
