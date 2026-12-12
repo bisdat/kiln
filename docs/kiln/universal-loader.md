@@ -336,9 +336,10 @@ ModLoader `Mods/EnshroudedModLoader/<id>/`: `engine_mods::run_folder`), the Libr
   such as a backup of The Worst Map Mod's `minimap_config.ini` and `looted_chests.ini`) is no add-on either: it goes on
   as before add-ons.
 - **Import:** the mod it is for must be in the Library: an entry of one of those kinds whose Library id or manifest id is
-  the folder's name. The add-on becomes a Library entry of that mod's kind, id `<mod id>-addon-<6 hex>` (a hash of its
-  file names, so a new version of the same add-on is the same entry and replaces the old one in a profile), and its
-  import record says what it is for (`addonFor`: the mod's Library id, name, and the game folder its files go to). The
+  the folder's name. The add-on gets its own Library entry of that mod's kind, with id `<mod id>-addon-<6 hex>`.
+  Kiln shortens long mod ids here. The six digits come from the full id and the file names, ignoring case. A version
+  with the same file names replaces the old one in a profile. The import record keeps the full mod id, name and
+  game folder in `addonFor`. The
   launcher's row says "Add-on for <mod>" ("Needs <mod>" while that mod is not on). It is switched on and off and removed
   like any mod.
 - **Name and version** (never empty): a Nexus Mods install's page title and file version; a pack's or modpack's recorded
