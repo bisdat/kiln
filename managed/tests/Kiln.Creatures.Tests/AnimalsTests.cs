@@ -466,6 +466,35 @@ public sealed class AnimalsTests : IDisposable
     }
 
     [Fact]
+    public void Closing_a_hosted_world_ends_its_resets_and_forgets_its_waiting_queries()
+    {
+        long now = 1_000_000;
+        AnimalRuntime.NowMs = () => now;
+        using var repair = Animals.AutoRepair();
+        var cat = _g.Animal(10);
+        var dyn = _g.Components[(10, AnimalComponents.Dynamic)];
+        dyn[L.FoodQueryStatus] = AnimalLayout.QueryWait;
+        FakeAnimalGame.Put(dyn, L.FoodQueryId, 77);
+        AnimalRuntime.Look(_g, L);
+        var pending = Animals.Reset(_g.Animal(11));
+        _g.Step();
+        Assert.False(pending.IsCompleted);
+
+        Events.Post(new ServerStoppingEvent(1, "world-stopping"));
+
+        Assert.True(pending.IsCompletedSuccessfully);
+        Assert.False(pending.Result.Ok);
+        Assert.Equal(0, AnimalRuntime.Running);
+        now += 65_000;
+        // The next world can reuse both the animal id and the query id. Its first sighting starts a fresh timer.
+        AnimalRuntime.Look(_g, L);
+        Assert.False(AnimalRuntime.Resetting(cat));
+        now += 65_000;
+        AnimalRuntime.Look(_g, L);
+        Assert.True(AnimalRuntime.Resetting(cat));  // the mod's opt-in stays active
+    }
+
+    [Fact]
     public void A_reset_the_game_never_takes_answers_not_ok_after_30_s()
     {
         long now = 1_000_000;
