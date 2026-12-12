@@ -1,8 +1,10 @@
 #nullable enable
 Kiln.Abilities
 Kiln.Abilities.Attributes
+Kiln.Abilities.Impacts
 Kiln.Abilities.Natives
 Kiln.Abilities.Programs
+Kiln.Abilities.SpecialAbility
 Kiln.AbilitiesStatus
 Kiln.AbilitiesStatus.<Clone>$() -> Kiln.AbilitiesStatus!
 Kiln.AbilitiesStatus.AbilitiesStatus(bool Natives, bool Programs, bool Instances, bool Attributes, int VanillaNatives, int NativeCapacity, int KilnNatives, int ProgramsTotal, int ProgramsKiln, int HeldNow, uint Interest, ulong InstancesCreated, ulong InstancesHeld, ulong OverridesApplied, ulong OverridesMismatched, ulong Runs, ulong NativeCalls, ulong NativeCallsObserved, ulong Signals, ulong ManagedCalls, ulong ManagedSuspends, ulong EventsDelivered, ulong EventsDropped, ulong WrapCalls, ulong ProgramsRefused, ulong Step) -> void
@@ -155,6 +157,23 @@ Kiln.AttachResult.Ok.get -> bool
 Kiln.AttachResult.Ok.init -> void
 Kiln.AttachResult.Reason.get -> string?
 Kiln.AttachResult.Reason.init -> void
+Kiln.BuffEndReason
+Kiln.BuffEndReason.Expired = 0 -> Kiln.BuffEndReason
+Kiln.BuffEndReason.Removed = 1 -> Kiln.BuffEndReason
+Kiln.BuffEndReason.TargetGone = 2 -> Kiln.BuffEndReason
+Kiln.BuffEndedEvent
+Kiln.BuffEndedEvent.Buff.get -> Kiln.BuffId
+Kiln.BuffEndedEvent.Mod.get -> string?
+Kiln.BuffEndedEvent.Reason.get -> Kiln.BuffEndReason
+Kiln.BuffEndedEvent.Slot.get -> Kiln.BuffSlots
+Kiln.BuffEndedEvent.Target.get -> Kiln.EntityId
+Kiln.BuffGainedEvent
+Kiln.BuffGainedEvent.Buff.get -> Kiln.BuffId
+Kiln.BuffGainedEvent.BuffEntity.get -> Kiln.EntityId
+Kiln.BuffGainedEvent.Level.get -> int
+Kiln.BuffGainedEvent.Remaining.get -> System.TimeSpan?
+Kiln.BuffGainedEvent.Slot.get -> Kiln.BuffSlots
+Kiln.BuffGainedEvent.Target.get -> Kiln.EntityId
 Kiln.BuffGrant
 Kiln.BuffGrant.Active.get -> bool
 Kiln.BuffGrant.BuffId.get -> uint
@@ -171,6 +190,27 @@ Kiln.BuffGrantEnd.Removed = 1 -> Kiln.BuffGrantEnd
 Kiln.BuffGrantEnd.TakenOff = 2 -> Kiln.BuffGrantEnd
 Kiln.BuffGrantEnd.TargetGone = 4 -> Kiln.BuffGrantEnd
 Kiln.BuffGrantEnd.WorldEnded = 5 -> Kiln.BuffGrantEnd
+Kiln.BuffHitDealt
+Kiln.BuffHitDealt.Buff.get -> Kiln.BuffId
+Kiln.BuffHitDealt.Count.get -> int
+Kiln.BuffHitDealt.Hit.get -> Kiln.EntityDamagedEvent!
+Kiln.BuffHitDealt.Holder.get -> Kiln.EntityId
+Kiln.BuffHitDealt.Last.get -> bool
+Kiln.BuffHitDealt.Target.get -> Kiln.EntityId
+Kiln.BuffImmunity
+Kiln.BuffImmunity.Active.get -> bool
+Kiln.BuffImmunity.BlocksApplication.get -> bool
+Kiln.BuffImmunity.Buff.get -> Kiln.BuffId
+Kiln.BuffImmunity.Dispose() -> void
+Kiln.BuffImmunity.EndedBy.get -> Kiln.BuffImmunityEnd?
+Kiln.BuffImmunity.ForEveryEntity.get -> bool
+Kiln.BuffImmunity.Owner.get -> string?
+Kiln.BuffImmunity.Target.get -> Kiln.EntityId
+Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.Disposed = 0 -> Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.OwnerUnloaded = 1 -> Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.TargetGone = 2 -> Kiln.BuffImmunityEnd
+Kiln.BuffImmunityEnd.WorldEnded = 3 -> Kiln.BuffImmunityEnd
 Kiln.BuffRemoveResult
 Kiln.BuffRemoveResult.<Clone>$() -> Kiln.BuffRemoveResult!
 Kiln.BuffRemoveResult.Buff.get -> uint
@@ -182,6 +222,14 @@ Kiln.BuffRemovedEvent
 Kiln.BuffRemovedEvent.Buff.get -> uint
 Kiln.BuffRemovedEvent.Mod.get -> string?
 Kiln.BuffRemovedEvent.Target.get -> Kiln.EntityId
+Kiln.BuffTag
+Kiln.BuffTag.BuffTag() -> void
+Kiln.BuffTag.BuffTag(string! name) -> void
+Kiln.BuffTag.DisplayName.get -> string!
+Kiln.BuffTag.Equals(Kiln.BuffTag other) -> bool
+Kiln.BuffTag.IsNone.get -> bool
+Kiln.BuffTag.Name.get -> string!
+Kiln.BuffTags
 Kiln.CastOrigin
 Kiln.CastOrigin.Command = 1 -> Kiln.CastOrigin
 Kiln.CastOrigin.Key = 0 -> Kiln.CastOrigin
@@ -285,22 +333,26 @@ Kiln.DamageSetup.Wood.get -> float
 Kiln.DamageSetup.Wood.set -> void
 Kiln.EntityBuff
 Kiln.EntityBuff.<Clone>$() -> Kiln.EntityBuff!
+Kiln.EntityBuff.Buff.get -> Kiln.BuffId
 Kiln.EntityBuff.Deconstruct(out uint Id, out string! Slot, out System.TimeSpan? Remaining, out int Level) -> void
 Kiln.EntityBuff.DisplayName.get -> string!
 Kiln.EntityBuff.DisplayNameIn(string? language) -> string!
 Kiln.EntityBuff.DisplayNameSource.get -> Kiln.DisplayNameSource
 Kiln.EntityBuff.EntityBuff(uint Id, string! Slot, System.TimeSpan? Remaining = null, int Level = 0) -> void
 Kiln.EntityBuff.Equals(Kiln.EntityBuff? other) -> bool
+Kiln.EntityBuff.Has(Kiln.BuffTag tag) -> bool
 Kiln.EntityBuff.Id.get -> uint
 Kiln.EntityBuff.Id.init -> void
 Kiln.EntityBuff.Is(System.Guid buff) -> bool
 Kiln.EntityBuff.Is(uint id) -> bool
+Kiln.EntityBuff.IsIn(Kiln.BuffSlots slots) -> bool
 Kiln.EntityBuff.Level.get -> int
 Kiln.EntityBuff.Level.init -> void
 Kiln.EntityBuff.Remaining.get -> System.TimeSpan?
 Kiln.EntityBuff.Remaining.init -> void
 Kiln.EntityBuff.Slot.get -> string!
 Kiln.EntityBuff.Slot.init -> void
+Kiln.EntityBuff.Tags.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>!
 Kiln.EquippedGem
 Kiln.EquippedGem.<Clone>$() -> Kiln.EquippedGem!
 Kiln.EquippedGem.Deconstruct(out Kiln.EntityId Player, out Kiln.GemImpactSlot Slot, out Kiln.SocketedGem Socket, out Kiln.EntityId Impact) -> void
@@ -314,6 +366,82 @@ Kiln.EquippedGem.Slot.get -> Kiln.GemImpactSlot
 Kiln.EquippedGem.Slot.init -> void
 Kiln.EquippedGem.Socket.get -> Kiln.SocketedGem
 Kiln.EquippedGem.Socket.init -> void
+Kiln.ExplosionLook
+Kiln.ExplosionLook.Barrel = 1 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.BombCrate = 2 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Fireball = 3 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.IceBolt = 4 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Meteor = 5 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Mine = 6 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.None = 7 -> Kiln.ExplosionLook
+Kiln.ExplosionLook.Tnt = 0 -> Kiln.ExplosionLook
+Kiln.ExplosionLooks
+Kiln.ExplosionPath
+Kiln.ExplosionPath.Carrier = 0 -> Kiln.ExplosionPath
+Kiln.ExplosionPath.Exact = 1 -> Kiln.ExplosionPath
+Kiln.ExplosionResult
+Kiln.ExplosionResult.<Clone>$() -> Kiln.ExplosionResult!
+Kiln.ExplosionResult.Carrier.get -> string!
+Kiln.ExplosionResult.Carrier.init -> void
+Kiln.ExplosionResult.Deconstruct(out bool Exploded, out Kiln.ExplosionPath Path) -> void
+Kiln.ExplosionResult.DisplayName.get -> string!
+Kiln.ExplosionResult.DisplayName.init -> void
+Kiln.ExplosionResult.Entity.get -> Kiln.EntityId
+Kiln.ExplosionResult.Entity.init -> void
+Kiln.ExplosionResult.Equals(Kiln.ExplosionResult? other) -> bool
+Kiln.ExplosionResult.Exploded.get -> bool
+Kiln.ExplosionResult.Exploded.init -> void
+Kiln.ExplosionResult.ExplosionResult(bool Exploded, Kiln.ExplosionPath Path) -> void
+Kiln.ExplosionResult.HitRadius.get -> float
+Kiln.ExplosionResult.HitRadius.init -> void
+Kiln.ExplosionResult.LookEntity.get -> Kiln.EntityId
+Kiln.ExplosionResult.LookEntity.init -> void
+Kiln.ExplosionResult.Path.get -> Kiln.ExplosionPath
+Kiln.ExplosionResult.Path.init -> void
+Kiln.ExplosionResult.Reason.get -> string!
+Kiln.ExplosionResult.Reason.init -> void
+Kiln.ExplosionResult.Refusal.get -> Kiln.TerrainRefusal
+Kiln.ExplosionResult.Refusal.init -> void
+Kiln.ExplosionResult.Terrain.get -> Kiln.TerrainDamageResult?
+Kiln.ExplosionResult.Terrain.init -> void
+Kiln.ExplosionSpec
+Kiln.ExplosionSpec.<Clone>$() -> Kiln.ExplosionSpec!
+Kiln.ExplosionSpec.AllowLargeRadius.get -> bool
+Kiln.ExplosionSpec.AllowLargeRadius.init -> void
+Kiln.ExplosionSpec.Damage.get -> Kiln.DamageSetup
+Kiln.ExplosionSpec.Damage.init -> void
+Kiln.ExplosionSpec.Debuff.get -> System.Guid?
+Kiln.ExplosionSpec.Debuff.init -> void
+Kiln.ExplosionSpec.DebuffDuration.get -> System.TimeSpan
+Kiln.ExplosionSpec.DebuffDuration.init -> void
+Kiln.ExplosionSpec.DebuffId.get -> Kiln.BuffId?
+Kiln.ExplosionSpec.DebuffId.init -> void
+Kiln.ExplosionSpec.Equals(Kiln.ExplosionSpec? other) -> bool
+Kiln.ExplosionSpec.ExactRadius.get -> bool
+Kiln.ExplosionSpec.ExactRadius.init -> void
+Kiln.ExplosionSpec.ExplosionSpec() -> void
+Kiln.ExplosionSpec.HitsOwner.get -> bool
+Kiln.ExplosionSpec.HitsOwner.init -> void
+Kiln.ExplosionSpec.Look.get -> Kiln.ExplosionLook
+Kiln.ExplosionSpec.Look.init -> void
+Kiln.ExplosionSpec.NoiseRange.get -> float
+Kiln.ExplosionSpec.NoiseRange.init -> void
+Kiln.ExplosionSpec.Owner.get -> Kiln.EntityId
+Kiln.ExplosionSpec.Owner.init -> void
+Kiln.ExplosionSpec.PushBack.get -> Kiln.PushBack
+Kiln.ExplosionSpec.PushBack.init -> void
+Kiln.ExplosionSpec.Radius.get -> float
+Kiln.ExplosionSpec.Radius.init -> void
+Kiln.ExplosionSpec.Reaction.get -> Kiln.HitReaction
+Kiln.ExplosionSpec.Reaction.init -> void
+Kiln.ExplosionSpec.Targets.get -> Kiln.ExplosionTargets
+Kiln.ExplosionSpec.Targets.init -> void
+Kiln.ExplosionSpec.Terrain.get -> Kiln.TerrainBlast?
+Kiln.ExplosionSpec.Terrain.init -> void
+Kiln.ExplosionTargets
+Kiln.ExplosionTargets.Everyone = 1 -> Kiln.ExplosionTargets
+Kiln.ExplosionTargets.NotFriends = 0 -> Kiln.ExplosionTargets
+Kiln.Explosions
 Kiln.GemAttribution
 Kiln.GemAttribution.<Clone>$() -> Kiln.GemAttribution!
 Kiln.GemAttribution.DisplayName.get -> string!
@@ -768,6 +896,18 @@ Kiln.HitCauseKind.Proc = 4 -> Kiln.HitCauseKind
 Kiln.HitCauseKind.Skill = 5 -> Kiln.HitCauseKind
 Kiln.HitCauseKind.Summon = 2 -> Kiln.HitCauseKind
 Kiln.HitCauseKind.Unknown = 0 -> Kiln.HitCauseKind
+Kiln.HitDealtOptions
+Kiln.HitDealtOptions.<Clone>$() -> Kiln.HitDealtOptions!
+Kiln.HitDealtOptions.Attacks.get -> Kiln.AttackCategories
+Kiln.HitDealtOptions.Attacks.init -> void
+Kiln.HitDealtOptions.Consume.get -> bool
+Kiln.HitDealtOptions.Consume.init -> void
+Kiln.HitDealtOptions.CountKilnHits.get -> bool
+Kiln.HitDealtOptions.CountKilnHits.init -> void
+Kiln.HitDealtOptions.Equals(Kiln.HitDealtOptions? other) -> bool
+Kiln.HitDealtOptions.HitDealtOptions() -> void
+Kiln.HitDealtOptions.Hits.get -> int?
+Kiln.HitDealtOptions.Hits.init -> void
 Kiln.ImpactBuffEvent
 Kiln.ImpactBuffEvent.Buff.get -> System.Guid
 Kiln.ImpactBuffEvent.Duration.get -> System.TimeSpan
@@ -785,6 +925,10 @@ Kiln.ImpactDamageEvent.Target.get -> Kiln.EntityId
 Kiln.ImpactEndedEvent
 Kiln.ImpactEndedEvent.Impact.get -> Kiln.ImpactRef
 Kiln.ImpactEndedEvent.Step.get -> ulong
+Kiln.ImpactFate
+Kiln.ImpactFate.Ending = 1 -> Kiln.ImpactFate
+Kiln.ImpactFate.Orphaned = 2 -> Kiln.ImpactFate
+Kiln.ImpactFate.Owned = 0 -> Kiln.ImpactFate
 Kiln.ImpactInstance
 Kiln.ImpactInstance.Alive.get -> bool
 Kiln.ImpactInstance.Find(string! key) -> Kiln.ImpactVariable?
@@ -797,12 +941,36 @@ Kiln.ImpactInstance.GetGuid(string! key) -> System.Guid?
 Kiln.ImpactInstance.GetInt(string! key) -> int?
 Kiln.ImpactInstance.GetTime(string! key) -> System.TimeSpan?
 Kiln.ImpactInstance.ImpactId.get -> uint
+Kiln.ImpactInstance.Info() -> Kiln.ImpactInstanceInfo?
 Kiln.ImpactInstance.Read(Kiln.ImpactVariable! v) -> byte[]?
+Kiln.ImpactInstance.Release() -> Kiln.ImpactReleaseResult
 Kiln.ImpactInstance.Set(string! key, object! value) -> bool
 Kiln.ImpactInstance.SetFloat(string! key, float value) -> bool
 Kiln.ImpactInstance.SetInt(string! key, int value) -> bool
 Kiln.ImpactInstance.Variables.get -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactVariable!>!
 Kiln.ImpactInstance.Write(Kiln.ImpactVariable! v, System.ReadOnlySpan<byte> bytes) -> bool
+Kiln.ImpactInstanceInfo
+Kiln.ImpactInstanceInfo.Age.get -> System.TimeSpan?
+Kiln.ImpactInstanceInfo.DisplayName.get -> string!
+Kiln.ImpactInstanceInfo.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.ImpactInstanceInfo.Fate.get -> Kiln.ImpactFate
+Kiln.ImpactInstanceInfo.Flags.get -> uint
+Kiln.ImpactInstanceInfo.HasTemplate.get -> bool
+Kiln.ImpactInstanceInfo.ImpactId.get -> uint
+Kiln.ImpactInstanceInfo.Instance.get -> Kiln.ImpactInstance!
+Kiln.ImpactInstanceInfo.IsOrphaned.get -> bool
+Kiln.ImpactInstanceInfo.OrphanedFor.get -> System.TimeSpan?
+Kiln.ImpactInstanceInfo.Parent.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Program.get -> System.Guid
+Kiln.ImpactInstanceInfo.ProgramId.get -> uint
+Kiln.ImpactInstanceInfo.Reason.get -> Kiln.ImpactOrphanReason
+Kiln.ImpactInstanceInfo.Release() -> Kiln.ImpactReleaseResult
+Kiln.ImpactInstanceInfo.Root.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Self.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Target.get -> Kiln.EntityId
+Kiln.ImpactInstanceInfo.Template.get -> System.Guid
+Kiln.ImpactInstanceInfo.TemplateName.get -> string!
+Kiln.ImpactInstanceInfo.Tracked.get -> bool
 Kiln.ImpactNativeAccess
 Kiln.ImpactNativeAttribute
 Kiln.ImpactNativeAttribute.ImpactNativeAttribute(string! name) -> void
@@ -861,6 +1029,43 @@ Kiln.ImpactOptions.Track.get -> bool
 Kiln.ImpactOptions.Track.init -> void
 Kiln.ImpactOptions.YawDegrees.get -> float
 Kiln.ImpactOptions.YawDegrees.init -> void
+Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.EntityGone = 1 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.ImpactGone = 2 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.None = 0 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanReason.Replaced = 3 -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanedEvent
+Kiln.ImpactOrphanedEvent.Instance.get -> Kiln.ImpactInstanceInfo!
+Kiln.ImpactOrphanedEvent.Reason.get -> Kiln.ImpactOrphanReason
+Kiln.ImpactOrphanedEvent.Step.get -> ulong
+Kiln.ImpactOrphanedEvent.Template.get -> System.Guid
+Kiln.ImpactPool
+Kiln.ImpactPool.<Clone>$() -> Kiln.ImpactPool!
+Kiln.ImpactPool.CapacityBytes.get -> long
+Kiln.ImpactPool.CapacityBytes.init -> void
+Kiln.ImpactPool.Deconstruct(out long Live, out long LivePeak, out long UsedBytes, out long PeakBytes, out long CapacityBytes, out int Tracks) -> void
+Kiln.ImpactPool.Equals(Kiln.ImpactPool? other) -> bool
+Kiln.ImpactPool.ImpactPool(long Live, long LivePeak, long UsedBytes, long PeakBytes, long CapacityBytes, int Tracks) -> void
+Kiln.ImpactPool.Live.get -> long
+Kiln.ImpactPool.Live.init -> void
+Kiln.ImpactPool.LivePeak.get -> long
+Kiln.ImpactPool.LivePeak.init -> void
+Kiln.ImpactPool.PeakBytes.get -> long
+Kiln.ImpactPool.PeakBytes.init -> void
+Kiln.ImpactPool.PeakPercent.get -> double
+Kiln.ImpactPool.Tracks.get -> int
+Kiln.ImpactPool.Tracks.init -> void
+Kiln.ImpactPool.UsedBytes.get -> long
+Kiln.ImpactPool.UsedBytes.init -> void
+Kiln.ImpactPool.UsedPercent.get -> double
+Kiln.ImpactPoolPressureEvent
+Kiln.ImpactPoolPressureEvent.Pool.get -> Kiln.ImpactPool!
+Kiln.ImpactPoolPressureEvent.Threshold.get -> double
+Kiln.ImpactPressureWatch
+Kiln.ImpactPressureWatch.Crossed -> System.Action<Kiln.ImpactPoolPressureEvent!>?
+Kiln.ImpactPressureWatch.Dispose() -> void
+Kiln.ImpactPressureWatch.Percent.get -> double
+Kiln.ImpactPressureWatch.RearmBelow.get -> double
 Kiln.ImpactProgramInfo
 Kiln.ImpactProgramInfo.<Clone>$() -> Kiln.ImpactProgramInfo!
 Kiln.ImpactProgramInfo.CodeWords.get -> int
@@ -897,6 +1102,17 @@ Kiln.ImpactRef.Root.get -> Kiln.EntityId
 Kiln.ImpactRef.Root.init -> void
 Kiln.ImpactRef.Self.get -> Kiln.EntityId
 Kiln.ImpactRef.Self.init -> void
+Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.AlreadyEnding = 1 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.EntityAlive = 3 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.NotFound = 5 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.NotSetUp = 4 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.Owned = 2 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleaseResult.Released = 0 -> Kiln.ImpactReleaseResult
+Kiln.ImpactReleasedEvent
+Kiln.ImpactReleasedEvent.Instance.get -> Kiln.ImpactInstanceInfo!
+Kiln.ImpactReleasedEvent.Step.get -> ulong
+Kiln.ImpactReleasedEvent.Track.get -> Kiln.ImpactTracker?
 Kiln.ImpactSignalEvent
 Kiln.ImpactSignalEvent.AsEntity.get -> Kiln.EntityId
 Kiln.ImpactSignalEvent.AsFloat.get -> float
@@ -928,6 +1144,22 @@ Kiln.ImpactStartingEvent.Set(string! key, object! value) -> bool
 Kiln.ImpactStartingEvent.SetFloat(string! key, float value) -> bool
 Kiln.ImpactStartingEvent.Step.get -> ulong
 Kiln.ImpactStartingEvent.TemplateName.get -> string?
+Kiln.ImpactTrackOptions
+Kiln.ImpactTrackOptions.AutoRelease.get -> bool
+Kiln.ImpactTrackOptions.AutoRelease.init -> void
+Kiln.ImpactTrackOptions.AutoReleaseAfter.get -> System.TimeSpan
+Kiln.ImpactTrackOptions.AutoReleaseAfter.init -> void
+Kiln.ImpactTrackOptions.ImpactTrackOptions() -> void
+Kiln.ImpactTracker
+Kiln.ImpactTracker.Active.get -> bool
+Kiln.ImpactTracker.AutoRelease.get -> bool
+Kiln.ImpactTracker.AutoReleaseAfter.get -> System.TimeSpan
+Kiln.ImpactTracker.DisplayName.get -> string!
+Kiln.ImpactTracker.Dispose() -> void
+Kiln.ImpactTracker.Key.get -> System.Guid
+Kiln.ImpactTracker.Live() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+Kiln.ImpactTracker.Orphaned -> System.Action<Kiln.ImpactOrphanedEvent!>?
+Kiln.ImpactTracker.Released -> System.Action<Kiln.ImpactReleasedEvent!>?
 Kiln.ImpactValueType
 Kiln.ImpactValueType.Bool = 4 -> Kiln.ImpactValueType
 Kiln.ImpactValueType.Bytes = 0 -> Kiln.ImpactValueType
@@ -1100,6 +1332,34 @@ Kiln.NativeState.None = 0 -> Kiln.NativeState
 Kiln.NativeState.Refused = 3 -> Kiln.NativeState
 Kiln.NativeState.Waiting = 1 -> Kiln.NativeState
 Kiln.NativeSyncHandler
+Kiln.NativeUsage
+Kiln.NativeUsage.<Clone>$() -> Kiln.NativeUsage!
+Kiln.NativeUsage.Deconstruct(out int KilnNatives, out int KilnNativeLimit, out int Routers, out int Routes, out int RegistryKeys, out int RegistryKeyLimit, out int GameKeys, out System.Collections.Generic.IReadOnlyDictionary<string!, int>! PerMod, out long RoutedCalls, out long RouteMisses, out long RouteArgcRefused) -> void
+Kiln.NativeUsage.Equals(Kiln.NativeUsage? other) -> bool
+Kiln.NativeUsage.GameKeys.get -> int
+Kiln.NativeUsage.GameKeys.init -> void
+Kiln.NativeUsage.KilnNativeLimit.get -> int
+Kiln.NativeUsage.KilnNativeLimit.init -> void
+Kiln.NativeUsage.KilnNatives.get -> int
+Kiln.NativeUsage.KilnNatives.init -> void
+Kiln.NativeUsage.NativeUsage(int KilnNatives, int KilnNativeLimit, int Routers, int Routes, int RegistryKeys, int RegistryKeyLimit, int GameKeys, System.Collections.Generic.IReadOnlyDictionary<string!, int>! PerMod, long RoutedCalls, long RouteMisses, long RouteArgcRefused) -> void
+Kiln.NativeUsage.PerMod.get -> System.Collections.Generic.IReadOnlyDictionary<string!, int>!
+Kiln.NativeUsage.PerMod.init -> void
+Kiln.NativeUsage.RegistryKeyLimit.get -> int
+Kiln.NativeUsage.RegistryKeyLimit.init -> void
+Kiln.NativeUsage.RegistryKeys.get -> int
+Kiln.NativeUsage.RegistryKeys.init -> void
+Kiln.NativeUsage.RegistryKeysFree.get -> int
+Kiln.NativeUsage.RouteArgcRefused.get -> long
+Kiln.NativeUsage.RouteArgcRefused.init -> void
+Kiln.NativeUsage.RouteMisses.get -> long
+Kiln.NativeUsage.RouteMisses.init -> void
+Kiln.NativeUsage.RoutedCalls.get -> long
+Kiln.NativeUsage.RoutedCalls.init -> void
+Kiln.NativeUsage.Routers.get -> int
+Kiln.NativeUsage.Routers.init -> void
+Kiln.NativeUsage.Routes.get -> int
+Kiln.NativeUsage.Routes.init -> void
 Kiln.NativeWrapHandler
 Kiln.OfferedGem
 Kiln.OfferedGem.<Clone>$() -> Kiln.OfferedGem!
@@ -1164,6 +1424,15 @@ Kiln.PreviewValue.Value.get -> double?
 Kiln.PreviewValue.Value.init -> void
 Kiln.PreviewValue.Why.get -> string?
 Kiln.PreviewValue.Why.init -> void
+Kiln.PushBack
+Kiln.PushBack.Big = 4 -> Kiln.PushBack
+Kiln.PushBack.None = 0 -> Kiln.PushBack
+Kiln.PushBack.Normal = 3 -> Kiln.PushBack
+Kiln.PushBack.PullNormal = 7 -> Kiln.PushBack
+Kiln.PushBack.PullSmall = 6 -> Kiln.PushBack
+Kiln.PushBack.Small = 2 -> Kiln.PushBack
+Kiln.PushBack.VeryBig = 5 -> Kiln.PushBack
+Kiln.PushBack.VerySmall = 1 -> Kiln.PushBack
 Kiln.RawAttribute
 Kiln.RawAttribute.RawAttribute() -> void
 Kiln.SequenceEndedEvent
@@ -1194,6 +1463,90 @@ Kiln.SocketedGem.Level.get -> int
 Kiln.SocketedGem.Level.init -> void
 Kiln.SocketedGem.SocketedGem() -> void
 Kiln.SocketedGem.SocketedGem(Kiln.ItemInstanceRef Carrier, Kiln.ItemId Gem, int Level) -> void
+Kiln.SpecialAbilityFull
+Kiln.SpecialAbilityFull.DisplayName.get -> string!
+Kiln.SpecialAbilityFull.Entity.get -> Kiln.EntityId
+Kiln.SpecialAbilityFull.Entity.init -> void
+Kiln.SpecialAbilityFull.Equals(Kiln.SpecialAbilityFull other) -> bool
+Kiln.SpecialAbilityFull.Fired.get -> bool
+Kiln.SpecialAbilityFull.Fired.init -> void
+Kiln.SpecialAbilityFull.Max.get -> int
+Kiln.SpecialAbilityFull.Max.init -> void
+Kiln.SpecialAbilityFull.Previous.get -> int
+Kiln.SpecialAbilityFull.Previous.init -> void
+Kiln.SpecialAbilityFull.Sequence.get -> ulong
+Kiln.SpecialAbilityFull.Sequence.init -> void
+Kiln.SpecialAbilityFull.SpecialAbilityFull() -> void
+Kiln.SpecialAbilityFull.Value.get -> int
+Kiln.SpecialAbilityFull.Value.init -> void
+Kiln.SpecialAbilityFull.World.get -> Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityFull.World.init -> void
+Kiln.SpecialAbilityFullEvent
+Kiln.SpecialAbilityFullEvent.Full.get -> Kiln.SpecialAbilityFull
+Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityWorld.Prediction = 1 -> Kiln.SpecialAbilityWorld
+Kiln.SpecialAbilityWorld.Server = 0 -> Kiln.SpecialAbilityWorld
+Kiln.SpellCastEvent
+Kiln.SpellCastEvent.Aim.get -> Kiln.PlayerAim?
+Kiln.SpellCastEvent.Cancel() -> void
+Kiln.SpellCastEvent.Caster.get -> Kiln.EntityId
+Kiln.SpellCastEvent.Count.get -> int
+Kiln.SpellCastEvent.Count.set -> void
+Kiln.SpellCastEvent.Direction.get -> System.Numerics.Vector3?
+Kiln.SpellCastEvent.Direction.set -> void
+Kiln.SpellCastEvent.EventIndex.get -> int
+Kiln.SpellCastEvent.GameCount.get -> int
+Kiln.SpellCastEvent.IsCanceled.get -> bool
+Kiln.SpellCastEvent.IsNpc.get -> bool
+Kiln.SpellCastEvent.Kind.get -> Kiln.SpellReleaseKind
+Kiln.SpellCastEvent.Program.get -> System.Guid
+Kiln.SpellCastEvent.Refund.get -> bool
+Kiln.SpellCastEvent.Refund.set -> void
+Kiln.SpellCastEvent.SequenceId.get -> uint
+Kiln.SpellCastEvent.SpawnMode.get -> string!
+Kiln.SpellCastEvent.SpeedScale.get -> float
+Kiln.SpellCastEvent.SpeedScale.set -> void
+Kiln.SpellCastEvent.Spell.get -> Kiln.ItemId
+Kiln.SpellCastEvent.SpellCastEvent() -> void
+Kiln.SpellCastEvent.SpellName.get -> string!
+Kiln.SpellCastEvent.Spread.get -> float
+Kiln.SpellCastEvent.Spread.set -> void
+Kiln.SpellCastEvent.Staff.get -> Kiln.ItemId
+Kiln.SpellCastEvent.StaffName.get -> string!
+Kiln.SpellCastHandler
+Kiln.SpellCastReadyEvent
+Kiln.SpellCastReadyEvent.Abort() -> void
+Kiln.SpellCastReadyEvent.Aim.get -> Kiln.PlayerAim?
+Kiln.SpellCastReadyEvent.Cancel() -> void
+Kiln.SpellCastReadyEvent.Caster.get -> Kiln.EntityId
+Kiln.SpellCastReadyEvent.ChargeTime.get -> System.TimeSpan
+Kiln.SpellCastReadyEvent.Charged.get -> System.TimeSpan
+Kiln.SpellCastReadyEvent.IsAborted.get -> bool
+Kiln.SpellCastReadyEvent.IsCanceled.get -> bool
+Kiln.SpellCastReadyEvent.IsChanneling.get -> bool
+Kiln.SpellCastReadyEvent.Spell.get -> Kiln.ItemId
+Kiln.SpellCastReadyEvent.SpellCastReadyEvent() -> void
+Kiln.SpellCastReadyEvent.SpellName.get -> string!
+Kiln.SpellCastReadyEvent.Staff.get -> Kiln.ItemId
+Kiln.SpellCastReadyEvent.StaffName.get -> string!
+Kiln.SpellCastReadyHandler
+Kiln.SpellCastStartEvent
+Kiln.SpellCastStartEvent.Aim.get -> Kiln.PlayerAim?
+Kiln.SpellCastStartEvent.Cancel() -> void
+Kiln.SpellCastStartEvent.Caster.get -> Kiln.EntityId
+Kiln.SpellCastStartEvent.ChargeTime.get -> System.TimeSpan
+Kiln.SpellCastStartEvent.ChargeTime.set -> void
+Kiln.SpellCastStartEvent.FireTime.get -> System.TimeSpan
+Kiln.SpellCastStartEvent.FireTime.set -> void
+Kiln.SpellCastStartEvent.IsCanceled.get -> bool
+Kiln.SpellCastStartEvent.IsChanneling.get -> bool
+Kiln.SpellCastStartEvent.IsRepeat.get -> bool
+Kiln.SpellCastStartEvent.Spell.get -> Kiln.ItemId
+Kiln.SpellCastStartEvent.SpellCastStartEvent() -> void
+Kiln.SpellCastStartEvent.SpellName.get -> string!
+Kiln.SpellCastStartEvent.Staff.get -> Kiln.ItemId
+Kiln.SpellCastStartEvent.StaffName.get -> string!
+Kiln.SpellCastStartHandler
 Kiln.SpellCombatPreview
 Kiln.SpellCombatPreview.<Clone>$() -> Kiln.SpellCombatPreview!
 Kiln.SpellCombatPreview.Actor.get -> Kiln.EntityId
@@ -1253,6 +1606,76 @@ Kiln.SpellDamagePart.Kind.get -> Kiln.GearDamageKind
 Kiln.SpellDamagePart.Kind.init -> void
 Kiln.SpellDamagePart.SpellDamagePart() -> void
 Kiln.SpellDamagePart.SpellDamagePart(Kiln.GearDamageKind Kind, double Damage) -> void
+Kiln.SpellEvents
+Kiln.SpellEventsStatus
+Kiln.SpellEventsStatus.<Clone>$() -> Kiln.SpellEventsStatus!
+Kiln.SpellEventsStatus.Canceled.get -> ulong
+Kiln.SpellEventsStatus.Canceled.init -> void
+Kiln.SpellEventsStatus.CastPhases.get -> bool
+Kiln.SpellEventsStatus.CastPhases.init -> void
+Kiln.SpellEventsStatus.Deconstruct(out bool CastPhases, out bool ProjectileReleases, out bool ImpactReleases, out bool Impacts, out bool Refunds, out string! Detail, out ulong Phases, out ulong Canceled, out ulong ImpactReleaseCount, out ulong Faults, out ulong Refunded, out ulong PaymentsSkipped) -> void
+Kiln.SpellEventsStatus.Detail.get -> string!
+Kiln.SpellEventsStatus.Detail.init -> void
+Kiln.SpellEventsStatus.Equals(Kiln.SpellEventsStatus? other) -> bool
+Kiln.SpellEventsStatus.Faults.get -> ulong
+Kiln.SpellEventsStatus.Faults.init -> void
+Kiln.SpellEventsStatus.ImpactReleaseCount.get -> ulong
+Kiln.SpellEventsStatus.ImpactReleaseCount.init -> void
+Kiln.SpellEventsStatus.ImpactReleases.get -> bool
+Kiln.SpellEventsStatus.ImpactReleases.init -> void
+Kiln.SpellEventsStatus.Impacts.get -> bool
+Kiln.SpellEventsStatus.Impacts.init -> void
+Kiln.SpellEventsStatus.PaymentsSkipped.get -> ulong
+Kiln.SpellEventsStatus.PaymentsSkipped.init -> void
+Kiln.SpellEventsStatus.Phases.get -> ulong
+Kiln.SpellEventsStatus.Phases.init -> void
+Kiln.SpellEventsStatus.ProjectileReleases.get -> bool
+Kiln.SpellEventsStatus.ProjectileReleases.init -> void
+Kiln.SpellEventsStatus.Refunded.get -> ulong
+Kiln.SpellEventsStatus.Refunded.init -> void
+Kiln.SpellEventsStatus.Refunds.get -> bool
+Kiln.SpellEventsStatus.Refunds.init -> void
+Kiln.SpellEventsStatus.SpellEventsStatus(bool CastPhases, bool ProjectileReleases, bool ImpactReleases, bool Impacts, bool Refunds, string! Detail, ulong Phases, ulong Canceled, ulong ImpactReleaseCount, ulong Faults, ulong Refunded, ulong PaymentsSkipped) -> void
+Kiln.SpellImpactEvent
+Kiln.SpellImpactEvent.Apply() -> Kiln.SpellImpactOutcome
+Kiln.SpellImpactEvent.AttackCategoryMask.get -> uint
+Kiln.SpellImpactEvent.Buff.get -> System.Guid
+Kiln.SpellImpactEvent.Cancel() -> void
+Kiln.SpellImpactEvent.Caster.get -> Kiln.EntityId
+Kiln.SpellImpactEvent.Damage.get -> Kiln.DamageSetup
+Kiln.SpellImpactEvent.Delivery.get -> Kiln.EntityId
+Kiln.SpellImpactEvent.IsCanceled.get -> bool
+Kiln.SpellImpactEvent.IsNpc.get -> bool
+Kiln.SpellImpactEvent.IsRepeat.get -> bool
+Kiln.SpellImpactEvent.IsWeakSpot.get -> bool
+Kiln.SpellImpactEvent.Kind.get -> Kiln.SpellImpactKind
+Kiln.SpellImpactEvent.Normal.get -> System.Numerics.Vector3
+Kiln.SpellImpactEvent.Part.get -> Kiln.EntityId
+Kiln.SpellImpactEvent.Position.get -> Kiln.WorldPosition
+Kiln.SpellImpactEvent.ProgramId.get -> uint
+Kiln.SpellImpactEvent.Spell.get -> Kiln.ItemId
+Kiln.SpellImpactEvent.SpellImpactEvent() -> void
+Kiln.SpellImpactEvent.SpellName.get -> string!
+Kiln.SpellImpactEvent.Staff.get -> Kiln.ItemId
+Kiln.SpellImpactEvent.StaffName.get -> string!
+Kiln.SpellImpactEvent.Target.get -> Kiln.EntityId
+Kiln.SpellImpactHandler
+Kiln.SpellImpactKind
+Kiln.SpellImpactKind.Buff = 2 -> Kiln.SpellImpactKind
+Kiln.SpellImpactKind.Heal = 1 -> Kiln.SpellImpactKind
+Kiln.SpellImpactKind.Hit = 0 -> Kiln.SpellImpactKind
+Kiln.SpellImpactKind.Landed = 3 -> Kiln.SpellImpactKind
+Kiln.SpellImpactOutcome
+Kiln.SpellImpactOutcome.Blocked.get -> bool
+Kiln.SpellImpactOutcome.Blocked.init -> void
+Kiln.SpellImpactOutcome.Deconstruct(out bool Ran, out bool Landed, out bool Blocked) -> void
+Kiln.SpellImpactOutcome.Equals(Kiln.SpellImpactOutcome other) -> bool
+Kiln.SpellImpactOutcome.Landed.get -> bool
+Kiln.SpellImpactOutcome.Landed.init -> void
+Kiln.SpellImpactOutcome.Ran.get -> bool
+Kiln.SpellImpactOutcome.Ran.init -> void
+Kiln.SpellImpactOutcome.SpellImpactOutcome() -> void
+Kiln.SpellImpactOutcome.SpellImpactOutcome(bool Ran, bool Landed, bool Blocked) -> void
 Kiln.SpellPreviewStatus
 Kiln.SpellPreviewStatus.NotAPlayer = 6 -> Kiln.SpellPreviewStatus
 Kiln.SpellPreviewStatus.NotASpell = 5 -> Kiln.SpellPreviewStatus
@@ -1261,6 +1684,10 @@ Kiln.SpellPreviewStatus.NotOwned = 3 -> Kiln.SpellPreviewStatus
 Kiln.SpellPreviewStatus.Ok = 0 -> Kiln.SpellPreviewStatus
 Kiln.SpellPreviewStatus.StaleContext = 1 -> Kiln.SpellPreviewStatus
 Kiln.SpellPreviewStatus.StaleStaff = 2 -> Kiln.SpellPreviewStatus
+Kiln.SpellReleaseKind
+Kiln.SpellReleaseKind.Entity = 1 -> Kiln.SpellReleaseKind
+Kiln.SpellReleaseKind.Impact = 2 -> Kiln.SpellReleaseKind
+Kiln.SpellReleaseKind.Projectile = 0 -> Kiln.SpellReleaseKind
 Kiln.SpellTargetKind
 Kiln.SpellTargetKind.Neutral = 0 -> Kiln.SpellTargetKind
 Kiln.SpellTargetProfile
@@ -1270,6 +1697,101 @@ Kiln.SpellTargetProfile.Equals(Kiln.SpellTargetProfile? other) -> bool
 Kiln.SpellTargetProfile.Kind.get -> Kiln.SpellTargetKind
 Kiln.SpellTargetProfile.Kind.init -> void
 Kiln.SpellTargetProfile.SpellTargetProfile(Kiln.SpellTargetKind Kind) -> void
+Kiln.SummonDespawn
+Kiln.SummonDespawn.Caster = 0 -> Kiln.SummonDespawn
+Kiln.SummonDespawn.Never = 1 -> Kiln.SummonDespawn
+Kiln.SummonOptions
+Kiln.SummonOptions.<Clone>$() -> Kiln.SummonOptions!
+Kiln.SummonOptions.DespawnWith.get -> Kiln.SummonDespawn
+Kiln.SummonOptions.DespawnWith.init -> void
+Kiln.SummonOptions.Equals(Kiln.SummonOptions? other) -> bool
+Kiln.SummonOptions.Group.get -> string?
+Kiln.SummonOptions.Group.init -> void
+Kiln.SummonOptions.Lifetime.get -> double?
+Kiln.SummonOptions.Lifetime.init -> void
+Kiln.SummonOptions.SummonOptions() -> void
+Kiln.SummonOverflow
+Kiln.SummonOverflow.Refuse = 1 -> Kiln.SummonOverflow
+Kiln.SummonOverflow.ReplaceOldest = 0 -> Kiln.SummonOverflow
+Kiln.Summons
+Kiln.TerrainBlast
+Kiln.TerrainBlast.<Clone>$() -> Kiln.TerrainBlast!
+Kiln.TerrainBlast.Deconstruct(out float Radius, out Kiln.TerrainStrength Strength) -> void
+Kiln.TerrainBlast.Equals(Kiln.TerrainBlast? other) -> bool
+Kiln.TerrainBlast.Keep.get -> bool
+Kiln.TerrainBlast.Keep.init -> void
+Kiln.TerrainBlast.Radius.get -> float
+Kiln.TerrainBlast.Radius.init -> void
+Kiln.TerrainBlast.RespectKilnZones.get -> bool
+Kiln.TerrainBlast.RespectKilnZones.init -> void
+Kiln.TerrainBlast.Strength.get -> Kiln.TerrainStrength
+Kiln.TerrainBlast.Strength.init -> void
+Kiln.TerrainBlast.TerrainBlast(float Radius, Kiln.TerrainStrength Strength) -> void
+Kiln.TerrainDamageOptions
+Kiln.TerrainDamageOptions.<Clone>$() -> Kiln.TerrainDamageOptions!
+Kiln.TerrainDamageOptions.AllowLargeRadius.get -> bool
+Kiln.TerrainDamageOptions.AllowLargeRadius.init -> void
+Kiln.TerrainDamageOptions.Edit.get -> Kiln.TerrainEdit
+Kiln.TerrainDamageOptions.Edit.init -> void
+Kiln.TerrainDamageOptions.Equals(Kiln.TerrainDamageOptions? other) -> bool
+Kiln.TerrainDamageOptions.Keep.get -> bool
+Kiln.TerrainDamageOptions.Keep.init -> void
+Kiln.TerrainDamageOptions.LoadTimeout.get -> System.TimeSpan
+Kiln.TerrainDamageOptions.LoadTimeout.init -> void
+Kiln.TerrainDamageOptions.Owner.get -> Kiln.EntityId
+Kiln.TerrainDamageOptions.Owner.init -> void
+Kiln.TerrainDamageOptions.RespectKilnZones.get -> bool
+Kiln.TerrainDamageOptions.RespectKilnZones.init -> void
+Kiln.TerrainDamageOptions.TerrainDamageOptions() -> void
+Kiln.TerrainDamageResult
+Kiln.TerrainDamageResult.<Clone>$() -> Kiln.TerrainDamageResult!
+Kiln.TerrainDamageResult.Confirmed.get -> bool
+Kiln.TerrainDamageResult.Confirmed.init -> void
+Kiln.TerrainDamageResult.Deconstruct(out bool Ran, out Kiln.TerrainRefusal Refusal) -> void
+Kiln.TerrainDamageResult.Equals(Kiln.TerrainDamageResult? other) -> bool
+Kiln.TerrainDamageResult.Impact.get -> Kiln.EntityId
+Kiln.TerrainDamageResult.Impact.init -> void
+Kiln.TerrainDamageResult.Ran.get -> bool
+Kiln.TerrainDamageResult.Ran.init -> void
+Kiln.TerrainDamageResult.Reason.get -> string!
+Kiln.TerrainDamageResult.Reason.init -> void
+Kiln.TerrainDamageResult.Refusal.get -> Kiln.TerrainRefusal
+Kiln.TerrainDamageResult.Refusal.init -> void
+Kiln.TerrainDamageResult.TerrainDamageResult(bool Ran, Kiln.TerrainRefusal Refusal) -> void
+Kiln.TerrainDamageResult.ZoneId.get -> uint
+Kiln.TerrainDamageResult.ZoneId.init -> void
+Kiln.TerrainEdit
+Kiln.TerrainEdit.DecayAdd = 5 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.DecayRemove = 6 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.Flatten = 1 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.FlattenHorizontal = 2 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.OvergrowthAdd = 3 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.OvergrowthRemove = 4 -> Kiln.TerrainEdit
+Kiln.TerrainEdit.Remove = 0 -> Kiln.TerrainEdit
+Kiln.TerrainRefusal
+Kiln.TerrainRefusal.Budget = 4 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.Failed = 5 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.GamePermission = 2 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.KilnZone = 1 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.None = 0 -> Kiln.TerrainRefusal
+Kiln.TerrainRefusal.NotLoaded = 3 -> Kiln.TerrainRefusal
+Kiln.TerrainStrength
+Kiln.TerrainStrength.Deconstruct(out int Soft, out int SlightlyHard, out int ModeratelyHard, out int Hard, out int VeryHard) -> void
+Kiln.TerrainStrength.Equals(Kiln.TerrainStrength other) -> bool
+Kiln.TerrainStrength.Hard.get -> int
+Kiln.TerrainStrength.Hard.init -> void
+Kiln.TerrainStrength.IsValid.get -> bool
+Kiln.TerrainStrength.ModeratelyHard.get -> int
+Kiln.TerrainStrength.ModeratelyHard.init -> void
+Kiln.TerrainStrength.Scaled(double factor) -> Kiln.TerrainStrength
+Kiln.TerrainStrength.SlightlyHard.get -> int
+Kiln.TerrainStrength.SlightlyHard.init -> void
+Kiln.TerrainStrength.Soft.get -> int
+Kiln.TerrainStrength.Soft.init -> void
+Kiln.TerrainStrength.TerrainStrength() -> void
+Kiln.TerrainStrength.TerrainStrength(int Soft, int SlightlyHard, int ModeratelyHard, int Hard, int VeryHard) -> void
+Kiln.TerrainStrength.VeryHard.get -> int
+Kiln.TerrainStrength.VeryHard.init -> void
 [KILNX001]static Kiln.Abilities.Natives.LabCounters.get -> (ulong SyncCalls, ulong SyncFaults, ulong SyncSlow, ulong DeadCalls, uint Inflight, ulong AttachEntered, ulong AttachSkipped, ulong TypedRefused, ulong TypedUnconnected)?
 [KILNX001]static Kiln.Abilities.Natives.LabLockBypass.get -> ulong?
 [KILNX001]static Kiln.Abilities.Natives.LabRetire.get -> (ulong Deferred, uint PendingCore, int PendingManaged, ulong Watchdog)?
@@ -1324,6 +1846,14 @@ Kiln.SpellTargetProfile.SpellTargetProfile(Kiln.SpellTargetKind Kind) -> void
 [KILNX034]static Kiln.CombatPreview.PreviewSpellInstance(Kiln.EntityId actor, Kiln.ItemInstanceRef staff, Kiln.ItemInstanceRef spell, Kiln.SpellTargetProfile! target, ulong expectedContextRevision) -> Kiln.SpellCombatPreview!
 [KILNX034]static Kiln.SpellAppliedEffect.operator !=(Kiln.SpellAppliedEffect? left, Kiln.SpellAppliedEffect? right) -> bool
 [KILNX034]static Kiln.SpellAppliedEffect.operator ==(Kiln.SpellAppliedEffect? left, Kiln.SpellAppliedEffect? right) -> bool
+const Kiln.Abilities.SpecialAbility.Capability = "abilities.special_full" -> string!
+const Kiln.Explosions.ExplosionsPerTick = 16 -> int
+const Kiln.Explosions.LargeRadiusLimit = 16 -> float
+const Kiln.Explosions.MaxRadius = 8 -> float
+const Kiln.Explosions.MinRadius = 0.5 -> float
+const Kiln.Explosions.MinTerrainRadius = 0.25 -> float
+const Kiln.Explosions.QueueLimit = 256 -> int
+const Kiln.Explosions.TerrainBlastsPerTick = 8 -> int
 const Kiln.Gems.CraftCapability = "gems.craft" -> string!
 const Kiln.Gems.PayersCapability = "gems.payers" -> string!
 const Kiln.Gems.SocketsCapability = "gems.sockets" -> string!
@@ -1357,10 +1887,15 @@ override Kiln.AbilityCost.ToString() -> string!
 override Kiln.AttachResult.Equals(object? obj) -> bool
 override Kiln.AttachResult.GetHashCode() -> int
 override Kiln.AttachResult.ToString() -> string!
+override Kiln.BuffEndedEvent.ToString() -> string!
+override Kiln.BuffGainedEvent.ToString() -> string!
 override Kiln.BuffGrant.ToString() -> string!
+override Kiln.BuffImmunity.ToString() -> string!
 override Kiln.BuffRemoveResult.Equals(object? obj) -> bool
 override Kiln.BuffRemoveResult.GetHashCode() -> int
 override Kiln.BuffRemoveResult.ToString() -> string!
+override Kiln.BuffTag.GetHashCode() -> int
+override Kiln.BuffTag.ToString() -> string!
 override Kiln.CastResult.Equals(object? obj) -> bool
 override Kiln.CastResult.GetHashCode() -> int
 override Kiln.CastResult.ToString() -> string!
@@ -1375,6 +1910,12 @@ override Kiln.EntityBuff.ToString() -> string!
 override Kiln.EquippedGem.Equals(object? obj) -> bool
 override Kiln.EquippedGem.GetHashCode() -> int
 override Kiln.EquippedGem.ToString() -> string!
+override Kiln.ExplosionResult.Equals(object? obj) -> bool
+override Kiln.ExplosionResult.GetHashCode() -> int
+override Kiln.ExplosionResult.ToString() -> string!
+override Kiln.ExplosionSpec.Equals(object? obj) -> bool
+override Kiln.ExplosionSpec.GetHashCode() -> int
+override Kiln.ExplosionSpec.ToString() -> string!
 override Kiln.GemAttribution.Equals(object? obj) -> bool
 override Kiln.GemAttribution.GetHashCode() -> int
 override Kiln.GemAttribution.ToString() -> string!
@@ -1426,15 +1967,23 @@ override Kiln.HarvestResult.ToString() -> string!
 override Kiln.HitCause.Equals(object? obj) -> bool
 override Kiln.HitCause.GetHashCode() -> int
 override Kiln.HitCause.ToString() -> string!
+override Kiln.HitDealtOptions.Equals(object? obj) -> bool
+override Kiln.HitDealtOptions.GetHashCode() -> int
+override Kiln.HitDealtOptions.ToString() -> string!
 override Kiln.ImpactInstance.ToString() -> string!
+override Kiln.ImpactInstanceInfo.ToString() -> string!
 override Kiln.ImpactNativeInfo.Equals(object? obj) -> bool
 override Kiln.ImpactNativeInfo.GetHashCode() -> int
 override Kiln.ImpactNativeInfo.ToString() -> string!
+override Kiln.ImpactPool.Equals(object? obj) -> bool
+override Kiln.ImpactPool.GetHashCode() -> int
+override Kiln.ImpactPool.ToString() -> string!
 override Kiln.ImpactProgramInfo.Equals(object? obj) -> bool
 override Kiln.ImpactProgramInfo.GetHashCode() -> int
 override Kiln.ImpactProgramInfo.ToString() -> string!
 override Kiln.ImpactRef.GetHashCode() -> int
 override Kiln.ImpactRef.ToString() -> string!
+override Kiln.ImpactTracker.ToString() -> string!
 override Kiln.ImpactVariable.Equals(object? obj) -> bool
 override Kiln.ImpactVariable.GetHashCode() -> int
 override Kiln.ImpactVariable.ToString() -> string!
@@ -1447,6 +1996,9 @@ override Kiln.NativeRef.ToString() -> string!
 override Kiln.NativeResult.Equals(object? obj) -> bool
 override Kiln.NativeResult.GetHashCode() -> int
 override Kiln.NativeResult.ToString() -> string!
+override Kiln.NativeUsage.Equals(object? obj) -> bool
+override Kiln.NativeUsage.GetHashCode() -> int
+override Kiln.NativeUsage.ToString() -> string!
 override Kiln.OfferedGem.Equals(object? obj) -> bool
 override Kiln.OfferedGem.GetHashCode() -> int
 override Kiln.OfferedGem.ToString() -> string!
@@ -1459,13 +2011,36 @@ override Kiln.SequenceOptions.Equals(object? obj) -> bool
 override Kiln.SequenceOptions.GetHashCode() -> int
 override Kiln.SequenceOptions.ToString() -> string!
 override Kiln.SocketedGem.GetHashCode() -> int
+override Kiln.SpecialAbilityFull.GetHashCode() -> int
+override Kiln.SpellCastEvent.ToString() -> string!
+override Kiln.SpellCastReadyEvent.ToString() -> string!
+override Kiln.SpellCastStartEvent.ToString() -> string!
 override Kiln.SpellCombatPreview.Equals(object? obj) -> bool
 override Kiln.SpellCombatPreview.GetHashCode() -> int
 override Kiln.SpellCombatPreview.ToString() -> string!
 override Kiln.SpellDamagePart.GetHashCode() -> int
+override Kiln.SpellEventsStatus.Equals(object? obj) -> bool
+override Kiln.SpellEventsStatus.GetHashCode() -> int
+override Kiln.SpellEventsStatus.ToString() -> string!
+override Kiln.SpellImpactEvent.ToString() -> string!
+override Kiln.SpellImpactOutcome.GetHashCode() -> int
 override Kiln.SpellTargetProfile.Equals(object? obj) -> bool
 override Kiln.SpellTargetProfile.GetHashCode() -> int
 override Kiln.SpellTargetProfile.ToString() -> string!
+override Kiln.SummonOptions.Equals(object? obj) -> bool
+override Kiln.SummonOptions.GetHashCode() -> int
+override Kiln.SummonOptions.ToString() -> string!
+override Kiln.TerrainBlast.Equals(object? obj) -> bool
+override Kiln.TerrainBlast.GetHashCode() -> int
+override Kiln.TerrainBlast.ToString() -> string!
+override Kiln.TerrainDamageOptions.Equals(object? obj) -> bool
+override Kiln.TerrainDamageOptions.GetHashCode() -> int
+override Kiln.TerrainDamageOptions.ToString() -> string!
+override Kiln.TerrainDamageResult.Equals(object? obj) -> bool
+override Kiln.TerrainDamageResult.GetHashCode() -> int
+override Kiln.TerrainDamageResult.ToString() -> string!
+override Kiln.TerrainStrength.GetHashCode() -> int
+static Kiln.Abilities.AddHealingReceivedWhile(Kiln.BuffId buff, double share) -> System.IDisposable!
 static Kiln.Abilities.ApplyBuff(Kiln.EntityId target, System.Guid buff, System.TimeSpan? duration = null, Kiln.EntityId source = default(Kiln.EntityId)) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Abilities.ApplyBuffById(Kiln.EntityId target, uint buffId, System.TimeSpan? duration = null, Kiln.EntityId source = default(Kiln.EntityId)) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Abilities.ApplyBuffWithItem(Kiln.EntityId target, System.Guid buff, uint itemId, System.TimeSpan? duration = null, Kiln.EntityId source = default(Kiln.EntityId)) -> System.Threading.Tasks.Task<Kiln.EntityId>!
@@ -1486,12 +2061,28 @@ static Kiln.Abilities.Crit(Kiln.EntityId entity) -> Kiln.CritStats?
 static Kiln.Abilities.EnableOwnerResolution() -> void
 static Kiln.Abilities.GrantBuff(Kiln.EntityId target, uint buffId, System.TimeSpan duration, Kiln.EntityId source = default(Kiln.EntityId)) -> System.Threading.Tasks.Task<Kiln.BuffGrant!>!
 static Kiln.Abilities.GrantBuffWith(Kiln.EntityId target, uint buffId, System.TimeSpan duration, Kiln.GrantOptions! options) -> System.Threading.Tasks.Task<Kiln.BuffGrant!>!
+static Kiln.Abilities.GrantImmunity(Kiln.EntityId target, Kiln.BuffId buff) -> Kiln.BuffImmunity!
+static Kiln.Abilities.GrantImmunityForAll(Kiln.BuffId buff) -> Kiln.BuffImmunity!
 static Kiln.Abilities.GrantsOf(Kiln.EntityId target) -> System.Collections.Generic.IReadOnlyList<Kiln.BuffGrant!>!
 static Kiln.Abilities.HashOf(string! name) -> uint
 static Kiln.Abilities.HoldPrograms(params uint[]! programIds) -> System.IDisposable!
 static Kiln.Abilities.IdOf(System.Guid guid) -> uint
+static Kiln.Abilities.ImmunitiesInForce() -> System.Collections.Generic.IReadOnlyList<Kiln.BuffImmunity!>!
+static Kiln.Abilities.Impacts.AutoRelease(System.Guid programOrTemplate, System.TimeSpan after = default(System.TimeSpan)) -> Kiln.ImpactTracker!
+static Kiln.Abilities.Impacts.Available.get -> bool
+static Kiln.Abilities.Impacts.Get(uint impactId) -> Kiln.ImpactInstanceInfo?
+static Kiln.Abilities.Impacts.Live() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+static Kiln.Abilities.Impacts.Live(System.Guid programOrTemplate) -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+static Kiln.Abilities.Impacts.Orphaned() -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactInstanceInfo!>!
+static Kiln.Abilities.Impacts.Pool.get -> Kiln.ImpactPool?
+static Kiln.Abilities.Impacts.Release(Kiln.ImpactInstanceInfo! instance) -> Kiln.ImpactReleaseResult
+static Kiln.Abilities.Impacts.Release(uint impactId) -> Kiln.ImpactReleaseResult
+static Kiln.Abilities.Impacts.Track(System.Guid programOrTemplate, Kiln.ImpactTrackOptions? options = null) -> Kiln.ImpactTracker!
+static Kiln.Abilities.Impacts.Track(string! templateName, Kiln.ImpactTrackOptions? options = null) -> Kiln.ImpactTracker!
+static Kiln.Abilities.Impacts.WatchPressure(double percent, double? rearmBelow = null) -> Kiln.ImpactPressureWatch!
 static Kiln.Abilities.Instance(uint impactId) -> Kiln.ImpactInstance?
 static Kiln.Abilities.IsBuffSaved(uint buffId) -> bool
+static Kiln.Abilities.IsImmune(Kiln.EntityId target, Kiln.BuffId buff) -> bool
 static Kiln.Abilities.Natives.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.ImpactNativeInfo!>!
 static Kiln.Abilities.Natives.Attach(uint program, string! native, Kiln.NativeStage stage, Kiln.NativeWrapHandler! handler, uint site = 0, int priority = 0) -> Kiln.AttachResult!
 static Kiln.Abilities.Natives.Declare(string! fullName, int argc) -> void
@@ -1501,8 +2092,10 @@ static Kiln.Abilities.Natives.Observe(string! nameOrHash) -> void
 static Kiln.Abilities.Natives.Register(string! name, int argc, Kiln.NativeHandler! handler) -> uint
 static Kiln.Abilities.Natives.RegisterSync(string! name, int argc, Kiln.NativeSyncHandler! handler) -> Kiln.NativeResult!
 static Kiln.Abilities.Natives.StateOf(uint hash) -> Kiln.NativeState
+static Kiln.Abilities.Natives.Usage.get -> Kiln.NativeUsage?
 static Kiln.Abilities.Natives.Wrap(string! nameOrHash, Kiln.NativeWrapHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.Abilities.OnDamage(Kiln.DamageHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.Abilities.OnHitDealtWhile(Kiln.BuffId buff, System.Action<Kiln.BuffHitDealt!>! handler, Kiln.HitDealtOptions? options = null) -> System.IDisposable!
 static Kiln.Abilities.OwnerPlayerOf(Kiln.EntityId entity) -> Kiln.EntityId
 static Kiln.Abilities.PlaySequence(Kiln.EntityId actor, System.Guid sequence, Kiln.SequenceOptions! options) -> bool
 static Kiln.Abilities.PlaySequence(Kiln.EntityId actor, System.Guid sequence, bool abortCurrent = true) -> bool
@@ -1518,14 +2111,22 @@ static Kiln.Abilities.Register(Kiln.AbilityDefinition! definition) -> Kiln.Abili
 static Kiln.Abilities.Registered.get -> System.Collections.Generic.IReadOnlyList<Kiln.AbilityDefinition!>!
 static Kiln.Abilities.RemoveBuff(Kiln.EntityId target, System.Guid buff) -> System.Threading.Tasks.Task<Kiln.BuffRemoveResult!>!
 static Kiln.Abilities.RemoveBuff(Kiln.EntityId target, uint buffId) -> System.Threading.Tasks.Task<Kiln.BuffRemoveResult!>!
+static Kiln.Abilities.RemoveBuffs(Kiln.EntityId target, Kiln.BuffSlots slots) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
+static Kiln.Abilities.RemoveBuffsTagged(Kiln.EntityId target, Kiln.BuffTag tag, Kiln.BuffSlots slots = Kiln.BuffSlots.Debuff | Kiln.BuffSlots.TerrainDebuff) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Kiln.BuffRemoveResult!>!>!
 static Kiln.Abilities.RenewBuff(Kiln.EntityId target, uint buffId, System.TimeSpan duration, Kiln.EntityId source = default(Kiln.EntityId)) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Abilities.ResetCooldown(Kiln.EntityId caster, string! abilityId) -> void
 static Kiln.Abilities.RunImpact(System.Guid template, Kiln.WorldPosition position, Kiln.ImpactOptions? options = null) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Abilities.RunImpact(string! template, Kiln.WorldPosition position, Kiln.ImpactOptions? options = null) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Abilities.RunProgram(System.Guid program, Kiln.WorldPosition position, Kiln.ImpactOptions? options = null) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 static Kiln.Abilities.SequenceOf(Kiln.EntityId actor) -> (uint Sequence, long TriggerTime, int CallIndex)?
+static Kiln.Abilities.SpecialAbility.Available.get -> bool
+static Kiln.Abilities.SpecialAbility.CopyRecent(System.Span<Kiln.SpecialAbilityFull> destination, ref ulong cursor) -> int
+static Kiln.Abilities.SpecialAbility.Fire(Kiln.EntityId entity, Kiln.SpecialAbilityWorld world) -> void
+static Kiln.Abilities.SpecialAbility.FireLocal() -> void
+static Kiln.Abilities.SpecialAbility.UnavailableReason.get -> string!
 static Kiln.Abilities.Status.get -> Kiln.AbilitiesStatus?
 static Kiln.Abilities.UseItem(Kiln.EntityId player, Kiln.SlotId slot) -> Kiln.ItemUseResult
+static Kiln.Abilities.WatchBuffs(Kiln.EntityId entity) -> System.IDisposable!
 static Kiln.AbilitiesStatus.operator !=(Kiln.AbilitiesStatus? left, Kiln.AbilitiesStatus? right) -> bool
 static Kiln.AbilitiesStatus.operator ==(Kiln.AbilitiesStatus? left, Kiln.AbilitiesStatus? right) -> bool
 static Kiln.AbilityCost.OfMana(int n) -> Kiln.AbilityCost
@@ -1538,6 +2139,15 @@ static Kiln.AttachResult.operator !=(Kiln.AttachResult? left, Kiln.AttachResult?
 static Kiln.AttachResult.operator ==(Kiln.AttachResult? left, Kiln.AttachResult? right) -> bool
 static Kiln.BuffRemoveResult.operator !=(Kiln.BuffRemoveResult? left, Kiln.BuffRemoveResult? right) -> bool
 static Kiln.BuffRemoveResult.operator ==(Kiln.BuffRemoveResult? left, Kiln.BuffRemoveResult? right) -> bool
+static Kiln.BuffTag.TryParse(string? name, out Kiln.BuffTag tag) -> bool
+static Kiln.BuffTag.implicit operator Kiln.BuffTag(string! name) -> Kiln.BuffTag
+static Kiln.BuffTag.operator !=(Kiln.BuffTag left, Kiln.BuffTag right) -> bool
+static Kiln.BuffTag.operator ==(Kiln.BuffTag left, Kiln.BuffTag right) -> bool
+static Kiln.BuffTags.Add(Kiln.BuffId buff, Kiln.BuffTag tag) -> System.IDisposable!
+static Kiln.BuffTags.Has(Kiln.BuffId buff, Kiln.BuffTag tag) -> bool
+static Kiln.BuffTags.Known.get -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>!
+static Kiln.BuffTags.Of(Kiln.BuffId buff) -> System.Collections.Generic.IReadOnlyList<Kiln.BuffTag>!
+static Kiln.BuffTags.Tagged(Kiln.BuffTag tag) -> System.Collections.Generic.IReadOnlyList<Kiln.BuffId>!
 static Kiln.CastResult.Refused(string! reason, System.TimeSpan cooldown = default(System.TimeSpan)) -> Kiln.CastResult!
 static Kiln.CastResult.operator !=(Kiln.CastResult? left, Kiln.CastResult? right) -> bool
 static Kiln.CastResult.operator ==(Kiln.CastResult? left, Kiln.CastResult? right) -> bool
@@ -1555,6 +2165,13 @@ static Kiln.EntityBuff.operator !=(Kiln.EntityBuff? left, Kiln.EntityBuff? right
 static Kiln.EntityBuff.operator ==(Kiln.EntityBuff? left, Kiln.EntityBuff? right) -> bool
 static Kiln.EquippedGem.operator !=(Kiln.EquippedGem? left, Kiln.EquippedGem? right) -> bool
 static Kiln.EquippedGem.operator ==(Kiln.EquippedGem? left, Kiln.EquippedGem? right) -> bool
+static Kiln.ExplosionLooks.DisplayName(this Kiln.ExplosionLook look) -> string!
+static Kiln.ExplosionResult.operator !=(Kiln.ExplosionResult? left, Kiln.ExplosionResult? right) -> bool
+static Kiln.ExplosionResult.operator ==(Kiln.ExplosionResult? left, Kiln.ExplosionResult? right) -> bool
+static Kiln.ExplosionSpec.operator !=(Kiln.ExplosionSpec? left, Kiln.ExplosionSpec? right) -> bool
+static Kiln.ExplosionSpec.operator ==(Kiln.ExplosionSpec? left, Kiln.ExplosionSpec? right) -> bool
+static Kiln.Explosions.CarrierFor(Kiln.ExplosionLook look, float radius) -> (string! Template, float HitRadius)?
+static Kiln.Explosions.Explode(Kiln.WorldPosition at, Kiln.ExplosionSpec! spec) -> System.Threading.Tasks.Task<Kiln.ExplosionResult!>!
 static Kiln.GemAttribution.operator !=(Kiln.GemAttribution? left, Kiln.GemAttribution? right) -> bool
 static Kiln.GemAttribution.operator ==(Kiln.GemAttribution? left, Kiln.GemAttribution? right) -> bool
 static Kiln.GemConfigValue.operator !=(Kiln.GemConfigValue? left, Kiln.GemConfigValue? right) -> bool
@@ -1621,6 +2238,8 @@ static Kiln.Harvesting.Hit(Kiln.EntityId entity, Kiln.EntityId player) -> Kiln.H
 static Kiln.Harvesting.TargetOf(Kiln.EntityId entity) -> Kiln.HarvestResult!
 static Kiln.HitCause.operator !=(Kiln.HitCause? left, Kiln.HitCause? right) -> bool
 static Kiln.HitCause.operator ==(Kiln.HitCause? left, Kiln.HitCause? right) -> bool
+static Kiln.HitDealtOptions.operator !=(Kiln.HitDealtOptions? left, Kiln.HitDealtOptions? right) -> bool
+static Kiln.HitDealtOptions.operator ==(Kiln.HitDealtOptions? left, Kiln.HitDealtOptions? right) -> bool
 static Kiln.ImpactConfigIds.Parse(string! key) -> uint
 static Kiln.ImpactNativeAccess.Connected(ref Kiln.NativeCall call, int i) -> bool
 static Kiln.ImpactNativeAccess.Context(ref Kiln.NativeCall call) -> Kiln.NativeContext
@@ -1631,6 +2250,8 @@ static Kiln.ImpactNativeAccess.SetTime(ref Kiln.NativeCall call, int i, System.T
 static Kiln.ImpactNativeAccess.Time(ref Kiln.NativeCall call, int i) -> System.TimeSpan
 static Kiln.ImpactNativeInfo.operator !=(Kiln.ImpactNativeInfo? left, Kiln.ImpactNativeInfo? right) -> bool
 static Kiln.ImpactNativeInfo.operator ==(Kiln.ImpactNativeInfo? left, Kiln.ImpactNativeInfo? right) -> bool
+static Kiln.ImpactPool.operator !=(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
+static Kiln.ImpactPool.operator ==(Kiln.ImpactPool? left, Kiln.ImpactPool? right) -> bool
 static Kiln.ImpactProgramInfo.operator !=(Kiln.ImpactProgramInfo? left, Kiln.ImpactProgramInfo? right) -> bool
 static Kiln.ImpactProgramInfo.operator ==(Kiln.ImpactProgramInfo? left, Kiln.ImpactProgramInfo? right) -> bool
 static Kiln.ImpactRef.operator !=(Kiln.ImpactRef left, Kiln.ImpactRef right) -> bool
@@ -1643,6 +2264,8 @@ static Kiln.NativeParameter.operator !=(Kiln.NativeParameter? left, Kiln.NativeP
 static Kiln.NativeParameter.operator ==(Kiln.NativeParameter? left, Kiln.NativeParameter? right) -> bool
 static Kiln.NativeResult.operator !=(Kiln.NativeResult? left, Kiln.NativeResult? right) -> bool
 static Kiln.NativeResult.operator ==(Kiln.NativeResult? left, Kiln.NativeResult? right) -> bool
+static Kiln.NativeUsage.operator !=(Kiln.NativeUsage? left, Kiln.NativeUsage? right) -> bool
+static Kiln.NativeUsage.operator ==(Kiln.NativeUsage? left, Kiln.NativeUsage? right) -> bool
 static Kiln.OfferedGem.operator !=(Kiln.OfferedGem? left, Kiln.OfferedGem? right) -> bool
 static Kiln.OfferedGem.operator ==(Kiln.OfferedGem? left, Kiln.OfferedGem? right) -> bool
 static Kiln.PreviewEffect.operator !=(Kiln.PreviewEffect? left, Kiln.PreviewEffect? right) -> bool
@@ -1653,23 +2276,73 @@ static Kiln.SequenceOptions.operator !=(Kiln.SequenceOptions? left, Kiln.Sequenc
 static Kiln.SequenceOptions.operator ==(Kiln.SequenceOptions? left, Kiln.SequenceOptions? right) -> bool
 static Kiln.SocketedGem.operator !=(Kiln.SocketedGem left, Kiln.SocketedGem right) -> bool
 static Kiln.SocketedGem.operator ==(Kiln.SocketedGem left, Kiln.SocketedGem right) -> bool
+static Kiln.SpecialAbilityFull.operator !=(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
+static Kiln.SpecialAbilityFull.operator ==(Kiln.SpecialAbilityFull left, Kiln.SpecialAbilityFull right) -> bool
 static Kiln.SpellCombatPreview.operator !=(Kiln.SpellCombatPreview? left, Kiln.SpellCombatPreview? right) -> bool
 static Kiln.SpellCombatPreview.operator ==(Kiln.SpellCombatPreview? left, Kiln.SpellCombatPreview? right) -> bool
 static Kiln.SpellDamagePart.operator !=(Kiln.SpellDamagePart left, Kiln.SpellDamagePart right) -> bool
 static Kiln.SpellDamagePart.operator ==(Kiln.SpellDamagePart left, Kiln.SpellDamagePart right) -> bool
+static Kiln.SpellEvents.IsSpell(Kiln.ItemId item) -> bool
+static Kiln.SpellEvents.OnCast(Kiln.SpellCastHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.OnCastReady(Kiln.SpellCastReadyHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.OnCastStart(Kiln.SpellCastStartHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.SpellEvents.OnImpact(Kiln.SpellImpactHandler! handler, int priority = 0, bool eachPart = false) -> System.IDisposable!
+static Kiln.SpellEvents.Status.get -> Kiln.SpellEventsStatus!
+static Kiln.SpellEventsStatus.operator !=(Kiln.SpellEventsStatus? left, Kiln.SpellEventsStatus? right) -> bool
+static Kiln.SpellEventsStatus.operator ==(Kiln.SpellEventsStatus? left, Kiln.SpellEventsStatus? right) -> bool
+static Kiln.SpellImpactOutcome.operator !=(Kiln.SpellImpactOutcome left, Kiln.SpellImpactOutcome right) -> bool
+static Kiln.SpellImpactOutcome.operator ==(Kiln.SpellImpactOutcome left, Kiln.SpellImpactOutcome right) -> bool
 static Kiln.SpellTargetProfile.Neutral.get -> Kiln.SpellTargetProfile!
 static Kiln.SpellTargetProfile.operator !=(Kiln.SpellTargetProfile? left, Kiln.SpellTargetProfile? right) -> bool
 static Kiln.SpellTargetProfile.operator ==(Kiln.SpellTargetProfile? left, Kiln.SpellTargetProfile? right) -> bool
+static Kiln.SummonOptions.operator !=(Kiln.SummonOptions? left, Kiln.SummonOptions? right) -> bool
+static Kiln.SummonOptions.operator ==(Kiln.SummonOptions? left, Kiln.SummonOptions? right) -> bool
+static Kiln.Summons.Count(Kiln.EntityId owner, string? group = null) -> int
+static Kiln.Summons.Despawn(Kiln.EntityId owner, string? group = null) -> int
+static Kiln.Summons.MakeRoom(Kiln.EntityId owner, string! group, int max, int incoming = 1, Kiln.SummonOverflow onMax = Kiln.SummonOverflow.ReplaceOldest) -> bool
+static Kiln.Summons.Of(Kiln.EntityId owner, string? group = null) -> System.Collections.Generic.IReadOnlyList<Kiln.EntityId>!
+static Kiln.Summons.OwnerOf(Kiln.EntityId summon) -> Kiln.EntityId
+static Kiln.Summons.Release(Kiln.EntityId summon) -> bool
+static Kiln.Summons.Track(Kiln.EntityId summon, Kiln.EntityId owner, Kiln.SummonOptions? options = null) -> bool
+static Kiln.TerrainBlast.operator !=(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
+static Kiln.TerrainBlast.operator ==(Kiln.TerrainBlast? left, Kiln.TerrainBlast? right) -> bool
+static Kiln.TerrainDamageOptions.operator !=(Kiln.TerrainDamageOptions? left, Kiln.TerrainDamageOptions? right) -> bool
+static Kiln.TerrainDamageOptions.operator ==(Kiln.TerrainDamageOptions? left, Kiln.TerrainDamageOptions? right) -> bool
+static Kiln.TerrainDamageResult.operator !=(Kiln.TerrainDamageResult? left, Kiln.TerrainDamageResult? right) -> bool
+static Kiln.TerrainDamageResult.operator ==(Kiln.TerrainDamageResult? left, Kiln.TerrainDamageResult? right) -> bool
+static Kiln.TerrainStrength.operator !=(Kiln.TerrainStrength left, Kiln.TerrainStrength right) -> bool
+static Kiln.TerrainStrength.operator ==(Kiln.TerrainStrength left, Kiln.TerrainStrength right) -> bool
 static readonly Kiln.Abilities.GenericImpactTemplate -> System.Guid
 static readonly Kiln.AbilityCost.None -> Kiln.AbilityCost
+static readonly Kiln.BuffTag.Bleed -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Fire -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Frost -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Poison -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Shroud -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Slow -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Stun -> Kiln.BuffTag
+static readonly Kiln.BuffTag.Wet -> Kiln.BuffTag
+static readonly Kiln.ExplosionSpec.DefaultDamage -> Kiln.DamageSetup
 static readonly Kiln.GemTrigger.PassiveStep -> System.TimeSpan
 static readonly Kiln.SequenceOptions.Default -> Kiln.SequenceOptions!
 static readonly Kiln.SequenceOptions.Queue -> Kiln.SequenceOptions!
+static readonly Kiln.TerrainStrength.Barrel -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.Meteor -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.Mine -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.SoftOnly -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.Tnt -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.TntT3 -> Kiln.TerrainStrength
+static readonly Kiln.TerrainStrength.TntT4 -> Kiln.TerrainStrength
 virtual Kiln.DamageHandler.Invoke(ref Kiln.DamageCall call) -> void
 virtual Kiln.NativeHandler.Invoke(Kiln.NativeInvocation! call) -> byte
 virtual Kiln.NativeSyncHandler.Invoke(ref Kiln.NativeCall call) -> byte
 virtual Kiln.NativeWrapHandler.Invoke(ref Kiln.NativeCall call) -> void
+virtual Kiln.SpellCastHandler.Invoke(ref Kiln.SpellCastEvent cast) -> void
+virtual Kiln.SpellCastReadyHandler.Invoke(ref Kiln.SpellCastReadyEvent cast) -> void
+virtual Kiln.SpellCastStartHandler.Invoke(ref Kiln.SpellCastStartEvent cast) -> void
+virtual Kiln.SpellImpactHandler.Invoke(ref Kiln.SpellImpactEvent impact) -> void
 ~override Kiln.AbilityCost.Equals(object obj) -> bool
+~override Kiln.BuffTag.Equals(object obj) -> bool
 ~override Kiln.CritStats.Equals(object obj) -> bool
 ~override Kiln.CritStats.ToString() -> string
 ~override Kiln.DamageSetup.Equals(object obj) -> bool
@@ -1683,5 +2356,11 @@ virtual Kiln.NativeWrapHandler.Invoke(ref Kiln.NativeCall call) -> void
 ~override Kiln.PreviewValue.ToString() -> string
 ~override Kiln.SocketedGem.Equals(object obj) -> bool
 ~override Kiln.SocketedGem.ToString() -> string
+~override Kiln.SpecialAbilityFull.Equals(object obj) -> bool
+~override Kiln.SpecialAbilityFull.ToString() -> string
 ~override Kiln.SpellDamagePart.Equals(object obj) -> bool
 ~override Kiln.SpellDamagePart.ToString() -> string
+~override Kiln.SpellImpactOutcome.Equals(object obj) -> bool
+~override Kiln.SpellImpactOutcome.ToString() -> string
+~override Kiln.TerrainStrength.Equals(object obj) -> bool
+~override Kiln.TerrainStrength.ToString() -> string

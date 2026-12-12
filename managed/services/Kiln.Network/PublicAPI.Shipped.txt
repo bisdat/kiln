@@ -533,6 +533,7 @@ override Kiln.SteamReceiveResult.GetHashCode() -> int
 override Kiln.SteamSendResult.GetHashCode() -> int
 static Kiln.ConfigSync.CheckRoundTrip(Kiln.ConfigFile! file) -> string!
 static Kiln.ConfigSync.LastReceived.get -> (uint StateId, int Configs)?
+static Kiln.ConfigSync.LockedReceived.get -> (uint StateId, int Configs)?
 static Kiln.ConfigSync.ServerConfigs.get -> int
 static Kiln.ConfigSync.Serving.get -> (uint StateId, int Configs)?
 static Kiln.DirHash.Compute(string! root) -> string!

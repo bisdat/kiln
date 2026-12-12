@@ -847,6 +847,24 @@ Kiln.PadButtons.Up = 1 -> Kiln.PadButtons
 Kiln.PadButtons.X = 16384 -> Kiln.PadButtons
 Kiln.PadButtons.Y = 32768 -> Kiln.PadButtons
 Kiln.PadInput
+Kiln.PadRumble
+Kiln.PadRumbleState
+Kiln.PadRumbleState.Controller.get -> int
+Kiln.PadRumbleState.Controller.init -> void
+Kiln.PadRumbleState.Deconstruct(out int Controller, out float Low, out float High, out int Effects, out uint LastResult, out ulong Sets) -> void
+Kiln.PadRumbleState.Effects.get -> int
+Kiln.PadRumbleState.Effects.init -> void
+Kiln.PadRumbleState.Equals(Kiln.PadRumbleState other) -> bool
+Kiln.PadRumbleState.High.get -> float
+Kiln.PadRumbleState.High.init -> void
+Kiln.PadRumbleState.LastResult.get -> uint
+Kiln.PadRumbleState.LastResult.init -> void
+Kiln.PadRumbleState.Low.get -> float
+Kiln.PadRumbleState.Low.init -> void
+Kiln.PadRumbleState.PadRumbleState() -> void
+Kiln.PadRumbleState.PadRumbleState(int Controller, float Low, float High, int Effects, uint LastResult, ulong Sets) -> void
+Kiln.PadRumbleState.Sets.get -> ulong
+Kiln.PadRumbleState.Sets.init -> void
 Kiln.PadState
 Kiln.PadState.Buttons.get -> Kiln.PadButtons
 Kiln.PadState.Buttons.init -> void
@@ -881,6 +899,44 @@ Kiln.PadState.RightStick.get -> System.Numerics.Vector2
 Kiln.PadState.RightStick.init -> void
 Kiln.PadState.RightTrigger.get -> float
 Kiln.PadState.RightTrigger.init -> void
+Kiln.PlayerBar
+Kiln.PlayerBar.Focus = 3 -> Kiln.PlayerBar
+Kiln.PlayerBar.Health = 0 -> Kiln.PlayerBar
+Kiln.PlayerBar.Mana = 1 -> Kiln.PlayerBar
+Kiln.PlayerBar.Stamina = 2 -> Kiln.PlayerBar
+Kiln.PlayerBarAnchor
+Kiln.PlayerBarAnchor.Bar.get -> Kiln.PlayerBar
+Kiln.PlayerBarAnchor.Bar.init -> void
+Kiln.PlayerBarAnchor.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.CanvasPosition.init -> void
+Kiln.PlayerBarAnchor.CanvasSize.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.CanvasSize.init -> void
+Kiln.PlayerBarAnchor.DisplayName.get -> string!
+Kiln.PlayerBarAnchor.Frame.get -> ulong
+Kiln.PlayerBarAnchor.Frame.init -> void
+Kiln.PlayerBarAnchor.GameTickSpacing.get -> float
+Kiln.PlayerBarAnchor.GameTickSpacing.init -> void
+Kiln.PlayerBarAnchor.HasScreenRect.get -> bool
+Kiln.PlayerBarAnchor.HasScreenRect.init -> void
+Kiln.PlayerBarAnchor.IsVisible.get -> bool
+Kiln.PlayerBarAnchor.IsVisible.init -> void
+Kiln.PlayerBarAnchor.Max.get -> int
+Kiln.PlayerBarAnchor.Max.init -> void
+Kiln.PlayerBarAnchor.PlayerBarAnchor() -> void
+Kiln.PlayerBarAnchor.ScreenPosition.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.ScreenPosition.init -> void
+Kiln.PlayerBarAnchor.ScreenSize.get -> System.Numerics.Vector2
+Kiln.PlayerBarAnchor.ScreenSize.init -> void
+Kiln.PlayerBarAnchor.Shield.get -> int
+Kiln.PlayerBarAnchor.Shield.init -> void
+Kiln.PlayerBarAnchor.TickSpacing.get -> float
+Kiln.PlayerBarAnchor.TickSpacing.init -> void
+Kiln.PlayerBarAnchor.TickSpacingSet.get -> bool
+Kiln.PlayerBarAnchor.TickSpacingSet.init -> void
+Kiln.PlayerBarAnchor.Value.get -> int
+Kiln.PlayerBarAnchor.Value.init -> void
+Kiln.PlayerBarAnchor.WasSeen.get -> bool
+Kiln.PlayerBarAnchor.WasSeen.init -> void
 Kiln.Render
 Kiln.RenderCamera
 Kiln.RenderCamera.AgeMs.get -> uint
@@ -1037,6 +1093,14 @@ Kiln.RenderTextureStats.Pending.get -> int
 Kiln.RenderTextureStats.Pending.init -> void
 Kiln.RenderTextureStats.RenderTextureStats() -> void
 Kiln.RenderTextureStats.RenderTextureStats(bool Available, int Live, int Pending, long Bytes, long Captures, long Deferred, string! Detail) -> void
+Kiln.RumbleHandle
+Kiln.RumbleHandle.Deconstruct(out ulong Value) -> void
+Kiln.RumbleHandle.Equals(Kiln.RumbleHandle other) -> bool
+Kiln.RumbleHandle.IsValid.get -> bool
+Kiln.RumbleHandle.RumbleHandle() -> void
+Kiln.RumbleHandle.RumbleHandle(ulong Value) -> void
+Kiln.RumbleHandle.Value.get -> ulong
+Kiln.RumbleHandle.Value.init -> void
 Kiln.ScreenChangedEvent
 Kiln.ScreenChangedEvent.Current.get -> Kiln.GameScreen
 Kiln.ScreenChangedEvent.KindChanged.get -> bool
@@ -1237,7 +1301,9 @@ Kiln.Ui.GameHints
 Kiln.Ui.GameScreenRows
 Kiln.Ui.Inventory
 Kiln.Ui.Menus
+Kiln.Ui.PlayerBars
 Kiln.Ui.Screens
+Kiln.Ui.ShieldBars
 Kiln.Ui.Themes
 Kiln.Ui.Tooltip
 Kiln.Ui.Values
@@ -2856,6 +2922,8 @@ Kiln.WorldOutline.State.get -> Kiln.OutlineState
 [KILNX033]Kiln.UiScaleInfo.UiScaleInfo(float Scale, float PixelsPerUnit, float GameScale, float PlayerScale, float TextScale, float CanvasWidth, float CanvasHeight, bool FromGame) -> void
 [KILNX033]Kiln.UiScreenOptions.ClassicLook.get -> bool
 [KILNX033]Kiln.UiScreenOptions.ClassicLook.init -> void
+[KILNX033]Kiln.UiScreenOptions.TitleMark.get -> Kiln.UiTitleMark?
+[KILNX033]Kiln.UiScreenOptions.TitleMark.init -> void
 [KILNX033]Kiln.UiScrollList
 [KILNX033]Kiln.UiScrollList.AtBottom.get -> bool
 [KILNX033]Kiln.UiScrollList.AtTop.get -> bool
@@ -2942,6 +3010,11 @@ Kiln.WorldOutline.State.get -> Kiln.OutlineState
 [KILNX033]Kiln.UiStepperOptions.Tip.get -> string?
 [KILNX033]Kiln.UiStepperOptions.Tip.init -> void
 [KILNX033]Kiln.UiStepperOptions.UiStepperOptions() -> void
+[KILNX033]Kiln.UiTitleMark
+[KILNX033]Kiln.UiTitleMark.Icon.get -> Kiln.ModIcon?
+[KILNX033]Kiln.UiTitleMark.Image.get -> Kiln.UiImage?
+[KILNX033]Kiln.UiTitleMark.IsKilnMark.get -> bool
+[KILNX033]Kiln.UiTitleMark.IsOwnerIcon.get -> bool
 [KILNX033]Kiln.UiToken
 [KILNX033]Kiln.UiToken.Bad = 27 -> Kiln.UiToken
 [KILNX033]Kiln.UiToken.Badge = 44 -> Kiln.UiToken
@@ -3128,6 +3201,8 @@ Kiln.WorldOutline.State.get -> Kiln.OutlineState
 [KILNX033]Kiln.UiWindowOptions.Backdrop.init -> void
 [KILNX033]Kiln.UiWindowOptions.ClassicLook.get -> bool
 [KILNX033]Kiln.UiWindowOptions.ClassicLook.init -> void
+[KILNX033]Kiln.UiWindowOptions.TitleMark.get -> Kiln.UiTitleMark?
+[KILNX033]Kiln.UiWindowOptions.TitleMark.init -> void
 [KILNX033]const Kiln.ModIcons.Convention = "mod-icon.png" -> string!
 [KILNX033]const Kiln.ModIcons.MaxBytes = 2097152 -> int
 [KILNX033]const Kiln.ModIcons.MaxEdge = 1024 -> int
@@ -3139,6 +3214,7 @@ Kiln.WorldOutline.State.get -> Kiln.OutlineState
 [KILNX033]override Kiln.UiHint.GetHashCode() -> int
 [KILNX033]override Kiln.UiScaleInfo.GetHashCode() -> int
 [KILNX033]override Kiln.UiSliderScale.ToString() -> string!
+[KILNX033]override Kiln.UiTitleMark.ToString() -> string!
 [KILNX033]override Kiln.UiTypeToken.GetHashCode() -> int
 [KILNX033]override Kiln.UiWidgetInput.GetHashCode() -> int
 [KILNX033]override Kiln.UiWidgetState.GetHashCode() -> int
@@ -3181,6 +3257,11 @@ Kiln.WorldOutline.State.get -> Kiln.OutlineState
 [KILNX033]static Kiln.UiStepper.Next(long value, bool up, long min, long max, long step = 0, Kiln.UiStepSize size = Kiln.UiStepSize.Normal) -> long
 [KILNX033]static Kiln.UiStepper.RoundStep(long value) -> long
 [KILNX033]static Kiln.UiStepper.SizeOf(Kiln.KeyMods mods, float leftTrigger, float rightTrigger) -> Kiln.UiStepSize
+[KILNX033]static Kiln.UiTitleMark.KilnMark.get -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.Of(Kiln.ModIcon! icon) -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.Of(Kiln.UiImage? image) -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.OwnerIcon.get -> Kiln.UiTitleMark!
+[KILNX033]static Kiln.UiTitleMark.implicit operator Kiln.UiTitleMark!(Kiln.UiImage? image) -> Kiln.UiTitleMark!
 [KILNX033]static Kiln.UiTypeToken.operator !=(Kiln.UiTypeToken left, Kiln.UiTypeToken right) -> bool
 [KILNX033]static Kiln.UiTypeToken.operator ==(Kiln.UiTypeToken left, Kiln.UiTypeToken right) -> bool
 [KILNX033]static Kiln.UiWidgetInput.operator !=(Kiln.UiWidgetInput left, Kiln.UiWidgetInput right) -> bool
@@ -3191,6 +3272,7 @@ Kiln.WorldOutline.State.get -> Kiln.OutlineState
 [KILNX033]static Kiln.UiWidgets.Input.get -> Kiln.UiWidgetInput
 const Kiln.BuildCursor.Capability = "client.build_cursor" -> string!
 const Kiln.PadInput.Controllers = 4 -> int
+const Kiln.PadRumble.ActiveController = -1 -> int
 const Kiln.Render.FaceDepthCapability = "ui.world_faces.depth" -> string!
 const Kiln.Render.FacesCapability = "ui.world_faces" -> string!
 const Kiln.Render.GpuFramesCapability = "render.gpu_frames" -> string!
@@ -3218,6 +3300,9 @@ const Kiln.Ui.Inventory.ClickCapability = "ui.slots.click" -> string!
 const Kiln.Ui.Inventory.MarkCapability = "ui.slots.inspect" -> string!
 const Kiln.Ui.Inventory.PanelCapability = "ui.inventory.panels" -> string!
 const Kiln.Ui.Inventory.TintCapability = "ui.slots.tint" -> string!
+const Kiln.Ui.PlayerBars.Capability = "ui.player_bars" -> string!
+const Kiln.Ui.PlayerBars.CueCapability = "ui.focus_full_cue" -> string!
+const Kiln.Ui.ShieldBars.MaxEntities = 4096 -> int
 const Kiln.Ui.Tooltip.LinesCapability = "ui.tooltip.lines" -> string!
 const Kiln.Ui.Tooltip.ValuesCapability = "ui.tooltip.values" -> string!
 const Kiln.Ui.Values.DetailCapability = "ui.values.detail" -> string!
@@ -3282,10 +3367,12 @@ override Kiln.ModStatus.ToString() -> string!
 override Kiln.OutlineOptions.Equals(object? obj) -> bool
 override Kiln.OutlineOptions.GetHashCode() -> int
 override Kiln.OutlineOptions.ToString() -> string!
+override Kiln.PadRumbleState.GetHashCode() -> int
 override Kiln.PadState.GetHashCode() -> int
 override Kiln.RenderCaptureArea.GetHashCode() -> int
 override Kiln.RenderStats.GetHashCode() -> int
 override Kiln.RenderTextureStats.GetHashCode() -> int
+override Kiln.RumbleHandle.GetHashCode() -> int
 override Kiln.SlotClick.Equals(object? obj) -> bool
 override Kiln.SlotClick.GetHashCode() -> int
 override Kiln.SlotClick.ToString() -> string!
@@ -3435,6 +3522,14 @@ static Kiln.OutlineOptions.operator !=(Kiln.OutlineOptions? left, Kiln.OutlineOp
 static Kiln.OutlineOptions.operator ==(Kiln.OutlineOptions? left, Kiln.OutlineOptions? right) -> bool
 static Kiln.PadInput.Available.get -> bool
 static Kiln.PadInput.Read(int controller = 0) -> Kiln.PadState
+static Kiln.PadRumble.Available.get -> bool
+static Kiln.PadRumble.GameRumble.get -> bool
+static Kiln.PadRumble.Play(int controller, float low, float high, System.TimeSpan duration, bool fade = false) -> Kiln.RumbleHandle
+static Kiln.PadRumble.State(int controller) -> Kiln.PadRumbleState
+static Kiln.PadRumble.Stop(Kiln.RumbleHandle effect) -> bool
+static Kiln.PadRumble.StopAll() -> int
+static Kiln.PadRumbleState.operator !=(Kiln.PadRumbleState left, Kiln.PadRumbleState right) -> bool
+static Kiln.PadRumbleState.operator ==(Kiln.PadRumbleState left, Kiln.PadRumbleState right) -> bool
 static Kiln.PadState.operator !=(Kiln.PadState left, Kiln.PadState right) -> bool
 static Kiln.PadState.operator ==(Kiln.PadState left, Kiln.PadState right) -> bool
 static Kiln.Render.Available.get -> bool
@@ -3463,6 +3558,8 @@ static Kiln.RenderStats.operator !=(Kiln.RenderStats left, Kiln.RenderStats righ
 static Kiln.RenderStats.operator ==(Kiln.RenderStats left, Kiln.RenderStats right) -> bool
 static Kiln.RenderTextureStats.operator !=(Kiln.RenderTextureStats left, Kiln.RenderTextureStats right) -> bool
 static Kiln.RenderTextureStats.operator ==(Kiln.RenderTextureStats left, Kiln.RenderTextureStats right) -> bool
+static Kiln.RumbleHandle.operator !=(Kiln.RumbleHandle left, Kiln.RumbleHandle right) -> bool
+static Kiln.RumbleHandle.operator ==(Kiln.RumbleHandle left, Kiln.RumbleHandle right) -> bool
 static Kiln.SlotClick.operator !=(Kiln.SlotClick? left, Kiln.SlotClick? right) -> bool
 static Kiln.SlotClick.operator ==(Kiln.SlotClick? left, Kiln.SlotClick? right) -> bool
 static Kiln.SlotClickOptions.operator !=(Kiln.SlotClickOptions? left, Kiln.SlotClickOptions? right) -> bool
@@ -3575,11 +3672,28 @@ static Kiln.Ui.OpenEntityScreen(Kiln.EntityId target, Kiln.EntityScreenKind scre
 static Kiln.Ui.OpenEntityScreenSession(Kiln.EntityId target, Kiln.EntityScreenKind screen, System.Collections.Generic.IReadOnlyList<Kiln.EntityScreenNavEntry!>! entries, int selected = 0, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Kiln.EntityScreenSessionResult!>!
 static Kiln.Ui.OpenScreens.get -> System.Collections.Generic.IReadOnlyList<Kiln.UiScreen!>!
 static Kiln.Ui.OpenWheel(System.Collections.Generic.IReadOnlyList<string!>! entries, System.Action<int>? onResult = null, Kiln.UiWheelOptions? options = null) -> Kiln.UiWheel?
+static Kiln.Ui.PlayerBars.Available.get -> bool
+static Kiln.Ui.PlayerBars.ClearTickSpacing(Kiln.PlayerBar bar) -> void
+static Kiln.Ui.PlayerBars.CopyAll(System.Span<Kiln.PlayerBarAnchor> destination) -> ulong
+static Kiln.Ui.PlayerBars.Frame.get -> ulong
+static Kiln.Ui.PlayerBars.GetTickSpacing(Kiln.PlayerBar bar) -> float?
+static Kiln.Ui.PlayerBars.PlayFocusFullCue() -> void
+static Kiln.Ui.PlayerBars.SetTickSpacing(Kiln.PlayerBar bar, float spacing) -> void
+static Kiln.Ui.PlayerBars.TryGet(Kiln.PlayerBar bar, out Kiln.PlayerBarAnchor anchor) -> bool
+static Kiln.Ui.PlayerBars.UnavailableReason.get -> string!
 static Kiln.Ui.Screen(Kiln.UiText! title, System.Action<Kiln.UiDraw!>! draw, Kiln.UiScreenOptions? options = null) -> Kiln.UiScreen!
 static Kiln.Ui.Screens.Available.get -> bool
 static Kiln.Ui.Screens.Changed -> System.Action<Kiln.GameScreen, Kiln.GameScreen>?
 static Kiln.Ui.Screens.Current.get -> Kiln.GameScreen
 static Kiln.Ui.Screens.UiTick -> System.Action<Kiln.GameScreen>?
+static Kiln.Ui.ShieldBars.Available.get -> bool
+static Kiln.Ui.ShieldBars.Clear(Kiln.EntityId entity) -> void
+static Kiln.Ui.ShieldBars.ClearAll() -> void
+static Kiln.Ui.ShieldBars.Get(Kiln.EntityId entity) -> int
+static Kiln.Ui.ShieldBars.OverheadAvailable.get -> bool
+static Kiln.Ui.ShieldBars.Set(Kiln.EntityId entity, int amount, Kiln.Color? color = null) -> void
+static Kiln.Ui.ShieldBars.TryGet(Kiln.EntityId entity, out int amount, out Kiln.Color color) -> bool
+static Kiln.Ui.ShieldBars.UnavailableReason.get -> string!
 static Kiln.Ui.Status.get -> Kiln.UiStatus
 static Kiln.Ui.Themes.Define(string! name, Kiln.UiThemeSpec! spec) -> Kiln.UiTheme!
 static Kiln.Ui.Themes.Offered.get -> System.Collections.Generic.IReadOnlyList<Kiln.UiTheme!>!
@@ -3705,6 +3819,7 @@ static readonly Kiln.Color.White -> Kiln.Color (forwarded, contained in Kiln.Api
 static readonly Kiln.Color.Yellow -> Kiln.Color (forwarded, contained in Kiln.Api)
 static readonly Kiln.GameScreen.None -> Kiln.GameScreen
 static readonly Kiln.KeyChord.None -> Kiln.KeyChord
+static readonly Kiln.Ui.ShieldBars.DefaultColor -> Kiln.Color
 static readonly Kiln.UiBarEdit.None -> Kiln.UiBarEdit!
 static readonly Kiln.UiProviderDecision.Pass -> Kiln.UiProviderDecision!
 static readonly Kiln.UiTooltipDecision.None -> Kiln.UiTooltipDecision!
@@ -3745,6 +3860,8 @@ virtual Kiln.UiTooltipValuesProvider.Invoke(in Kiln.UiValueContext context, in K
 ~override Kiln.KeyChord.Equals(object obj) -> bool
 ~override Kiln.KeyPress.Equals(object obj) -> bool
 ~override Kiln.KeyPress.ToString() -> string
+~override Kiln.PadRumbleState.Equals(object obj) -> bool
+~override Kiln.PadRumbleState.ToString() -> string
 ~override Kiln.PadState.Equals(object obj) -> bool
 ~override Kiln.PadState.ToString() -> string
 ~override Kiln.RenderCaptureArea.Equals(object obj) -> bool
@@ -3753,6 +3870,8 @@ virtual Kiln.UiTooltipValuesProvider.Invoke(in Kiln.UiValueContext context, in K
 ~override Kiln.RenderStats.ToString() -> string
 ~override Kiln.RenderTextureStats.Equals(object obj) -> bool
 ~override Kiln.RenderTextureStats.ToString() -> string
+~override Kiln.RumbleHandle.Equals(object obj) -> bool
+~override Kiln.RumbleHandle.ToString() -> string
 ~override Kiln.SlotMark.Equals(object obj) -> bool
 ~override Kiln.SlotMark.ToString() -> string
 ~override Kiln.ToolInputWheel.Equals(object obj) -> bool

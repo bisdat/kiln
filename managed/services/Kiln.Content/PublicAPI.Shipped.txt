@@ -698,6 +698,24 @@ Kiln.ItemDrop.Table.get -> string!
 Kiln.ItemDrop.Table.init -> void
 Kiln.ItemDrop.Weight.get -> double
 Kiln.ItemDrop.Weight.init -> void
+Kiln.ItemGroup
+Kiln.ItemGroup.<Clone>$() -> Kiln.ItemGroup!
+Kiln.ItemGroup.Deconstruct(out Kiln.GameLabel! Tab, out Kiln.GameLabel! Set, out Kiln.CraftingGroupRef? Place, out string! Reason) -> void
+Kiln.ItemGroup.DisplayName.get -> string!
+Kiln.ItemGroup.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.ItemGroup.Equals(Kiln.ItemGroup? other) -> bool
+Kiln.ItemGroup.ItemGroup(Kiln.GameLabel! Tab, Kiln.GameLabel! Set, Kiln.CraftingGroupRef? Place, string! Reason) -> void
+Kiln.ItemGroup.Place.get -> Kiln.CraftingGroupRef?
+Kiln.ItemGroup.Place.init -> void
+Kiln.ItemGroup.Reason.get -> string!
+Kiln.ItemGroup.Reason.init -> void
+Kiln.ItemGroup.Set.get -> Kiln.GameLabel!
+Kiln.ItemGroup.Set.init -> void
+Kiln.ItemGroup.Tab.get -> Kiln.GameLabel!
+Kiln.ItemGroup.Tab.init -> void
+Kiln.ItemGroupsApi
+Kiln.ItemGroupsApi.extension(Kiln.ItemInfo!)
+Kiln.ItemGroupsApi.extension(Kiln.ItemInfo!).Group.get -> Kiln.ItemGroup!
 Kiln.ItemLoot
 Kiln.ItemLoot.<Clone>$() -> Kiln.ItemLoot!
 Kiln.ItemLoot.Equals(Kiln.ItemLoot? other) -> bool
@@ -1131,6 +1149,9 @@ override Kiln.ItemDefinition.ToString() -> string!
 override Kiln.ItemDrop.Equals(object? obj) -> bool
 override Kiln.ItemDrop.GetHashCode() -> int
 override Kiln.ItemDrop.ToString() -> string!
+override Kiln.ItemGroup.Equals(object? obj) -> bool
+override Kiln.ItemGroup.GetHashCode() -> int
+override Kiln.ItemGroup.ToString() -> string!
 override Kiln.ItemLoot.Equals(object? obj) -> bool
 override Kiln.ItemLoot.GetHashCode() -> int
 override Kiln.ItemLoot.ToString() -> string!
@@ -1173,6 +1194,8 @@ static Kiln.Content.Gear(Kiln.ContentEntry! item) -> Kiln.GearStats!
 static Kiln.Content.Gear(Kiln.ItemId item) -> Kiln.GearStats?
 static Kiln.Content.Gear(string! item) -> Kiln.GearStats?
 static Kiln.Content.ItemData.get -> Kiln.GameDataRegistry!
+static Kiln.Content.ItemGroup(Kiln.ItemInfo! item, string? language = null) -> Kiln.ItemGroup!
+static Kiln.Content.ItemGroups(Kiln.ItemId item, string? language = null) -> System.Collections.Generic.IReadOnlyList<Kiln.ItemGroup!>!
 static Kiln.Content.Items.get -> Kiln.ContentRegistry!
 static Kiln.Content.LoadTextsAsync(string? language, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Kiln.GameTextTable!>!
 static Kiln.Content.LoadVoxelMaterialsAsync(string? language = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Kiln.VoxelMaterialCatalog!>!
@@ -1272,6 +1295,9 @@ static Kiln.ItemDefinition.operator !=(Kiln.ItemDefinition? left, Kiln.ItemDefin
 static Kiln.ItemDefinition.operator ==(Kiln.ItemDefinition? left, Kiln.ItemDefinition? right) -> bool
 static Kiln.ItemDrop.operator !=(Kiln.ItemDrop? left, Kiln.ItemDrop? right) -> bool
 static Kiln.ItemDrop.operator ==(Kiln.ItemDrop? left, Kiln.ItemDrop? right) -> bool
+static Kiln.ItemGroup.operator !=(Kiln.ItemGroup? left, Kiln.ItemGroup? right) -> bool
+static Kiln.ItemGroup.operator ==(Kiln.ItemGroup? left, Kiln.ItemGroup? right) -> bool
+static Kiln.ItemGroupsApi.get_Group(Kiln.ItemInfo! item) -> Kiln.ItemGroup!
 static Kiln.ItemLoot.operator !=(Kiln.ItemLoot? left, Kiln.ItemLoot? right) -> bool
 static Kiln.ItemLoot.operator ==(Kiln.ItemLoot? left, Kiln.ItemLoot? right) -> bool
 static Kiln.ItemTexts.operator !=(Kiln.ItemTexts? left, Kiln.ItemTexts? right) -> bool
@@ -1306,6 +1332,10 @@ static Kiln.Texts.Get(uint tag) -> string?
 static Kiln.Texts.GetPlain(System.Guid tag) -> string?
 static Kiln.Texts.GetPlain(string! tag) -> string?
 static Kiln.Texts.GetPlain(uint tag) -> string?
+static Kiln.Texts.Of(System.Guid tag, string? language = null) -> string?
+static Kiln.Texts.Of(uint locaId, string? language = null) -> string?
+static Kiln.Texts.Own(System.Guid tag, string? language = null) -> string?
+static Kiln.Texts.Own(uint locaId, string? language = null) -> string?
 static Kiln.Texts.Preload() -> System.Threading.Tasks.Task<bool>!
 static Kiln.Texts.Status.get -> Kiln.TextsStatus!
 static Kiln.Texts.TagOf(System.Guid tag) -> uint

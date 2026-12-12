@@ -1,4 +1,5 @@
 #nullable enable
+Kiln.AnimalProduce
 Kiln.FeedStep
 Kiln.FeedStep.Count.get -> int
 Kiln.FeedStep.Count.init -> void
@@ -96,6 +97,76 @@ Kiln.NativeTamingState.Tameable.get -> bool
 Kiln.NativeTamingState.Tameable.init -> void
 Kiln.NativeTamingState.TamedBy.get -> Kiln.PlayerRef?
 Kiln.NativeTamingState.TamedBy.init -> void
+Kiln.ProduceItem
+Kiln.ProduceItem.<Clone>$() -> Kiln.ProduceItem!
+Kiln.ProduceItem.Deconstruct(out Kiln.ItemId Item, out int PerCycle, out int Max) -> void
+Kiln.ProduceItem.DisplayName.get -> string!
+Kiln.ProduceItem.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.ProduceItem.Equals(Kiln.ProduceItem? other) -> bool
+Kiln.ProduceItem.Item.get -> Kiln.ItemId
+Kiln.ProduceItem.Item.init -> void
+Kiln.ProduceItem.Max.get -> int
+Kiln.ProduceItem.Max.init -> void
+Kiln.ProduceItem.PerCycle.get -> int
+Kiln.ProduceItem.PerCycle.init -> void
+Kiln.ProduceItem.ProduceItem(Kiln.ItemId Item, int PerCycle, int Max) -> void
+Kiln.ProduceItem.Stored.get -> int?
+Kiln.ProduceItem.Stored.init -> void
+Kiln.ProduceState
+Kiln.ProduceState.<Clone>$() -> Kiln.ProduceState!
+Kiln.ProduceState.Cycle.get -> System.TimeSpan
+Kiln.ProduceState.Cycle.init -> void
+Kiln.ProduceState.Deconstruct(out Kiln.EntityId Entity, out System.Guid Template, out System.TimeSpan Cycle, out System.TimeSpan TimeLeft, out System.Collections.Generic.IReadOnlyList<Kiln.ProduceItem!>! Items) -> void
+Kiln.ProduceState.DisplayName.get -> string!
+Kiln.ProduceState.DisplayName.init -> void
+Kiln.ProduceState.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.ProduceState.DisplayNameSource.init -> void
+Kiln.ProduceState.Due.get -> bool
+Kiln.ProduceState.Entity.get -> Kiln.EntityId
+Kiln.ProduceState.Entity.init -> void
+Kiln.ProduceState.Equals(Kiln.ProduceState? other) -> bool
+Kiln.ProduceState.IsAnimal.get -> bool
+Kiln.ProduceState.IsAnimal.init -> void
+Kiln.ProduceState.IsTamed.get -> bool
+Kiln.ProduceState.IsTamed.init -> void
+Kiln.ProduceState.Items.get -> System.Collections.Generic.IReadOnlyList<Kiln.ProduceItem!>!
+Kiln.ProduceState.Items.init -> void
+Kiln.ProduceState.OwnCycle.get -> bool
+Kiln.ProduceState.OwnCycle.init -> void
+Kiln.ProduceState.Paused.get -> bool
+Kiln.ProduceState.Paused.init -> void
+Kiln.ProduceState.Position.get -> Kiln.WorldPosition?
+Kiln.ProduceState.Position.init -> void
+Kiln.ProduceState.ProduceState(Kiln.EntityId Entity, System.Guid Template, System.TimeSpan Cycle, System.TimeSpan TimeLeft, System.Collections.Generic.IReadOnlyList<Kiln.ProduceItem!>! Items) -> void
+Kiln.ProduceState.ProducerKind.get -> Kiln.ProducerKinds
+Kiln.ProduceState.Template.get -> System.Guid
+Kiln.ProduceState.Template.init -> void
+Kiln.ProduceState.TemplateCycle.get -> System.TimeSpan?
+Kiln.ProduceState.TemplateCycle.init -> void
+Kiln.ProduceState.TimeLeft.get -> System.TimeSpan
+Kiln.ProduceState.TimeLeft.init -> void
+Kiln.ProduceTemplate
+Kiln.ProduceTemplate.<Clone>$() -> Kiln.ProduceTemplate!
+Kiln.ProduceTemplate.Cycle.get -> System.TimeSpan
+Kiln.ProduceTemplate.Cycle.init -> void
+Kiln.ProduceTemplate.Deconstruct(out System.Guid Template, out System.TimeSpan Cycle, out System.Collections.Generic.IReadOnlyList<Kiln.ProduceItem!>! Items) -> void
+Kiln.ProduceTemplate.DisplayName.get -> string!
+Kiln.ProduceTemplate.DisplayName.init -> void
+Kiln.ProduceTemplate.DisplayNameSource.get -> Kiln.DisplayNameSource
+Kiln.ProduceTemplate.DisplayNameSource.init -> void
+Kiln.ProduceTemplate.Equals(Kiln.ProduceTemplate? other) -> bool
+Kiln.ProduceTemplate.Items.get -> System.Collections.Generic.IReadOnlyList<Kiln.ProduceItem!>!
+Kiln.ProduceTemplate.Items.init -> void
+Kiln.ProduceTemplate.ProduceTemplate(System.Guid Template, System.TimeSpan Cycle, System.Collections.Generic.IReadOnlyList<Kiln.ProduceItem!>! Items) -> void
+Kiln.ProduceTemplate.Template.get -> System.Guid
+Kiln.ProduceTemplate.Template.init -> void
+Kiln.ProducerKinds
+Kiln.ProducerKinds.All = Kiln.ProducerKinds.Animals | Kiln.ProducerKinds.Other -> Kiln.ProducerKinds
+Kiln.ProducerKinds.Animals = Kiln.ProducerKinds.TamedAnimals | Kiln.ProducerKinds.WildAnimals -> Kiln.ProducerKinds
+Kiln.ProducerKinds.None = 0 -> Kiln.ProducerKinds
+Kiln.ProducerKinds.Other = 4 -> Kiln.ProducerKinds
+Kiln.ProducerKinds.TamedAnimals = 1 -> Kiln.ProducerKinds
+Kiln.ProducerKinds.WildAnimals = 2 -> Kiln.ProducerKinds
 Kiln.TameAttemptId
 Kiln.TameAttemptId.Deconstruct(out System.Guid Value) -> void
 Kiln.TameAttemptId.Equals(Kiln.TameAttemptId other) -> bool
@@ -498,6 +569,7 @@ Kiln.WeakenStep.WeakenStep(double MaxHealthFraction) -> void
 [KILNX002]static Kiln.NativeTaming.PlaceBait(Kiln.EntityId creature, Kiln.WorldPosition? at = null, double distance = 2.5) -> System.Threading.Tasks.Task<Kiln.EntityId>!
 abstract Kiln.TamingStep.<Clone>$() -> Kiln.TamingStep!
 abstract Kiln.TamingStep.Kind.get -> string!
+const Kiln.AnimalProduce.Capability = "taming.produce" -> string!
 const Kiln.NativeTaming.BaitCapability = "taming.native_bait" -> string!
 const Kiln.NativeTaming.Capability = "taming.native" -> string!
 const Kiln.NativeTaming.ObserveCapability = "taming.native_observe" -> string!
@@ -529,6 +601,15 @@ override Kiln.NativeTamingProgressEvent.ToString() -> string!
 override Kiln.NativeTamingState.Equals(object? obj) -> bool
 override Kiln.NativeTamingState.GetHashCode() -> int
 override Kiln.NativeTamingState.ToString() -> string!
+override Kiln.ProduceItem.Equals(object? obj) -> bool
+override Kiln.ProduceItem.GetHashCode() -> int
+override Kiln.ProduceItem.ToString() -> string!
+override Kiln.ProduceState.Equals(object? obj) -> bool
+override Kiln.ProduceState.GetHashCode() -> int
+override Kiln.ProduceState.ToString() -> string!
+override Kiln.ProduceTemplate.Equals(object? obj) -> bool
+override Kiln.ProduceTemplate.GetHashCode() -> int
+override Kiln.ProduceTemplate.ToString() -> string!
 override Kiln.TameAttemptId.GetHashCode() -> int
 override Kiln.TameAttemptId.ToString() -> string!
 override Kiln.TamingAdvanceContext.Equals(object? obj) -> bool
@@ -596,6 +677,16 @@ override sealed Kiln.FeedStep.Equals(Kiln.TamingStep? other) -> bool
 override sealed Kiln.NativeStep.Equals(Kiln.TamingStep? other) -> bool
 override sealed Kiln.UseToolStep.Equals(Kiln.TamingStep? other) -> bool
 override sealed Kiln.WeakenStep.Equals(Kiln.TamingStep? other) -> bool
+static Kiln.AnimalProduce.All(Kiln.ProducerKinds kinds = Kiln.ProducerKinds.TamedAnimals) -> System.Collections.Generic.IReadOnlyList<Kiln.ProduceState!>!
+static Kiln.AnimalProduce.Available.get -> bool
+static Kiln.AnimalProduce.Read(Kiln.EntityId entity) -> Kiln.ProduceState?
+static Kiln.AnimalProduce.ResetCycle(Kiln.EntityId entity) -> void
+static Kiln.AnimalProduce.ResetTemplate(System.Guid template) -> bool
+static Kiln.AnimalProduce.SetCycle(Kiln.EntityId entity, System.TimeSpan cycle) -> void
+static Kiln.AnimalProduce.SetTemplateCycle(System.Guid template, System.TimeSpan cycle) -> void
+static Kiln.AnimalProduce.SetTemplateItem(System.Guid template, int index, Kiln.ItemId? item = null, int? perCycle = null, int? max = null) -> void
+static Kiln.AnimalProduce.SetTimeLeft(Kiln.EntityId entity, System.TimeSpan left) -> bool
+static Kiln.AnimalProduce.Template(System.Guid template) -> Kiln.ProduceTemplate?
 static Kiln.FeedStep.operator !=(Kiln.FeedStep? left, Kiln.FeedStep? right) -> bool
 static Kiln.FeedStep.operator ==(Kiln.FeedStep? left, Kiln.FeedStep? right) -> bool
 static Kiln.NativeStep.operator !=(Kiln.NativeStep? left, Kiln.NativeStep? right) -> bool
@@ -610,6 +701,12 @@ static Kiln.NativeTamingHook.operator !=(Kiln.NativeTamingHook? left, Kiln.Nativ
 static Kiln.NativeTamingHook.operator ==(Kiln.NativeTamingHook? left, Kiln.NativeTamingHook? right) -> bool
 static Kiln.NativeTamingState.operator !=(Kiln.NativeTamingState? left, Kiln.NativeTamingState? right) -> bool
 static Kiln.NativeTamingState.operator ==(Kiln.NativeTamingState? left, Kiln.NativeTamingState? right) -> bool
+static Kiln.ProduceItem.operator !=(Kiln.ProduceItem? left, Kiln.ProduceItem? right) -> bool
+static Kiln.ProduceItem.operator ==(Kiln.ProduceItem? left, Kiln.ProduceItem? right) -> bool
+static Kiln.ProduceState.operator !=(Kiln.ProduceState? left, Kiln.ProduceState? right) -> bool
+static Kiln.ProduceState.operator ==(Kiln.ProduceState? left, Kiln.ProduceState? right) -> bool
+static Kiln.ProduceTemplate.operator !=(Kiln.ProduceTemplate? left, Kiln.ProduceTemplate? right) -> bool
+static Kiln.ProduceTemplate.operator ==(Kiln.ProduceTemplate? left, Kiln.ProduceTemplate? right) -> bool
 static Kiln.TameAttemptId.operator !=(Kiln.TameAttemptId left, Kiln.TameAttemptId right) -> bool
 static Kiln.TameAttemptId.operator ==(Kiln.TameAttemptId left, Kiln.TameAttemptId right) -> bool
 static Kiln.Taming.Advance(Kiln.PlayerRef player, Kiln.TameAttemptId attempt, Kiln.TamingRequest! request, Kiln.ItemSelection? selection = null) -> System.Threading.Tasks.Task<Kiln.TamingResult!>!

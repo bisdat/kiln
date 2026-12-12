@@ -361,6 +361,37 @@ Kiln.TestKit.FakeEnemyBar.Scale.get -> float
 Kiln.TestKit.FakeEnemyBar.Scale.init -> void
 Kiln.TestKit.FakeEnemyBar.ScreenPosition.get -> System.Numerics.Vector2
 Kiln.TestKit.FakeEnemyBar.ScreenPosition.init -> void
+Kiln.TestKit.FakeFocusFull
+Kiln.TestKit.FakeFocusFull.<Clone>$() -> Kiln.TestKit.FakeFocusFull!
+Kiln.TestKit.FakeFocusFull.Deconstruct(out Kiln.EntityId Entity, out Kiln.TestKit.FakeFocusWorld World, out bool Fired, out int Value) -> void
+Kiln.TestKit.FakeFocusFull.Entity.get -> Kiln.EntityId
+Kiln.TestKit.FakeFocusFull.Entity.init -> void
+Kiln.TestKit.FakeFocusFull.Equals(Kiln.TestKit.FakeFocusFull? other) -> bool
+Kiln.TestKit.FakeFocusFull.FakeFocusFull(Kiln.EntityId Entity, Kiln.TestKit.FakeFocusWorld World, bool Fired, int Value) -> void
+Kiln.TestKit.FakeFocusFull.Fired.get -> bool
+Kiln.TestKit.FakeFocusFull.Fired.init -> void
+Kiln.TestKit.FakeFocusFull.Value.get -> int
+Kiln.TestKit.FakeFocusFull.Value.init -> void
+Kiln.TestKit.FakeFocusFull.World.get -> Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusFull.World.init -> void
+Kiln.TestKit.FakeFocusStep
+Kiln.TestKit.FakeFocusStep.<Clone>$() -> Kiln.TestKit.FakeFocusStep!
+Kiln.TestKit.FakeFocusStep.Deconstruct(out Kiln.EntityId Entity, out Kiln.TestKit.FakeFocusWorld World, out int Previous, out int Value, out int Max) -> void
+Kiln.TestKit.FakeFocusStep.Entity.get -> Kiln.EntityId
+Kiln.TestKit.FakeFocusStep.Entity.init -> void
+Kiln.TestKit.FakeFocusStep.Equals(Kiln.TestKit.FakeFocusStep? other) -> bool
+Kiln.TestKit.FakeFocusStep.FakeFocusStep(Kiln.EntityId Entity, Kiln.TestKit.FakeFocusWorld World, int Previous, int Value, int Max) -> void
+Kiln.TestKit.FakeFocusStep.Max.get -> int
+Kiln.TestKit.FakeFocusStep.Max.init -> void
+Kiln.TestKit.FakeFocusStep.Previous.get -> int
+Kiln.TestKit.FakeFocusStep.Previous.init -> void
+Kiln.TestKit.FakeFocusStep.Value.get -> int
+Kiln.TestKit.FakeFocusStep.Value.init -> void
+Kiln.TestKit.FakeFocusStep.World.get -> Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusStep.World.init -> void
+Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusWorld.Prediction = 1 -> Kiln.TestKit.FakeFocusWorld
+Kiln.TestKit.FakeFocusWorld.Server = 0 -> Kiln.TestKit.FakeFocusWorld
 Kiln.TestKit.FakeGameNativeCall
 Kiln.TestKit.FakeGameNativeCall.ArgCount.get -> int
 Kiln.TestKit.FakeGameNativeCall.Bytes(int index) -> System.Span<byte>
@@ -425,6 +456,10 @@ Kiln.TestKit.FakeImpactCallRecord.Step.get -> ulong
 Kiln.TestKit.FakeImpactCallRecord.Step.init -> void
 Kiln.TestKit.FakeImpactCallRecord.Value.get -> byte
 Kiln.TestKit.FakeImpactCallRecord.Value.init -> void
+Kiln.TestKit.FakeImpactOrphan
+Kiln.TestKit.FakeImpactOrphan.EntityGone = 1 -> Kiln.TestKit.FakeImpactOrphan
+Kiln.TestKit.FakeImpactOrphan.ImpactGone = 2 -> Kiln.TestKit.FakeImpactOrphan
+Kiln.TestKit.FakeImpactOrphan.Replaced = 3 -> Kiln.TestKit.FakeImpactOrphan
 Kiln.TestKit.FakeImpactResult
 Kiln.TestKit.FakeImpactResult.Arg<T>(int index) -> T
 Kiln.TestKit.FakeImpactResult.Bytes(int index) -> System.ReadOnlySpan<byte>
@@ -472,6 +507,20 @@ Kiln.TestKit.FakeItemsCall.ModId.get -> string?
 Kiln.TestKit.FakeItemsCall.Requested.get -> int
 Kiln.TestKit.FakeItemsCall.Status.get -> Kiln.ItemsStatus
 Kiln.TestKit.FakeItemsCall.Step.get -> ulong
+Kiln.TestKit.FakeNativeContext
+Kiln.TestKit.FakeNativeContext.Context.get -> Kiln.NativeContext
+Kiln.TestKit.FakeNativeContext.Dispose() -> void
+Kiln.TestKit.FakeNativeContext.FakeNativeContext(Kiln.EntityId self = default(Kiln.EntityId), uint impactId = 0, uint program = 0, uint site = 0) -> void
+Kiln.TestKit.FakeNativeContext.ImpactId.get -> uint
+Kiln.TestKit.FakeNativeContext.ImpactId.set -> void
+Kiln.TestKit.FakeNativeContext.Owner.get -> Kiln.ModContext?
+Kiln.TestKit.FakeNativeContext.Owner.set -> void
+Kiln.TestKit.FakeNativeContext.Program.get -> uint
+Kiln.TestKit.FakeNativeContext.Program.set -> void
+Kiln.TestKit.FakeNativeContext.Self.get -> Kiln.EntityId
+Kiln.TestKit.FakeNativeContext.Self.set -> void
+Kiln.TestKit.FakeNativeContext.Site.get -> uint
+Kiln.TestKit.FakeNativeContext.Site.set -> void
 Kiln.TestKit.FakeOutline
 Kiln.TestKit.FakeOutline.<Clone>$() -> Kiln.TestKit.FakeOutline!
 Kiln.TestKit.FakeOutline.Color.get -> Kiln.Color
@@ -547,6 +596,24 @@ Kiln.TestKit.FakePlayer.Say(string! text) -> void
 Kiln.TestKit.FakePlayer.Slot.get -> int
 Kiln.TestKit.FakePlayer.SteamId.get -> ulong
 Kiln.TestKit.FakePlayer.UserGroupId.get -> uint
+Kiln.TestKit.FakePlayerBar
+Kiln.TestKit.FakePlayerBar.<Clone>$() -> Kiln.TestKit.FakePlayerBar!
+Kiln.TestKit.FakePlayerBar.Bar.get -> Kiln.PlayerBar
+Kiln.TestKit.FakePlayerBar.Bar.init -> void
+Kiln.TestKit.FakePlayerBar.CanvasPosition.get -> System.Numerics.Vector2
+Kiln.TestKit.FakePlayerBar.CanvasPosition.init -> void
+Kiln.TestKit.FakePlayerBar.CanvasSize.get -> System.Numerics.Vector2
+Kiln.TestKit.FakePlayerBar.CanvasSize.init -> void
+Kiln.TestKit.FakePlayerBar.Equals(Kiln.TestKit.FakePlayerBar? other) -> bool
+Kiln.TestKit.FakePlayerBar.FakePlayerBar() -> void
+Kiln.TestKit.FakePlayerBar.GameTickSpacing.get -> float
+Kiln.TestKit.FakePlayerBar.GameTickSpacing.init -> void
+Kiln.TestKit.FakePlayerBar.Max.get -> int
+Kiln.TestKit.FakePlayerBar.Max.init -> void
+Kiln.TestKit.FakePlayerBar.PixelsPerUnit.get -> float
+Kiln.TestKit.FakePlayerBar.PixelsPerUnit.init -> void
+Kiln.TestKit.FakePlayerBar.Value.get -> int
+Kiln.TestKit.FakePlayerBar.Value.init -> void
 Kiln.TestKit.FakeProgramLists
 Kiln.TestKit.FakeProgramLists.<Clone>$() -> Kiln.TestKit.FakeProgramLists!
 Kiln.TestKit.FakeProgramLists.AnyOf.get -> System.Collections.Generic.IReadOnlyList<string!>!
@@ -1056,6 +1123,22 @@ Kiln.TestKit.HarnessImpactNatives.OtherWrite.get -> System.Collections.Generic.I
 Kiln.TestKit.HarnessImpactNatives.Serial.get -> bool
 Kiln.TestKit.HarnessImpactNatives.Serial.set -> void
 Kiln.TestKit.HarnessImpactNatives.SetGameNative(string! native, Kiln.TestKit.FakeGameNativeHandler? handler = null) -> void
+Kiln.TestKit.HarnessImpacts
+Kiln.TestKit.HarnessImpacts.Add(System.Guid program, System.Guid template = default(System.Guid), uint self = 0, uint root = 0, uint parent = 0, uint target = 0) -> uint
+Kiln.TestKit.HarnessImpacts.Available.get -> bool
+Kiln.TestKit.HarnessImpacts.Available.set -> void
+Kiln.TestKit.HarnessImpacts.BytesPerInstance.get -> long
+Kiln.TestKit.HarnessImpacts.BytesPerInstance.set -> void
+Kiln.TestKit.HarnessImpacts.CapacityBytes.get -> long
+Kiln.TestKit.HarnessImpacts.CapacityBytes.set -> void
+Kiln.TestKit.HarnessImpacts.End(uint impactId) -> void
+Kiln.TestKit.HarnessImpacts.Ended.get -> System.Collections.Generic.IReadOnlyList<uint>!
+Kiln.TestKit.HarnessImpacts.IsLive(uint impactId) -> bool
+Kiln.TestKit.HarnessImpacts.Live.get -> int
+Kiln.TestKit.HarnessImpacts.Orphan(uint impactId, Kiln.TestKit.FakeImpactOrphan why = Kiln.TestKit.FakeImpactOrphan.EntityGone) -> void
+Kiln.TestKit.HarnessImpacts.Tracks.get -> int
+Kiln.TestKit.HarnessImpacts.UsedBytes.get -> long?
+Kiln.TestKit.HarnessImpacts.UsedBytes.set -> void
 Kiln.TestKit.HarnessInput
 Kiln.TestKit.HarnessInput.ClearLogs() -> void
 Kiln.TestKit.HarnessInput.Down(Kiln.KeyChord chord, int controller = 0) -> bool
@@ -1198,6 +1281,10 @@ Kiln.TestKit.HarnessSpawn.AddTemplate(string! name, Kiln.TemplateKind kind = Kil
 Kiln.TestKit.HarnessSpawn.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeSpawned!>!
 Kiln.TestKit.HarnessSpawn.Calls.get -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeSpawnCall!>!
 Kiln.TestKit.HarnessSpawn.Of(string! template) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeSpawned!>!
+Kiln.TestKit.HarnessSpecialAbility
+Kiln.TestKit.HarnessSpecialAbility.HarnessSpecialAbility(Kiln.TestKit.KilnHarness! harness) -> void
+Kiln.TestKit.HarnessSpecialAbility.PendingFires.get -> int
+Kiln.TestKit.HarnessSpecialAbility.Step(params Kiln.TestKit.FakeFocusStep![]! steps) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.FakeFocusFull!>!
 Kiln.TestKit.HarnessState
 Kiln.TestKit.HarnessState.Abandoned = 5 -> Kiln.TestKit.HarnessState
 Kiln.TestKit.HarnessState.Created = 0 -> Kiln.TestKit.HarnessState
@@ -1328,6 +1415,11 @@ Kiln.TestKit.HarnessUiPlacement.ViewportHeight.get -> float
 Kiln.TestKit.HarnessUiPlacement.ViewportHeight.set -> void
 Kiln.TestKit.HarnessUiPlacement.ViewportWidth.get -> float
 Kiln.TestKit.HarnessUiPlacement.ViewportWidth.set -> void
+Kiln.TestKit.HarnessUiPlayerBars
+Kiln.TestKit.HarnessUiPlayerBars.CuesPlayed.get -> int
+Kiln.TestKit.HarnessUiPlayerBars.Frame(params Kiln.TestKit.FakePlayerBar![]! bars) -> ulong
+Kiln.TestKit.HarnessUiPlayerBars.HarnessUiPlayerBars(Kiln.TestKit.KilnHarness! harness) -> void
+Kiln.TestKit.HarnessUiPlayerBars.ResetWorld() -> void
 Kiln.TestKit.HarnessUiSnapshot
 Kiln.TestKit.HarnessUiSnapshot.Demanded.get -> Kiln.UiWorldFields
 Kiln.TestKit.HarnessUiSnapshot.Demands.get -> int
@@ -1418,6 +1510,7 @@ Kiln.TestKit.KilnHarness.GameLog(string! text, Kiln.LogLevel level = Kiln.LogLev
 Kiln.TestKit.KilnHarness.GameTexts.get -> Kiln.TestKit.HarnessGameTexts!
 Kiln.TestKit.KilnHarness.HasLog(string! text, string? modId = null) -> bool
 Kiln.TestKit.KilnHarness.ImpactNatives.get -> Kiln.TestKit.HarnessImpactNatives!
+Kiln.TestKit.KilnHarness.Impacts.get -> Kiln.TestKit.HarnessImpacts!
 Kiln.TestKit.KilnHarness.Input.get -> Kiln.TestKit.HarnessInput!
 Kiln.TestKit.KilnHarness.Items.get -> Kiln.TestKit.HarnessItems!
 Kiln.TestKit.KilnHarness.Kill() -> void
@@ -1461,6 +1554,7 @@ Kiln.TestKit.KilnHarness.RunTest(Kiln.TestKit.ModHandle! mod, string! name, Kiln
 Kiln.TestKit.KilnHarness.RunTests(Kiln.TestKit.ModHandle! mod, Kiln.TestKit.KilnTestOptions? options = null) -> System.Collections.Generic.IReadOnlyList<Kiln.TestKit.KilnTestResult!>!
 Kiln.TestKit.KilnHarness.ServerDirectory.get -> string!
 Kiln.TestKit.KilnHarness.Spawned.get -> Kiln.TestKit.HarnessSpawn!
+Kiln.TestKit.KilnHarness.SpecialAbility.get -> Kiln.TestKit.HarnessSpecialAbility!
 Kiln.TestKit.KilnHarness.State.get -> Kiln.TestKit.HarnessState
 Kiln.TestKit.KilnHarness.StateDirectory.get -> string!
 Kiln.TestKit.KilnHarness.Step(int steps = 1) -> void
@@ -1477,6 +1571,7 @@ Kiln.TestKit.KilnHarness.UiInventory.get -> Kiln.TestKit.HarnessUiInventory!
 Kiln.TestKit.KilnHarness.UiItemDetail.get -> Kiln.TestKit.HarnessUiItemDetail!
 Kiln.TestKit.KilnHarness.UiNativeTints.get -> Kiln.TestKit.HarnessUiNativeTints!
 Kiln.TestKit.KilnHarness.UiPlacement.get -> Kiln.TestKit.HarnessUiPlacement!
+Kiln.TestKit.KilnHarness.UiPlayerBars.get -> Kiln.TestKit.HarnessUiPlayerBars!
 Kiln.TestKit.KilnHarness.UiSnapshot.get -> Kiln.TestKit.HarnessUiSnapshot!
 Kiln.TestKit.KilnHarness.UiValues.get -> Kiln.TestKit.HarnessUiValues!
 Kiln.TestKit.KilnHarness.Unload(Kiln.TestKit.ModHandle! mod, bool checkCollected = true) -> void
@@ -1734,6 +1829,12 @@ override Kiln.TestKit.FakeEcall.GetHashCode() -> int
 override Kiln.TestKit.FakeEnemyBar.Equals(object? obj) -> bool
 override Kiln.TestKit.FakeEnemyBar.GetHashCode() -> int
 override Kiln.TestKit.FakeEnemyBar.ToString() -> string!
+override Kiln.TestKit.FakeFocusFull.Equals(object? obj) -> bool
+override Kiln.TestKit.FakeFocusFull.GetHashCode() -> int
+override Kiln.TestKit.FakeFocusFull.ToString() -> string!
+override Kiln.TestKit.FakeFocusStep.Equals(object? obj) -> bool
+override Kiln.TestKit.FakeFocusStep.GetHashCode() -> int
+override Kiln.TestKit.FakeFocusStep.ToString() -> string!
 override Kiln.TestKit.FakeHealth.ToString() -> string!
 override Kiln.TestKit.FakeHit.ToString() -> string!
 override Kiln.TestKit.FakeImpactCallRecord.Equals(object? obj) -> bool
@@ -1749,6 +1850,9 @@ override Kiln.TestKit.FakePathRequest.Equals(object? obj) -> bool
 override Kiln.TestKit.FakePathRequest.GetHashCode() -> int
 override Kiln.TestKit.FakePathRequest.ToString() -> string!
 override Kiln.TestKit.FakePlayer.ToString() -> string!
+override Kiln.TestKit.FakePlayerBar.Equals(object? obj) -> bool
+override Kiln.TestKit.FakePlayerBar.GetHashCode() -> int
+override Kiln.TestKit.FakePlayerBar.ToString() -> string!
 override Kiln.TestKit.FakeProgramLists.Equals(object? obj) -> bool
 override Kiln.TestKit.FakeProgramLists.GetHashCode() -> int
 override Kiln.TestKit.FakeProgramLists.ToString() -> string!
@@ -1828,6 +1932,10 @@ static Kiln.TestKit.FakeEcall.operator !=(Kiln.TestKit.FakeEcall left, Kiln.Test
 static Kiln.TestKit.FakeEcall.operator ==(Kiln.TestKit.FakeEcall left, Kiln.TestKit.FakeEcall right) -> bool
 static Kiln.TestKit.FakeEnemyBar.operator !=(Kiln.TestKit.FakeEnemyBar? left, Kiln.TestKit.FakeEnemyBar? right) -> bool
 static Kiln.TestKit.FakeEnemyBar.operator ==(Kiln.TestKit.FakeEnemyBar? left, Kiln.TestKit.FakeEnemyBar? right) -> bool
+static Kiln.TestKit.FakeFocusFull.operator !=(Kiln.TestKit.FakeFocusFull? left, Kiln.TestKit.FakeFocusFull? right) -> bool
+static Kiln.TestKit.FakeFocusFull.operator ==(Kiln.TestKit.FakeFocusFull? left, Kiln.TestKit.FakeFocusFull? right) -> bool
+static Kiln.TestKit.FakeFocusStep.operator !=(Kiln.TestKit.FakeFocusStep? left, Kiln.TestKit.FakeFocusStep? right) -> bool
+static Kiln.TestKit.FakeFocusStep.operator ==(Kiln.TestKit.FakeFocusStep? left, Kiln.TestKit.FakeFocusStep? right) -> bool
 static Kiln.TestKit.FakeImpactArg.Bool(bool value) -> Kiln.TestKit.FakeImpactArg!
 static Kiln.TestKit.FakeImpactArg.Entity(Kiln.EntityId value) -> Kiln.TestKit.FakeImpactArg!
 static Kiln.TestKit.FakeImpactArg.Float(float value) -> Kiln.TestKit.FakeImpactArg!
@@ -1857,6 +1965,8 @@ static Kiln.TestKit.FakePathRequest.operator !=(Kiln.TestKit.FakePathRequest? le
 static Kiln.TestKit.FakePathRequest.operator ==(Kiln.TestKit.FakePathRequest? left, Kiln.TestKit.FakePathRequest? right) -> bool
 static Kiln.TestKit.FakePhysicsCookHost.ContentHashOf(byte[]! bytes) -> string!
 static Kiln.TestKit.FakePhysicsCookHost.Features.get -> System.Collections.Generic.IReadOnlyList<string!>!
+static Kiln.TestKit.FakePlayerBar.operator !=(Kiln.TestKit.FakePlayerBar? left, Kiln.TestKit.FakePlayerBar? right) -> bool
+static Kiln.TestKit.FakePlayerBar.operator ==(Kiln.TestKit.FakePlayerBar? left, Kiln.TestKit.FakePlayerBar? right) -> bool
 static Kiln.TestKit.FakeProgramLists.operator !=(Kiln.TestKit.FakeProgramLists? left, Kiln.TestKit.FakeProgramLists? right) -> bool
 static Kiln.TestKit.FakeProgramLists.operator ==(Kiln.TestKit.FakeProgramLists? left, Kiln.TestKit.FakeProgramLists? right) -> bool
 static Kiln.TestKit.FakeProgramMark.operator !=(Kiln.TestKit.FakeProgramMark left, Kiln.TestKit.FakeProgramMark right) -> bool

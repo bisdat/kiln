@@ -242,6 +242,7 @@ static Kiln.Biomes.Extent.get -> (double MinX, double MinZ, int Columns, int Row
 static Kiln.Terrain.Applied.get -> System.Collections.Generic.IReadOnlyList<Kiln.TerrainPlanInfo!>!
 static Kiln.Terrain.Apply(Kiln.TerrainPatch! patch, Kiln.TerrainApplyOptions? options = null) -> System.Threading.Tasks.Task<Kiln.TerrainResult!>!
 static Kiln.Terrain.Changed -> System.Action<Kiln.TerrainChangedEvent!>?
+static Kiln.Terrain.Damage(Kiln.WorldPosition center, float radius, Kiln.TerrainStrength strength, Kiln.TerrainDamageOptions? options = null) -> System.Threading.Tasks.Task<Kiln.TerrainDamageResult!>!
 static Kiln.Terrain.Forget(string! id) -> bool
 static Kiln.Terrain.Forget(string! id, bool restoreTerrain) -> Kiln.TerrainResult!
 static Kiln.Terrain.Inspect(Kiln.TerrainPatch! patch, Kiln.TerrainApplyOptions? options = null) -> System.Threading.Tasks.Task<Kiln.TerrainPlanReport!>!

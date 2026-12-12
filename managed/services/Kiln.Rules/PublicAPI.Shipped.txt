@@ -67,6 +67,9 @@ Kiln.CharacterFlightMode
 Kiln.CharacterFlightMode.BuildingArea = 2 -> Kiln.CharacterFlightMode
 Kiln.CharacterFlightMode.Off = 0 -> Kiln.CharacterFlightMode
 Kiln.CharacterFlightMode.Unlimited = 1 -> Kiln.CharacterFlightMode
+Kiln.CharacterFlightTakeoff
+Kiln.CharacterFlightTakeoff.FlightKey = 1 -> Kiln.CharacterFlightTakeoff
+Kiln.CharacterFlightTakeoff.Jump = 0 -> Kiln.CharacterFlightTakeoff
 Kiln.Creative
 Kiln.CreativeEffectState
 Kiln.CreativeEffectState.<Clone>$() -> Kiln.CreativeEffectState!
@@ -115,6 +118,8 @@ Kiln.EffectiveRules.BuildRefund.get -> double
 Kiln.EffectiveRules.BuildRefund.init -> void
 Kiln.EffectiveRules.CharacterFlight.get -> Kiln.CharacterFlightMode
 Kiln.EffectiveRules.CharacterFlight.init -> void
+Kiln.EffectiveRules.CharacterFlightTakeoff.get -> Kiln.CharacterFlightTakeoff
+Kiln.EffectiveRules.CharacterFlightTakeoff.init -> void
 Kiln.EffectiveRules.DecayRadius.get -> double
 Kiln.EffectiveRules.DecayRadius.init -> void
 Kiln.EffectiveRules.Denied.get -> System.Collections.Generic.IReadOnlyList<string!>!
@@ -129,6 +134,8 @@ Kiln.EffectiveRules.FallSpeed.get -> double
 Kiln.EffectiveRules.FallSpeed.init -> void
 Kiln.EffectiveRules.FlightCarriesBody.get -> bool
 Kiln.EffectiveRules.FlightCarriesBody.init -> void
+Kiln.EffectiveRules.FlightPose.get -> Kiln.FlightPose
+Kiln.EffectiveRules.FlightPose.init -> void
 Kiln.EffectiveRules.FlyAnywhere.get -> bool
 Kiln.EffectiveRules.FlyAnywhere.init -> void
 Kiln.EffectiveRules.FreeCrafting.get -> bool
@@ -201,6 +208,10 @@ Kiln.EffectiveRules.UnlimitedGliding.get -> bool
 Kiln.EffectiveRules.UnlimitedGliding.init -> void
 Kiln.EffectiveRules.Water.get -> Kiln.WaterRule?
 Kiln.EffectiveRules.Water.init -> void
+Kiln.FlightPose
+Kiln.FlightPose.Hover = 1 -> Kiln.FlightPose
+Kiln.FlightPose.None = 2 -> Kiln.FlightPose
+Kiln.FlightPose.Superman = 0 -> Kiln.FlightPose
 Kiln.GlideBoostRule
 Kiln.GlideBoostRule.<Clone>$() -> Kiln.GlideBoostRule!
 Kiln.GlideBoostRule.Climb.get -> double
@@ -284,6 +295,8 @@ Kiln.PlayerRules.BuildRefund.get -> double?
 Kiln.PlayerRules.BuildRefund.init -> void
 Kiln.PlayerRules.CharacterFlight.get -> Kiln.CharacterFlightMode?
 Kiln.PlayerRules.CharacterFlight.init -> void
+Kiln.PlayerRules.CharacterFlightTakeoff.get -> Kiln.CharacterFlightTakeoff?
+Kiln.PlayerRules.CharacterFlightTakeoff.init -> void
 Kiln.PlayerRules.DecayRadius.get -> double?
 Kiln.PlayerRules.DecayRadius.init -> void
 Kiln.PlayerRules.DigDamage.get -> double?
@@ -295,6 +308,8 @@ Kiln.PlayerRules.FallSpeed.get -> double?
 Kiln.PlayerRules.FallSpeed.init -> void
 Kiln.PlayerRules.FlightCarriesBody.get -> bool?
 Kiln.PlayerRules.FlightCarriesBody.init -> void
+Kiln.PlayerRules.FlightPose.get -> Kiln.FlightPose?
+Kiln.PlayerRules.FlightPose.init -> void
 Kiln.PlayerRules.FlyAnywhere.get -> bool?
 Kiln.PlayerRules.FlyAnywhere.init -> void
 Kiln.PlayerRules.FreeCrafting.get -> bool?
@@ -649,6 +664,10 @@ Kiln.RulesStatus.Faults.get -> ulong
 Kiln.RulesStatus.Faults.init -> void
 Kiln.RulesStatus.Flight.get -> bool
 Kiln.RulesStatus.Flight.init -> void
+Kiln.RulesStatus.FlightPose.get -> bool
+Kiln.RulesStatus.FlightPose.init -> void
+Kiln.RulesStatus.FlightRangedWeapons.get -> bool
+Kiln.RulesStatus.FlightRangedWeapons.init -> void
 Kiln.RulesStatus.FlyAllowed.get -> ulong
 Kiln.RulesStatus.FlyAllowed.init -> void
 Kiln.RulesStatus.FreeCrafting.get -> bool

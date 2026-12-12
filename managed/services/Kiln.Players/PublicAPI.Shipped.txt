@@ -1,4 +1,94 @@
 #nullable enable
+Kiln.AimTarget
+Kiln.AimTarget.<Clone>$() -> Kiln.AimTarget!
+Kiln.AimTarget.Aim.get -> Kiln.PlayerAim!
+Kiln.AimTarget.Aim.init -> void
+Kiln.AimTarget.AimTarget(Kiln.WorldPosition Position, Kiln.AimTargetKind Kind, double Distance, Kiln.PlayerAim! Aim, Kiln.WorldPosition From) -> void
+Kiln.AimTarget.Deconstruct(out Kiln.WorldPosition Position, out Kiln.AimTargetKind Kind, out double Distance, out Kiln.PlayerAim! Aim, out Kiln.WorldPosition From) -> void
+Kiln.AimTarget.DisplayName.get -> string!
+Kiln.AimTarget.Distance.get -> double
+Kiln.AimTarget.Distance.init -> void
+Kiln.AimTarget.Entity.get -> Kiln.EntityId
+Kiln.AimTarget.Entity.init -> void
+Kiln.AimTarget.EntityFeet.get -> Kiln.WorldPosition?
+Kiln.AimTarget.EntityFeet.init -> void
+Kiln.AimTarget.EntityHit.get -> Kiln.WorldPosition?
+Kiln.AimTarget.EntityHit.init -> void
+Kiln.AimTarget.Equals(Kiln.AimTarget? other) -> bool
+Kiln.AimTarget.From.get -> Kiln.WorldPosition
+Kiln.AimTarget.From.init -> void
+Kiln.AimTarget.Kind.get -> Kiln.AimTargetKind
+Kiln.AimTarget.Kind.init -> void
+Kiln.AimTarget.OnGround.get -> bool
+Kiln.AimTarget.Position.get -> Kiln.WorldPosition
+Kiln.AimTarget.Position.init -> void
+Kiln.AimTarget.YawDegrees.get -> float
+Kiln.AimTargetKind
+Kiln.AimTargetKind.Air = 2 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Entity = 4 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Ground = 1 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Reticle = 3 -> Kiln.AimTargetKind
+Kiln.AimTargetKind.Surface = 0 -> Kiln.AimTargetKind
+Kiln.AttributeRow
+Kiln.AttributeRow.Attribute.get -> Kiln.AttributeId
+Kiln.AttributeRow.Attribute.init -> void
+Kiln.AttributeRow.AttributeRow() -> void
+Kiln.AttributeRow.AttributeRow(string! Key, string! Label, double Value, Kiln.AttributeFormat Format, Kiln.AttributeId Attribute, string! Field, Kiln.AttributeTab Tab, bool IsKnown) -> void
+Kiln.AttributeRow.Deconstruct(out string! Key, out string! Label, out double Value, out Kiln.AttributeFormat Format, out Kiln.AttributeId Attribute, out string! Field, out Kiln.AttributeTab Tab, out bool IsKnown) -> void
+Kiln.AttributeRow.DisplayValue.get -> string!
+Kiln.AttributeRow.Equals(Kiln.AttributeRow other) -> bool
+Kiln.AttributeRow.Field.get -> string!
+Kiln.AttributeRow.Field.init -> void
+Kiln.AttributeRow.Format.get -> Kiln.AttributeFormat
+Kiln.AttributeRow.Format.init -> void
+Kiln.AttributeRow.IsKnown.get -> bool
+Kiln.AttributeRow.IsKnown.init -> void
+Kiln.AttributeRow.Key.get -> string!
+Kiln.AttributeRow.Key.init -> void
+Kiln.AttributeRow.Label.get -> string!
+Kiln.AttributeRow.Label.init -> void
+Kiln.AttributeRow.Tab.get -> Kiln.AttributeTab
+Kiln.AttributeRow.Tab.init -> void
+Kiln.AttributeRow.Value.get -> double
+Kiln.AttributeRow.Value.init -> void
+Kiln.AttributeTab
+Kiln.AttributeTab.Basics = 1 -> Kiln.AttributeTab
+Kiln.AttributeTab.Damage = 2 -> Kiln.AttributeTab
+Kiln.AttributeTab.Other = 4 -> Kiln.AttributeTab
+Kiln.AttributeTab.Overview = 0 -> Kiln.AttributeTab
+Kiln.AttributeTab.Protection = 3 -> Kiln.AttributeTab
+Kiln.AttributeValue
+Kiln.AttributeValue.Attribute.get -> Kiln.AttributeId
+Kiln.AttributeValue.Attribute.init -> void
+Kiln.AttributeValue.AttributeValue() -> void
+Kiln.AttributeValue.AttributeValue(Kiln.AttributeId Attribute, double Value, Kiln.AttributeValueType Type, uint Bits, Kiln.AttributeId Group, int Slot) -> void
+Kiln.AttributeValue.Bits.get -> uint
+Kiln.AttributeValue.Bits.init -> void
+Kiln.AttributeValue.Deconstruct(out Kiln.AttributeId Attribute, out double Value, out Kiln.AttributeValueType Type, out uint Bits, out Kiln.AttributeId Group, out int Slot) -> void
+Kiln.AttributeValue.DisplayValue.get -> string!
+Kiln.AttributeValue.Equals(Kiln.AttributeValue other) -> bool
+Kiln.AttributeValue.Group.get -> Kiln.AttributeId
+Kiln.AttributeValue.Group.init -> void
+Kiln.AttributeValue.Slot.get -> int
+Kiln.AttributeValue.Slot.init -> void
+Kiln.AttributeValue.Type.get -> Kiln.AttributeValueType
+Kiln.AttributeValue.Type.init -> void
+Kiln.AttributeValue.Value.get -> double
+Kiln.AttributeValue.Value.init -> void
+Kiln.AttributeValues
+Kiln.AttributeValuesStatus
+Kiln.AttributeValuesStatus.<Clone>$() -> Kiln.AttributeValuesStatus!
+Kiln.AttributeValuesStatus.AttributeValuesStatus(bool Ready, int Groups, int Attributes, string! Detail) -> void
+Kiln.AttributeValuesStatus.Attributes.get -> int
+Kiln.AttributeValuesStatus.Attributes.init -> void
+Kiln.AttributeValuesStatus.Deconstruct(out bool Ready, out int Groups, out int Attributes, out string! Detail) -> void
+Kiln.AttributeValuesStatus.Detail.get -> string!
+Kiln.AttributeValuesStatus.Detail.init -> void
+Kiln.AttributeValuesStatus.Equals(Kiln.AttributeValuesStatus? other) -> bool
+Kiln.AttributeValuesStatus.Groups.get -> int
+Kiln.AttributeValuesStatus.Groups.init -> void
+Kiln.AttributeValuesStatus.Ready.get -> bool
+Kiln.AttributeValuesStatus.Ready.init -> void
 Kiln.BanEntry
 Kiln.BanEntry.<Clone>$() -> Kiln.BanEntry!
 Kiln.BanEntry.AccountId.get -> ulong
@@ -73,6 +163,8 @@ Kiln.Player.<Clone>$() -> Kiln.Player!
 Kiln.Player.AccountId.get -> ulong
 Kiln.Player.AccountId.init -> void
 Kiln.Player.Aim.get -> Kiln.PlayerAim?
+Kiln.Player.Attribute(Kiln.AttributeId attribute) -> Kiln.AttributeValue?
+Kiln.Player.Attributes() -> Kiln.PlayerAttributeSheet?
 Kiln.Player.Buffs.get -> System.Collections.Generic.IReadOnlyList<Kiln.PlayerBuff!>!
 Kiln.Player.Can(Kiln.PlayerPermissions p) -> bool
 Kiln.Player.CharacterId.get -> System.Guid
@@ -211,10 +303,136 @@ Kiln.PlayerAim.Rotation.init -> void
 Kiln.PlayerAim.Source.get -> Kiln.PlayerStateOrigin
 Kiln.PlayerAim.Source.init -> void
 Kiln.PlayerAim.YawDegrees.get -> float
+Kiln.PlayerAttributeSheet
+Kiln.PlayerAttributeSheet.BackstabDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Block.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BluntArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BluntDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BluntResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BodyHeat.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BodyHeatMax.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BodyHeatRegen.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BodyHeatRegenDelay.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.BowDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Comfort.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Constitution.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CritChance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CritChanceMagic.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CritChanceMelee.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CritChanceRanged.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CritDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CuttingArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CuttingDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.CuttingResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DaggerDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Damage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsAncients.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsDrak.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsFell.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsFlying.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsHollow.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsMagical.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsMelee.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsRanged.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsScavenger.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsVukah.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.DamageVsWildlife.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Dexterity.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Endurance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Experience.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ExperienceRequired.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Field(string! name) -> double?
+Kiln.PlayerAttributeSheet.FieldNames.get -> System.Collections.Generic.IEnumerable<string!>!
+Kiln.PlayerAttributeSheet.FireArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.FireDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.FireResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.FrostBuildUp.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.FrostResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.FrostResistanceDuration.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.GreatswordDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Healing.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Health.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.HealthMax.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.HealthRegen.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.HealthRegenDelay.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.IceArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.IceDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.IceResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Intelligence.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Level.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.LifeLeech.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.MagicDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.MagicalArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.MagicalBlowthrough.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.MagicalResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Mana.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ManaCost.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ManaLeech.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ManaMax.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ManaRegen.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ManaRegenDelay.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.MeleeDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.MercilessDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.NormalSpeed.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.OneHandedDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Origin.get -> Kiln.PlayerStateOrigin
+Kiln.PlayerAttributeSheet.Oxygen.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.OxygenMax.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.OxygenMaxReduction.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ParryPower.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PassageLevel.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PhysicalArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PhysicalBlowthrough.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PhysicalResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PiercingArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PiercingDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.PiercingResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Player.get -> Kiln.EntityId
+Kiln.PlayerAttributeSheet.PoisonResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.RangedDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ReviveDuration.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ReviveHealing.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ReviveState.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ReviveTime.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ReviveTimeLeft.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Row(Kiln.AttributeId attribute) -> Kiln.AttributeRow?
+Kiln.PlayerAttributeSheet.Row(string! key) -> Kiln.AttributeRow?
+Kiln.PlayerAttributeSheet.Rows.get -> System.Collections.Generic.IReadOnlyList<Kiln.AttributeRow>!
+Kiln.PlayerAttributeSheet.RowsOf(Kiln.AttributeTab tab) -> System.Collections.Generic.IEnumerable<Kiln.AttributeRow>!
+Kiln.PlayerAttributeSheet.ShockArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShockDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShockResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShroudArmor.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShroudDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShroudResistance.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShroudTime.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShroudTimeMax.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ShroudTimeReduction.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SkillshotDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SneakDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SneakSpeed.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SpecialAbility.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SpecialAbilityMax.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Spirit.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SprintSpeed.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.StaffDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Stamina.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.StaminaLeech.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.StaminaMax.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.StaminaRegen.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.StaminaRegenDelay.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.Strength.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.SwimSpeed.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.ThrowingDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.TwoHandedDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.UnarmedDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.WandDamage.get -> Kiln.AttributeRow
+Kiln.PlayerAttributeSheet.WetDurationReduction.get -> Kiln.AttributeRow
 Kiln.PlayerBannedEvent
 Kiln.PlayerBannedEvent.Ban.get -> Kiln.BanEntry!
 Kiln.PlayerBuff
 Kiln.PlayerBuff.<Clone>$() -> Kiln.PlayerBuff!
+Kiln.PlayerBuff.Buff.get -> Kiln.BuffId
 Kiln.PlayerBuff.Deconstruct(out uint Id, out string! Slot, out System.TimeSpan? Remaining, out int Level) -> void
 Kiln.PlayerBuff.DisplayName.get -> string!
 Kiln.PlayerBuff.DisplayNameIn(string? language) -> string!
@@ -224,6 +442,7 @@ Kiln.PlayerBuff.Id.get -> uint
 Kiln.PlayerBuff.Id.init -> void
 Kiln.PlayerBuff.Is(string! idText) -> bool
 Kiln.PlayerBuff.Is(uint id) -> bool
+Kiln.PlayerBuff.IsIn(Kiln.BuffSlots slots) -> bool
 Kiln.PlayerBuff.Level.get -> int
 Kiln.PlayerBuff.Level.init -> void
 Kiln.PlayerBuff.PlayerBuff(uint Id, string! Slot, System.TimeSpan? Remaining = null, int Level = 0) -> void
@@ -1136,6 +1355,26 @@ Kiln.ProgressionStatus.TreeNodes.get -> int
 Kiln.ProgressionStatus.TreeNodes.init -> void
 Kiln.ProgressionStatus.World.get -> bool
 Kiln.ProgressionStatus.World.init -> void
+Kiln.RespawnKind
+Kiln.RespawnKind.Base = 2 -> Kiln.RespawnKind
+Kiln.RespawnKind.NoRespawn = 3 -> Kiln.RespawnKind
+Kiln.RespawnKind.SavePoint = 1 -> Kiln.RespawnKind
+Kiln.RespawnKind.StartLocation = 0 -> Kiln.RespawnKind
+Kiln.RespawnPoint
+Kiln.RespawnPoint.<Clone>$() -> Kiln.RespawnPoint!
+Kiln.RespawnPoint.Deconstruct(out Kiln.RespawnKind Kind, out uint SceneId, out Kiln.EntityId SpawnPoint, out Kiln.WorldPosition Position) -> void
+Kiln.RespawnPoint.DisplayName.get -> string!
+Kiln.RespawnPoint.Equals(Kiln.RespawnPoint? other) -> bool
+Kiln.RespawnPoint.IsDefault.get -> bool
+Kiln.RespawnPoint.Kind.get -> Kiln.RespawnKind
+Kiln.RespawnPoint.Kind.init -> void
+Kiln.RespawnPoint.Position.get -> Kiln.WorldPosition
+Kiln.RespawnPoint.Position.init -> void
+Kiln.RespawnPoint.RespawnPoint(Kiln.RespawnKind Kind, uint SceneId, Kiln.EntityId SpawnPoint, Kiln.WorldPosition Position) -> void
+Kiln.RespawnPoint.SceneId.get -> uint
+Kiln.RespawnPoint.SceneId.init -> void
+Kiln.RespawnPoint.SpawnPoint.get -> Kiln.EntityId
+Kiln.RespawnPoint.SpawnPoint.init -> void
 Kiln.SkillBuildCheck
 Kiln.SkillBuildCheck.<Clone>$() -> Kiln.SkillBuildCheck!
 Kiln.SkillBuildCheck.CurrentLevel.get -> int
@@ -1361,11 +1600,23 @@ Kiln.UnlockedSkillNode.UnlockedSkillNode(uint Id, int Level, int MaxLevel, int C
 [KILNX001]static Kiln.Progression.Diagnostics.SimResult.operator !=(Kiln.Progression.Diagnostics.SimResult left, Kiln.Progression.Diagnostics.SimResult right) -> bool
 [KILNX001]static Kiln.Progression.Diagnostics.SimResult.operator ==(Kiln.Progression.Diagnostics.SimResult left, Kiln.Progression.Diagnostics.SimResult right) -> bool
 [KILNX001]static Kiln.Progression.Diagnostics.Simulate(System.Collections.Generic.IReadOnlyList<(Kiln.Progression.Diagnostics.SimOp Op, uint Node)>! steps) -> System.Collections.Generic.IReadOnlyList<Kiln.Progression.Diagnostics.SimResult>!
+const Kiln.Players.DefaultAimRange = 50 -> double
+const Kiln.Players.MaxAimRange = 200 -> double
 const Kiln.Progression.Diagnostics.AttrExperience = 2379078388 -> uint
 const Kiln.Progression.Diagnostics.AttrGranted = 494784770 -> uint
 const Kiln.Progression.Diagnostics.AttrLevel = 1917580648 -> uint
 const Kiln.Progression.Diagnostics.AttrNeeded = 74596194 -> uint
 const Kiln.Progression.MaxBuildNodes = 512 -> int
+override Kiln.AimTarget.Equals(object? obj) -> bool
+override Kiln.AimTarget.GetHashCode() -> int
+override Kiln.AimTarget.ToString() -> string!
+override Kiln.AttributeRow.GetHashCode() -> int
+override Kiln.AttributeRow.ToString() -> string!
+override Kiln.AttributeValue.GetHashCode() -> int
+override Kiln.AttributeValue.ToString() -> string!
+override Kiln.AttributeValuesStatus.Equals(object? obj) -> bool
+override Kiln.AttributeValuesStatus.GetHashCode() -> int
+override Kiln.AttributeValuesStatus.ToString() -> string!
 override Kiln.BanEntry.Equals(object? obj) -> bool
 override Kiln.BanEntry.GetHashCode() -> int
 override Kiln.BanEntry.ToString() -> string!
@@ -1382,6 +1633,7 @@ override Kiln.PlayerActionEvent.ToString() -> string!
 override Kiln.PlayerAim.Equals(object? obj) -> bool
 override Kiln.PlayerAim.GetHashCode() -> int
 override Kiln.PlayerAim.ToString() -> string!
+override Kiln.PlayerAttributeSheet.ToString() -> string!
 override Kiln.PlayerBuff.Equals(object? obj) -> bool
 override Kiln.PlayerBuff.GetHashCode() -> int
 override Kiln.PlayerBuff.ToString() -> string!
@@ -1427,6 +1679,9 @@ override Kiln.ProgressionSnapshot.ToString() -> string!
 override Kiln.ProgressionStatus.Equals(object? obj) -> bool
 override Kiln.ProgressionStatus.GetHashCode() -> int
 override Kiln.ProgressionStatus.ToString() -> string!
+override Kiln.RespawnPoint.Equals(object? obj) -> bool
+override Kiln.RespawnPoint.GetHashCode() -> int
+override Kiln.RespawnPoint.ToString() -> string!
 override Kiln.SkillBuildCheck.Equals(object? obj) -> bool
 override Kiln.SkillBuildCheck.GetHashCode() -> int
 override Kiln.SkillBuildCheck.ToString() -> string!
@@ -1434,6 +1689,19 @@ override Kiln.SkillBuildNode.GetHashCode() -> int
 override Kiln.SkillNode.GetHashCode() -> int
 override Kiln.SkillNode.ToString() -> string!
 override Kiln.UnlockedSkillNode.GetHashCode() -> int
+static Kiln.AimTarget.operator !=(Kiln.AimTarget? left, Kiln.AimTarget? right) -> bool
+static Kiln.AimTarget.operator ==(Kiln.AimTarget? left, Kiln.AimTarget? right) -> bool
+static Kiln.AttributeRow.operator !=(Kiln.AttributeRow left, Kiln.AttributeRow right) -> bool
+static Kiln.AttributeRow.operator ==(Kiln.AttributeRow left, Kiln.AttributeRow right) -> bool
+static Kiln.AttributeValue.operator !=(Kiln.AttributeValue left, Kiln.AttributeValue right) -> bool
+static Kiln.AttributeValue.operator ==(Kiln.AttributeValue left, Kiln.AttributeValue right) -> bool
+static Kiln.AttributeValues.Available.get -> bool
+static Kiln.AttributeValues.Read(Kiln.EntityId entity, Kiln.AttributeId attribute) -> Kiln.AttributeValue?
+static Kiln.AttributeValues.ReadMany(Kiln.EntityId entity, System.ReadOnlySpan<Kiln.AttributeId> attributes) -> Kiln.AttributeValue?[]!
+static Kiln.AttributeValues.ReadMany(Kiln.EntityId entity, System.ReadOnlySpan<Kiln.AttributeId> attributes, System.Span<Kiln.AttributeValue?> into) -> int
+static Kiln.AttributeValues.Status.get -> Kiln.AttributeValuesStatus!
+static Kiln.AttributeValuesStatus.operator !=(Kiln.AttributeValuesStatus? left, Kiln.AttributeValuesStatus? right) -> bool
+static Kiln.AttributeValuesStatus.operator ==(Kiln.AttributeValuesStatus? left, Kiln.AttributeValuesStatus? right) -> bool
 static Kiln.BanEntry.operator !=(Kiln.BanEntry? left, Kiln.BanEntry? right) -> bool
 static Kiln.BanEntry.operator ==(Kiln.BanEntry? left, Kiln.BanEntry? right) -> bool
 static Kiln.Bans.Add(Kiln.PlayerRef player, string! reason, System.TimeSpan? duration = null) -> Kiln.BanEntry!
@@ -1499,6 +1767,7 @@ static Kiln.PlayerStates.Raw(Kiln.PlayerStateSource source, int raw) -> Kiln.Pla
 static Kiln.PlayerStates.Read(Kiln.EntityId player) -> Kiln.PlayerSnapshot?
 static Kiln.PlayerStates.SourceOf(Kiln.PlayerStateId state) -> Kiln.PlayerStateSource
 static Kiln.PlayerStates.Status.get -> Kiln.PlayerStateServiceStatus?
+static Kiln.Players.AimPoint(Kiln.EntityId player, double maxRange = 50) -> Kiln.AimTarget?
 static Kiln.Players.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.Player!>!
 static Kiln.Players.Available.get -> bool
 static Kiln.Players.CharacterName(Kiln.EntityId player) -> string?
@@ -1513,6 +1782,7 @@ static Kiln.Players.Find(string! name) -> Kiln.Player?
 static Kiln.Players.FindBySteamId(ulong steamId) -> Kiln.Player?
 static Kiln.Players.FindPerson(Kiln.PlayerRef person) -> Kiln.Player?
 static Kiln.Players.InGameplayAvailable.get -> bool
+static Kiln.Players.IsInvisible(Kiln.EntityId player) -> bool
 static Kiln.Players.IsPlayer(Kiln.EntityId entity) -> bool
 static Kiln.Players.Joined -> System.Action<Kiln.Player!>!
 static Kiln.Players.JoinedOrPresent -> System.Action<Kiln.Player!>!
@@ -1520,6 +1790,8 @@ static Kiln.Players.Kick(Kiln.PlayerRef player, string! reason) -> System.Thread
 static Kiln.Players.Left -> System.Action<Kiln.Player!>!
 static Kiln.Players.OnJumpSelecting(Kiln.JumpSelectingHandler! handler) -> System.IDisposable!
 static Kiln.Players.PositionOf(Kiln.EntityId entity) -> Kiln.WorldPosition?
+static Kiln.Players.RespawnPointOf(Kiln.EntityId player) -> Kiln.RespawnPoint?
+static Kiln.Players.SetInvisible(Kiln.EntityId player, bool invisible) -> void
 static Kiln.Players.Source.get -> Kiln.PlayerSource
 static Kiln.PlayersStatus.operator !=(Kiln.PlayersStatus? left, Kiln.PlayersStatus? right) -> bool
 static Kiln.PlayersStatus.operator ==(Kiln.PlayersStatus? left, Kiln.PlayersStatus? right) -> bool
@@ -1548,6 +1820,8 @@ static Kiln.ProgressionSnapshot.operator !=(Kiln.ProgressionSnapshot? left, Kiln
 static Kiln.ProgressionSnapshot.operator ==(Kiln.ProgressionSnapshot? left, Kiln.ProgressionSnapshot? right) -> bool
 static Kiln.ProgressionStatus.operator !=(Kiln.ProgressionStatus? left, Kiln.ProgressionStatus? right) -> bool
 static Kiln.ProgressionStatus.operator ==(Kiln.ProgressionStatus? left, Kiln.ProgressionStatus? right) -> bool
+static Kiln.RespawnPoint.operator !=(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool
+static Kiln.RespawnPoint.operator ==(Kiln.RespawnPoint? left, Kiln.RespawnPoint? right) -> bool
 static Kiln.SkillBuildCheck.operator !=(Kiln.SkillBuildCheck? left, Kiln.SkillBuildCheck? right) -> bool
 static Kiln.SkillBuildCheck.operator ==(Kiln.SkillBuildCheck? left, Kiln.SkillBuildCheck? right) -> bool
 static Kiln.SkillBuildNode.operator !=(Kiln.SkillBuildNode left, Kiln.SkillBuildNode right) -> bool
@@ -1559,6 +1833,8 @@ static Kiln.UnlockedSkillNode.operator ==(Kiln.UnlockedSkillNode left, Kiln.Unlo
 virtual Kiln.JumpSelectingHandler.Invoke(ref Kiln.JumpSelection jump) -> void
 ~[KILNX001]override Kiln.Progression.Diagnostics.SimResult.Equals(object obj) -> bool
 ~[KILNX001]override Kiln.Progression.Diagnostics.SimResult.ToString() -> string
+~override Kiln.AttributeRow.Equals(object obj) -> bool
+~override Kiln.AttributeValue.Equals(object obj) -> bool
 ~override Kiln.PlayerSlotRaw.Equals(object obj) -> bool
 ~override Kiln.PlayerSlotRaw.ToString() -> string
 ~override Kiln.Progression.Diagnostics.AttrProbe.Equals(object obj) -> bool

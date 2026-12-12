@@ -477,6 +477,7 @@ static Kiln.Gameplay.Inject.Craft(Kiln.EntityId operatorEntity, Kiln.EntityId st
 static Kiln.Gameplay.Inject.Interact(Kiln.EntityId guest, Kiln.EntityId host, uint offerId) -> void
 static Kiln.Gameplay.Inject.Loot(Kiln.EntityId guest, Kiln.EntityId host, uint offerId = 0, bool lootAll = true, bool bypassInteraction = true) -> void
 static Kiln.Gameplay.IsDenied(Kiln.EntityId player, Kiln.WorldPosition position, Kiln.GameplayActions action, out uint zoneId) -> bool
+static Kiln.Gameplay.IsDeniedInSphere(Kiln.EntityId actor, Kiln.WorldPosition center, double radius, Kiln.GameplayActions action, out uint zoneId) -> bool
 static Kiln.Gameplay.KindOf(Kiln.EntityId entity) -> Kiln.InteractionKinds
 static Kiln.Gameplay.Protect(Kiln.ProtectionZone! zone) -> Kiln.ZoneHandle!
 static Kiln.Gameplay.ProtectObject(Kiln.ProtectedObject! value) -> Kiln.ObjectProtectionHandle!
@@ -517,6 +518,7 @@ static Kiln.ProtectedObject.operator !=(Kiln.ProtectedObject? left, Kiln.Protect
 static Kiln.ProtectedObject.operator ==(Kiln.ProtectedObject? left, Kiln.ProtectedObject? right) -> bool
 static Kiln.ProtectionZone.operator !=(Kiln.ProtectionZone? left, Kiln.ProtectionZone? right) -> bool
 static Kiln.ProtectionZone.operator ==(Kiln.ProtectionZone? left, Kiln.ProtectionZone? right) -> bool
+static readonly Kiln.Gameplay.Unowned -> Kiln.EntityId
 ~override Kiln.GameplayItemStack.Equals(object obj) -> bool
 ~override Kiln.GameplayItemStack.ToString() -> string
 ~override Kiln.OfferAccepted.Equals(object obj) -> bool

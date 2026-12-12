@@ -2,7 +2,9 @@
 Kiln.ActionKind (forwarded, contained in Kiln.Api)
 Kiln.ActionKind.Bow = 1 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
 Kiln.ActionKind.Melee = 0 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionKind.Staff = 3 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
 Kiln.ActionKind.Tool = 2 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
+Kiln.ActionKind.Wand = 4 -> Kiln.ActionKind (forwarded, contained in Kiln.Api)
 Kiln.ActionSpeed
 Kiln.ActionSpeedChanged
 Kiln.ActionSpeedChanged.ActionSpeedChanged() -> void
@@ -20,6 +22,8 @@ Kiln.ActionSpeedStatus.<Clone>$() -> Kiln.ActionSpeedStatus!
 Kiln.ActionSpeedStatus.ActionSpeedStatus(bool Sequence, bool Graph, bool BowTiming, bool MeleeSampling, bool Prediction, string? Reason) -> void
 Kiln.ActionSpeedStatus.BowTiming.get -> bool
 Kiln.ActionSpeedStatus.BowTiming.init -> void
+Kiln.ActionSpeedStatus.CastTiming.get -> bool
+Kiln.ActionSpeedStatus.CastTiming.init -> void
 Kiln.ActionSpeedStatus.Deconstruct(out bool Sequence, out bool Graph, out bool BowTiming, out bool MeleeSampling, out bool Prediction, out string? Reason) -> void
 Kiln.ActionSpeedStatus.Equals(Kiln.ActionSpeedStatus? other) -> bool
 Kiln.ActionSpeedStatus.Graph.get -> bool
@@ -34,6 +38,23 @@ Kiln.ActionSpeedStatus.Sequence.get -> bool
 Kiln.ActionSpeedStatus.Sequence.init -> void
 Kiln.ActionSpeedStatus.WeaponCategories.get -> bool
 Kiln.ActionSpeedStatus.WeaponCategories.init -> void
+Kiln.AttackCategories
+Kiln.AttackCategories.Area = 32 -> Kiln.AttackCategories
+Kiln.AttackCategories.Magic = 4 -> Kiln.AttackCategories
+Kiln.AttackCategories.Melee = 1 -> Kiln.AttackCategories
+Kiln.AttackCategories.None = 0 -> Kiln.AttackCategories
+Kiln.AttackCategories.Other = 16 -> Kiln.AttackCategories
+Kiln.AttackCategories.Ranged = 2 -> Kiln.AttackCategories
+Kiln.AttackCategories.SkillShot = 64 -> Kiln.AttackCategories
+Kiln.AttackCategories.Tool = 8 -> Kiln.AttackCategories
+Kiln.AttackCategoryNames
+Kiln.AttributeFormula
+Kiln.AttributeFormulaInput
+Kiln.AttributeFormulaInput.Attribute.get -> Kiln.ModAttribute!
+Kiln.AttributeFormulaInput.AttributeFormulaInput() -> void
+Kiln.AttributeFormulaInput.Entity.get -> Kiln.EntityId
+Kiln.AttributeFormulaInput.Get(Kiln.AttributeId attribute) -> double
+Kiln.AttributeFormulaInput.Value.get -> double
 Kiln.AttributeIds
 Kiln.AttributeIds.AttributeIds() -> void
 Kiln.AttributeIds.AttributeIds(Kiln.GameAttribute Kind, uint CurrentId, uint MinId, uint MaxId, uint ComponentHash, bool GameClamp) -> void
@@ -159,12 +180,35 @@ Kiln.CombatStatus.Regeneration.get -> bool
 Kiln.CombatStatus.Regeneration.init -> void
 Kiln.CombatStatus.RepeatHits.get -> ulong
 Kiln.CombatStatus.RepeatHits.init -> void
+Kiln.CostEvent
+Kiln.CostEvent.Amount.get -> int
+Kiln.CostEvent.Amount.set -> void
+Kiln.CostEvent.ConfigId.get -> uint
+Kiln.CostEvent.CostEvent() -> void
+Kiln.CostEvent.Entity.get -> Kiln.EntityId
+Kiln.CostEvent.GameAmount.get -> int
+Kiln.CostEvent.HasItem.get -> bool
+Kiln.CostEvent.IsPayment.get -> bool
+Kiln.CostEvent.Item.get -> Kiln.ItemId
+Kiln.CostEvent.Resource.get -> Kiln.CostResource
+Kiln.CostHandler
+Kiln.CostResource
+Kiln.CostResource.Fuel = 3 -> Kiln.CostResource
+Kiln.CostResource.FuelCharges = 4 -> Kiln.CostResource
+Kiln.CostResource.Mana = 2 -> Kiln.CostResource
+Kiln.CostResource.Other = 0 -> Kiln.CostResource
+Kiln.CostResource.SpecialAbility = 5 -> Kiln.CostResource
+Kiln.CostResource.Stamina = 1 -> Kiln.CostResource
+Kiln.CostResources
+Kiln.CostResources.extension(Kiln.CostResource)
+Kiln.CostResources.extension(Kiln.CostResource).DisplayName.get -> string!
 Kiln.DamageAmounts
 Kiln.DamageAmounts.DamageAmounts() -> void
 Kiln.DamageAmounts.Total.get -> int
 Kiln.DamageAmounts.Unattributed.get -> int
 Kiln.DamageAmounts.this[Kiln.DamageType type].get -> int
 Kiln.DamageCalculation
+Kiln.DamageCalculation.Ammunition.get -> Kiln.ItemId
 Kiln.DamageCalculation.Amount.get -> int
 Kiln.DamageCalculation.Amount.set -> void
 Kiln.DamageCalculation.AttackCategoryMask.get -> uint
@@ -198,11 +242,13 @@ Kiln.DamageCalculation.PreTarget.get -> Kiln.DamageVector
 Kiln.DamageCalculation.ProgramId.get -> uint
 Kiln.DamageCalculation.Raw.get -> Kiln.DamageVector
 Kiln.DamageCalculation.RawAmount.get -> int
+Kiln.DamageCalculation.Source.get -> Kiln.EntityId
 Kiln.DamageCalculation.StatScale.get -> float
 Kiln.DamageCalculation.Susceptible.get -> Kiln.DamageVector
 Kiln.DamageCalculation.Target.get -> Kiln.EntityId
 Kiln.DamageCalculation.TargetFactor(Kiln.DamageType type) -> float
 Kiln.DamageCalculation.TargetImmune.get -> bool
+Kiln.DamageCalculation.Weapon.get -> Kiln.ItemId
 Kiln.DamageCalculation.WeaponScale.get -> float
 Kiln.DamageCalculationHandler
 Kiln.DamageOptions
@@ -260,7 +306,9 @@ Kiln.DamageVector.Wood.get -> float
 Kiln.DamageVector.this[Kiln.DamageType type].get -> float
 Kiln.EntityDamagedEvent
 Kiln.EntityDamagedEvent.Amount.get -> int
+Kiln.EntityDamagedEvent.AttackCategory.get -> byte
 Kiln.EntityDamagedEvent.Attacker.get -> Kiln.EntityId
+Kiln.EntityDamagedEvent.Attacks.get -> Kiln.AttackCategories
 Kiln.EntityDamagedEvent.DamageByType.get -> Kiln.DamageAmounts
 Kiln.EntityDamagedEvent.Flags.get -> Kiln.HitFlags
 Kiln.EntityDamagedEvent.HealthAfter.get -> int
@@ -269,6 +317,7 @@ Kiln.EntityDamagedEvent.HealthMax.get -> int
 Kiln.EntityDamagedEvent.ImpactId.get -> uint
 Kiln.EntityDamagedEvent.Involves(Kiln.EntityId entity) -> bool
 Kiln.EntityDamagedEvent.IsPlayer.get -> bool
+Kiln.EntityDamagedEvent.IsWeakSpot.get -> bool
 Kiln.EntityDamagedEvent.KillingBlow.get -> bool
 Kiln.EntityDamagedEvent.Origin.get -> Kiln.CombatOrigin
 Kiln.EntityDamagedEvent.OwnerPlayer.get -> Kiln.EntityId
@@ -276,6 +325,7 @@ Kiln.EntityDamagedEvent.Position.get -> Kiln.WorldPosition
 Kiln.EntityDamagedEvent.ProgramId.get -> uint
 Kiln.EntityDamagedEvent.PushBack.get -> int
 Kiln.EntityDamagedEvent.Reaction.get -> Kiln.HitReaction
+Kiln.EntityDamagedEvent.RootTarget.get -> Kiln.EntityId
 Kiln.EntityDamagedEvent.Source.get -> Kiln.EntityId
 Kiln.EntityDamagedEvent.Step.get -> ulong
 Kiln.EntityDamagedEvent.Target.get -> Kiln.EntityId
@@ -292,8 +342,16 @@ Kiln.EntityDeathEvent.Step.get -> ulong
 Kiln.EntityDeathEvent.Victim.get -> Kiln.EntityId
 Kiln.EntityDropsEvent
 Kiln.EntityDropsEvent.Container.get -> Kiln.EntityId
+Kiln.EntityDropsEvent.Filled.get -> bool
 Kiln.EntityDropsEvent.Involves(Kiln.EntityId entity) -> bool
 Kiln.EntityDropsEvent.Killer.get -> Kiln.EntityId
+Kiln.EntityDropsEvent.LootLevel.get -> int
+Kiln.EntityDropsEvent.LootLevel.set -> void
+Kiln.EntityDropsEvent.LootNode.get -> uint
+Kiln.EntityDropsEvent.LootNode.set -> void
+Kiln.EntityDropsEvent.LootTier.get -> int
+Kiln.EntityDropsEvent.LootTier.set -> void
+Kiln.EntityDropsEvent.LootTiers.get -> int
 Kiln.EntityDropsEvent.Position.get -> Kiln.WorldPosition
 Kiln.EntityDropsEvent.Step.get -> ulong
 Kiln.EntityDropsEvent.Victim.get -> Kiln.EntityId
@@ -473,11 +531,94 @@ Kiln.MaxHealthResult.Refusal.get -> Kiln.MaxHealthRefusal
 Kiln.MaxHealthResult.Refusal.init -> void
 Kiln.MaxHealthResult.Target.get -> int
 Kiln.MaxHealthResult.Target.init -> void
+Kiln.ModAttribute
+Kiln.ModAttribute.Add(Kiln.EntityId entity, double delta, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Adder) -> double
+Kiln.ModAttribute.Default.get -> double
+Kiln.ModAttribute.Description.get -> string?
+Kiln.ModAttribute.DisplayName.get -> string!
+Kiln.ModAttribute.DisplayValue(double value) -> string!
+Kiln.ModAttribute.Format.get -> Kiln.AttributeFormat
+Kiln.ModAttribute.Get(Kiln.EntityId entity) -> double
+Kiln.ModAttribute.Get(Kiln.EntityId entity, Kiln.ModAttributeSlot slot) -> double
+Kiln.ModAttribute.GetValues(Kiln.EntityId entity) -> Kiln.ModAttributeValues
+Kiln.ModAttribute.Guid.get -> System.Guid
+Kiln.ModAttribute.GuidOf(Kiln.ModAttributeSlot slot) -> System.Guid
+Kiln.ModAttribute.HasFormula.get -> bool
+Kiln.ModAttribute.Id.get -> Kiln.AttributeId
+Kiln.ModAttribute.IdOf(Kiln.ModAttributeSlot slot) -> Kiln.AttributeId
+Kiln.ModAttribute.Key.get -> string!
+Kiln.ModAttribute.Max.get -> double
+Kiln.ModAttribute.Min.get -> double
+Kiln.ModAttribute.Mod.get -> string!
+Kiln.ModAttribute.Name.get -> string!
+Kiln.ModAttribute.Replicated.get -> bool
+Kiln.ModAttribute.Set(Kiln.EntityId entity, double value, Kiln.ModAttributeSlot slot = Kiln.ModAttributeSlot.Base) -> double
+Kiln.ModAttribute.Shown.get -> bool
+Kiln.ModAttribute.Whole.get -> bool
+Kiln.ModAttributeBonus
+Kiln.ModAttributeBonus.Attribute.get -> Kiln.AttributeId
+Kiln.ModAttributeBonus.DisplayName.get -> string!
+Kiln.ModAttributeBonus.Equals(Kiln.ModAttributeBonus other) -> bool
+Kiln.ModAttributeBonus.ModAttribute.get -> Kiln.ModAttribute?
+Kiln.ModAttributeBonus.ModAttributeBonus() -> void
+Kiln.ModAttributeBonus.Slot.get -> Kiln.ModAttributeSlot
+Kiln.ModAttributeBonus.Text.get -> string!
+Kiln.ModAttributeBonus.Value.get -> double
+Kiln.ModAttributeChangedEvent
+Kiln.ModAttributeChangedEvent.Attribute.get -> Kiln.ModAttribute!
+Kiln.ModAttributeChangedEvent.Entity.get -> Kiln.EntityId
+Kiln.ModAttributeChangedEvent.Involves(Kiln.EntityId entity) -> bool
+Kiln.ModAttributeChangedEvent.Value.get -> double
+Kiln.ModAttributeOptions
+Kiln.ModAttributeOptions.<Clone>$() -> Kiln.ModAttributeOptions!
+Kiln.ModAttributeOptions.Default.get -> double
+Kiln.ModAttributeOptions.Default.init -> void
+Kiln.ModAttributeOptions.Description.get -> string?
+Kiln.ModAttributeOptions.Description.init -> void
+Kiln.ModAttributeOptions.DisplayName.get -> string?
+Kiln.ModAttributeOptions.DisplayName.init -> void
+Kiln.ModAttributeOptions.Equals(Kiln.ModAttributeOptions? other) -> bool
+Kiln.ModAttributeOptions.Format.get -> Kiln.AttributeFormat
+Kiln.ModAttributeOptions.Format.init -> void
+Kiln.ModAttributeOptions.Formula.get -> Kiln.AttributeFormula?
+Kiln.ModAttributeOptions.Formula.init -> void
+Kiln.ModAttributeOptions.Max.get -> double
+Kiln.ModAttributeOptions.Max.init -> void
+Kiln.ModAttributeOptions.Min.get -> double
+Kiln.ModAttributeOptions.Min.init -> void
+Kiln.ModAttributeOptions.ModAttributeOptions() -> void
+Kiln.ModAttributeOptions.Replicated.get -> bool
+Kiln.ModAttributeOptions.Replicated.init -> void
+Kiln.ModAttributeOptions.Shown.get -> bool
+Kiln.ModAttributeOptions.Shown.init -> void
+Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Adder = 3 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Base = 1 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Multiplier = 2 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeSlot.Value = 0 -> Kiln.ModAttributeSlot
+Kiln.ModAttributeValues
+Kiln.ModAttributeValues.Adder.get -> double
+Kiln.ModAttributeValues.Adder.init -> void
+Kiln.ModAttributeValues.Base.get -> double
+Kiln.ModAttributeValues.Base.init -> void
+Kiln.ModAttributeValues.Deconstruct(out double Base, out double Multiplier, out double Adder, out double Slots, out double Value, out bool Own) -> void
+Kiln.ModAttributeValues.Equals(Kiln.ModAttributeValues other) -> bool
+Kiln.ModAttributeValues.ModAttributeValues() -> void
+Kiln.ModAttributeValues.ModAttributeValues(double Base, double Multiplier, double Adder, double Slots, double Value, bool Own) -> void
+Kiln.ModAttributeValues.Multiplier.get -> double
+Kiln.ModAttributeValues.Multiplier.init -> void
+Kiln.ModAttributeValues.Own.get -> bool
+Kiln.ModAttributeValues.Own.init -> void
+Kiln.ModAttributeValues.Slots.get -> double
+Kiln.ModAttributeValues.Slots.init -> void
+Kiln.ModAttributeValues.Value.get -> double
+Kiln.ModAttributeValues.Value.init -> void
 Kiln.PendingHitEvent
 Kiln.PendingHitEvent.Amount.get -> int
 Kiln.PendingHitEvent.Amount.set -> void
 Kiln.PendingHitEvent.AttackCategory.get -> byte
 Kiln.PendingHitEvent.Attacker.get -> Kiln.EntityId
+Kiln.PendingHitEvent.Attacks.get -> Kiln.AttackCategories
 Kiln.PendingHitEvent.DamageTypes.get -> ushort
 Kiln.PendingHitEvent.Flags.get -> Kiln.HitFlags
 Kiln.PendingHitEvent.HealthBefore.get -> int
@@ -521,6 +662,52 @@ Kiln.PlayerRespawnEvent.Involves(Kiln.EntityId entity) -> bool
 Kiln.PlayerRespawnEvent.Player.get -> Kiln.EntityId
 Kiln.PlayerRespawnEvent.Position.get -> Kiln.WorldPosition
 Kiln.PlayerRespawnEvent.Step.get -> ulong
+Kiln.RegenEvent
+Kiln.RegenEvent.DeltaSeconds.get -> float
+Kiln.RegenEvent.Entity.get -> Kiln.EntityId
+Kiln.RegenEvent.GameRate.get -> float
+Kiln.RegenEvent.Pool.get -> Kiln.RegenPool
+Kiln.RegenEvent.Rate.get -> float
+Kiln.RegenEvent.Rate.set -> void
+Kiln.RegenEvent.RegenEvent() -> void
+Kiln.RegenHandler
+Kiln.RegenPool
+Kiln.RegenPool.BodyHeat = 4 -> Kiln.RegenPool
+Kiln.RegenPool.Health = 1 -> Kiln.RegenPool
+Kiln.RegenPool.Mana = 3 -> Kiln.RegenPool
+Kiln.RegenPool.Stamina = 2 -> Kiln.RegenPool
+Kiln.RegenPools
+Kiln.RegenPools.extension(Kiln.RegenPool)
+Kiln.RegenPools.extension(Kiln.RegenPool).DisplayName.get -> string!
+Kiln.ReleaseEvent
+Kiln.ReleaseEvent.Ammo.get -> Kiln.ItemId
+Kiln.ReleaseEvent.Chance.get -> float
+Kiln.ReleaseEvent.Consume.get -> bool
+Kiln.ReleaseEvent.Consume.set -> void
+Kiln.ReleaseEvent.Count.get -> int
+Kiln.ReleaseEvent.Count.set -> void
+Kiln.ReleaseEvent.Direction.get -> System.Numerics.Vector3?
+Kiln.ReleaseEvent.Direction.set -> void
+Kiln.ReleaseEvent.EventConsumes.get -> bool
+Kiln.ReleaseEvent.EventIndex.get -> int
+Kiln.ReleaseEvent.GameCount.get -> int
+Kiln.ReleaseEvent.IsOwnProjectile.get -> bool
+Kiln.ReleaseEvent.IsProjectile.get -> bool
+Kiln.ReleaseEvent.IsSequence(System.Guid sequence) -> bool
+Kiln.ReleaseEvent.IsSkillGated.get -> bool
+Kiln.ReleaseEvent.Refund.get -> bool
+Kiln.ReleaseEvent.Refund.set -> void
+Kiln.ReleaseEvent.ReleaseEvent() -> void
+Kiln.ReleaseEvent.RequiredSkill.get -> uint
+Kiln.ReleaseEvent.SequenceId.get -> uint
+Kiln.ReleaseEvent.Shooter.get -> Kiln.EntityId
+Kiln.ReleaseEvent.ShotItem.get -> Kiln.ItemId
+Kiln.ReleaseEvent.SpeedScale.get -> float
+Kiln.ReleaseEvent.SpeedScale.set -> void
+Kiln.ReleaseEvent.Spread.get -> float
+Kiln.ReleaseEvent.Spread.set -> void
+Kiln.ReleaseEvent.Weapon.get -> Kiln.ItemId
+Kiln.ReleaseHandler
 Kiln.WeaponCategory
 Kiln.WeaponCategory.DisplayName.get -> string!
 Kiln.WeaponCategory.Equals(Kiln.WeaponCategory other) -> bool
@@ -535,6 +722,8 @@ const Kiln.ActionSpeed.MeleeSamplingAbove = 2 -> double
 const Kiln.ActionSpeed.Min = 0.5 -> double
 const Kiln.DamageTypes.Count = 13 -> int
 const Kiln.PlayerHostility.MaxGroup = 4095 -> int
+const Kiln.ReleaseEvent.DefaultSpread = 5 -> float
+const Kiln.ReleaseEvent.MaxCount = 255 -> int
 override Kiln.ActionSpeedChanged.GetHashCode() -> int
 override Kiln.ActionSpeedStatus.Equals(object? obj) -> bool
 override Kiln.ActionSpeedStatus.GetHashCode() -> int
@@ -546,6 +735,7 @@ override Kiln.CombatChangedEvent.ToString() -> string!
 override Kiln.CombatStatus.Equals(object? obj) -> bool
 override Kiln.CombatStatus.GetHashCode() -> int
 override Kiln.CombatStatus.ToString() -> string!
+override Kiln.CostEvent.ToString() -> string!
 override Kiln.DamageAmounts.ToString() -> string!
 override Kiln.DamageCalculation.ToString() -> string!
 override Kiln.DamageOptions.Equals(object? obj) -> bool
@@ -560,9 +750,19 @@ override Kiln.HitResult.ToString() -> string!
 override Kiln.MaxHealthResult.Equals(object? obj) -> bool
 override Kiln.MaxHealthResult.GetHashCode() -> int
 override Kiln.MaxHealthResult.ToString() -> string!
+override Kiln.ModAttribute.ToString() -> string!
+override Kiln.ModAttributeBonus.GetHashCode() -> int
+override Kiln.ModAttributeBonus.ToString() -> string!
+override Kiln.ModAttributeChangedEvent.ToString() -> string!
+override Kiln.ModAttributeOptions.Equals(object? obj) -> bool
+override Kiln.ModAttributeOptions.GetHashCode() -> int
+override Kiln.ModAttributeOptions.ToString() -> string!
+override Kiln.ModAttributeValues.GetHashCode() -> int
 override Kiln.PlayerHostilityStatus.Equals(object? obj) -> bool
 override Kiln.PlayerHostilityStatus.GetHashCode() -> int
 override Kiln.PlayerHostilityStatus.ToString() -> string!
+override Kiln.RegenEvent.ToString() -> string!
+override Kiln.ReleaseEvent.ToString() -> string!
 override Kiln.WeaponCategory.GetHashCode() -> int
 override Kiln.WeaponCategory.ToString() -> string!
 static Kiln.ActionSpeed.Available.get -> bool
@@ -572,15 +772,19 @@ static Kiln.ActionSpeed.Clear(Kiln.EntityId player, Kiln.ActionKind kind) -> voi
 static Kiln.ActionSpeed.ClearCategory(Kiln.EntityId player, Kiln.WeaponCategory category) -> void
 static Kiln.ActionSpeed.ClearCategoryDefault(Kiln.WeaponCategory category) -> void
 static Kiln.ActionSpeed.ClearDefault(Kiln.ActionKind kind) -> void
+static Kiln.ActionSpeed.ClearItem(Kiln.ItemId item) -> void
 static Kiln.ActionSpeed.GameComboSpeedOf(Kiln.EntityId player, Kiln.ItemId weapon) -> Kiln.GameComboSpeed?
 static Kiln.ActionSpeed.GameComboSpeedWith(Kiln.ItemId weapon, System.Collections.Generic.IEnumerable<uint>! skillNodes) -> Kiln.GameComboSpeed?
 static Kiln.ActionSpeed.Get(Kiln.EntityId player, Kiln.ActionKind kind) -> double
 static Kiln.ActionSpeed.GetCategory(Kiln.EntityId player, Kiln.WeaponCategory category) -> double
 static Kiln.ActionSpeed.GetEffective(Kiln.EntityId player, Kiln.ActionKind kind, Kiln.WeaponCategory category) -> double
+static Kiln.ActionSpeed.GetEffectiveForItem(Kiln.EntityId player, Kiln.ActionKind kind, Kiln.ItemId item) -> double
+static Kiln.ActionSpeed.GetItem(Kiln.ItemId item) -> double
 static Kiln.ActionSpeed.Set(Kiln.EntityId player, Kiln.ActionKind kind, double multiplier) -> void
 static Kiln.ActionSpeed.SetCategory(Kiln.EntityId player, Kiln.WeaponCategory category, double multiplier) -> void
 static Kiln.ActionSpeed.SetCategoryDefault(Kiln.WeaponCategory category, double multiplier) -> void
 static Kiln.ActionSpeed.SetDefault(Kiln.ActionKind kind, double multiplier) -> void
+static Kiln.ActionSpeed.SetItem(Kiln.ItemId item, double multiplier) -> void
 static Kiln.ActionSpeed.Status.get -> Kiln.ActionSpeedStatus!
 static Kiln.ActionSpeed.WeaponCategories.get -> System.Collections.Generic.IReadOnlyList<Kiln.WeaponCategory>!
 static Kiln.ActionSpeed.WeaponCategoryOf(Kiln.ItemId item) -> Kiln.WeaponCategory?
@@ -588,6 +792,7 @@ static Kiln.ActionSpeedChanged.operator !=(Kiln.ActionSpeedChanged left, Kiln.Ac
 static Kiln.ActionSpeedChanged.operator ==(Kiln.ActionSpeedChanged left, Kiln.ActionSpeedChanged right) -> bool
 static Kiln.ActionSpeedStatus.operator !=(Kiln.ActionSpeedStatus? left, Kiln.ActionSpeedStatus? right) -> bool
 static Kiln.ActionSpeedStatus.operator ==(Kiln.ActionSpeedStatus? left, Kiln.ActionSpeedStatus? right) -> bool
+static Kiln.AttackCategoryNames.DisplayName(this Kiln.AttackCategories attacks) -> string!
 static Kiln.AttributeIds.operator !=(Kiln.AttributeIds left, Kiln.AttributeIds right) -> bool
 static Kiln.AttributeIds.operator ==(Kiln.AttributeIds left, Kiln.AttributeIds right) -> bool
 static Kiln.AttributeReading.operator !=(Kiln.AttributeReading left, Kiln.AttributeReading right) -> bool
@@ -595,23 +800,36 @@ static Kiln.AttributeReading.operator ==(Kiln.AttributeReading left, Kiln.Attrib
 static Kiln.Attributes.Add(Kiln.EntityId entity, Kiln.GameAttribute attribute, int delta) -> int
 static Kiln.Attributes.Add(Kiln.EntityId entity, uint attributeId, int delta) -> int
 static Kiln.Attributes.Available.get -> bool
+static Kiln.Attributes.BonusItems(Kiln.EntityId entity) -> System.Collections.Generic.IReadOnlyList<Kiln.ItemId>!
+static Kiln.Attributes.Define(string! name, Kiln.ModAttributeOptions? options = null) -> Kiln.ModAttribute!
+static Kiln.Attributes.FindMod(Kiln.AttributeId id) -> Kiln.ModAttribute?
+static Kiln.Attributes.FindMod(string! key) -> Kiln.ModAttribute?
 static Kiln.Attributes.Get(Kiln.EntityId entity, Kiln.GameAttribute attribute) -> Kiln.AttributeReading?
 static Kiln.Attributes.Get(Kiln.EntityId entity, uint attributeId) -> Kiln.AttributeReading?
+static Kiln.Attributes.HealingReceived.get -> Kiln.ModAttribute!
 static Kiln.Attributes.Ids(Kiln.GameAttribute attribute) -> Kiln.AttributeIds?
+static Kiln.Attributes.ItemBonuses(Kiln.ItemId item) -> System.Collections.Generic.IReadOnlyList<Kiln.ModAttributeBonus>!
+static Kiln.Attributes.ModValue(Kiln.EntityId entity, Kiln.AttributeId id) -> double?
+static Kiln.Attributes.Mods.get -> System.Collections.Generic.IReadOnlyList<Kiln.ModAttribute!>!
 static Kiln.Attributes.Set(Kiln.EntityId entity, Kiln.GameAttribute attribute, int value) -> int
 static Kiln.Attributes.Set(Kiln.EntityId entity, uint attributeId, int value) -> int
 static Kiln.Attributes.TryAdd(Kiln.EntityId entity, Kiln.GameAttribute attribute, int delta, out Kiln.AttributeReading result) -> bool
 static Kiln.Attributes.TrySet(Kiln.EntityId entity, Kiln.GameAttribute attribute, int value, out Kiln.AttributeReading result) -> bool
+static Kiln.Combat.AddHealingReceived(Kiln.EntityId entity, double share) -> System.IDisposable!
 static Kiln.Combat.Available.get -> bool
 static Kiln.Combat.Damage(Kiln.EntityId target, int amount, Kiln.EntityId attacker = default(Kiln.EntityId), Kiln.DamageOptions? options = null) -> System.Threading.Tasks.Task<Kiln.HitResult!>!
 static Kiln.Combat.GetHealth(Kiln.EntityId entity) -> Kiln.Health?
 static Kiln.Combat.GetMaxHealth(Kiln.EntityId entity) -> Kiln.MaxHealthResult!
 static Kiln.Combat.Heal(Kiln.EntityId entity, int amount) -> int
+static Kiln.Combat.HealingReceivedOf(Kiln.EntityId entity) -> double
 static Kiln.Combat.HitsAvailable.get -> bool
 static Kiln.Combat.IsInvulnerable(Kiln.EntityId entity) -> bool
 static Kiln.Combat.IsSheltered(Kiln.EntityId entity) -> bool
 static Kiln.Combat.Kill(Kiln.EntityId target, Kiln.EntityId attacker = default(Kiln.EntityId), Kiln.DamageOptions? options = null) -> System.Threading.Tasks.Task<Kiln.HitResult!>!
+static Kiln.Combat.OnCost(Kiln.CostHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.Combat.OnDamageCalculated(Kiln.DamageCalculationHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.Combat.OnRegen(Kiln.RegenHandler! handler, int priority = 0) -> System.IDisposable!
+static Kiln.Combat.OnRelease(Kiln.ReleaseHandler! handler, int priority = 0) -> System.IDisposable!
 static Kiln.Combat.RaiseMaxHealth(Kiln.EntityId entity, int atLeast) -> Kiln.MaxHealthResult!
 static Kiln.Combat.ReleaseMaxHealth(Kiln.EntityId entity) -> Kiln.MaxHealthResult!
 static Kiln.Combat.SetHealth(Kiln.EntityId entity, int value) -> int
@@ -621,6 +839,9 @@ static Kiln.Combat.Status.get -> Kiln.CombatStatus?
 static Kiln.Combat.TryGetHealth(Kiln.EntityId entity, out Kiln.Health health) -> bool
 static Kiln.CombatStatus.operator !=(Kiln.CombatStatus? left, Kiln.CombatStatus? right) -> bool
 static Kiln.CombatStatus.operator ==(Kiln.CombatStatus? left, Kiln.CombatStatus? right) -> bool
+static Kiln.CostResources.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.CostResource>!
+static Kiln.CostResources.DisplayNameOf(Kiln.CostResource resource) -> string!
+static Kiln.CostResources.get_DisplayName(Kiln.CostResource resource) -> string!
 static Kiln.DamageCalculation.HealthChangeOf(Kiln.DamageVector values) -> int
 static Kiln.DamageOptions.operator !=(Kiln.DamageOptions? left, Kiln.DamageOptions? right) -> bool
 static Kiln.DamageOptions.operator ==(Kiln.DamageOptions? left, Kiln.DamageOptions? right) -> bool
@@ -632,6 +853,13 @@ static Kiln.HitResult.operator !=(Kiln.HitResult? left, Kiln.HitResult? right) -
 static Kiln.HitResult.operator ==(Kiln.HitResult? left, Kiln.HitResult? right) -> bool
 static Kiln.MaxHealthResult.operator !=(Kiln.MaxHealthResult? left, Kiln.MaxHealthResult? right) -> bool
 static Kiln.MaxHealthResult.operator ==(Kiln.MaxHealthResult? left, Kiln.MaxHealthResult? right) -> bool
+static Kiln.ModAttribute.implicit operator Kiln.AttributeId(Kiln.ModAttribute! attribute) -> Kiln.AttributeId
+static Kiln.ModAttributeBonus.operator !=(Kiln.ModAttributeBonus left, Kiln.ModAttributeBonus right) -> bool
+static Kiln.ModAttributeBonus.operator ==(Kiln.ModAttributeBonus left, Kiln.ModAttributeBonus right) -> bool
+static Kiln.ModAttributeOptions.operator !=(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
+static Kiln.ModAttributeOptions.operator ==(Kiln.ModAttributeOptions? left, Kiln.ModAttributeOptions? right) -> bool
+static Kiln.ModAttributeValues.operator !=(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
+static Kiln.ModAttributeValues.operator ==(Kiln.ModAttributeValues left, Kiln.ModAttributeValues right) -> bool
 static Kiln.PlayerHostility.Available.get -> bool
 static Kiln.PlayerHostility.Clear() -> void
 static Kiln.PlayerHostility.ClearGroup(Kiln.EntityId player) -> void
@@ -642,14 +870,25 @@ static Kiln.PlayerHostility.SetHostile(int groupA, int groupB, bool hostile = tr
 static Kiln.PlayerHostility.Status.get -> Kiln.PlayerHostilityStatus!
 static Kiln.PlayerHostilityStatus.operator !=(Kiln.PlayerHostilityStatus? left, Kiln.PlayerHostilityStatus? right) -> bool
 static Kiln.PlayerHostilityStatus.operator ==(Kiln.PlayerHostilityStatus? left, Kiln.PlayerHostilityStatus? right) -> bool
+static Kiln.RegenPools.All.get -> System.Collections.Generic.IReadOnlyList<Kiln.RegenPool>!
+static Kiln.RegenPools.DisplayNameOf(Kiln.RegenPool pool) -> string!
+static Kiln.RegenPools.get_DisplayName(Kiln.RegenPool pool) -> string!
+static Kiln.ReleaseEvent.SequenceIdOf(System.Guid sequence) -> uint
 static Kiln.WeaponCategory.operator !=(Kiln.WeaponCategory left, Kiln.WeaponCategory right) -> bool
 static Kiln.WeaponCategory.operator ==(Kiln.WeaponCategory left, Kiln.WeaponCategory right) -> bool
 static readonly Kiln.DamageOptions.Default -> Kiln.DamageOptions!
+virtual Kiln.AttributeFormula.Invoke(in Kiln.AttributeFormulaInput input) -> double
+virtual Kiln.CostHandler.Invoke(ref Kiln.CostEvent cost) -> void
 virtual Kiln.DamageCalculationHandler.Invoke(ref Kiln.DamageCalculation hit) -> void
+virtual Kiln.RegenHandler.Invoke(ref Kiln.RegenEvent step) -> void
+virtual Kiln.ReleaseHandler.Invoke(ref Kiln.ReleaseEvent release) -> void
 ~override Kiln.ActionSpeedChanged.Equals(object obj) -> bool
 ~override Kiln.ActionSpeedChanged.ToString() -> string
 ~override Kiln.AttributeIds.Equals(object obj) -> bool
 ~override Kiln.AttributeIds.ToString() -> string
 ~override Kiln.AttributeReading.Equals(object obj) -> bool
 ~override Kiln.Health.Equals(object obj) -> bool
+~override Kiln.ModAttributeBonus.Equals(object obj) -> bool
+~override Kiln.ModAttributeValues.Equals(object obj) -> bool
+~override Kiln.ModAttributeValues.ToString() -> string
 ~override Kiln.WeaponCategory.Equals(object obj) -> bool
