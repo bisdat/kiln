@@ -9,7 +9,7 @@
 - `EntityFeet { get; init; } -> WorldPosition?` — Where `AimTarget.Entity` stands (its origin: its feet, or for a flying creature its body); null without one.
 - `EntityHit { get; init; } -> WorldPosition?` — Where the view ray met `AimTarget.Entity`'s body (its hit shape, about); null without one.
 - `From { get; init; } -> WorldPosition` — The player's chest: where the ray was measured from.
-- `Kind { get; init; } -> AimTargetKind` — What it is: on a surface the view ray met, the ground below the ray's end, or the ray's end in the air.
+- `Kind { get; init; } -> AimTargetKind` — The aim is on a surface, the ground, a ground ring or an entity, or ends in the air.
 - `OnGround { get; } -> bool` — True when the point is on something: a surface the ray met, the ground below its end, the ground ring or a creature...
 - `Position { get; init; } -> WorldPosition` — The point, in world metres.
 - `YawDegrees { get; } -> float` — The heading from the player to the point, in degrees about +Y (0 = +Z, 90 = +X, 0..360), counted as...
@@ -534,7 +534,7 @@ enum: None, KickBan, AccessInventories, EditBase, EditWorld, ExtendBase, Receive
 - `What { get; } -> string` — `Experience` or `SkillPoints`.
 
 ## Players — Who is on the server (kiln.players).
-- `static AimPoint(EntityId player, double maxRange = 50) -> AimTarget?` `0.2.56` — The point `player` aims at, as a ground-target spell picks it (since 0.2.0-dev.32.37): the first voxel surface...
+- `static AimPoint(EntityId player, double maxRange = 50) -> AimTarget?` `0.2.56` — Where `player` aims, including the ground ring and creatures or other players in the way.
 - `static All { get; } -> IReadOnlyList<Player>` — Players in game, in slot order.
 - `static Available { get; } -> bool` — True when kiln.players is loaded and works on this game build (capability `kiln.players`).
 - `static CharacterName(EntityId player) -> string?` `0.2.47` — The custom character name sent by this player's game, read now from the server's string table, not their platform name.
